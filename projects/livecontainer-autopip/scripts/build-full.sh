@@ -74,9 +74,8 @@ mv tmp/Payload/SideStore.app "$APP/Frameworks/SideStoreApp.framework"
 ./dylibify "$APP/Frameworks/SideStoreApp.framework/SideStore" "$APP/Frameworks/SideStoreApp.framework/SideStore.dylib"
 rm "$APP/Frameworks/SideStoreApp.framework/SideStore"
 mv "$APP/Frameworks/SideStoreApp.framework/SideStore.dylib" "$APP/Frameworks/SideStoreApp.framework/SideStore"
-# dylibify 改过文件后旧 LC_CODE_SIGNATURE 失效，ldid 无法直接重签，先整段去掉
-python3 scripts/strip-codesig.py "$APP/Frameworks/SideStoreApp.framework/SideStore"
-ldid -S "$APP/Frameworks/SideStoreApp.framework/SideStore"
+# dylibify 改过文件，用 macOS codesign 覆盖旧签名
+codesign -f -s - "$APP/Frameworks/SideStoreApp.framework/SideStore"
 cp .github/sidelc/LCAppInfo.plist "$APP/Frameworks/SideStoreApp.framework/"
 
 # 4. Intents
@@ -95,8 +94,7 @@ mv "$APP/PlugIns/LiveWidgetExtension.appex/AltWidgetExtension" "$APP/PlugIns/Liv
 rm -rf .zsign_cache
 # 清掉整个包里的旧签名，避免残留 _CodeSignature 与文件哈希不匹配
 find "$PAYLOAD" -type d -name "_CodeSignature" -prune -exec rm -rf {} + || true
-python3 scripts/strip-codesig.py "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
-ldid -S .github/sidelc/LiveWidgetExtension_adhoc.xml "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
+codesign -f -s - --entitlements .github/sidelc/LiveWidgetExtension_adhoc.xml "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 
 # 6. 打包
 echo "==== 打包 ===="
