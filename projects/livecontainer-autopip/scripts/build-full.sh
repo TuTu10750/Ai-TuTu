@@ -93,7 +93,8 @@ $PB -c "Set :CFBundleIdentifier com.kdt.livecontainer.LiveWidget" "$APP/PlugIns/
 $PB -c "Set :CFBundleExecutable LiveWidgetExtension" "$APP/PlugIns/LiveWidgetExtension.appex/Info.plist"
 mv "$APP/PlugIns/LiveWidgetExtension.appex/AltWidgetExtension" "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 rm -rf .zsign_cache
-find out/Payload -type d -name "_CodeSignature" -prune -exec rm -rf {} + || true
+# 清掉整个包里的旧签名，避免残留 _CodeSignature 与文件哈希不匹配
+find "$PAYLOAD" -type d -name "_CodeSignature" -prune -exec rm -rf {} + || true
 python3 scripts/strip-codesig.py "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 ldid -S .github/sidelc/LiveWidgetExtension_adhoc.xml "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 
