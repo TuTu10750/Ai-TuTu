@@ -1,4 +1,4 @@
-name: LiveContainer AutoPiP Build
+name: LiveContainer AutoPiP Build (LiveContainer+SideStore)
 
 on:
   push:
@@ -10,10 +10,9 @@ on:
 jobs:
   build:
     runs-on: macos-26
-    env:
-      scheme: LiveContainer
-      archive_path: archive
-      project_dir: projects/livecontainer-autopip
+    defaults:
+      run:
+        working-directory: projects/livecontainer-autopip
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,38 +23,36 @@ jobs:
         run: xcodebuild -version
 
       - name: Select Xcode 27
-        working-directory: ${{ env.project_dir }}
         run: |
           if [ -d /Applications/Xcode_27.app ]; then
             sudo xcode-select -s /Applications/Xcode_27.app/Contents/Developer
           fi
           xcodebuild -version
 
-      - name: Prepare Dependencies
-        working-directory: ${{ env.project_dir }}
-        run: sh .github/prepare_dependencies.sh
-
-      - name: Archive
-        working-directory: ${{ env.project_dir }}
+      - name: Prepare Build Tools
         run: |
-          xcodebuild archive \
-            -archivePath "$archive_path" \
-            -scheme "$scheme" \
-            -project LiveContainer.xcodeproj \
-            -sdk iphoneos -arch arm64 -configuration Release \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          brew install ldid openssl@3 || true
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
 
-      - name: Create IPA
-        working-directory: ${{ env.project_dir }}
+      - name: Build LiveContainer + SideStore
+        run: bash scripts/build-full.sh
+
+      - name: Verify Packages
         run: |
-          mkdir -p out
-          mv "$archive_path.xcarchive/Products/Applications" out/Payload
-          cd out
-          zip -r -y ../LiveContainer-AutoPiP.ipa Payload -x "._*" -x ".DS_Store" -x "__MACOSX"
+          ls -l LiveContainer.ipa "LiveContainer+SideStore.ipa"
+          unzip -l "LiveContainer+SideStore.ipa" | grep -E "SideStoreApp.framework/SideStore$|LiveWidgetExtension.appex/LiveWidgetExtension$|ALTAppGroups" || true
+          /usr/libexec/PlistBuddy -c 'Print :ALTAppGroups' Payload/LiveContainer.app/Info.plist 2>/dev/null || true
 
-      - name: Upload IPA
+      - name: Upload LiveContainer+SideStore
+        uses: actions/upload-artifact@v4
+        with:
+          name: livecontainer-autopip-sidestore-ipa
+          path: projects/livecontainer-autopip/LiveContainer+SideStore.ipa
+          retention-days: 7
+
+      - name: Upload Plain LiveContainer
         uses: actions/upload-artifact@v4
         with:
           name: livecontainer-autopip-ipa
-          path: projects/livecontainer-autopip/LiveContainer-AutoPiP.ipa
+          path: projects/livecontainer-autopip/LiveContainer.ipa
           retention-days: 7
