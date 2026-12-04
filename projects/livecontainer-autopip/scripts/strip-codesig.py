@@ -22,8 +22,10 @@ def strip(path):
     if found is None:
         return False
     dataoff, datasize = struct.unpack_from("<II", b, found + 8)
-    # 截断签名数据
-    if datasize and dataoff + datasize <= len(b):
+    # 截断签名数据：截到 dataoff，而不是 dataoff+datasize
+
+
+    if dataoff and dataoff <= len(b):
         b = b[:dataoff]
     # 移除该 load command
     rest = b[found + size:]
