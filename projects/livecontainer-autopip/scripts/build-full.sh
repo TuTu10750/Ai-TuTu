@@ -74,6 +74,8 @@ mv tmp/Payload/SideStore.app "$APP/Frameworks/SideStoreApp.framework"
 ./dylibify "$APP/Frameworks/SideStoreApp.framework/SideStore" "$APP/Frameworks/SideStoreApp.framework/SideStore.dylib"
 rm "$APP/Frameworks/SideStoreApp.framework/SideStore"
 mv "$APP/Frameworks/SideStoreApp.framework/SideStore.dylib" "$APP/Frameworks/SideStoreApp.framework/SideStore"
+# dylibify 改过文件后旧 LC_CODE_SIGNATURE 失效，ldid 无法直接重签，先整段去掉
+python3 scripts/strip-codesig.py "$APP/Frameworks/SideStoreApp.framework/SideStore"
 ldid -S "$APP/Frameworks/SideStoreApp.framework/SideStore"
 cp .github/sidelc/LCAppInfo.plist "$APP/Frameworks/SideStoreApp.framework/"
 
@@ -92,6 +94,7 @@ $PB -c "Set :CFBundleExecutable LiveWidgetExtension" "$APP/PlugIns/LiveWidgetExt
 mv "$APP/PlugIns/LiveWidgetExtension.appex/AltWidgetExtension" "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 rm -rf .zsign_cache
 find out/Payload -type d -name "_CodeSignature" -prune -exec rm -rf {} + || true
+python3 scripts/strip-codesig.py "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 ldid -S .github/sidelc/LiveWidgetExtension_adhoc.xml "$APP/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension"
 
 # 6. 打包
