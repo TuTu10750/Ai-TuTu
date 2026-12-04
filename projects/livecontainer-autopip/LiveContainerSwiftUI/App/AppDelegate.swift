@@ -16,10 +16,22 @@ import Intents
             }
         }
 
+        let autoPiPEnabled = { LCUtils.appGroupUserDefault.bool(forKey: "LCAutoPiPOnBackground") }
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-            guard LCUtils.appGroupUserDefault.bool(forKey: "LCAutoPiPOnBackground") else { return }
+            guard autoPiPEnabled(), #available(iOS 16.0, *) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                PiPManager.shared.startAutoPiP()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            guard autoPiPEnabled(), #available(iOS 16.0, *) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                PiPManager.shared.startAutoPiP()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             guard #available(iOS 16.0, *) else { return }
-            PiPManager.shared.startAutoPiP()
+            PiPManager.shared.stopAutoPiPIfNeeded()
         }
         
         // allow new scene pop up as a new fullscreen window

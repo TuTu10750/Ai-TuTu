@@ -19,5 +19,6 @@ API_AVAILABLE(ios(16.0))
 - (void)stopPiP;
 - (void)startPiPWithVC:(AppSceneViewController*)vc;
 - (void)startAutoPiP;
+- (void)stopAutoPiPIfNeeded;
 
 @end

@@ -85,41 +85,90 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startAutoPiP {
-    if (self.pipController.isPictureInPictureActive) return;
     if (self.autoPipMode) return;
+    if (self.pipController.isPictureInPictureActive) return;
+
     Class dockClass = NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager");
     if (!dockClass) dockClass = NSClassFromString(@"MultitaskDockManager");
     id dock = [dockClass performSelector:@selector(shared)];
     UIView *host = [dock valueForKey:@"windowHostingView"];
     if (!host || host.subviews.count == 0) return;
-    NSMutableArray<NSDictionary*> *saved = [NSMutableArray array];
-    UIView *container = [[UIView alloc] initWithFrame:host.frame];
-    container.clipsToBounds = YES;
+
+    NSMutableArray<NSDictionary*> *entries = [NSMutableArray array];
+    CGRect unionRect = CGRectNull;
     for (UIView *sub in host.subviews) {
         id dec = [sub performSelector:NSSelectorFromString(@"_viewDelegate")];
         AppSceneViewController *vc = [dec valueForKey:@"appSceneVC"];
         UIView *content = [vc valueForKey:@"contentView"];
         if (!content) continue;
-        UIView *oldSuper = content.superview;
-        NSUInteger idx = oldSuper ? [oldSuper.subviews indexOfObject:content] : 0;
-        [saved addObject:@{@"view": content, @"super": oldSuper ?: NSNull.null, @"index": @(idx), @"frame": [NSValue valueWithCGRect:content.frame], @"transform": [NSValue valueWithCGAffineTransform:content.transform]}];
-        [container addSubview:content];
-        content.frame = [saved.lastObject[@"frame"] CGRectValue];
-        content.transform = [saved.lastObject[@"transform"] CGAffineTransformValue];
+        CGRect windowFrame = sub.frame;
+        unionRect = CGRectIsNull(unionRect) ? windowFrame : CGRectUnion(unionRect, windowFrame);
+        NSInteger idx = content.superview ? [content.superview.subviews indexOfObject:content] : 0;
+        [entries addObject:@{
+            @"content": content,
+            @"super": content.superview ?: NSNull.null,
+            @"index": @(idx),
+            @"frame": [NSValue valueWithCGRect:content.frame],
+            @"transform": [NSValue valueWithCGAffineTransform:content.transform],
+            @"windowFrame": [NSValue valueWithCGRect:windowFrame]
+        }];
     }
-    if (saved.count == 0) return;
-    self.autoPipSaved = saved;
+    if (entries.count == 0) return;
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, unionRect.size.width, unionRect.size.height)];
+    container.clipsToBounds = YES;
+    container.backgroundColor = UIColor.blackColor;
+
+    for (NSMutableDictionary *item in entries) {
+        CGRect wf = [item[@"windowFrame"] CGRectValue];
+        UIView *content = item[@"content"];
+        UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(wf.origin.x - unionRect.origin.x,
+                                                                   wf.origin.y - unionRect.origin.y,
+                                                                   wf.size.width, wf.size.height)];
+        wrapper.clipsToBounds = YES;
+        wrapper.backgroundColor = UIColor.clearColor;
+        [wrapper addSubview:content];
+        content.frame = wrapper.bounds;
+        content.transform = CGAffineTransformIdentity;
+        [container addSubview:wrapper];
+        item[@"wrapper"] = wrapper;
+    }
+
+    self.autoPipSaved = entries;
     self.autoPipMode = YES;
-    self.pipVideoCallContentView = container;
     self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-    self.pipVideoCallViewController.preferredContentSize = host.frame.size;
+    self.pipVideoCallViewController.preferredContentSize = container.bounds.size;
+    self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
     [self.pipVideoCallViewController.view addSubview:container];
+    container.frame = self.pipVideoCallViewController.view.bounds;
+    self.pipVideoCallContentView = container;
+
     AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:host contentViewController:self.pipVideoCallViewController];
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
     self.pipController.delegate = self;
     [self.pipController setValue:@1 forKey:@"controlsStyle"];
     [self.pipController startPictureInPicture];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) {
+            [self.pipController startPictureInPicture];
+        }
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) {
+            [self.pipController startPictureInPicture];
+        }
+    });
+}
+
+- (void)stopAutoPiPIfNeeded {
+    if (!self.autoPipMode) return;
+    if (self.pipController.isPictureInPictureActive) {
+        [self.pipController stopPictureInPicture];
+    } else {
+        [self restoreAutoPiP];
+    }
 }
 
 - (void)restoreAutoPiP {
