@@ -227,6 +227,9 @@
     self.appSceneVC.scaleRatio = _scaleRatio;
     if(self.appSceneVC.usesHostingControllerAPI) {
         self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
+        self.contentView.layer.anchorPoint = CGPointZero;
+        self.contentView.layer.position = CGPointZero;
+        self.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
     } else {
         self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(_scaleRatio, _scaleRatio, 1.0);
     }
@@ -487,9 +490,15 @@
     self.view.frame = frame;
     [self updateOriginalFrame];
     [self saveWindowState];
+    [self.view layoutIfNeeded];
+    [self.contentView layoutIfNeeded];
+    [self.appSceneVC.view layoutIfNeeded];
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.peripheryInsets = UIEdgeInsetsZero;
         settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        if (self.appSceneVC.usesHostingControllerAPI && self.scaleRatio > 0) {
+            settings.frame = CGRectMake(0, 0, self.view.bounds.size.width / self.scaleRatio, self.view.bounds.size.height / self.scaleRatio);
+        }
     }];
 }
 
@@ -623,6 +632,9 @@
         self.appSceneVC.scaleRatio = scale;
         if (self.appSceneVC.usesHostingControllerAPI) {
             self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+            self.contentView.layer.anchorPoint = CGPointZero;
+            self.contentView.layer.position = CGPointZero;
+            self.contentView.transform = CGAffineTransformMakeScale(scale, scale);
         } else {
             self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
         }
