@@ -21,6 +21,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) NSMutableArray<NSDictionary*>* autoPipSaved;
 @property(nonatomic, strong) NSTimer *autoPiPTimer;
 @property(nonatomic, strong) UIImageView *autoPiPSnapshotView;
+@property(nonatomic, strong) NSMutableArray<UIView*> *autoPiPSnapshotViews;
 @property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
 @property(nonatomic, strong) UIView *autoPiPLayerHost;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
