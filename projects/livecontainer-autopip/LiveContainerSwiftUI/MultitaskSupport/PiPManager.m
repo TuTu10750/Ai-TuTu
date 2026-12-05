@@ -433,6 +433,8 @@ static PiPManager* sharedInstance = nil;
             item.imageView.clipsToBounds = YES;
             item.imageView.backgroundColor = UIColor.clearColor;
             [container addSubview:item.imageView];
+            LCPiPLog(@"slot %@ frame=%@ content=%@", decorated.title,
+                     NSStringFromCGRect(item.imageView.frame), NSStringFromCGRect(container.bounds));
             UIImage *cached = self.autoFrameCache[@(decorated.appSceneVC.pid)];
             if (cached) item.imageView.image = cached;
             [self startMirroringForItem:item];
@@ -505,6 +507,9 @@ static PiPManager* sharedInstance = nil;
                 if (item.decorated.appSceneVC.pid != pid) continue;
                 item.imageView.image = image;
                 strongSelf.autoFrameCount++;
+                if ((strongSelf.autoFrameCount % 300) == 1) {
+                    LCPiPLog(@"frames=%lu (pid=%d)", (unsigned long)strongSelf.autoFrameCount, pid);
+                }
                 if (!strongSelf.autoLoggedFirstFrame) {
                     strongSelf.autoLoggedFirstFrame = YES;
                     LCPiPLog(@"first live frame: pid=%d %.0fx%.0f %lu bytes", pid, image.size.width, image.size.height, (unsigned long)jpeg.length);

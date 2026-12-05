@@ -365,6 +365,29 @@ static void LCMirrorDarwinCallback(CFNotificationCenterRef center, void *observe
     });
 }
 
+// Darwin notifications can be filtered or missed; poll the shared flags as well.
+static void LCStartFlagPolling(void) {
+    static dispatch_source_t flagTimer = NULL;
+    if (flagTimer) return;
+    dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.flags", DISPATCH_QUEUE_SERIAL);
+    flagTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    dispatch_source_set_timer(flagTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    dispatch_source_set_event_handler(flagTimer, ^{
+        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
+        BOOL on = [defaults boolForKey:@"LCMirrorOn"];
+        BOOL active = [defaults boolForKey:@"LCMirrorActive"];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCGuestMirrorActive = active;
+            if (on && hostConnection) {
+                if (!LCGuestMirrorTimer) LCStartGuestMirror(hostConnection);
+            } else if (!on) {
+                LCStopGuestMirror();
+            }
+        });
+    });
+    dispatch_resume(flagTimer);
+}
+
 static void LCInstallMirrorObserver(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, LCMirrorDarwinCallback,
                                     CFSTR("com.kdt.livecontainer.mirror"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
@@ -389,6 +412,7 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
     // The host may not be able to look us up by pid, so it flips a shared flag and
     // posts a Darwin notification; we start pushing frames on our own connection.
     LCInstallMirrorObserver();
+    LCStartFlagPolling();
 
     configError = LCRunGuestExtension(appInfo, argc, argv, envp, apple);
     
