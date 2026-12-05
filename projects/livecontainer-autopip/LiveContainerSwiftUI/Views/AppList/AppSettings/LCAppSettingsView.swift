@@ -287,7 +287,6 @@ struct LCAppSettingsView: View {
                                 .foregroundColor(.gray)
                         }
                     }
-                }
                     Toggle(isOn: Binding(
                         get: {
                             let uuid = model.uiSelectedContainer?.folderName ?? ""
