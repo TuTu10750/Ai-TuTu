@@ -22,14 +22,26 @@
 
 static BOOL LCGuestCapturing = NO;
 
+// LiveProcess is an app extension target, where +sharedApplication is marked
+// unavailable. The guest app really does run its own UIApplication here, so look
+// it up dynamically instead of going through the compile-time availability gate.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+static UIApplication *LCGuestApplication(void) {
+    Class appClass = NSClassFromString(@"UIApplication");
+    if (![appClass respondsToSelector:@selector(sharedApplication)]) return nil;
+    return (UIApplication *)[appClass performSelector:@selector(sharedApplication)];
+}
+#pragma clang diagnostic pop
+
 // Runs on the guest's main thread. Renders the guest app's own window into a small
 // JPEG so the host can composite it into the PiP window at a low, steady cost.
 static NSData *LCCaptureGuestFrame(CGFloat maxWidth, CGSize *outSize) {
     if (![NSThread isMainThread] || LCGuestCapturing) return nil;
-    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    UIWindow *window = LCGuestApplication().keyWindow;
     if (!window || window.hidden || window.bounds.size.width < 2 || window.bounds.size.height < 2) {
         window = nil;
-        for (UIWindow *candidate in [UIApplication sharedApplication].windows) {
+        for (UIWindow *candidate in LCGuestApplication().windows) {
             if (!candidate.hidden && candidate.bounds.size.width >= 2 && candidate.bounds.size.height >= 2) {
                 window = candidate;
                 break;
