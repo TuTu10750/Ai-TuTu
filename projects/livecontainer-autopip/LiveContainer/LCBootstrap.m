@@ -248,6 +248,88 @@ static void *getAppEntryPoint(void *handle) {
     return (void *)header + entryoff;
 }
 
+#pragma mark - File based guest mirror
+// XPC lookup for the LivePlugIn channel can fail on newer iOS (the guest then runs
+// through the LiveContainerMain fallback and never sees LivePlugIn code). Frames are
+// therefore also written into the shared app group, which both processes can reach.
+static dispatch_source_t LCGuestFileMirrorTimer = NULL;
+static BOOL LCGuestFileMirrorBusy = NO;
+static NSString *LCGuestFileMirrorBundleId = nil;
+static NSUInteger LCGuestFileMirrorTick = 0;
+
+static NSString *LCGuestMirrorDirectory(void) {
+    NSURL *group = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
+    if (!group) return nil;
+    NSString *dir = [group.path stringByAppendingPathComponent:@"pip"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+static UIWindow *LCGuestMirrorWindow(void) {
+    Class appClass = NSClassFromString(@"UIApplication");
+    if (![appClass respondsToSelector:@selector(sharedApplication)]) return nil;
+    UIApplication *app = (UIApplication *)[appClass performSelector:@selector(sharedApplication)];
+    if (!app) return nil;
+    UIWindow *window = app.keyWindow;
+    if (window && !window.hidden && window.bounds.size.width >= 2) return window;
+    for (UIWindow *candidate in app.windows) {
+        if (!candidate.hidden && candidate.bounds.size.width >= 2 && candidate.bounds.size.height >= 2) return candidate;
+    }
+    return nil;
+}
+#pragma clang diagnostic pop
+
+static void LCGuestFileMirrorWrite(void) {
+    if (!LCGuestFileMirrorBundleId.length) return;
+    UIWindow *window = LCGuestMirrorWindow();
+    if (!window) return;
+    CGSize size = window.bounds.size;
+    CGFloat ratio = MIN(MAX(420.0 / MAX(size.width, 1.0), 0.5), 2.0);
+    UIImage *image = nil;
+    @try {
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+        format.scale = ratio;
+        format.opaque = YES;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+        }];
+    } @catch (__unused NSException *exception) {
+        image = nil;
+    }
+    NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.6) : nil;
+    NSString *dir = LCGuestMirrorDirectory();
+    if (!dir || jpeg.length == 0) return;
+    NSString *path = [dir stringByAppendingPathComponent:[LCGuestFileMirrorBundleId stringByAppendingPathExtension:@"jpg"]];
+    [jpeg writeToFile:path atomically:YES];
+}
+
+static void LCGuestFileMirrorStart(NSString *bundleId) {
+    LCGuestFileMirrorBundleId = [bundleId copy];
+    if (LCGuestFileMirrorTimer) return;
+    dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.filemirror", DISPATCH_QUEUE_SERIAL);
+    LCGuestFileMirrorTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    uint64_t interval = NSEC_PER_SEC / 12;
+    dispatch_source_set_timer(LCGuestFileMirrorTimer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
+    dispatch_source_set_event_handler(LCGuestFileMirrorTimer, ^{
+        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:[LCSharedUtils appGroupID]];
+        BOOL enabled = [defaults boolForKey:@"LCMirrorOn"];
+        if (!enabled) return;
+        BOOL active = [defaults boolForKey:@"LCMirrorActive"];
+        LCGuestFileMirrorTick++;
+        if (!active && (LCGuestFileMirrorTick % 4) != 0) return;
+        if (LCGuestFileMirrorBusy) return;
+        LCGuestFileMirrorBusy = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCGuestFileMirrorWrite();
+            LCGuestFileMirrorBusy = NO;
+        });
+    });
+    dispatch_resume(LCGuestFileMirrorTimer);
+}
+
 NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]) {
     lcMainBundle = NSBundle.mainBundle;
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
@@ -275,6 +357,7 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     NSString *lcHomePath = request[@"lcHomePath"];
 
     NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
+    LCGuestFileMirrorStart(bundle.bundleIdentifier);
 
     lcGuestAppId = bundle.bundleIdentifier;
     NSString *originalHome = NSHomeDirectory();

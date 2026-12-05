@@ -102,6 +102,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) UIView *autoContainer;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *autoMirrorStamps;
 @property(nonatomic) dispatch_source_t autoFrameTimer;
 @property(nonatomic) BOOL autoArmed;
 @property(nonatomic) BOOL autoPendingStart;
@@ -177,6 +178,7 @@ static PiPManager* sharedInstance = nil;
     [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
     self.autoBackgroundTask = UIBackgroundTaskInvalid;
     self.autoFrameCache = [NSMutableDictionary dictionary];
+    self.autoMirrorStamps = [NSMutableDictionary dictionary];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrameError:) name:@"LCLivePlugInFrameError" object:nil];
     return self;
@@ -440,8 +442,20 @@ static PiPManager* sharedInstance = nil;
             [self startMirroringForItem:item];
             LCPiPLog(@"window slot added: %@ pid=%d", decorated.title, decorated.appSceneVC.pid);
         }
-        CGRect rect = [decorated.contentView convertRect:decorated.contentView.bounds toView:host];
-        if (CGRectIsEmpty(rect) || rect.size.width < 1 || rect.size.height < 1) rect = view.frame;
+        CGRect rect = CGRectZero;
+        if (decorated.contentView) {
+            rect = [decorated.contentView convertRect:decorated.contentView.bounds toView:host];
+        }
+        if (rect.size.width < 1 || rect.size.height < 1) {
+            rect = [view convertRect:view.bounds toView:host];
+        }
+        if (rect.size.width < 1 || rect.size.height < 1) {
+            rect = view.frame;
+        }
+        if (rect.size.width < 1 || rect.size.height < 1) {
+            // Never leave a zero slot: fall back to the whole mirror area.
+            rect = CGRectMake(0, 0, host.bounds.size.width, host.bounds.size.height);
+        }
         item.imageView.frame = rect;
         BOOL hidden = view.hidden || view.alpha < 0.05;
         item.imageView.hidden = hidden;
@@ -505,36 +519,76 @@ static PiPManager* sharedInstance = nil;
             if (!strongSelf.autoPipMode) return;
             if (strongSelf.autoFrameCache.count > 8) [strongSelf.autoFrameCache removeAllObjects];
             strongSelf.autoFrameCache[@(pid)] = image;
-            LCPiPWindowItem *target = nil;
-            // pid can differ from what PluginKit reports; the guest bundle id is stable.
-            for (LCPiPWindowItem *item in strongSelf.autoItems) {
-                AppSceneViewController *svc = item.decorated.appSceneVC;
-                if (bundleId.length && [svc.bundleId isEqualToString:bundleId]) { target = item; break; }
-            }
-            if (!target) {
-                for (LCPiPWindowItem *item in strongSelf.autoItems) {
-                    if (item.decorated.appSceneVC.pid == pid) { target = item; break; }
-                }
-            }
-            if (!target) {
-                for (LCPiPWindowItem *item in strongSelf.autoItems) {
-                    if (!item.imageView.image) { target = item; break; }
-                }
-            }
-            for (LCPiPWindowItem *item in (target ? @[target] : @[])) {
-                item.imageView.image = image;
-                strongSelf.autoFrameCount++;
-                if ((strongSelf.autoFrameCount % 300) == 1) {
-                    LCPiPLog(@"frames=%lu (pid=%d)", (unsigned long)strongSelf.autoFrameCount, pid);
-                }
-                if (!strongSelf.autoLoggedFirstFrame) {
-                    strongSelf.autoLoggedFirstFrame = YES;
-                    LCPiPLog(@"first live frame: pid=%d %.0fx%.0f %lu bytes", pid, image.size.width, image.size.height, (unsigned long)jpeg.length);
-                }
-                break;
-            }
+            [strongSelf applyFrameImage:image bundleId:bundleId pid:pid size:jpeg.length];
         });
     });
+}
+
+
+// pid from PluginKit can differ from the real guest pid; the bundle id is stable.
+- (void)applyFrameImage:(UIImage *)image bundleId:(NSString *)bundleId pid:(int)pid size:(NSUInteger)bytes {
+    if (!self.autoPipMode || !image) return;
+    LCPiPWindowItem *target = nil;
+    for (LCPiPWindowItem *item in self.autoItems) {
+        AppSceneViewController *svc = item.decorated.appSceneVC;
+        if (bundleId.length && [svc.bundleId isEqualToString:bundleId]) { target = item; break; }
+    }
+    if (!target) {
+        for (LCPiPWindowItem *item in self.autoItems) {
+            if (item.decorated.appSceneVC.pid == pid) { target = item; break; }
+        }
+    }
+    if (!target) {
+        for (LCPiPWindowItem *item in self.autoItems) {
+            if (!item.imageView.image) { target = item; break; }
+        }
+    }
+    if (!target) return;
+    target.imageView.image = image;
+    self.autoFrameCount++;
+    if ((self.autoFrameCount % 300) == 1) {
+        LCPiPLog(@"frames=%lu (pid=%d)", (unsigned long)self.autoFrameCount, pid);
+    }
+    if (!self.autoLoggedFirstFrame) {
+        self.autoLoggedFirstFrame = YES;
+        LCPiPLog(@"first live frame: pid=%d %.0fx%.0f %lu bytes bundle=%@", pid,
+                 image.size.width, image.size.height, (unsigned long)bytes, bundleId);
+    }
+}
+
+- (NSString *)mirrorDirectory {
+    NSURL *group = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+    if (!group) return nil;
+    return [group.path stringByAppendingPathComponent:@"pip"];
+}
+
+- (void)pollMirrorFiles {
+    if (!self.autoPipMode) return;
+    NSString *dir = [self mirrorDirectory];
+    if (!dir) return;
+    NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+    if (names.count == 0) return;
+    for (NSString *name in names) {
+        if (![name.pathExtension.lowercaseString isEqualToString:@"jpg"]) continue;
+        NSString *path = [dir stringByAppendingPathComponent:name];
+        NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+        NSDate *modified = attributes[NSFileModificationDate];
+        if (!modified) continue;
+        NSNumber *stamp = @(modified.timeIntervalSince1970);
+        if ([self.autoMirrorStamps[name] isEqual:stamp]) continue;
+        self.autoMirrorStamps[name] = stamp;
+        NSString *bundleId = name.stringByDeletingPathExtension;
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+            PiPManager *strongSelf = weakSelf;
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            UIImage *image = data.length ? [strongSelf decodedImageFromData:data] : nil;
+            if (!image) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [strongSelf applyFrameImage:image bundleId:bundleId pid:0 size:data.length];
+            });
+        });
+    }
 }
 
 - (UIImage *)decodedImageFromData:(NSData *)data {
@@ -554,6 +608,7 @@ static PiPManager* sharedInstance = nil;
     // sync, re-asks quiet streams, and collects guest-side window diagnostics.
     if (!self.autoPipMode) return;
     [self syncAutoPiPItems];
+    [self pollMirrorFiles];
     CFTimeInterval now = CACurrentMediaTime();
     for (LCPiPWindowItem *item in self.autoItems) {
         if (item.imageView.image) continue;
@@ -766,6 +821,16 @@ static PiPManager* sharedInstance = nil;
     }
     [self endAutoBackgroundTask];
     [self broadcastMirrorState:NO];
+    // Drop stale frame files so the next session cannot show an old picture.
+    NSString *dir = [self mirrorDirectory];
+    if (dir) {
+        for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil]) {
+            if ([name.pathExtension.lowercaseString isEqualToString:@"jpg"]) {
+                [[NSFileManager defaultManager] removeItemAtPath:[dir stringByAppendingPathComponent:name] error:nil];
+            }
+        }
+    }
+    [self.autoMirrorStamps removeAllObjects];
 }
 
 - (void)stopPiP {
