@@ -115,6 +115,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval autoLastStartRequest;
 @property(nonatomic) BOOL autoLoggedFirstFrame;
 @property(nonatomic) BOOL autoLiveViews;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *autoAttachedViews;
 @property(nonatomic) CFTimeInterval autoLastProbe;
 @property(nonatomic, copy) NSString *autoLastProbeResult;
 @property(nonatomic) NSUInteger autoFrameCount;
@@ -389,30 +390,29 @@ static PiPManager* sharedInstance = nil;
 - (void)attachLiveViews {
     UIView *host = [self autoHostView];
     if (!host || !self.autoContainer) return;
+    if (!self.autoAttachedViews) self.autoAttachedViews = [NSMutableArray array];
     NSInteger moved = 0;
     for (UIView *view in host.subviews) {
         DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
         if (!decorated || view.hidden) continue;
         AppSceneViewController *svc = decorated.appSceneVC;
         UIView *content = svc.contentView;
-        if (!content) continue;
-        CGRect rect = [view convertRect:view.bounds toView:host];
-        if (rect.size.width < 1 || rect.size.height < 1) rect = view.frame;
+        if (!content || content.superview == self.autoContainer) continue;
+        UIView *originalSuper = content.superview;
+        if (!originalSuper) continue;
+        // LC renders the guest scene through the content view's own transform /
+        // sublayerTransform. Leave both untouched and only re-parent the view, so the
+        // picture keeps the exact scaling it has inside LiveContainer.
+        CGRect rect = [originalSuper convertRect:content.frame toView:host];
         if (rect.size.width < 1 || rect.size.height < 1) continue;
+        CGPoint originalCenter = content.center;
+        [self.autoAttachedViews addObject:@{@"view": content,
+                                            @"super": originalSuper,
+                                            @"center": [NSValue valueWithCGPoint:originalCenter]}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
-        if (content.superview != self.autoContainer) {
-            [decorated minimizeWindowPiP];
-            [self.autoContainer addSubview:content];
-        }
-        // The guest scene renders at its own native size. Resizing the view clips it
-        // (that is what made PiP show only one corner); keep the size and scale to fit.
-        CGSize native = content.bounds.size;
-        if (native.width < 1 || native.height < 1) native = svc.view.bounds.size;
-        if (native.width < 1 || native.height < 1) continue;
-        content.layer.sublayerTransform = CATransform3DIdentity;
-        content.transform = CGAffineTransformMakeScale(rect.size.width / native.width,
-                                                       rect.size.height / native.height);
+        [decorated minimizeWindowPiP];
+        [self.autoContainer addSubview:content];
         content.center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
         moved++;
     }
@@ -420,27 +420,26 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)detachLiveViews {
+    for (NSDictionary *entry in self.autoAttachedViews) {
+        UIView *content = entry[@"view"];
+        UIView *originalSuper = entry[@"super"];
+        NSValue *center = entry[@"center"];
+        if (!content || !originalSuper) continue;
+        [originalSuper addSubview:content];
+        if (center) content.center = center.CGPointValue;
+    }
+    [self.autoAttachedViews removeAllObjects];
     UIView *host = [self autoHostView];
     for (UIView *view in host.subviews) {
         DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
         if (!decorated) continue;
         AppSceneViewController *svc = decorated.appSceneVC;
-        UIView *content = svc.contentView;
-        if (!content || content.superview != self.autoContainer) continue;
-        [svc.view insertSubview:content atIndex:0];
-        content.transform = CGAffineTransformIdentity;
-        content.layer.sublayerTransform = CATransform3DIdentity;
-        content.frame = svc.view.bounds;
-        CGFloat scale = decorated.scaleRatio > 0 ? decorated.scaleRatio : 1.0;
-        if (scale != 1.0) {
-            content.transform = CGAffineTransformMakeScale(scale, scale);
-            content.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
-        }
         svc.shouldIgnoreSceneUpdates = NO;
         [svc setBackgroundNotificationEnabled:YES];
         [decorated unminimizeWindowPiP];
         [decorated updateVerticalConstraints];
     }
+    LCPiPLog(@"live views detached");
 }
 
 - (void)startMirroringForItem:(LCPiPWindowItem *)item {
@@ -843,9 +842,12 @@ static PiPManager* sharedInstance = nil;
 - (void)stopAutoPiPIfNeeded {
     if (!self.autoPipMode) return;
     if (self.pipController.isPictureInPictureActive) {
-        // Do NOT stop an active mirror here. Becoming active is also what happens
-        // when the user taps the PiP window; the system then asks us to restore and
-        // stops PiP itself. Killing it here made every session die ~1.8s after start.
+        // Only stop when the user really brought the app back to the foreground
+        // (not the moment we just started from the dock button).
+        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+        if (CACurrentMediaTime() - self.autoStartAttemptTime < 2.0) return;
+        LCPiPLog(@"user returned to app, stopping mirror");
+        [self.pipController stopPictureInPicture];
         return;
     }
     if (!self.autoPendingStart) {
@@ -864,6 +866,7 @@ static PiPManager* sharedInstance = nil;
         [self detachLiveViews];
         self.autoLiveViews = NO;
     }
+    [self.autoAttachedViews removeAllObjects];
     [self stopAutoFramePipeline];
     for (LCPiPWindowItem *item in self.autoItems) {
         [self stopMirroringForItem:item];
