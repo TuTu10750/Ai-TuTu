@@ -23,6 +23,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) UIImageView *autoPiPSnapshotView;
 @property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
 @property(nonatomic, strong) UIView *autoPiPLayerHost;
+@property(nonatomic, strong) id autoPiPFeeder;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
 @property(nonatomic, strong) UIView *autoPiPHostView;
 @property(nonatomic, weak) UIView *autoPiPHostSuper;
@@ -173,9 +174,13 @@ static PiPManager* sharedInstance = nil;
         CFMutableDictionaryRef d = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
         CFDictionarySetValue(d, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
     }
-    AVSampleBufferVideoRenderer *renderer = self.autoPiPLayer.sampleBufferRenderer;
-    if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [renderer flush];
-    [renderer enqueueSampleBuffer:sb];
+    if (self.autoPiPFeeder) {
+        [self.autoPiPFeeder performSelector:@selector(feedSampleBuffer:) withObject:(__bridge id)sb];
+    } else {
+        AVSampleBufferVideoRenderer *renderer = self.autoPiPLayer.sampleBufferRenderer;
+        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [renderer flush];
+        [renderer enqueueSampleBuffer:sb];
+    }
     CFRelease(sb);
 }
 
@@ -210,12 +215,8 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPLayer.frame = self.autoPiPLayerHost.bounds;
     [self.autoPiPLayerHost.layer addSublayer:self.autoPiPLayer];
     [window addSubview:self.autoPiPLayerHost];
-    CMTimebaseRef tb = NULL;
-    if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
-        self.autoPiPLayer.controlTimebase = tb;
-        CMTimebaseSetRate(tb, 1.0);
-        CFRelease(tb);
-    }
+    Class feederClass = NSClassFromString(@"PiPFrameFeeder");
+    if (feederClass) self.autoPiPFeeder = [[feederClass alloc] initWithLayer:self.autoPiPLayer];
     [self enqueueAutoPiPFrame];
 
     AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:self.autoPiPLayer playbackDelegate:self];
@@ -260,6 +261,7 @@ static PiPManager* sharedInstance = nil;
     [self.autoPiPSnapshotView removeFromSuperview];
     self.autoPiPSnapshotView = nil;
     self.autoPiPLayer = nil;
+    self.autoPiPFeeder = nil;
     [self.autoPiPLayerHost removeFromSuperview];
     self.autoPiPLayerHost = nil;
     self.autoPiPWindow = nil;
