@@ -106,6 +106,8 @@ static void LCSendGuestFrame(xpc_connection_t connection, NSData *jpeg, CGSize s
     xpc_dictionary_set_data(message, "jpeg", jpeg.bytes, jpeg.length);
     xpc_dictionary_set_double(message, "width", size.width);
     xpc_dictionary_set_double(message, "height", size.height);
+    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    xpc_dictionary_set_string(message, "bundle", bundleId.UTF8String);
     xpc_connection_send_message(connection, message);
 }
 

@@ -491,6 +491,8 @@ static PiPManager* sharedInstance = nil;
     NSData *jpeg = notification.userInfo[@"jpeg"];
     if (![framePid isKindOfClass:NSNumber.class] || ![jpeg isKindOfClass:NSData.class]) return;
     int pid = framePid.intValue;
+    NSString *bundleId = notification.userInfo[@"bundle"];
+    if (![bundleId isKindOfClass:NSString.class]) bundleId = @"";
     __weak typeof(self) weakSelf = self;
     // Decode off the main thread: lazy JPEG decoding during the CA commit is what
     // makes the mirrored window stutter.
@@ -503,8 +505,23 @@ static PiPManager* sharedInstance = nil;
             if (!strongSelf.autoPipMode) return;
             if (strongSelf.autoFrameCache.count > 8) [strongSelf.autoFrameCache removeAllObjects];
             strongSelf.autoFrameCache[@(pid)] = image;
+            LCPiPWindowItem *target = nil;
+            // pid can differ from what PluginKit reports; the guest bundle id is stable.
             for (LCPiPWindowItem *item in strongSelf.autoItems) {
-                if (item.decorated.appSceneVC.pid != pid) continue;
+                AppSceneViewController *svc = item.decorated.appSceneVC;
+                if (bundleId.length && [svc.bundleId isEqualToString:bundleId]) { target = item; break; }
+            }
+            if (!target) {
+                for (LCPiPWindowItem *item in strongSelf.autoItems) {
+                    if (item.decorated.appSceneVC.pid == pid) { target = item; break; }
+                }
+            }
+            if (!target) {
+                for (LCPiPWindowItem *item in strongSelf.autoItems) {
+                    if (!item.imageView.image) { target = item; break; }
+                }
+            }
+            for (LCPiPWindowItem *item in (target ? @[target] : @[])) {
                 item.imageView.image = image;
                 strongSelf.autoFrameCount++;
                 if ((strongSelf.autoFrameCount % 300) == 1) {

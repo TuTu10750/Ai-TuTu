@@ -142,12 +142,14 @@ static NSError *LCProcessError(NSString *description) {
                     size_t length = 0;
                     const void *bytes = xpc_dictionary_get_data(event, "jpeg", &length);
                     const char *failure = xpc_dictionary_get_string(event, "error");
+                    const char *bundleC = xpc_dictionary_get_string(event, "bundle");
+                    NSString *bundleId = bundleC ? [NSString stringWithUTF8String:bundleC] : @"";
                     NSNumber *framePid = @(LCXPCConnectionGetPID(peer));
                     if (bytes && length > 0) {
                         NSData *jpeg = [NSData dataWithBytes:bytes length:length];
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [[NSNotificationCenter defaultCenter] postNotificationName:@"LCLivePlugInFrame" object:nil
-                                                                           userInfo:@{@"pid": framePid, @"jpeg": jpeg}];
+                                                                           userInfo:@{@"pid": framePid, @"jpeg": jpeg, @"bundle": bundleId ?: @""}];
                         });
                     } else if (failure) {
                         NSString *message = [NSString stringWithUTF8String:failure];
