@@ -10,6 +10,7 @@
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
 #include "../../LiveContainer/utils.h"
+#include "../../LiveContainer/LCSharedUtils.h"
 #include "../../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
 
 #pragma mark - Diagnostics
