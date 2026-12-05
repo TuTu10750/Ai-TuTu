@@ -1,38 +1,36 @@
 # STATUS — LiveContainer AutoPiP
 
-更新时间：2026-12-05 14:10 (+08:00)
+更新时间：2026-12-05 15:05 (+08:00)
 分支：`main`
-HEAD：`5dbe1ed add snapshot views array property`
+HEAD：见 `git log -1`（AutoPiP v2 + 扩展内动态取 UIApplication）
 
 ## 当前产物
 - 名称：`livecontainer-autopip-sidestore-ipa`
+- Actions run：`47490116600`（success）
 - 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoPiP.ipa`
-- SHA256：`39ea20d4557c0459ba70f018489588732ffcaf89635fa2563ab96d274ffb9405`
-- 大小：约 23.7 MB
-- 内容：LiveContainer + SideStore + AutoPiP + 窗口/缩放记忆
+- SHA256：`98cb101a0917606e4734f5075a49873bd7e5e09771a4324cd53bd815d734d752`
+- 大小：约 23.85 MB
+- 内容：LiveContainer + SideStore + AutoPiP v2 + 窗口/缩放记忆
 
 ## 当前实现（v2，待真机验证）
-- PiP 启动：`didBecomeActive` 预热 controller（`prepareAutoPiP`），`willResignActive` 只 call start，0.25/0.6/1/1.8/3/5s 重试 + KVO `isPictureInPicturePossible` 触发。
-- PiP 画面：host 发 XPC `CaptureFrame` → guest 进程渲染自己窗口 → JPEG 512px/15fps → 填进每个窗口的 UIImageView。不搬视图。
-- 失败诊断：`Documents/LC-AutoPiP.log` + 测试按钮弹窗。
-- 触发：`willResignActive` 立即 + `didEnterBackground` 兜底 + 0.6/1.2s 补启动 + 3s watchdog。
-- 记忆：`LCWindowState.<dataUUID>`，开关 `LCWindowStateMemory`。
-- 设置：多任务页有「切后台自动画中画」「记忆窗口位置与大小」「测试自动画中画」。
+1. **启动**：`AppDelegate.didBecomeActive` → `prepareAutoPiP` 前台预热 `AVPictureInPictureController`（视频通话 content source）。`willResignActive` 只调 `startPictureInPicture`，0.25/0.6/1/1.8/3/5s 重试 + KVO `isPictureInPicturePossible` 触发；3 秒内仍 not possible 就重建 controller 一次（`autoRearmCount`）。
+2. **画面**：宿主通过已有 XPC 连接发 `LCLivePlugInCommandCaptureFrame`（cmd=4）→ LiveProcess 里 `LCCaptureGuestFrame` 用 `drawViewHierarchyInRect` 渲染 **guest 自己的 window** → JPEG(0.7, 512px 宽) 回包 → 宿主填进每窗口 `UIImageView`，15fps，1s 超时释放 in-flight。
+3. **不改视图树**：不搬 contentView / windowHostingView / rootViewController.view；PiP 里只有位图 + LC 背景快照。
+4. **诊断**：`Documents/LC-AutoPiP.log`（Files 可直接取出），设置页「测试自动画中画」3 秒未起来会弹诊断窗。
 
 ## 已知问题
-1. PiP 不是连续实时，5fps 镜像；某些远程 scene 可能白/黑。
+1. 帧率上限 15fps（JPEG 编码在主线程，防止卡 guest）；Metal 独占渲染层可能仍黑。
 2. `2722DAB0-B4C0-478F-979C-F5F5178E1915` 裁切/缩放后点击偏移未单独修。
-3. 直接滑桌面触发时序仍可能不稳定。
+3. PiP 内画面不可交互（只是镜像）。
 4. 缩放/裁切时可能闪一下。
 
 ## 构建
 - Workflow：`.github/workflows/livecontainer-autopip.yml`
 - Runner：`macos-26`（实际 Xcode 26.6 / iOS 26.5 SDK）
-- 触发：push 到 `projects/livecontainer-autopip/**`，或 `workflow_dispatch`
-- 手动触发：
-  `POST /repos/TuTu10750/Ai-TuTu/actions/workflows/livecontainer-autopip.yml/dispatches {"ref":"main"}`
+- LiveProcess 是 App Extension target：`[UIApplication sharedApplication]` 编译不过，必须走 `NSClassFromString` + `performSelector`。
 
 ## 禁止
 - 不搬 `contentView` / `windowHostingView` / `rootViewController.view` 进 PiP（已证明白屏）。
+- 不在宿主侧截 Decorated 窗口（跨进程 scene 永远白/黑），真帧只能 guest 进程内截。
 - 不用 ReplayKit（与用户录屏冲突）。
 - 不依赖 iOS 27 `sampleBufferReceiver`（当前 SDK 编译不了）。

@@ -104,6 +104,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) BOOL autoPendingStart;
 @property(nonatomic, copy) NSString *autoLastError;
 @property(nonatomic) CFTimeInterval autoStartAttemptTime;
+@property(nonatomic) NSInteger autoRearmCount;
 @property(nonatomic) NSUInteger autoFrameCount;
 @property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
 @end
@@ -191,6 +192,9 @@ static PiPManager* sharedInstance = nil;
     AVAudioSession *sess = [AVAudioSession sharedInstance];
     [sess setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:AVAudioSessionCategoryOptionMixWithOthers error:&err];
     [sess setActive:YES error:&err];
+    if (err) {
+        LCPiPLog(@"audio session: %@", err.localizedDescription);
+    }
 }
 
 - (UIImage *)lcSnapshotWindow:(UIWindow *)window {
@@ -452,7 +456,17 @@ static PiPManager* sharedInstance = nil;
 
 - (void)attemptAutoPiPStart:(NSString *)reason {
     if (!self.pipController || self.pipController.isPictureInPictureActive) return;
-    if (![self armAutoPiP]) return;
+    if (!self.autoPipMode && ![self armAutoPiP]) return;
+    // A controller that never reports "possible" is dead weight; rebuild it once.
+    if (!self.pipController.isPictureInPicturePossible && self.autoRearmCount < 1 &&
+        CACurrentMediaTime() - self.autoStartAttemptTime > 1.5) {
+        self.autoRearmCount++;
+        LCPiPLog(@"never became possible, rebuilding controller once (%@)", reason);
+        [self restoreAutoPiP];
+        if (![self armAutoPiP]) return;
+        self.autoPendingStart = YES;
+        [self startAutoFramePipeline];
+    }
     [self syncAutoPiPItems];
     [self configurePiPAudioSession];
     self.autoLastError = nil;
@@ -495,6 +509,7 @@ static PiPManager* sharedInstance = nil;
     }
     [self startAutoFramePipeline];
     self.autoPendingStart = YES;
+    self.autoRearmCount = 0;
     [self beginAutoBackgroundTask];
     [self attemptAutoPiPStart:@"initial"];
 
