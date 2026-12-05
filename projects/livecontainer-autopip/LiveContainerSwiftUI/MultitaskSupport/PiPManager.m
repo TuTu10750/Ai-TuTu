@@ -24,7 +24,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, weak) UIView *autoPiPHostSuper;
 @property(nonatomic) NSUInteger autoPiPHostIndex;
 @property(nonatomic) CGRect autoPiPHostFrame;
-@property(nonatomic, strong) UIView *autoPiPBackgroundView;
+@property(nonatomic, strong) UIImageView *autoPiPBackgroundView;
 @end
 
 
