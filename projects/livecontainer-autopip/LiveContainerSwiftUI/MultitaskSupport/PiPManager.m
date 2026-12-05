@@ -112,6 +112,8 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval autoLastStartCall;
 @property(nonatomic) CFTimeInterval autoLastStartRequest;
 @property(nonatomic) BOOL autoLoggedFirstFrame;
+@property(nonatomic) CFTimeInterval autoLastProbe;
+@property(nonatomic, copy) NSString *autoLastProbeResult;
 @property(nonatomic) NSUInteger autoFrameCount;
 @property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
 @end
@@ -176,6 +178,7 @@ static PiPManager* sharedInstance = nil;
     self.autoBackgroundTask = UIBackgroundTaskInvalid;
     self.autoFrameCache = [NSMutableDictionary dictionary];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrameError:) name:@"LCLivePlugInFrameError" object:nil];
     return self;
 }
 
@@ -367,7 +370,7 @@ static PiPManager* sharedInstance = nil;
     item.lastMirrorRequest = CACurrentMediaTime();
     LCLivePlugIn *process = [LCLivePlugIn processWithPID:sceneVC.pid];
     if (!process) {
-        LCPiPLog(@"mirror: no LivePlugIn for pid=%d", sceneVC.pid);
+        // Expected on newer iOS; guests are driven by the shared flag instead.
         return;
     }
     if (!process.isConnected) {
@@ -525,8 +528,8 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)captureAutoPiPFrames {
-    // Frames are pushed by each guest process; this tick only keeps the
-    // per-window layout slots in sync and re-asks for streams that went quiet.
+    // Frames are pushed by each guest process; this tick keeps the layout slots in
+    // sync, re-asks quiet streams, and collects guest-side window diagnostics.
     if (!self.autoPipMode) return;
     [self syncAutoPiPItems];
     CFTimeInterval now = CACurrentMediaTime();
@@ -534,6 +537,19 @@ static PiPManager* sharedInstance = nil;
         if (item.imageView.image) continue;
         if (now - item.lastMirrorRequest < 2.0) continue;
         [self startMirroringForItem:item];
+    }
+    if (now - self.autoLastProbe > 2.0) {
+        self.autoLastProbe = now;
+        NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+        [defaults setObject:@(now) forKey:@"LCMirrorProbe"];
+        [defaults synchronize];
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
+    }
+    NSString *probeResult = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCMirrorProbeResult"];
+    if (probeResult.length && ![probeResult isEqualToString:self.autoLastProbeResult]) {
+        self.autoLastProbeResult = probeResult;
+        LCPiPLog(@"guest probe: %@", probeResult);
     }
 }
 

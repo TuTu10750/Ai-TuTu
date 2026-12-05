@@ -141,12 +141,19 @@ static NSError *LCProcessError(NSString *description) {
                 } else if (command == LCLivePlugInCommandFrame) {
                     size_t length = 0;
                     const void *bytes = xpc_dictionary_get_data(event, "jpeg", &length);
+                    const char *failure = xpc_dictionary_get_string(event, "error");
+                    NSNumber *framePid = @(LCXPCConnectionGetPID(peer));
                     if (bytes && length > 0) {
                         NSData *jpeg = [NSData dataWithBytes:bytes length:length];
-                        NSNumber *framePid = @(LCXPCConnectionGetPID(peer));
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [[NSNotificationCenter defaultCenter] postNotificationName:@"LCLivePlugInFrame" object:nil
                                                                            userInfo:@{@"pid": framePid, @"jpeg": jpeg}];
+                        });
+                    } else if (failure) {
+                        NSString *message = [NSString stringWithUTF8String:failure];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [[NSNotificationCenter defaultCenter] postNotificationName:@"LCLivePlugInFrameError" object:nil
+                                                                           userInfo:@{@"pid": framePid, @"error": message}];
                         });
                     }
                 } else {

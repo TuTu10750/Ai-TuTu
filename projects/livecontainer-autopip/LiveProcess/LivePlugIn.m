@@ -127,6 +127,12 @@ static void LCStartGuestMirror(xpc_connection_t connection) {
             UIImage *image = LCCaptureGuestImage(448.0, &size);
             if (!image) {
                 LCGuestMirrorBusy = NO;
+                if ((LCGuestMirrorTick % 60) == 0) {
+                    xpc_object_t note = xpc_dictionary_create(NULL, NULL, 0);
+                    xpc_dictionary_set_int64(note, "cmd", LCLivePlugInCommandFrame);
+                    xpc_dictionary_set_string(note, "error", "guest capture failed: no window");
+                    xpc_connection_send_message(connection, note);
+                }
                 return;
             }
             dispatch_async(queue, ^{
@@ -338,6 +344,19 @@ static void LCMirrorDarwinCallback(CFNotificationCenterRef center, void *observe
         NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
         BOOL enabled = [defaults boolForKey:@"LCMirrorOn"];
         LCGuestMirrorActive = [defaults boolForKey:@"LCMirrorActive"];
+        NSNumber *probe = [defaults objectForKey:@"LCMirrorProbe"];
+        NSNumber *lastProbe = [defaults objectForKey:@"LCMirrorProbeLast"];
+        if (probe && ![probe isEqual:lastProbe]) {
+            [defaults setObject:probe forKey:@"LCMirrorProbeLast"];
+            UIWindow *w = LCGuestKeyWindow();
+            UIApplication *a = LCGuestApplication();
+            NSString *result = w ? [NSString stringWithFormat:@"ok win=%.0fx%.0f scenes=%lu",
+                                    w.bounds.size.width, w.bounds.size.height,
+                                    (unsigned long)(a ? a.connectedScenes.count : 0)]
+                                 : @"no guest window";
+            [defaults setObject:result forKey:@"LCMirrorProbeResult"];
+            [defaults synchronize];
+        }
         if (enabled) {
             if (hostConnection) LCStartGuestMirror(hostConnection);
         } else {
