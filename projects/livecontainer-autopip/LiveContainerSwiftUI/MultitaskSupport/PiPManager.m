@@ -123,7 +123,7 @@ static PiPManager* sharedInstance = nil;
     if (!window || window.bounds.size.width < 1 || window.bounds.size.height < 1) return nil;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:window.bounds.size];
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+        [window.layer renderInContext:ctx.CGContext];
     }];
 }
 
