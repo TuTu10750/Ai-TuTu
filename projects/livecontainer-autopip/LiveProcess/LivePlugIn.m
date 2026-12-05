@@ -112,20 +112,20 @@ static void LCStartGuestMirror(xpc_connection_t connection) {
     LCRenewGuestBackgroundTask();
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.mirror", DISPATCH_QUEUE_SERIAL);
     LCGuestMirrorTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    uint64_t interval = NSEC_PER_SEC / 15;
+    uint64_t interval = NSEC_PER_SEC / 18;
     dispatch_source_set_timer(LCGuestMirrorTimer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     dispatch_source_set_event_handler(LCGuestMirrorTimer, ^{
         if (LCGuestMirrorBusy) return;
         LCGuestMirrorBusy = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
             CGSize size = CGSizeZero;
-            UIImage *image = LCCaptureGuestImage(512.0, &size);
+            UIImage *image = LCCaptureGuestImage(448.0, &size);
             if (!image) {
                 LCGuestMirrorBusy = NO;
                 return;
             }
             dispatch_async(queue, ^{
-                NSData *jpeg = UIImageJPEGRepresentation(image, 0.7);
+                NSData *jpeg = UIImageJPEGRepresentation(image, 0.65);
                 LCSendGuestFrame(connection, jpeg, size);
                 LCGuestMirrorBusy = NO;
             });

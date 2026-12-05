@@ -72,6 +72,7 @@ static void LCPiPLog(NSString *format, ...) {
 }
 
 static char kAutoPiPPossibleContext;
+static char kAutoPiPBoundsContext;
 
 #pragma mark - Per window frame slot
 @interface LCPiPWindowItem : NSObject
@@ -289,6 +290,8 @@ static PiPManager* sharedInstance = nil;
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
     container.backgroundColor = UIColor.blackColor;
     container.clipsToBounds = YES;
+    container.layer.anchorPoint = CGPointMake(0, 0);
+    container.layer.position = CGPointMake(0, 0);
 
     BOOL oldHidden = host.hidden;
     host.hidden = YES;
@@ -324,6 +327,8 @@ static PiPManager* sharedInstance = nil;
         LCPiPLog(@"claim: controlsStyle unavailable, ignored");
     }
     [self.pipController addObserver:self forKeyPath:@"isPictureInPicturePossible" options:NSKeyValueObservingOptionNew context:&kAutoPiPPossibleContext];
+    [videoCallVC.view.layer addObserver:self forKeyPath:@"bounds" options:NSKeyValueObservingOptionNew context:&kAutoPiPBoundsContext];
+    [self applyAutoContainerScale];
 
     self.autoPipMode = YES;
     self.autoArmed = YES;
@@ -360,6 +365,23 @@ static PiPManager* sharedInstance = nil;
     AppSceneViewController *sceneVC = item.decorated.appSceneVC;
     if (!sceneVC || sceneVC.pid <= 0) return;
     [[LCLivePlugIn processWithPID:sceneVC.pid] stopMirroring];
+}
+
+// The PiP window is much smaller than the mirrored LC screen; without this the
+// container keeps full-screen size and only its top-left corner is visible.
+- (void)applyAutoContainerScale {
+    UIView *container = self.autoContainer;
+    UIView *pipView = self.pipVideoCallViewController.view;
+    if (!container || !pipView) return;
+    CGRect bounds = pipView.bounds;
+    CGSize content = container.bounds.size;
+    if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
+    CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
+    CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
+    CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
+    CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
+    transform = CGAffineTransformTranslate(transform, dx / scale, dy / scale);
+    container.transform = transform;
 }
 
 - (void)syncAutoPiPItems {
@@ -438,19 +460,41 @@ static PiPManager* sharedInstance = nil;
     NSNumber *framePid = notification.userInfo[@"pid"];
     NSData *jpeg = notification.userInfo[@"jpeg"];
     if (![framePid isKindOfClass:NSNumber.class] || ![jpeg isKindOfClass:NSData.class]) return;
-    UIImage *image = [UIImage imageWithData:jpeg];
-    if (!image) return;
     int pid = framePid.intValue;
-    for (LCPiPWindowItem *item in self.autoItems) {
-        if (item.decorated.appSceneVC.pid != pid) continue;
-        item.imageView.image = image;
-        self.autoFrameCount++;
-        if (!self.autoLoggedFirstFrame) {
-            self.autoLoggedFirstFrame = YES;
-            LCPiPLog(@"first live frame: pid=%d %.0fx%.0f %lu bytes", pid, image.size.width, image.size.height, (unsigned long)jpeg.length);
-        }
-        break;
-    }
+    __weak typeof(self) weakSelf = self;
+    // Decode off the main thread: lazy JPEG decoding during the CA commit is what
+    // makes the mirrored window stutter.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        PiPManager *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        UIImage *image = [strongSelf decodedImageFromData:jpeg];
+        if (!image) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!strongSelf.autoPipMode) return;
+            for (LCPiPWindowItem *item in strongSelf.autoItems) {
+                if (item.decorated.appSceneVC.pid != pid) continue;
+                item.imageView.image = image;
+                strongSelf.autoFrameCount++;
+                if (!strongSelf.autoLoggedFirstFrame) {
+                    strongSelf.autoLoggedFirstFrame = YES;
+                    LCPiPLog(@"first live frame: pid=%d %.0fx%.0f %lu bytes", pid, image.size.width, image.size.height, (unsigned long)jpeg.length);
+                }
+                break;
+            }
+        });
+    });
+}
+
+- (UIImage *)decodedImageFromData:(NSData *)data {
+    UIImage *image = [UIImage imageWithData:data];
+    if (!image) return nil;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = image.scale;
+    format.opaque = YES;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:image.size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [image drawInRect:CGRectMake(0, 0, image.size.width, image.size.height)];
+    }];
 }
 
 - (void)captureAutoPiPFrames {
@@ -647,6 +691,12 @@ static PiPManager* sharedInstance = nil;
         } @catch (__unused NSException *exception) {
         }
     }
+    if (self.pipVideoCallViewController) {
+        @try {
+            [self.pipVideoCallViewController.view.layer removeObserver:self forKeyPath:@"bounds" context:&kAutoPiPBoundsContext];
+        } @catch (__unused NSException *exception) {
+        }
+    }
     if (!self.displayingVC) {
         self.pipVideoCallContentView = nil;
         self.pipVideoCallViewController = nil;
@@ -688,6 +738,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode) {
         self.autoPendingStart = NO;
         self.autoTransitionStarted = NO;
+        [self applyAutoContainerScale];
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
         LCPiPLog(@"PiP did start (auto), windows=%lu", (unsigned long)self.autoItems.count);
@@ -734,6 +785,10 @@ static PiPManager* sharedInstance = nil;
                 [self attemptAutoPiPStart:@"kvo-possible"];
             });
         }
+        return;
+    }
+    if (context == &kAutoPiPBoundsContext) {
+        [self applyAutoContainerScale];
         return;
     }
     CGRect rect = [change[@"new"] CGRectValue];
