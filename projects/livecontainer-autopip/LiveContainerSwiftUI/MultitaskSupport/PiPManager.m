@@ -203,6 +203,12 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPLayer.frame = window.bounds;
     self.autoPiPLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     self.autoPiPLayer.backgroundColor = UIColor.blackColor.CGColor;
+    CMTimebaseRef tb = NULL;
+    if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
+        self.autoPiPLayer.controlTimebase = tb;
+        CMTimebaseSetRate(tb, 1.0);
+        CFRelease(tb);
+    }
     [self enqueueAutoPiPFrame];
 
     AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:self.autoPiPLayer playbackDelegate:self];
