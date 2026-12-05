@@ -497,10 +497,23 @@
     [self.view layoutIfNeeded];
     [self.contentView layoutIfNeeded];
     [self.appSceneVC.view layoutIfNeeded];
-    [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-        settings.peripheryInsets = UIEdgeInsetsZero;
-        settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
-    }];
+    BOOL relayout = [NSUserDefaults.lcSharedDefaults boolForKey:[NSString stringWithFormat:@"LCRelayoutOnResize.%@", self.dataUUID]];
+    if (relayout) {
+        // Ask the guest to lay out at the new window size instead of only scaling the
+        // old full-screen picture. Apps that honour scene frames (bilibili, browsers)
+        // then reflow their own UI to the window.
+        CGSize contentSize = self.appSceneVC.view.bounds.size;
+        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+            settings.frame = CGRectMake(0, 0, contentSize.width, contentSize.height);
+        }];
+    } else {
+        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        }];
+    }
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {

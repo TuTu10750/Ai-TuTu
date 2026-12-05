@@ -252,6 +252,25 @@ struct LCAppSettingsView: View {
                         Text("lc.appBanner.multitask".loc)
                     }
                 }
+                Section {
+                    Toggle(isOn: Binding(
+                        get: {
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            return LCUtils.appGroupUserDefault.bool(forKey: "LCRelayoutOnResize." + uuid)
+                        },
+                        set: { newValue in
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCRelayoutOnResize." + uuid)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("窗口缩放时重排画面")
+                            Text("拖动窗口右下角缩放时，把新尺寸推给 App 让它重新排版。部分 App 可能会闪一下。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
+                    }
+                }
             }
             
             Section {
