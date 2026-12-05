@@ -22,7 +22,6 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) NSTimer *autoPiPTimer;
 @property(nonatomic, strong) UIImageView *autoPiPSnapshotView;
 @property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
-@property(nonatomic, strong) RPScreenRecorder *autoPiPRecorder;
 @property(nonatomic, strong) UIView *autoPiPLayerHost;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
 @property(nonatomic, strong) UIView *autoPiPHostView;
