@@ -7,7 +7,6 @@
 #include "PiPManager.h"
 @import CoreMedia;
 @import CoreVideo;
-@import ReplayKit;
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
 #include "../../LiveContainer/utils.h"
@@ -188,26 +187,6 @@ static PiPManager* sharedInstance = nil;
     CFRelease(sb);
 }
 
-- (void)startAutoPiPCapture {
-    if (![RPScreenRecorder sharedRecorder].isAvailable) return;
-    self.autoPiPRecorder = [RPScreenRecorder sharedRecorder];
-    __weak typeof(self) weakSelf = self;
-    [self.autoPiPRecorder startCaptureWithHandler:^(CMSampleBufferRef sampleBuffer, RPSampleBufferType bufferType, NSError *error) {
-        if (error || !sampleBuffer || bufferType != RPSampleBufferTypeVideo) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self.autoPiPLayer) return;
-            if ([self.autoPiPLayer respondsToSelector:@selector(enqueueSampleBuffer:)]) {
-                [self.autoPiPLayer enqueueSampleBuffer:sampleBuffer];
-            } else {
-                [self.autoPiPLayer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
-            }
-        });
-    } completionHandler:^(NSError *error) {
-        NSLog(@"ReplayKit startCapture error: %@", error);
-    }];
-}
-
 - (void)startAutoPiP {
     if (self.autoPipMode) {
         if (self.pipController.isPictureInPictureActive) return;
@@ -216,31 +195,59 @@ static PiPManager* sharedInstance = nil;
     if (self.pipController.isPictureInPictureActive) return;
     UIWindow *window = [self lcKeyWindow];
     if (!window) return;
+
+    Class dockClass = NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager");
+    if (!dockClass) dockClass = NSClassFromString(@"MultitaskDockManager");
+    id dock = [dockClass performSelector:@selector(shared)];
+    UIView *host = [dock valueForKey:@"windowHostingView"];
+    if (!host || host.subviews.count == 0) return;
+
     [self configurePiPAudioSession];
 
+    BOOL oldHidden = host.hidden;
+    host.hidden = YES;
+    UIImage *bg = [self lcSnapshotWindow:window];
+    host.hidden = oldHidden;
+
+    UIView *container = [[UIView alloc] initWithFrame:host.bounds];
+    container.clipsToBounds = YES;
+    container.backgroundColor = UIColor.blackColor;
+    if (bg) {
+        self.autoPiPBackgroundView = [[UIImageView alloc] initWithFrame:container.bounds];
+        self.autoPiPBackgroundView.contentMode = UIViewContentModeScaleAspectFit;
+        self.autoPiPBackgroundView.image = bg;
+        [container addSubview:self.autoPiPBackgroundView];
+    }
+
+    NSMutableArray<NSDictionary*> *moved = [NSMutableArray array];
+    for (UIView *v in [host.subviews copy]) {
+        UIView *superview = v.superview;
+        NSUInteger idx = [superview.subviews indexOfObject:v];
+        CGRect frame = v.frame;
+        [moved addObject:[NSMutableDictionary dictionaryWithDictionary:@{
+            @"view": v, @"super": superview ?: NSNull.null, @"index": @(idx),
+            @"frame": [NSValue valueWithCGRect:frame]
+        }]];
+        v.frame = frame;
+        [container addSubview:v];
+    }
+    if (moved.count == 0) return;
+    self.autoPipSaved = moved;
     self.autoPiPWindow = window;
     self.autoPipMode = YES;
 
-    self.autoPiPLayer = [AVSampleBufferDisplayLayer new];
-    self.autoPiPLayer.frame = window.bounds;
-    self.autoPiPLayer.videoGravity = AVLayerVideoGravityResizeAspect;
-    self.autoPiPLayer.backgroundColor = UIColor.blackColor.CGColor;
-    self.autoPiPLayerHost = [[UIView alloc] initWithFrame:window.bounds];
-    self.autoPiPLayerHost.userInteractionEnabled = NO;
-    self.autoPiPLayerHost.backgroundColor = UIColor.blackColor;
-    self.autoPiPLayer.frame = self.autoPiPLayerHost.bounds;
-    [self.autoPiPLayerHost.layer addSublayer:self.autoPiPLayer];
-    [window addSubview:self.autoPiPLayerHost];
+    self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
+    self.pipVideoCallViewController.preferredContentSize = host.bounds.size;
+    self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
+    [self.pipVideoCallViewController.view addSubview:container];
+    container.frame = self.pipVideoCallViewController.view.bounds;
 
-    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:self.autoPiPLayer playbackDelegate:self];
+    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:window contentViewController:self.pipVideoCallViewController];
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
-    self.pipController.requiresLinearPlayback = YES;
     self.pipController.delegate = self;
     [self.pipController setValue:@1 forKey:@"controlsStyle"];
     [self.pipController startPictureInPicture];
-
-    [self startAutoPiPCapture];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
@@ -263,17 +270,19 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)restoreAutoPiP {
-    if (self.autoPiPRecorder.isRecording) [self.autoPiPRecorder stopCaptureWithHandler:nil];
-    self.autoPiPRecorder = nil;
-    [self.autoPiPTimer invalidate];
-    self.autoPiPTimer = nil;
-    [self.autoPiPSnapshotView removeFromSuperview];
-    self.autoPiPSnapshotView = nil;
-    self.autoPiPLayer = nil;
-    [self.autoPiPLayerHost removeFromSuperview];
-    self.autoPiPLayerHost = nil;
-    self.autoPiPWindow = nil;
+    for (NSDictionary *item in self.autoPipSaved) {
+        UIView *v = item[@"view"];
+        id superview = item[@"super"];
+        if (!v || superview == NSNull.null) continue;
+        NSUInteger count = [superview subviews].count;
+        NSUInteger idx = MIN([item[@"index"] unsignedIntegerValue], count);
+        [superview insertSubview:v atIndex:idx];
+        v.frame = [item[@"frame"] CGRectValue];
+    }
+    [self.autoPiPBackgroundView removeFromSuperview];
+    self.autoPiPBackgroundView = nil;
     self.autoPipSaved = nil;
+    self.autoPiPWindow = nil;
     self.autoPipMode = NO;
     self.pipVideoCallContentView = nil;
     self.pipVideoCallViewController = nil;
