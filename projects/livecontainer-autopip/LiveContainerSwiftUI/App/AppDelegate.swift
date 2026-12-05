@@ -19,15 +19,11 @@ import Intents
         let autoPiPEnabled = { LCUtils.appGroupUserDefault.bool(forKey: "LCAutoPiPOnBackground") }
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
             guard autoPiPEnabled(), #available(iOS 16.0, *) else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                PiPManager.shared.startAutoPiP()
-            }
+            PiPManager.shared.startAutoPiP()
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             guard autoPiPEnabled(), #available(iOS 16.0, *) else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                PiPManager.shared.startAutoPiP()
-            }
+            PiPManager.shared.startAutoPiP()
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             guard #available(iOS 16.0, *) else { return }
