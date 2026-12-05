@@ -19,6 +19,7 @@
 @property(nonatomic) BOOL hasRestoredWindowState;
 @property(nonatomic) BOOL isRestartingForReflow;
 @property(nonatomic) CGFloat lastFitScale;
+@property(nonatomic) CGSize lastVirtualScreenSize;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -507,6 +508,9 @@
         settings.peripheryInsets = UIEdgeInsetsZero;
         settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
     }];
+    if (sender.state == UIGestureRecognizerStateEnded) {
+        [self applyVirtualScreenIfEnabled];
+    }
     if (relaunch && sender.state == UIGestureRecognizerStateEnded && !self.isRestartingForReflow) {
         // Many apps ignore scene resize, so the only way to make them reflow is to
         // start them again at the new size. Window frame is already saved above.
@@ -626,6 +630,7 @@
         [self restoreSavedWindowState];
     }
     [self applyContentFitIfEnabled];
+    [self applyVirtualScreenIfEnabled];
 }
 
 // In-place adaptation (no restart): if the app still laid itself out for a larger
@@ -640,10 +645,54 @@
     if (scale > 1.0) scale = 1.0;
     if (fabs(scale - self.lastFitScale) < 0.005) return;
     self.lastFitScale = scale;
+    UIView *content = self.appSceneVC.contentView;
     if (self.appSceneVC.usesHostingControllerAPI) {
-        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+        content.transform = CGAffineTransformMakeScale(scale, scale);
     } else {
-        self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+        content.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+    }
+    // LC pins the scene view at anchorPoint (0,0); centre the scaled picture instead
+    // of leaving it glued to the top-left corner (that looked "更奇怪").
+    CGPoint anchor = content.layer.anchorPoint;
+    CGFloat scaledWidth = appSize.width * scale;
+    CGFloat scaledHeight = appSize.height * scale;
+    content.layer.position = CGPointMake((viewSize.width - scaledWidth) * 0.5 + scaledWidth * anchor.x,
+                                         (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
+}
+
+// Experimental: hand the guest a display configuration that matches the window, so
+// apps reading UIScreen.main.bounds lay themselves out for this window size.
+- (void)applyVirtualScreenIfEnabled {
+    NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
+    if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) return;
+    CGSize viewSize = self.appSceneVC.view.bounds.size;
+    if (viewSize.width < 50 || viewSize.height < 50) return;
+    if (CGSizeEqualToSize(viewSize, self.lastVirtualScreenSize)) return;
+    self.lastVirtualScreenSize = viewSize;
+    UIScreen *screen = [UIScreen mainScreen];
+    id base = nil;
+    @try {
+        base = [screen valueForKey:@"displayConfiguration"];
+    } @catch (__unused NSException *exception) {
+        base = nil;
+    }
+    if (!base) return;
+    id config = nil;
+    @try {
+        config = [base mutableCopy];
+        CGFloat scale = screen.scale > 0 ? screen.scale : 3.0;
+        [config setValue:[NSValue valueWithCGRect:CGRectMake(0, 0, viewSize.width, viewSize.height)] forKey:@"bounds"];
+        [config setValue:@(scale) forKey:@"scale"];
+        [config setValue:[NSValue valueWithCGRect:CGRectMake(0, 0, viewSize.width * scale, viewSize.height * scale)] forKey:@"nativeBounds"];
+    } @catch (__unused NSException *exception) {
+        config = nil;
+    }
+    if (!config) return;
+    @try {
+        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.displayConfiguration = config;
+        }];
+    } @catch (__unused NSException *exception) {
     }
 }
 

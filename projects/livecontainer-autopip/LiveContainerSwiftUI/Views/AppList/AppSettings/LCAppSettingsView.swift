@@ -288,6 +288,24 @@ struct LCAppSettingsView: View {
                         }
                     }
                 }
+                    Toggle(isOn: Binding(
+                        get: {
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            return LCUtils.appGroupUserDefault.bool(forKey: "LCVirtualScreen." + uuid)
+                        },
+                        set: { newValue in
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCVirtualScreen." + uuid)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("虚拟屏幕尺寸跟随窗口（实验）")
+                            Text("给这个 App 伪造一块和窗口一样大的屏幕，让按整机屏幕算比例的 App（如 B站 竖屏播放器）重新适配。可能导致个别 App 黑屏，出问题关掉即可。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
+                    }
+                }
             }
             
             Section {
