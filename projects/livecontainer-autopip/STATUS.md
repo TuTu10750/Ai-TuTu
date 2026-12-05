@@ -1,14 +1,14 @@
 # STATUS — LiveContainer AutoPiP
 
-更新时间：2026-12-05 15:05 (+08:00)
+更新时间：2026-12-05 15:20 (+08:00)
 分支：`main`
 HEAD：见 `git log -1`（AutoPiP v2 + 扩展内动态取 UIApplication）
 
 ## 当前产物
 - 名称：`livecontainer-autopip-sidestore-ipa`
-- Actions run：`47490116600`（success）
+- Actions run：`47490919607`（success，commit 54e8b09）
 - 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoPiP.ipa`
-- SHA256：`98cb101a0917606e4734f5075a49873bd7e5e09771a4324cd53bd815d734d752`
+- SHA256：`f3c662fc934e478d215d42650c626c15a7622271e5be43f868a672fe541bb0a0`
 - 大小：约 23.85 MB
 - 内容：LiveContainer + SideStore + AutoPiP v2 + 窗口/缩放记忆
 
