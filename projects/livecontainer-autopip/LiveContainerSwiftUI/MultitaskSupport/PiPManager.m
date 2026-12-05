@@ -173,9 +173,13 @@ static PiPManager* sharedInstance = nil;
         CFMutableDictionaryRef d = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
         CFDictionarySetValue(d, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
     }
-    AVSampleBufferVideoRenderer *renderer = self.autoPiPLayer.sampleBufferRenderer;
-    if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [renderer flush];
-    [renderer enqueueSampleBuffer:sb];
+    if ([self.autoPiPLayer respondsToSelector:@selector(enqueueSampleBuffer:)]) {
+        [self.autoPiPLayer enqueueSampleBuffer:sb];
+    } else {
+        AVSampleBufferVideoRenderer *renderer = self.autoPiPLayer.sampleBufferRenderer;
+        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [renderer flush];
+        [renderer enqueueSampleBuffer:sb];
+    }
     CFRelease(sb);
 }
 
