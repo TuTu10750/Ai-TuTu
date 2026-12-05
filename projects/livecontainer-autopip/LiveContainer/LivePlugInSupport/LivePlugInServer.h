@@ -28,6 +28,7 @@ static inline NSString *LCLivePlugInServiceName(NSString *appGroup, pid_t hostPI
 + (void)startServer;
 + (void)resolvePendingRequests;
 + (LCLivePlugIn *)processWithPID:(pid_t)pid;
+- (instancetype)initWithUUID:(NSUUID*)identifier configuration:(NSDictionary *)configuration;
 - (BOOL)isConnected;
 // Ask the guest to stream its own window. The guest renders locally, so remote
 // layers (Metal, WKWebView, games) are included, which host-side snapshotting of
