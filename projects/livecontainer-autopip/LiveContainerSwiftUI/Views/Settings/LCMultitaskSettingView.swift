@@ -16,6 +16,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCAutoPiPOnBackground", store: LCUtils.appGroupUserDefault) var autoPiPOnBackground = false
+    @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
@@ -50,6 +51,9 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $autoPiPOnBackground) {
                         Text("lc.settings.autoPiPOnBackground".loc)
+                    }
+                    Toggle(isOn: $windowStateMemory) {
+                        Text("lc.settings.windowStateMemory".loc)
                     }
                     Toggle(isOn: $skipTerminatedScreen) {
                         Text("lc.settings.skipTerminatedScreen".loc)

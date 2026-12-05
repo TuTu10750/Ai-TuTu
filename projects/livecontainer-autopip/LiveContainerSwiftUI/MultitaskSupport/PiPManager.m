@@ -94,10 +94,25 @@ static PiPManager* sharedInstance = nil;
 
 - (UIWindow *)lcKeyWindow {
     UIApplication *app = [UIApplication sharedApplication];
-    for (UIWindow *w in app.windows) {
-        if (w.isKeyWindow) return w;
+    for (UIScene *scene in app.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+            if (w.isKeyWindow) return w;
+        }
+    }
+    for (UIScene *scene in app.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindow *w = ((UIWindowScene *)scene).windows.firstObject;
+        if (w) return w;
     }
     return app.windows.firstObject;
+}
+
+- (void)configurePiPAudioSession {
+    NSError *err = nil;
+    AVAudioSession *sess = [AVAudioSession sharedInstance];
+    [sess setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:AVAudioSessionCategoryOptionMixWithOthers error:&err];
+    [sess setActive:YES error:&err];
 }
 
 - (UIImage *)lcSnapshotWindow:(UIWindow *)window {
@@ -121,6 +136,7 @@ static PiPManager* sharedInstance = nil;
     if (!window) return;
     UIImage *img = [self lcSnapshotWindow:window];
     if (!img) return;
+    [self configurePiPAudioSession];
 
     self.autoPiPWindow = window;
     self.autoPipMode = YES;

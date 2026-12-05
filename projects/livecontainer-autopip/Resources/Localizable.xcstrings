@@ -32857,6 +32857,23 @@
         }
       }
     },
+    "lc.settings.windowStateMemory" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remember window position and size"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记忆窗口位置与大小"
+          }
+        }
+      }
+    },
     "lc.settings.autoPiPOnBackground" : {
       "extractionState" : "manual",
       "localizations" : {

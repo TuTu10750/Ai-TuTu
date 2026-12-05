@@ -487,6 +487,10 @@
     self.view.frame = frame;
     [self updateOriginalFrame];
     [self saveWindowState];
+    [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.peripheryInsets = UIEdgeInsetsZero;
+        settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+    }];
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -602,7 +606,13 @@
     return [NSString stringWithFormat:@"LCWindowState.%@", self.dataUUID];
 }
 
+- (BOOL)windowStateMemoryEnabled {
+    id v = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCWindowStateMemory"];
+    return v == nil ? YES : [v boolValue];
+}
+
 - (void)restoreSavedWindowState {
+    if (![self windowStateMemoryEnabled]) return;
     NSDictionary *st = [NSUserDefaults.lcSharedDefaults dictionaryForKey:[self windowStateKey]];
     if (!st) return;
     self.hasRestoredWindowState = YES;
@@ -616,6 +626,13 @@
         } else {
             self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
         }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.appSceneVC.usesHostingControllerAPI) {
+                self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+            } else {
+                self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+            }
+        });
     }
     BOOL maximized = [st[@"maximized"] boolValue];
     if (maximized != self.isMaximized) {
@@ -640,6 +657,7 @@
 }
 
 - (void)saveWindowState {
+    if (![self windowStateMemoryEnabled]) return;
     if (!self.view.window || self.dataUUID.length == 0) return;
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
     if (maxFrame.size.width < 1 || maxFrame.size.height < 1) return;
