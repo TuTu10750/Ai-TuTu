@@ -397,9 +397,18 @@ static PiPManager* sharedInstance = nil;
         if (rect.size.width < 1 || rect.size.height < 1) continue;
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
-        content.transform = CGAffineTransformIdentity;
-        content.frame = rect;
-        [self.autoContainer addSubview:content];
+        if (content.superview != self.autoContainer) {
+            [self.autoContainer addSubview:content];
+        }
+        // The guest scene renders at its own native size. Resizing the view clips it
+        // (that is what made PiP show only one corner); keep the size and scale to fit.
+        CGSize native = content.bounds.size;
+        if (native.width < 1 || native.height < 1) native = svc.view.bounds.size;
+        if (native.width < 1 || native.height < 1) continue;
+        content.layer.sublayerTransform = CATransform3DIdentity;
+        content.transform = CGAffineTransformMakeScale(rect.size.width / native.width,
+                                                       rect.size.height / native.height);
+        content.center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
         moved++;
     }
     LCPiPLog(@"live views attached: %ld", (long)moved);
@@ -415,6 +424,7 @@ static PiPManager* sharedInstance = nil;
         if (!content || content.superview != self.autoContainer) continue;
         [svc.view insertSubview:content atIndex:0];
         content.transform = CGAffineTransformIdentity;
+        content.layer.sublayerTransform = CATransform3DIdentity;
         content.frame = svc.view.bounds;
         CGFloat scale = decorated.scaleRatio > 0 ? decorated.scaleRatio : 1.0;
         if (scale != 1.0) {
@@ -775,7 +785,7 @@ static PiPManager* sharedInstance = nil;
     [self attemptAutoPiPStart:@"initial"];
 
     __weak typeof(self) weakSelf = self;
-    NSArray<NSNumber *> *delays = @[@2.5, @5.0];
+    NSArray<NSNumber *> *delays = @[@1.2, @2.5, @4.0];
     for (NSNumber *delay in delays) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             PiPManager *strongSelf = weakSelf;
