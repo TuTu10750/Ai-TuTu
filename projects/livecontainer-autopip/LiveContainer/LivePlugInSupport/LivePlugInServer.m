@@ -22,6 +22,7 @@
 
 static NSMutableDictionary<NSUUID *, LCLivePlugIn *> *launches;
 static NSMutableDictionary<NSNumber *, xpc_connection_t> *pendingConnections;
+static NSMutableSet<NSNumber *> *establishedPids;
 static NSMutableDictionary<NSNumber *, xpc_object_t> *pendingRequests;
 static xpc_connection_t listener;
 static dispatch_source_t bootstrapSource;
@@ -70,6 +71,7 @@ static NSError *LCProcessError(NSString *description) {
         launches = [NSMutableDictionary new];
         pendingConnections = [NSMutableDictionary new];
         pendingRequests = [NSMutableDictionary new];
+        establishedPids = [NSMutableSet new];
         NSString *appGroup = LCSharedUtils.appGroupID;
         if (!appGroup.length) {
             listenerError = LCProcessError(@"Missing app group for LivePlugIn communication");
@@ -123,6 +125,7 @@ static NSError *LCProcessError(NSString *description) {
                 if (xpc_get_type(event) != XPC_TYPE_DICTIONARY) return;
                 int64_t command = xpc_dictionary_get_int64(event, "cmd");
                 if (command == LCLivePlugInCommandLaunchConfiguration) {
+                    [establishedPids addObject:pid];
                     if (pid.intValue <= 0 || process.connection || pendingConnections[pid]) {
                         xpc_connection_cancel(peer);
                         return;
@@ -135,7 +138,7 @@ static NSError *LCProcessError(NSString *description) {
                     xpc_object_t reply = xpc_dictionary_create_reply(event);
                     if (reply) xpc_connection_send_message(peer, reply);
                     [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];
-                } else if (command == LCLivePlugInCommandFrame && process.connection == peer) {
+                } else if (command == LCLivePlugInCommandFrame) {
                     size_t length = 0;
                     const void *bytes = xpc_dictionary_get_data(event, "jpeg", &length);
                     if (bytes && length > 0) {
@@ -154,6 +157,7 @@ static NSError *LCProcessError(NSString *description) {
             // Do not retain unauthenticated connections indefinitely.
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, LCLivePlugInLaunchTimeout * NSEC_PER_SEC), xpcQueue, ^{
                 NSNumber *pid = @(LCXPCConnectionGetPID(peer));
+                if ([establishedPids containsObject:pid]) return;
                 if ([LCLivePlugIn processWithPID:pid.intValue].connection != peer) xpc_connection_cancel(peer);
             });
         });

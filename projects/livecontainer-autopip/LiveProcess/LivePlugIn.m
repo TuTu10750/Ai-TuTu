@@ -25,6 +25,8 @@ static BOOL LCGuestCapturing = NO;
 static dispatch_source_t LCGuestMirrorTimer = NULL;
 static BOOL LCGuestMirrorBusy = NO;
 static UIBackgroundTaskIdentifier LCGuestMirrorTask = 0;
+static BOOL LCGuestMirrorActive = NO;
+static NSUInteger LCGuestMirrorTick = 0;
 
 // LiveProcess is an app extension target, where +sharedApplication is marked
 // unavailable. The guest app really does run its own UIApplication here, so look
@@ -115,6 +117,9 @@ static void LCStartGuestMirror(xpc_connection_t connection) {
     uint64_t interval = NSEC_PER_SEC / 18;
     dispatch_source_set_timer(LCGuestMirrorTimer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     dispatch_source_set_event_handler(LCGuestMirrorTimer, ^{
+        // Idle mirroring only keeps a rough preview; full rate when PiP is up.
+        LCGuestMirrorTick++;
+        if (!LCGuestMirrorActive && (LCGuestMirrorTick % 4) != 0) return;
         if (LCGuestMirrorBusy) return;
         LCGuestMirrorBusy = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -328,6 +333,29 @@ static xpc_connection_t hostConnection;
 
 @end
 
+static void LCMirrorDarwinCallback(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
+        BOOL enabled = [defaults boolForKey:@"LCMirrorOn"];
+        LCGuestMirrorActive = [defaults boolForKey:@"LCMirrorActive"];
+        if (enabled) {
+            if (hostConnection) LCStartGuestMirror(hostConnection);
+        } else {
+            LCStopGuestMirror();
+        }
+    });
+}
+
+static void LCInstallMirrorObserver(void) {
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, LCMirrorDarwinCallback,
+                                    CFSTR("com.kdt.livecontainer.mirror"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
+    LCGuestMirrorActive = [defaults boolForKey:@"LCMirrorActive"];
+    if ([defaults boolForKey:@"LCMirrorOn"] && hostConnection) {
+        LCStartGuestMirror(hostConnection);
+    }
+}
+
 extern NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]);
 
 int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
@@ -338,6 +366,10 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
     }
 
     NSDictionary *appInfo = LivePlugInHandler.retrievedAppInfo;
+
+    // The host may not be able to look us up by pid, so it flips a shared flag and
+    // posts a Darwin notification; we start pushing frames on our own connection.
+    LCInstallMirrorObserver();
 
     configError = LCRunGuestExtension(appInfo, argc, argv, envp, apple);
     

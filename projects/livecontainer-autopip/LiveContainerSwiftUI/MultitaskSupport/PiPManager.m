@@ -101,6 +101,7 @@ API_AVAILABLE(ios(16.0))
 // Auto PiP: live guest frame mirroring, no view reparenting at all.
 @property(nonatomic, strong) UIView *autoContainer;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
 @property(nonatomic) dispatch_source_t autoFrameTimer;
 @property(nonatomic) BOOL autoArmed;
 @property(nonatomic) BOOL autoPendingStart;
@@ -173,6 +174,7 @@ static PiPManager* sharedInstance = nil;
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
     [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
     self.autoBackgroundTask = UIBackgroundTaskInvalid;
+    self.autoFrameCache = [NSMutableDictionary dictionary];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
     return self;
 }
@@ -261,6 +263,26 @@ static PiPManager* sharedInstance = nil;
 // PiP with a video-call content source is only reliable when the controller already
 // exists and reports isPictureInPicturePossible=YES *before* the app resigns active.
 // Arming while still foreground removes that race entirely.
+// LCLivePlugIn lookup by pid can fail on newer iOS, so the source of truth for
+// guests is a shared flag plus a Darwin notification. Guests start pushing frames
+// themselves; the host only has to receive them.
+- (void)broadcastMirrorState:(BOOL)enabled {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    [defaults setBool:enabled forKey:@"LCMirrorOn"];
+    if (!enabled) [defaults setBool:NO forKey:@"LCMirrorActive"];
+    [defaults synchronize];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
+    LCPiPLog(@"mirror broadcast=%d", enabled);
+}
+
+- (void)broadcastMirrorActive:(BOOL)active {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    [defaults setBool:active forKey:@"LCMirrorActive"];
+    [defaults synchronize];
+    [self broadcastMirrorState:YES];
+}
+
 - (BOOL)armAutoPiP {
     if (self.autoPipMode && self.pipController) return YES;
     if (![AVPictureInPictureController isPictureInPictureSupported]) {
@@ -332,6 +354,7 @@ static PiPManager* sharedInstance = nil;
 
     self.autoPipMode = YES;
     self.autoArmed = YES;
+    [self broadcastMirrorState:YES];
     [self syncAutoPiPItems];
     LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d", size.width, size.height,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible);
@@ -407,6 +430,8 @@ static PiPManager* sharedInstance = nil;
             item.imageView.clipsToBounds = YES;
             item.imageView.backgroundColor = UIColor.clearColor;
             [container addSubview:item.imageView];
+            UIImage *cached = self.autoFrameCache[@(decorated.appSceneVC.pid)];
+            if (cached) item.imageView.image = cached;
             [self startMirroringForItem:item];
             LCPiPLog(@"window slot added: %@ pid=%d", decorated.title, decorated.appSceneVC.pid);
         }
@@ -471,6 +496,8 @@ static PiPManager* sharedInstance = nil;
         if (!image) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!strongSelf.autoPipMode) return;
+            if (strongSelf.autoFrameCache.count > 8) [strongSelf.autoFrameCache removeAllObjects];
+            strongSelf.autoFrameCache[@(pid)] = image;
             for (LCPiPWindowItem *item in strongSelf.autoItems) {
                 if (item.decorated.appSceneVC.pid != pid) continue;
                 item.imageView.image = image;
@@ -530,7 +557,7 @@ static PiPManager* sharedInstance = nil;
     // and produce AVKitErrorDomain -1001. Wait for didStart / failedToStart.
     if (self.autoTransitionStarted) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - self.autoLastStartCall < 0.7) return;
+    if (now - self.autoLastStartCall < 1.2) return;
     self.autoLastStartCall = now;
     if (!self.autoPipMode && ![self armAutoPiP]) return;
     // A controller that never reports "possible" is dead weight; rebuild it once.
@@ -570,7 +597,7 @@ static PiPManager* sharedInstance = nil;
 
 - (void)startAutoPiP {
     CFTimeInterval requestNow = CACurrentMediaTime();
-    if (requestNow - self.autoLastStartRequest < 0.35) return;
+    if (requestNow - self.autoLastStartRequest < 1.0) return;
     self.autoLastStartRequest = requestNow;
     if (self.pipController.isPictureInPictureActive && self.autoPipMode) {
         LCPiPLog(@"start ignored: auto PiP already active");
@@ -587,16 +614,16 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     [self startAutoFramePipeline];
+    [self broadcastMirrorActive:YES];
     self.autoPendingStart = YES;
     self.autoRearmCount = 0;
     self.autoTransitionStarted = NO;
-    self.autoLastStartCall = 0;
     self.autoFrameCount = 0;
     [self beginAutoBackgroundTask];
     [self attemptAutoPiPStart:@"initial"];
 
     __weak typeof(self) weakSelf = self;
-    NSArray<NSNumber *> *delays = @[@0.25, @0.6, @1.0, @1.8, @3.0, @5.0];
+    NSArray<NSNumber *> *delays = @[@2.5, @5.0];
     for (NSNumber *delay in delays) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             PiPManager *strongSelf = weakSelf;
@@ -703,6 +730,7 @@ static PiPManager* sharedInstance = nil;
         self.pipController = nil;
     }
     [self endAutoBackgroundTask];
+    [self broadcastMirrorState:NO];
 }
 
 - (void)stopPiP {
