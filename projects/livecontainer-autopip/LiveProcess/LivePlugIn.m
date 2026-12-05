@@ -9,6 +9,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
+#include <stdio.h>
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
@@ -236,11 +237,13 @@ static xpc_connection_t hostConnection;
             if (!reply) return;
             dispatch_async(dispatch_get_main_queue(), ^{
                 UIWindow *window = LCGuestKeyWindow();
+                UIApplication *app = LCGuestApplication();
                 if (window) {
+                    NSUInteger sceneCount = app ? app.connectedScenes.count : 0;
                     char buffer[128];
                     snprintf(buffer, sizeof(buffer), "ok win=%.0fx%.0f scenes=%lu",
                              window.bounds.size.width, window.bounds.size.height,
-                             (unsigned long)LCGuestApplication().connectedScenes.count);
+                             (unsigned long)sceneCount);
                     xpc_dictionary_set_string(reply, "info", buffer);
                 } else {
                     xpc_dictionary_set_string(reply, "error", "no guest window");
