@@ -18,6 +18,7 @@
 @property(nonatomic, strong) NSDictionary *savedWindowState;
 @property(nonatomic) BOOL hasRestoredWindowState;
 @property(nonatomic) BOOL isRestartingForReflow;
+@property(nonatomic) CGFloat lastFitScale;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -623,6 +624,26 @@
     if (!self.hasRestoredWindowState && self.view.window) {
         self.hasRestoredWindowState = YES;
         [self restoreSavedWindowState];
+    }
+    [self applyContentFitIfEnabled];
+}
+
+// In-place adaptation (no restart): if the app still laid itself out for a larger
+// screen than the window, scale the whole picture down to fit instead of cropping it.
+- (void)applyContentFitIfEnabled {
+    NSString *key = [NSString stringWithFormat:@"LCFitOnResize.%@", self.dataUUID];
+    if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) return;
+    CGSize appSize = self.appSceneVC.contentView.bounds.size;
+    CGSize viewSize = self.appSceneVC.view.bounds.size;
+    if (appSize.width < 2 || appSize.height < 2 || viewSize.width < 2 || viewSize.height < 2) return;
+    CGFloat scale = MIN(viewSize.width / appSize.width, viewSize.height / appSize.height);
+    if (scale > 1.0) scale = 1.0;
+    if (fabs(scale - self.lastFitScale) < 0.005) return;
+    self.lastFitScale = scale;
+    if (self.appSceneVC.usesHostingControllerAPI) {
+        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+    } else {
+        self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
     }
 }
 

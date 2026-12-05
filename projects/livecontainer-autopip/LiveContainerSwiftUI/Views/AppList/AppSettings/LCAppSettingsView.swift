@@ -270,6 +270,23 @@ struct LCAppSettingsView: View {
                                 .foregroundColor(.gray)
                         }
                     }
+                    Toggle(isOn: Binding(
+                        get: {
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            return LCUtils.appGroupUserDefault.bool(forKey: "LCFitOnResize." + uuid)
+                        },
+                        set: { newValue in
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCFitOnResize." + uuid)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("自适应缩放画面（不重启）")
+                            Text("不改 App、不杀进程。窗口比 App 排版小时，把整幅画面等比缩进窗口，不再裁掉边角。适合不听尺寸的 App。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
+                    }
                 }
             }
             
