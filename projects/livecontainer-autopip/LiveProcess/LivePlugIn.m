@@ -21,6 +21,9 @@
 @end
 
 static BOOL LCGuestCapturing = NO;
+static dispatch_source_t LCGuestMirrorTimer = NULL;
+static BOOL LCGuestMirrorBusy = NO;
+static UIBackgroundTaskIdentifier LCGuestMirrorTask = 0;
 
 // LiveProcess is an app extension target, where +sharedApplication is marked
 // unavailable. The guest app really does run its own UIApplication here, so look
@@ -34,28 +37,33 @@ static UIApplication *LCGuestApplication(void) {
 }
 #pragma clang diagnostic pop
 
-// Runs on the guest's main thread. Renders the guest app's own window into a small
-// JPEG so the host can composite it into the PiP window at a low, steady cost.
-static NSData *LCCaptureGuestFrame(CGFloat maxWidth, CGSize *outSize) {
-    if (![NSThread isMainThread] || LCGuestCapturing) return nil;
-    UIWindow *window = LCGuestApplication().keyWindow;
-    if (!window || window.hidden || window.bounds.size.width < 2 || window.bounds.size.height < 2) {
-        window = nil;
-        for (UIWindow *candidate in LCGuestApplication().windows) {
-            if (!candidate.hidden && candidate.bounds.size.width >= 2 && candidate.bounds.size.height >= 2) {
-                window = candidate;
-                break;
-            }
+static UIWindow *LCGuestKeyWindow(void) {
+    UIApplication *app = LCGuestApplication();
+    if (!app) return nil;
+    UIWindow *window = app.keyWindow;
+    if (window && !window.hidden && window.bounds.size.width >= 2 && window.bounds.size.height >= 2) {
+        return window;
+    }
+    for (UIWindow *candidate in app.windows) {
+        if (!candidate.hidden && candidate.bounds.size.width >= 2 && candidate.bounds.size.height >= 2) {
+            return candidate;
         }
     }
+    return nil;
+}
+
+// Runs on the guest's main thread. Rendering happens in the process that actually
+// owns the app UI, so remote layers are captured too.
+static UIImage *LCCaptureGuestImage(CGFloat maxWidth, CGSize *outSize) {
+    if (![NSThread isMainThread] || LCGuestCapturing) return nil;
+    UIWindow *window = LCGuestKeyWindow();
     if (!window) return nil;
     CGSize size = window.bounds.size;
     UIImage *image = nil;
     LCGuestCapturing = YES;
     @try {
         CGFloat ratio = maxWidth > 0 ? (maxWidth / MAX(size.width, 1.0)) : 1.0;
-        ratio = MIN(MAX(ratio, 0.25), 2.0);
-        // Never downscale below the point size (scale 1 = one pixel per point).
+        ratio = MIN(MAX(ratio, 0.5), 2.0);
         UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
         format.scale = ratio;
         format.opaque = YES;
@@ -68,9 +76,74 @@ static NSData *LCCaptureGuestFrame(CGFloat maxWidth, CGSize *outSize) {
     } @finally {
         LCGuestCapturing = NO;
     }
-    if (!image) return nil;
-    if (outSize) *outSize = size;
-    return UIImageJPEGRepresentation(image, 0.7);
+    if (image && outSize) *outSize = size;
+    return image;
+}
+
+// Keep the guest extension alive while the host mirrors it: PiP in the host app
+// does not by itself keep child extension processes running.
+static void LCRenewGuestBackgroundTask(void) {
+    UIApplication *app = LCGuestApplication();
+    if (!app) return;
+    if (LCGuestMirrorTask != 0) {
+        [app endBackgroundTask:LCGuestMirrorTask];
+        LCGuestMirrorTask = 0;
+    }
+    LCGuestMirrorTask = [app beginBackgroundTaskWithName:@"LCMirror" expirationHandler:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (LCGuestMirrorTimer) LCRenewGuestBackgroundTask();
+        });
+    }];
+}
+
+static void LCSendGuestFrame(xpc_connection_t connection, NSData *jpeg, CGSize size) {
+    if (!connection || jpeg.length == 0) return;
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandFrame);
+    xpc_dictionary_set_data(message, "jpeg", jpeg.bytes, jpeg.length);
+    xpc_dictionary_set_double(message, "width", size.width);
+    xpc_dictionary_set_double(message, "height", size.height);
+    xpc_connection_send_message(connection, message);
+}
+
+static void LCStartGuestMirror(xpc_connection_t connection) {
+    if (LCGuestMirrorTimer) return;
+    LCRenewGuestBackgroundTask();
+    dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.mirror", DISPATCH_QUEUE_SERIAL);
+    LCGuestMirrorTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    uint64_t interval = NSEC_PER_SEC / 15;
+    dispatch_source_set_timer(LCGuestMirrorTimer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
+    dispatch_source_set_event_handler(LCGuestMirrorTimer, ^{
+        if (LCGuestMirrorBusy) return;
+        LCGuestMirrorBusy = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CGSize size = CGSizeZero;
+            UIImage *image = LCCaptureGuestImage(512.0, &size);
+            if (!image) {
+                LCGuestMirrorBusy = NO;
+                return;
+            }
+            dispatch_async(queue, ^{
+                NSData *jpeg = UIImageJPEGRepresentation(image, 0.7);
+                LCSendGuestFrame(connection, jpeg, size);
+                LCGuestMirrorBusy = NO;
+            });
+        });
+    });
+    dispatch_resume(LCGuestMirrorTimer);
+}
+
+static void LCStopGuestMirror(void) {
+    if (LCGuestMirrorTimer) {
+        dispatch_source_cancel(LCGuestMirrorTimer);
+        LCGuestMirrorTimer = NULL;
+    }
+    LCGuestMirrorBusy = NO;
+    UIApplication *app = LCGuestApplication();
+    if (app && LCGuestMirrorTask != 0) {
+        [app endBackgroundTask:LCGuestMirrorTask];
+        LCGuestMirrorTask = 0;
+    }
 }
 
 @implementation LivePlugInHandler
@@ -149,26 +222,52 @@ static xpc_connection_t hostConnection;
             return;
         }
         if (type != XPC_TYPE_DICTIONARY) return;
-        if (xpc_dictionary_get_int64(event, "cmd") != LCLivePlugInCommandCaptureFrame) return;
-        double maxWidth = xpc_dictionary_get_double(event, "maxWidth");
-        if (maxWidth <= 0) maxWidth = 512.0;
-        xpc_object_t reply = xpc_dictionary_create_reply(event);
-        if (!reply) return;
-        // Capture on the guest's main thread: this process owns the real app window,
-        // so drawViewHierarchyInRect sees locally rendered content (including remote
-        // layers such as WKWebView / Metal) that the host can never snapshot.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            CGSize capturedSize = CGSizeZero;
-            NSData *frame = LCCaptureGuestFrame(maxWidth, &capturedSize);
-            if (frame.length == 0) {
-                xpc_dictionary_set_string(reply, "error", "guest window unavailable");
-            } else {
-                xpc_dictionary_set_data(reply, "jpeg", frame.bytes, frame.length);
-                xpc_dictionary_set_double(reply, "width", capturedSize.width);
-                xpc_dictionary_set_double(reply, "height", capturedSize.height);
-            }
-            xpc_connection_send_message(connection, reply);
-        });
+        int64_t command = xpc_dictionary_get_int64(event, "cmd");
+        if (command == LCLivePlugInCommandStartMirror) {
+            LCStartGuestMirror(connection);
+            return;
+        }
+        if (command == LCLivePlugInCommandStopMirror) {
+            LCStopGuestMirror();
+            return;
+        }
+        if (command == LCLivePlugInCommandProbe) {
+            xpc_object_t reply = xpc_dictionary_create_reply(event);
+            if (!reply) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIWindow *window = LCGuestKeyWindow();
+                if (window) {
+                    char buffer[128];
+                    snprintf(buffer, sizeof(buffer), "ok win=%.0fx%.0f scenes=%lu",
+                             window.bounds.size.width, window.bounds.size.height,
+                             (unsigned long)LCGuestApplication().connectedScenes.count);
+                    xpc_dictionary_set_string(reply, "info", buffer);
+                } else {
+                    xpc_dictionary_set_string(reply, "error", "no guest window");
+                }
+                xpc_connection_send_message(connection, reply);
+            });
+            return;
+        }
+        if (command == LCLivePlugInCommandCaptureFrame) {
+            xpc_object_t reply = xpc_dictionary_create_reply(event);
+            if (!reply) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CGSize capturedSize = CGSizeZero;
+                UIImage *image = LCCaptureGuestImage(512.0, &capturedSize);
+                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.7) : nil;
+                if (jpeg.length) {
+                    xpc_dictionary_set_data(reply, "jpeg", jpeg.bytes, jpeg.length);
+                    xpc_dictionary_set_double(reply, "width", capturedSize.width);
+                    xpc_dictionary_set_double(reply, "height", capturedSize.height);
+                } else {
+                    xpc_dictionary_set_string(reply, "error", "no guest window");
+                }
+                xpc_connection_send_message(connection, reply);
+            });
+            return;
+        }
+    });
     });
     xpc_connection_resume(connection);
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);

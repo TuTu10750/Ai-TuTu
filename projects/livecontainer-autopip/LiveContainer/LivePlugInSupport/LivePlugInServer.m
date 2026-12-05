@@ -135,6 +135,17 @@ static NSError *LCProcessError(NSString *description) {
                     xpc_object_t reply = xpc_dictionary_create_reply(event);
                     if (reply) xpc_connection_send_message(peer, reply);
                     [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];
+                } else if (command == LCLivePlugInCommandFrame && process.connection == peer) {
+                    size_t length = 0;
+                    const void *bytes = xpc_dictionary_get_data(event, "jpeg", &length);
+                    if (bytes && length > 0) {
+                        NSData *jpeg = [NSData dataWithBytes:bytes length:length];
+                        NSNumber *framePid = @(LCXPCConnectionGetPID(peer));
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [[NSNotificationCenter defaultCenter] postNotificationName:@"LCLivePlugInFrame" object:nil
+                                                                           userInfo:@{@"pid": framePid, @"jpeg": jpeg}];
+                        });
+                    }
                 } else {
                     xpc_connection_cancel(peer);
                 }
@@ -218,39 +229,44 @@ static NSError *LCProcessError(NSString *description) {
     [NSUserDefaults.lcUserDefaults setObject:[NSString stringWithFormat:@"LivePlugIn encountered an error: %@", error.localizedDescription] forKey:@"error"];
 }
 
-- (void)requestFrameWithMaxWidth:(double)maxWidth
-                      completion:(void (^)(NSData *jpeg, double width, double height, NSError *error))completion {
-    if (!completion) return;
-    xpc_connection_t connection = self.connection;
-    if (!connection || self.finished) {
-        completion(nil, 0, 0, LCProcessError(@"Guest process is not connected"));
+- (BOOL)isConnected {
+    return self.connection != NULL && !self.finished;
+}
+
+- (void)sendMirrorCommand:(int64_t)command {
+    if (!self.connection || self.finished) return;
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(message, "cmd", command);
+    xpc_connection_send_message(self.connection, message);
+}
+
+- (void)startMirroring {
+    [self sendMirrorCommand:LCLivePlugInCommandStartMirror];
+}
+
+- (void)stopMirroring {
+    [self sendMirrorCommand:LCLivePlugInCommandStopMirror];
+}
+
+- (void)probeWithCompletion:(void (^)(NSString *info, NSError *error))completion {
+    if (!self.connection || self.finished) {
+        if (completion) completion(nil, LCProcessError(@"Guest process is not connected"));
         return;
     }
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
-    xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandCaptureFrame);
-    xpc_dictionary_set_double(message, "maxWidth", maxWidth > 0 ? maxWidth : 512.0);
-    xpc_connection_send_message_with_reply(connection, message, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(xpc_object_t reply) {
+    xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandProbe);
+    xpc_connection_send_message_with_reply(self.connection, message, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(xpc_object_t reply) {
         if (!reply || xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
-            completion(nil, 0, 0, LCProcessError(@"Frame request failed"));
+            if (completion) completion(nil, LCProcessError(@"probe: no reply"));
             return;
         }
         const char *failure = xpc_dictionary_get_string(reply, "error");
         if (failure) {
-            completion(nil, 0, 0, LCProcessError([NSString stringWithUTF8String:failure]));
+            if (completion) completion(nil, LCProcessError([NSString stringWithUTF8String:failure]));
             return;
         }
-        size_t length = 0;
-        const void *bytes = xpc_dictionary_get_data(reply, "jpeg", &length);
-        if (!bytes || length == 0) {
-            completion(nil, 0, 0, LCProcessError(@"Guest returned an empty frame"));
-            return;
-        }
-        NSData *data = [NSData dataWithBytes:bytes length:length];
-        completion(data,
-                   xpc_dictionary_get_double(reply, "width"),
-                   xpc_dictionary_get_double(reply, "height"),
-                   nil);
+        const char *info = xpc_dictionary_get_string(reply, "info");
+        if (completion) completion(info ? [NSString stringWithUTF8String:info] : @"ok", nil);
     });
 }
-
 @end

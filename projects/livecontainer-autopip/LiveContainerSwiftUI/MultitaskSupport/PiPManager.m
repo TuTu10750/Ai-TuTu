@@ -79,6 +79,7 @@ static char kAutoPiPPossibleContext;
 @property(nonatomic, strong) UIImageView *imageView;
 @property(nonatomic) BOOL requestInFlight;
 @property(nonatomic) CFTimeInterval requestStartedAt;
+@property(nonatomic) CFTimeInterval lastMirrorRequest;
 @end
 
 @implementation LCPiPWindowItem
@@ -105,6 +106,10 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, copy) NSString *autoLastError;
 @property(nonatomic) CFTimeInterval autoStartAttemptTime;
 @property(nonatomic) NSInteger autoRearmCount;
+@property(nonatomic) BOOL autoTransitionStarted;
+@property(nonatomic) CFTimeInterval autoLastStartCall;
+@property(nonatomic) CFTimeInterval autoLastStartRequest;
+@property(nonatomic) BOOL autoLoggedFirstFrame;
 @property(nonatomic) NSUInteger autoFrameCount;
 @property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
 @end
@@ -167,6 +172,7 @@ static PiPManager* sharedInstance = nil;
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
     [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
     self.autoBackgroundTask = UIBackgroundTaskInvalid;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
     return self;
 }
 
@@ -327,6 +333,35 @@ static PiPManager* sharedInstance = nil;
     return YES;
 }
 
+- (void)startMirroringForItem:(LCPiPWindowItem *)item {
+    AppSceneViewController *sceneVC = item.decorated.appSceneVC;
+    if (!sceneVC || sceneVC.pid <= 0) return;
+    item.lastMirrorRequest = CACurrentMediaTime();
+    LCLivePlugIn *process = [LCLivePlugIn processWithPID:sceneVC.pid];
+    if (!process) {
+        LCPiPLog(@"mirror: no LivePlugIn for pid=%d", sceneVC.pid);
+        return;
+    }
+    if (!process.isConnected) {
+        LCPiPLog(@"mirror: pid=%d not connected yet", sceneVC.pid);
+    }
+    [process startMirroring];
+    __weak typeof(self) weakSelf = self;
+    [process probeWithCompletion:^(NSString *info, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error) LCPiPLog(@"probe pid=%d failed: %@", sceneVC.pid, error.localizedDescription);
+            else LCPiPLog(@"probe pid=%d -> %@", sceneVC.pid, info);
+            (void)weakSelf;
+        });
+    }];
+}
+
+- (void)stopMirroringForItem:(LCPiPWindowItem *)item {
+    AppSceneViewController *sceneVC = item.decorated.appSceneVC;
+    if (!sceneVC || sceneVC.pid <= 0) return;
+    [[LCLivePlugIn processWithPID:sceneVC.pid] stopMirroring];
+}
+
 - (void)syncAutoPiPItems {
     UIView *host = [self autoHostView];
     UIView *container = self.autoContainer;
@@ -350,6 +385,7 @@ static PiPManager* sharedInstance = nil;
             item.imageView.clipsToBounds = YES;
             item.imageView.backgroundColor = UIColor.clearColor;
             [container addSubview:item.imageView];
+            [self startMirroringForItem:item];
             LCPiPLog(@"window slot added: %@ pid=%d", decorated.title, decorated.appSceneVC.pid);
         }
         CGRect rect = [decorated.contentView convertRect:decorated.contentView.bounds toView:host];
@@ -361,6 +397,7 @@ static PiPManager* sharedInstance = nil;
     }
     for (LCPiPWindowItem *existing in self.autoItems) {
         if (![live containsObject:existing]) {
+            [self stopMirroringForItem:existing];
             [existing.imageView removeFromSuperview];
         }
     }
@@ -383,7 +420,7 @@ static PiPManager* sharedInstance = nil;
     });
     dispatch_resume(timer);
     self.autoFrameTimer = timer;
-    LCPiPLog(@"frame pipeline started at 15 fps");
+    LCPiPLog(@"layout ticker started (15 fps)");
 }
 
 - (void)stopAutoFramePipeline {
@@ -396,47 +433,36 @@ static PiPManager* sharedInstance = nil;
     LCPiPLog(@"frame pipeline stopped (%lu frames)", (unsigned long)self.autoFrameCount);
 }
 
+- (void)handleLiveFrame:(NSNotification *)notification {
+    if (!self.autoPipMode) return;
+    NSNumber *framePid = notification.userInfo[@"pid"];
+    NSData *jpeg = notification.userInfo[@"jpeg"];
+    if (![framePid isKindOfClass:NSNumber.class] || ![jpeg isKindOfClass:NSData.class]) return;
+    UIImage *image = [UIImage imageWithData:jpeg];
+    if (!image) return;
+    int pid = framePid.intValue;
+    for (LCPiPWindowItem *item in self.autoItems) {
+        if (item.decorated.appSceneVC.pid != pid) continue;
+        item.imageView.image = image;
+        self.autoFrameCount++;
+        if (!self.autoLoggedFirstFrame) {
+            self.autoLoggedFirstFrame = YES;
+            LCPiPLog(@"first live frame: pid=%d %.0fx%.0f %lu bytes", pid, image.size.width, image.size.height, (unsigned long)jpeg.length);
+        }
+        break;
+    }
+}
+
 - (void)captureAutoPiPFrames {
+    // Frames are pushed by each guest process; this tick only keeps the
+    // per-window layout slots in sync and re-asks for streams that went quiet.
     if (!self.autoPipMode) return;
     [self syncAutoPiPItems];
     CFTimeInterval now = CACurrentMediaTime();
     for (LCPiPWindowItem *item in self.autoItems) {
-        DecoratedAppSceneViewController *decorated = item.decorated;
-        if (!decorated) continue;
-        if (item.imageView.hidden) continue;
-        if (item.requestInFlight) {
-            // A guest that stops answering must not freeze the slot forever.
-            if (now - item.requestStartedAt < 1.0) continue;
-            item.requestInFlight = NO;
-        }
-        AppSceneViewController *sceneVC = decorated.appSceneVC;
-        if (!sceneVC || !sceneVC.isAppRunning) continue;
-        LCLivePlugIn *process = [LCLivePlugIn processWithPID:sceneVC.pid];
-        if (!process) continue;
-        item.requestInFlight = YES;
-        item.requestStartedAt = now;
-        __weak typeof(self) weakSelf = self;
-        __weak typeof(item) weakItem = item;
-        [process requestFrameWithMaxWidth:512 completion:^(NSData *jpeg, double width, double height, NSError *error) {
-            LCPiPWindowItem *strongItem = weakItem;
-            PiPManager *strongSelf = weakSelf;
-            if (!strongItem) return;
-            if (jpeg.length == 0) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    strongItem.requestInFlight = NO;
-                });
-                return;
-            }
-            UIImage *image = [UIImage imageWithData:jpeg];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                strongItem.requestInFlight = NO;
-                if (!strongSelf.autoPipMode) return;
-                if (image) {
-                    strongItem.imageView.image = image;
-                    strongSelf.autoFrameCount++;
-                }
-            });
-        }];
+        if (item.imageView.image) continue;
+        if (now - item.lastMirrorRequest < 2.0) continue;
+        [self startMirroringForItem:item];
     }
 }
 
@@ -456,6 +482,12 @@ static PiPManager* sharedInstance = nil;
 
 - (void)attemptAutoPiPStart:(NSString *)reason {
     if (!self.pipController || self.pipController.isPictureInPictureActive) return;
+    // Once the system has begun the transition, more start calls only cancel it
+    // and produce AVKitErrorDomain -1001. Wait for didStart / failedToStart.
+    if (self.autoTransitionStarted) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - self.autoLastStartCall < 0.7) return;
+    self.autoLastStartCall = now;
     if (!self.autoPipMode && ![self armAutoPiP]) return;
     // A controller that never reports "possible" is dead weight; rebuild it once.
     if (!self.pipController.isPictureInPicturePossible && self.autoRearmCount < 1 &&
@@ -471,8 +503,9 @@ static PiPManager* sharedInstance = nil;
     [self configurePiPAudioSession];
     self.autoLastError = nil;
     self.autoStartAttemptTime = CACurrentMediaTime();
-    LCPiPLog(@"start(%@): possible=%d windows=%lu", reason,
-             self.pipController.isPictureInPicturePossible, (unsigned long)self.autoItems.count);
+    LCPiPLog(@"start(%@): possible=%d windows=%lu frames=%lu", reason,
+             self.pipController.isPictureInPicturePossible, (unsigned long)self.autoItems.count,
+             (unsigned long)self.autoFrameCount);
     [self.pipController startPictureInPicture];
 }
 
@@ -491,6 +524,9 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startAutoPiP {
+    CFTimeInterval requestNow = CACurrentMediaTime();
+    if (requestNow - self.autoLastStartRequest < 0.35) return;
+    self.autoLastStartRequest = requestNow;
     if (self.pipController.isPictureInPictureActive && self.autoPipMode) {
         LCPiPLog(@"start ignored: auto PiP already active");
         return;
@@ -510,6 +546,9 @@ static PiPManager* sharedInstance = nil;
     [self startAutoFramePipeline];
     self.autoPendingStart = YES;
     self.autoRearmCount = 0;
+    self.autoTransitionStarted = NO;
+    self.autoLastStartCall = 0;
+    self.autoFrameCount = 0;
     [self beginAutoBackgroundTask];
     [self attemptAutoPiPStart:@"initial"];
 
@@ -583,9 +622,11 @@ static PiPManager* sharedInstance = nil;
 - (void)restoreAutoPiP {
     [self stopAutoFramePipeline];
     for (LCPiPWindowItem *item in self.autoItems) {
+        [self stopMirroringForItem:item];
         [item.imageView removeFromSuperview];
     }
     [self.autoItems removeAllObjects];
+    self.autoLoggedFirstFrame = NO;
     self.autoItems = nil;
     [self.autoPiPBackgroundView removeFromSuperview];
     self.autoPiPBackgroundView = nil;
@@ -596,6 +637,7 @@ static PiPManager* sharedInstance = nil;
     self.autoPipMode = NO;
     self.autoArmed = NO;
     self.autoPendingStart = NO;
+    self.autoTransitionStarted = NO;
     if (self.pipController) {
         @try {
             [self.pipController removeObserver:self forKeyPath:@"isPictureInPicturePossible"];
@@ -617,6 +659,7 @@ static PiPManager* sharedInstance = nil;
 // PIP delegate
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     if (self.autoPipMode) {
+        self.autoTransitionStarted = YES;
         LCPiPLog(@"willStart (auto)");
         return;
     }
@@ -641,6 +684,7 @@ static PiPManager* sharedInstance = nil;
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     if (self.autoPipMode) {
         self.autoPendingStart = NO;
+        self.autoTransitionStarted = NO;
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
         LCPiPLog(@"PiP did start (auto), windows=%lu", (unsigned long)self.autoItems.count);
@@ -672,6 +716,7 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
+    self.autoTransitionStarted = NO;
     self.autoLastError = [NSString stringWithFormat:@"%@ (%@ %ld)", error.localizedDescription, error.domain, (long)error.code];
     LCPiPLog(@"failed to start: %@", self.autoLastError);
 }
