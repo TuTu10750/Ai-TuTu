@@ -5,12 +5,14 @@
 //  Created by s s on 2025/6/3.
 //
 #include "PiPManager.h"
+@import CoreMedia;
+@import CoreVideo;
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
 #include "../../LiveContainer/utils.h"
 
 API_AVAILABLE(ios(16.0))
-@interface PiPManager()
+@interface PiPManager() <AVPictureInPictureSampleBufferPlaybackDelegate>
 @property(nonatomic, strong) UIView *pipVideoCallContentView;
 @property(nonatomic, strong) AVPictureInPictureVideoCallViewController *pipVideoCallViewController;
 @property(nonatomic, strong) AVPictureInPictureController *pipController;
@@ -19,12 +21,21 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) NSMutableArray<NSDictionary*>* autoPipSaved;
 @property(nonatomic, strong) NSTimer *autoPiPTimer;
 @property(nonatomic, strong) UIImageView *autoPiPSnapshotView;
+@property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
 @property(nonatomic, strong) UIView *autoPiPHostView;
 @property(nonatomic, weak) UIView *autoPiPHostSuper;
 @property(nonatomic) NSUInteger autoPiPHostIndex;
 @property(nonatomic) CGRect autoPiPHostFrame;
 @property(nonatomic, strong) UIImageView *autoPiPBackgroundView;
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller setPlaying:(BOOL)playing {}
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)controller {
+    return CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity);
+}
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)controller { return NO; }
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller didTransitionToRenderSize:(CMVideoDimensions)newRenderSize {}
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller skipByInterval:(CMTime)skipInterval completionHandler:(void (^)(void))completionHandler { if (completionHandler) completionHandler(); }
+
 @end
 
 
@@ -129,6 +140,52 @@ static PiPManager* sharedInstance = nil;
     if (img) self.autoPiPSnapshotView.image = img;
 }
 
+- (void)enqueueAutoPiPFrame {
+    if (!self.autoPipMode || !self.autoPiPLayer) return;
+    UIWindow *window = self.autoPiPWindow;
+    if (!window) return;
+    UIImage *img = [self lcSnapshotWindow:window];
+    if (!img) return;
+    CGFloat scale = 2.0;
+    size_t w = (size_t)(img.size.width * scale);
+    size_t h = (size_t)(img.size.height * scale);
+    if (w < 2 || h < 2) return;
+    NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
+    CVPixelBufferRef px = NULL;
+    if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &px) != kCVReturnSuccess || !px) return;
+    CVPixelBufferLockBaseAddress(px, 0);
+    void *base = CVPixelBufferGetBaseAddress(px);
+    size_t bytesPerRow = CVPixelBufferGetBytesPerRow(px);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(base, w, h, 8, bytesPerRow, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(cs);
+    if (ctx) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img.CGImage);
+        CGContextRelease(ctx);
+    }
+    CVPixelBufferUnlockBaseAddress(px, 0);
+    CMVideoFormatDescriptionRef fmt = NULL;
+    if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, px, &fmt) != noErr) {
+        CVPixelBufferRelease(px);
+        return;
+    }
+    CMSampleTimingInfo timing = { CMTimeMake(1, 30), CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
+    CMSampleBufferRef sb = NULL;
+    OSStatus st = CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, px, fmt, &timing, &sb);
+    CFRelease(fmt);
+    CVPixelBufferRelease(px);
+    if (st != noErr || !sb) return;
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sb, true);
+    if (attachments && CFArrayGetCount(attachments) > 0) {
+        CFMutableDictionaryRef d = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+        CFDictionarySetValue(d, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+    }
+    AVSampleBufferVideoRenderer *renderer = self.autoPiPLayer.sampleBufferRenderer;
+    if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [renderer flush];
+    [renderer enqueueSampleBuffer:sb];
+    CFRelease(sb);
+}
+
 - (void)startAutoPiP {
     if (self.autoPipMode) return;
     if (self.pipController.isPictureInPictureActive) return;
@@ -140,32 +197,25 @@ static PiPManager* sharedInstance = nil;
 
     self.autoPiPWindow = window;
     self.autoPipMode = YES;
-    self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-    self.pipVideoCallViewController.preferredContentSize = window.bounds.size;
-    self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
 
-    self.autoPiPSnapshotView = [[UIImageView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
-    self.autoPiPSnapshotView.contentMode = UIViewContentModeScaleAspectFit;
-    self.autoPiPSnapshotView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.autoPiPSnapshotView.image = img;
-    [self.pipVideoCallViewController.view addSubview:self.autoPiPSnapshotView];
+    self.autoPiPLayer = [AVSampleBufferDisplayLayer new];
+    self.autoPiPLayer.frame = window.bounds;
+    self.autoPiPLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+    self.autoPiPLayer.backgroundColor = UIColor.blackColor.CGColor;
+    [self enqueueAutoPiPFrame];
 
-    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:window contentViewController:self.pipVideoCallViewController];
+    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:self.autoPiPLayer playbackDelegate:self];
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
+    self.pipController.requiresLinearPlayback = YES;
     self.pipController.delegate = self;
     [self.pipController setValue:@1 forKey:@"controlsStyle"];
     [self.pipController startPictureInPicture];
 
-    self.autoPiPTimer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
-        [self updateAutoPiPSnapshot];
+    self.autoPiPTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
+        [self enqueueAutoPiPFrame];
+        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
     }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
-    });
 }
 
 - (void)stopAutoPiPIfNeeded {
@@ -182,6 +232,7 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPTimer = nil;
     [self.autoPiPSnapshotView removeFromSuperview];
     self.autoPiPSnapshotView = nil;
+    self.autoPiPLayer = nil;
     self.autoPiPWindow = nil;
     self.autoPipSaved = nil;
     self.autoPipMode = NO;
