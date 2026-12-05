@@ -327,17 +327,8 @@ static PiPManager* sharedInstance = nil;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
 
-    BOOL oldHidden = host.hidden;
-    host.hidden = YES;
-    UIImage *background = [self lcSnapshotWindow:window];
-    host.hidden = oldHidden;
-    if (background) {
-        UIImageView *backgroundView = [[UIImageView alloc] initWithFrame:container.bounds];
-        backgroundView.contentMode = UIViewContentModeScaleAspectFit;
-        backgroundView.image = background;
-        [container addSubview:backgroundView];
-        self.autoPiPBackgroundView = backgroundView;
-    }
+    // No static screenshot behind the live scene views: it used to drag LiveContainer
+    // chrome (the bottom window bar grabber) into the Picture in Picture window.
 
     self.autoContainer = container;
     self.autoItems = [NSMutableArray array];
@@ -683,11 +674,27 @@ static PiPManager* sharedInstance = nil;
     }];
 }
 
+- (void)layoutAttachedLiveViews {
+    UIView *host = [self autoHostView];
+    if (!host || !self.autoContainer) return;
+    for (NSDictionary *entry in self.autoAttachedViews) {
+        UIView *content = entry[@"view"];
+        UIView *originalSuper = entry[@"super"];
+        if (!content || !originalSuper) continue;
+        CGRect rect = [originalSuper convertRect:originalSuper.bounds toView:host];
+        if (rect.size.width < 1 || rect.size.height < 1) continue;
+        CGPoint anchor = content.layer.anchorPoint;
+        content.layer.position = CGPointMake(CGRectGetMinX(rect) + rect.size.width * anchor.x,
+                                             CGRectGetMinY(rect) + rect.size.height * anchor.y);
+    }
+}
+
 - (void)captureAutoPiPFrames {
     // Frames are pushed by each guest process; this tick keeps the layout slots in
     // sync, re-asks quiet streams, and collects guest-side window diagnostics.
     if (!self.autoPipMode) return;
     [self syncAutoPiPItems];
+    if (self.autoLiveViews) [self layoutAttachedLiveViews];
     [self pollMirrorFiles];
     CFTimeInterval now = CACurrentMediaTime();
     for (LCPiPWindowItem *item in self.autoItems) {
