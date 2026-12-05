@@ -17,22 +17,11 @@ import Intents
         }
 
         let autoPiPEnabled = { LCUtils.appGroupUserDefault.bool(forKey: "LCAutoPiPOnBackground") }
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-            guard autoPiPEnabled(), #available(iOS 16.0, *) else { return }
-            PiPManager.shared.startAutoPiP()
-        }
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            guard autoPiPEnabled(), #available(iOS 16.0, *) else { return }
-            PiPManager.shared.startAutoPiP()
-        }
+        // Automatic PiP on background is intentionally disabled: it fired at the wrong
+// moments and fought the single-app PiP. The dock has a manual toggle instead.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             guard #available(iOS 16.0, *) else { return }
             PiPManager.shared.stopAutoPiPIfNeeded()
-            // Warm the PiP controller while we are still foreground: starting it cold
-            // during the background transition is the main reason PiP never appeared.
-            if autoPiPEnabled() {
-                PiPManager.shared.prepareAutoPiP()
-            }
         }
         
         // allow new scene pop up as a new fullscreen window

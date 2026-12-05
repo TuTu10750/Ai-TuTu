@@ -844,6 +844,8 @@ public struct MultitaskDockSwiftView: View {
                             .onTapGesture {
                                 dockManager.minimizeAllWindows()
                             }
+
+                        PiPButtonView()
                         
                         ForEach(dockManager.apps) { app in
                             AppIconView(app: app)
@@ -1061,6 +1063,41 @@ struct MinimizeAllButtonView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.white.opacity(0.2), lineWidth: 1)
         )
+    }
+}
+
+// MARK: - Picture in Picture toggle
+@available(iOS 16.0, *)
+struct PiPButtonView: View {
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @State private var isActive = false
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isActive ? Color.blue.opacity(0.9) : Color.gray.opacity(0.8))
+                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
+
+            Image(systemName: isActive ? "pip.exit" : "pip.enter")
+                .foregroundColor(.white)
+                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+        )
+        .onTapGesture {
+            let manager = PiPManager.shared!
+            if manager.isPiP {
+                manager.stopPiP()
+            } else {
+                manager.startAutoPiP()
+            }
+            isActive = manager.isPiP
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LCAutoPiPStateChanged"))) { _ in
+            isActive = PiPManager.shared!.isPiP
+        }
     }
 }
 

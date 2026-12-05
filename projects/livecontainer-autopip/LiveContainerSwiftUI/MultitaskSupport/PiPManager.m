@@ -140,6 +140,10 @@ static PiPManager* sharedInstance = nil;
     return self.pipController.isPictureInPictureActive;
 }
 
+- (void)notifyAutoPiPState {
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCAutoPiPStateChanged" object:nil];
+}
+
 - (BOOL)isAutoPiPActive {
     return self.autoPipMode && self.pipController.isPictureInPictureActive;
 }
@@ -398,6 +402,7 @@ static PiPManager* sharedInstance = nil;
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
         if (content.superview != self.autoContainer) {
+            [decorated minimizeWindowPiP];
             [self.autoContainer addSubview:content];
         }
         // The guest scene renders at its own native size. Resizing the view clips it
@@ -433,6 +438,8 @@ static PiPManager* sharedInstance = nil;
         }
         svc.shouldIgnoreSceneUpdates = NO;
         [svc setBackgroundNotificationEnabled:YES];
+        [decorated unminimizeWindowPiP];
+        [decorated updateVerticalConstraints];
     }
 }
 
@@ -948,6 +955,7 @@ static PiPManager* sharedInstance = nil;
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
         LCPiPLog(@"PiP did start (auto), windows=%lu", (unsigned long)self.autoItems.count);
+        [self notifyAutoPiPState];
     }
 }
 
@@ -961,6 +969,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode) {
         LCPiPLog(@"didStop (auto)");
         [self restoreAutoPiP];
+        [self notifyAutoPiPState];
         return;
     }
     self.autoPendingStart = NO;

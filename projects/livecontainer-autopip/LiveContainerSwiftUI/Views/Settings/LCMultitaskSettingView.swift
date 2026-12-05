@@ -51,9 +51,6 @@ struct LCMultitaskSettingView: View {
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
                     }
-                    Toggle(isOn: $autoPiPOnBackground) {
-                        Text("lc.settings.autoPiPOnBackground".loc)
-                    }
                     Toggle(isOn: $windowStateMemory) {
                         Text("lc.settings.windowStateMemory".loc)
                     }
