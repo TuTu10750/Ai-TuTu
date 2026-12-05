@@ -511,6 +511,7 @@ static PiPManager* sharedInstance = nil;
 
 // Called from AppDelegate on didBecomeActive so the controller is already warm.
 - (void)prepareAutoPiP {
+    if (self.pipController.isPictureInPictureActive && !self.autoPipMode) return;
     if (self.autoPipMode) return;
     if (![self armAutoPiP]) {
         __weak typeof(self) weakSelf = self;
@@ -531,12 +532,10 @@ static PiPManager* sharedInstance = nil;
         LCPiPLog(@"start ignored: auto PiP already active");
         return;
     }
-    if (self.pipController.isPictureInPictureActive) {
-        // A single-app PiP session is running; take it down before mirroring all windows.
-        [self.pipController stopPictureInPicture];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self startAutoPiP];
-        });
+    if (self.pipController.isPictureInPictureActive && !self.autoPipMode) {
+        // The user is running the single-app PiP. Leave it alone; taking it over
+        // produced the white-screen fight between two PiP sessions.
+        LCPiPLog(@"start ignored: single-app PiP owns the session");
         return;
     }
     if (![self armAutoPiP]) {
@@ -567,6 +566,10 @@ static PiPManager* sharedInstance = nil;
 #pragma mark - Single app PiP (unchanged behaviour)
 - (void)startPiPWithVC:(AppSceneViewController*)vc {
     if (self.autoPipMode) {
+        self.autoPendingStart = NO;
+        if (self.pipController.isPictureInPictureActive) {
+            [self.pipController stopPictureInPicture];
+        }
         [self restoreAutoPiP];
     }
     [self.pipController stopPictureInPicture];
@@ -703,6 +706,7 @@ static PiPManager* sharedInstance = nil;
         [self restoreAutoPiP];
         return;
     }
+    self.autoPendingStart = NO;
     [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
     [self.displayingVC setBackgroundNotificationEnabled:true];
     // resize if needed (eg orientation differs)

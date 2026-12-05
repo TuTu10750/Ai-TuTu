@@ -271,7 +271,6 @@ static xpc_connection_t hostConnection;
             return;
         }
     });
-    });
     xpc_connection_resume(connection);
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandLaunchConfiguration);
