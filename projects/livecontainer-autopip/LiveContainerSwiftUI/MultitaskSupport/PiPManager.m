@@ -322,7 +322,7 @@ static PiPManager* sharedInstance = nil;
     [self configurePiPAudioSession];
 
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-    container.backgroundColor = UIColor.blackColor;
+    container.backgroundColor = UIColor.systemGray6Color;
     container.clipsToBounds = YES;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
@@ -337,7 +337,7 @@ static PiPManager* sharedInstance = nil;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
     videoCallVC.preferredContentSize = size;
-    videoCallVC.view.backgroundColor = UIColor.blackColor;
+    videoCallVC.view.backgroundColor = UIColor.systemGray6Color;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
     self.pipVideoCallViewController = videoCallVC;
