@@ -179,12 +179,21 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startAutoPiP {
-    if (self.autoPipMode) return;
+    if (self.autoPipMode) {
+        if (self.pipController.isPictureInPictureActive) return;
+        [self restoreAutoPiP];
+    }
     if (self.pipController.isPictureInPictureActive) return;
     UIWindow *window = [self lcKeyWindow];
     if (!window) return;
     UIImage *img = [self lcSnapshotWindow:window];
-    if (!img) return;
+    if (!img) {
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(2, 2)];
+        img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [[UIColor blackColor] setFill];
+            UIRectFill(CGRectMake(0, 0, 2, 2));
+        }];
+    }
     [self configurePiPAudioSession];
 
     self.autoPiPWindow = window;
@@ -204,6 +213,11 @@ static PiPManager* sharedInstance = nil;
     [self.pipController setValue:@1 forKey:@"controlsStyle"];
     [self.pipController startPictureInPicture];
 
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) {
+            [self restoreAutoPiP];
+        }
+    });
     self.autoPiPTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
         [self enqueueAutoPiPFrame];
         if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];

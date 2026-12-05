@@ -227,14 +227,18 @@
     self.appSceneVC.scaleRatio = _scaleRatio;
     if(self.appSceneVC.usesHostingControllerAPI) {
         self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
-        self.contentView.layer.anchorPoint = CGPointZero;
-        self.contentView.layer.position = CGPointZero;
-        self.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
     } else {
         self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(_scaleRatio, _scaleRatio, 1.0);
     }
     [self saveWindowState];
     __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.appSceneVC.usesHostingControllerAPI) {
+            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(self.scaleRatio, self.scaleRatio);
+        } else {
+            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(self.scaleRatio, self.scaleRatio, 1.0);
+        }
+    });
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         if(weakSelf.isMaximized) {
             [weakSelf updateMaximizedSafeAreaWithSettings:settings];
@@ -496,9 +500,6 @@
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.peripheryInsets = UIEdgeInsetsZero;
         settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
-        if (self.appSceneVC.usesHostingControllerAPI && self.scaleRatio > 0) {
-            settings.frame = CGRectMake(0, 0, self.view.bounds.size.width / self.scaleRatio, self.view.bounds.size.height / self.scaleRatio);
-        }
     }];
 }
 
@@ -632,9 +633,6 @@
         self.appSceneVC.scaleRatio = scale;
         if (self.appSceneVC.usesHostingControllerAPI) {
             self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
-            self.contentView.layer.anchorPoint = CGPointZero;
-            self.contentView.layer.position = CGPointZero;
-            self.contentView.transform = CGAffineTransformMakeScale(scale, scale);
         } else {
             self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
         }
