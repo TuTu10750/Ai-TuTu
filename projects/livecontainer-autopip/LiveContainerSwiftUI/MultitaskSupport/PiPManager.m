@@ -405,15 +405,19 @@ static PiPManager* sharedInstance = nil;
         // picture keeps the exact scaling it has inside LiveContainer.
         CGRect rect = [originalSuper convertRect:content.frame toView:host];
         if (rect.size.width < 1 || rect.size.height < 1) continue;
-        CGPoint originalCenter = content.center;
+        // LiveContainer pins the scene view with anchorPoint (0,0); "center" would
+        // therefore mean its top-left corner and push the picture out of the window.
+        CGPoint anchor = content.layer.anchorPoint;
+        CGPoint originalPosition = content.layer.position;
         [self.autoAttachedViews addObject:@{@"view": content,
                                             @"super": originalSuper,
-                                            @"center": [NSValue valueWithCGPoint:originalCenter]}];
+                                            @"position": [NSValue valueWithCGPoint:originalPosition]}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
         [decorated minimizeWindowPiP];
         [self.autoContainer addSubview:content];
-        content.center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+        content.layer.position = CGPointMake(CGRectGetMinX(rect) + rect.size.width * anchor.x,
+                                             CGRectGetMinY(rect) + rect.size.height * anchor.y);
         moved++;
     }
     LCPiPLog(@"live views attached: %ld", (long)moved);
@@ -423,10 +427,10 @@ static PiPManager* sharedInstance = nil;
     for (NSDictionary *entry in self.autoAttachedViews) {
         UIView *content = entry[@"view"];
         UIView *originalSuper = entry[@"super"];
-        NSValue *center = entry[@"center"];
+        NSValue *position = entry[@"position"];
         if (!content || !originalSuper) continue;
         [originalSuper addSubview:content];
-        if (center) content.center = center.CGPointValue;
+        if (position) content.layer.position = position.CGPointValue;
     }
     [self.autoAttachedViews removeAllObjects];
     UIView *host = [self autoHostView];
