@@ -104,14 +104,14 @@ static PiPManager* sharedInstance = nil;
         CGRect windowFrame = sub.frame;
         unionRect = CGRectIsNull(unionRect) ? windowFrame : CGRectUnion(unionRect, windowFrame);
         NSInteger idx = content.superview ? [content.superview.subviews indexOfObject:content] : 0;
-        [entries addObject:@{
+        [entries addObject:[NSMutableDictionary dictionaryWithDictionary:@{
             @"content": content,
             @"super": content.superview ?: NSNull.null,
             @"index": @(idx),
             @"frame": [NSValue valueWithCGRect:content.frame],
             @"transform": [NSValue valueWithCGAffineTransform:content.transform],
             @"windowFrame": [NSValue valueWithCGRect:windowFrame]
-        }];
+        }]];
     }
     if (entries.count == 0) return;
 
