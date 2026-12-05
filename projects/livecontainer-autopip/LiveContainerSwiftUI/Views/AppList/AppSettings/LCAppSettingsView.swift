@@ -256,16 +256,16 @@ struct LCAppSettingsView: View {
                     Toggle(isOn: Binding(
                         get: {
                             let uuid = model.uiSelectedContainer?.folderName ?? ""
-                            return LCUtils.appGroupUserDefault.bool(forKey: "LCRelayoutOnResize." + uuid)
+                            return LCUtils.appGroupUserDefault.bool(forKey: "LCRestartOnResize." + uuid)
                         },
                         set: { newValue in
                             let uuid = model.uiSelectedContainer?.folderName ?? ""
-                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCRelayoutOnResize." + uuid)
+                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCRestartOnResize." + uuid)
                         }
                     )) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("窗口缩放时重排画面")
-                            Text("拖动窗口右下角缩放时，把新尺寸推给 App 让它重新排版。部分 App 可能会闪一下。")
+                            Text("缩放后按新尺寸重启适配")
+                            Text("拖完右下角松手后，把这个 App 按新窗口尺寸重新启动一次，让它真正重新排版。App 会重开（B站回首页）。默认关闭，建议只给需要的 App 开。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }

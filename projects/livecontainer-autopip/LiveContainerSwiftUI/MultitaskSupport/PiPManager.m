@@ -327,8 +327,35 @@ static PiPManager* sharedInstance = nil;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
 
-    // No static screenshot behind the live scene views: it used to drag LiveContainer
-    // chrome (the bottom window bar grabber) into the Picture in Picture window.
+    // Keep the LiveContainer look as the backdrop, but take the shot with the window
+    // host and the dock hidden so window chrome / the bottom bar grabber is not baked in.
+    BOOL oldHidden = host.hidden;
+    host.hidden = YES;
+    UIView *dockView = nil;
+    @try {
+        Class dockClass = NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager");
+        if (!dockClass) dockClass = NSClassFromString(@"MultitaskDockManager");
+        id dock = [dockClass performSelector:@selector(shared)];
+        id dockHost = [dock valueForKey:@"hostingController"];
+        dockView = [dockHost valueForKey:@"view"];
+    } @catch (__unused NSException *exception) {
+        dockView = nil;
+    }
+    BOOL dockWasHidden = dockView.hidden;
+    dockView.hidden = YES;
+    if (dockView) {
+        [dockView.superview layoutIfNeeded];
+    }
+    UIImage *background = [self lcSnapshotWindow:window];
+    dockView.hidden = dockWasHidden;
+    host.hidden = oldHidden;
+    if (background) {
+        UIImageView *backgroundView = [[UIImageView alloc] initWithFrame:container.bounds];
+        backgroundView.contentMode = UIViewContentModeScaleAspectFit;
+        backgroundView.image = background;
+        [container addSubview:backgroundView];
+        self.autoPiPBackgroundView = backgroundView;
+    }
 
     self.autoContainer = container;
     self.autoItems = [NSMutableArray array];

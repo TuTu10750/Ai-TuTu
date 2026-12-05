@@ -17,6 +17,7 @@
 @property(nonatomic) bool isAppTerminationRequested;
 @property(nonatomic, strong) NSDictionary *savedWindowState;
 @property(nonatomic) BOOL hasRestoredWindowState;
+@property(nonatomic) BOOL isRestartingForReflow;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -339,7 +340,8 @@
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
     BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
-    if(isManual || skipTerminationScreen) {
+    BOOL reflowRestart = self.isRestartingForReflow;
+    if(isManual || skipTerminationScreen || reflowRestart) {
         
         MultitaskDockManager *dock = [MultitaskDockManager shared];
         [dock removeRunningApp:self.dataUUID];
@@ -351,7 +353,9 @@
             [self.view removeFromSuperview];
         }];
         
-        if(skipTerminationScreen) {
+        if(reflowRestart) {
+            [MultitaskRelaunchManager relaunchNowWithBundleId:self.appSceneVC.bundleId dataUUID:self.dataUUID];
+        } else if(skipTerminationScreen) {
             [MultitaskRelaunchManager scheduleRelaunchIfNeededWithBundleId:self.appSceneVC.bundleId dataUUID:self.dataUUID isManualTermination:isManual];
         }
     } else {
@@ -497,22 +501,19 @@
     [self.view layoutIfNeeded];
     [self.contentView layoutIfNeeded];
     [self.appSceneVC.view layoutIfNeeded];
-    BOOL relayout = [NSUserDefaults.lcSharedDefaults boolForKey:[NSString stringWithFormat:@"LCRelayoutOnResize.%@", self.dataUUID]];
-    if (relayout) {
-        // Ask the guest to lay out at the new window size instead of only scaling the
-        // old full-screen picture. Apps that honour scene frames (bilibili, browsers)
-        // then reflow their own UI to the window.
-        CGSize contentSize = self.appSceneVC.view.bounds.size;
-        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.peripheryInsets = UIEdgeInsetsZero;
-            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
-            settings.frame = CGRectMake(0, 0, contentSize.width, contentSize.height);
-        }];
-    } else {
-        [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
-            settings.peripheryInsets = UIEdgeInsetsZero;
-            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
-        }];
+    BOOL relaunch = [NSUserDefaults.lcSharedDefaults boolForKey:[NSString stringWithFormat:@"LCRestartOnResize.%@", self.dataUUID]];
+    [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.peripheryInsets = UIEdgeInsetsZero;
+        settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+    }];
+    if (relaunch && sender.state == UIGestureRecognizerStateEnded && !self.isRestartingForReflow) {
+        // Many apps ignore scene resize, so the only way to make them reflow is to
+        // start them again at the new size. Window frame is already saved above.
+        [self saveWindowState];
+        self.isRestartingForReflow = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self.appSceneVC terminate];
+        });
     }
 }
 

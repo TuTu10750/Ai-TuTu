@@ -269,6 +269,13 @@ class MultitaskRelaunchManager: NSObject {
         pendingLock.unlock()
     }
     
+    @objc static func relaunchNow(bundleId: String, dataUUID: String) {
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            await relaunchApp(bundleId: bundleId, dataUUID: dataUUID)
+        }
+    }
+
     private static func relaunchApp(bundleId: String, dataUUID: String) async {
         guard let appModel = await MainActor.run(body: { lookupAppModel(bundleId: bundleId) }),
               appModel.appInfo.lastLaunched.distance(to: .now) > 2
