@@ -6,15 +6,15 @@ HEAD：见 `git log -1`（AutoPiP v2 + 扩展内动态取 UIApplication）
 
 ## 当前产物
 - 名称：`livecontainer-autopip-sidestore-ipa`
-- Actions run：`47503601505`（success，commit f20a85b）
+- Actions run：`47507031563`（success，commit 07fbacf）
 - 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoPiP.ipa`
-- SHA256：`b5819036433415eb6c18da0b1126e27f107269c9701414db60a1dae8921862da`
+- SHA256：`e32c31ccc3a602a3b1d5a1bce5939085c52c9dc919e045e48c186a2ea753628d`
 - 大小：约 23.85 MB
 - 内容：LiveContainer + SideStore + AutoPiP v2 + 窗口/缩放记忆
 
 ## 当前实现（v2，待真机验证）
 1. **启动**：`AppDelegate.didBecomeActive` → `prepareAutoPiP` 前台预热 `AVPictureInPictureController`（视频通话 content source）。`willResignActive` 只调 `startPictureInPicture`，0.25/0.6/1/1.8/3/5s 重试 + KVO `isPictureInPicturePossible` 触发；3 秒内仍 not possible 就重建 controller 一次（`autoRearmCount`）。
-2. **画面（v5 自启推流 + 探针）**：宿主发 `StartMirror`(5) → guest 自己起 15fps 定时器，`drawViewHierarchyInRect` 渲染 **自己的 window** → JPEG(0.7,512px) 用 `Frame`(7) 主动推给宿主（不需要回包）；v4：宿主找不到 `LCLivePlugIn`（日志 `mirror: no LivePlugIn for pid=`）时指令根本发不出去，改为宿主在共享偏好里置 `LCMirrorOn` 并发 Darwin 通知，guest 自己开推流；宿主持 `autoFrameCache` 按 pid 缓存帧，新建窗口槽位时立刻套用缓存。宿主按 pid 播到对应 `UIImageView`；`applyAutoContainerScale` 监听 PiP 视图 bounds，把整块容器等比缩进画中画窗口（修掉只看见一角）。JPEG 解码放到后台队列。宿主每 2 秒对没画面的窗口重发 `StartMirror`。`Probe`(8) 回包打印 guest 窗口尺寸，用来确认 XPC 通不通。
+2. **画面（v8 自启推流 + 探针 + bundle 对号）**：宿主发 `StartMirror`(5) → guest 自己起 15fps 定时器，`drawViewHierarchyInRect` 渲染 **自己的 window** → JPEG(0.7,512px) 用 `Frame`(7) 主动推给宿主（不需要回包）；v4：宿主找不到 `LCLivePlugIn`（日志 `mirror: no LivePlugIn for pid=`）时指令根本发不出去，改为宿主在共享偏好里置 `LCMirrorOn` 并发 Darwin 通知，guest 自己开推流；宿主持 `autoFrameCache` 按 pid 缓存帧，新建窗口槽位时立刻套用缓存。宿主按 pid 播到对应 `UIImageView`；`applyAutoContainerScale` 监听 PiP 视图 bounds，把整块容器等比缩进画中画窗口（修掉只看见一角）。JPEG 解码放到后台队列。宿主每 2 秒对没画面的窗口重发 `StartMirror`。`Probe`(8) 回包打印 guest 窗口尺寸，用来确认 XPC 通不通。
 2.1 **与单一 app 画中画共存**：单应用 PiP 活跃时 `startAutoPiP` 直接放弃（不再 stop→抢），`startPiPWithVC` 会先彻底拆掉自动 PiP 的 controller。
 3. **不改视图树**：不搬 contentView / windowHostingView / rootViewController.view；PiP 里只有位图 + LC 背景快照。
 4. **诊断**：`Documents/LC-AutoPiP.log`（Files 可直接取出），设置页「测试自动画中画」3 秒未起来会弹诊断窗。
