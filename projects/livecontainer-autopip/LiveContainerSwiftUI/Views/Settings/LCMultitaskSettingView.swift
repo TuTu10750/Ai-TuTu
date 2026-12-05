@@ -55,6 +55,13 @@ struct LCMultitaskSettingView: View {
                     Toggle(isOn: $windowStateMemory) {
                         Text("lc.settings.windowStateMemory".loc)
                     }
+                    Button {
+                        if #available(iOS 16.0, *) {
+                            PiPManager.shared.startAutoPiP()
+                        }
+                    } label: {
+                        Text("lc.settings.testAutoPiP".loc)
+                    }
                     Toggle(isOn: $skipTerminatedScreen) {
                         Text("lc.settings.skipTerminatedScreen".loc)
                     }
