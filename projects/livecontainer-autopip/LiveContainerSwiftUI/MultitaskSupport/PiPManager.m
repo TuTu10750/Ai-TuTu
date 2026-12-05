@@ -695,23 +695,20 @@ static PiPManager* sharedInstance = nil;
 - (void)stopAutoPiPIfNeeded {
     if (!self.autoPipMode) return;
     if (self.pipController.isPictureInPictureActive) {
-        // Control Center / notification shade also resign+become active. Do not kill a
-        // PiP session we just started; re-check once the app is really back in front.
-        if (CACurrentMediaTime() - self.autoStartAttemptTime < 1.5) {
-            __weak typeof(self) weakSelf = self;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
-                    [weakSelf stopAutoPiPIfNeeded];
-                }
-            });
-            return;
-        }
-        self.autoPendingStart = NO;
-        [self.pipController stopPictureInPicture];
-    } else {
-        self.autoPendingStart = NO;
+        // Do NOT stop an active mirror here. Becoming active is also what happens
+        // when the user taps the PiP window; the system then asks us to restore and
+        // stops PiP itself. Killing it here made every session die ~1.8s after start.
+        return;
+    }
+    if (!self.autoPendingStart) {
         [self restoreAutoPiP];
     }
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL restored))completionHandler {
+    LCPiPLog(@"restore UI requested (auto=%d)", self.autoPipMode);
+    if (completionHandler) completionHandler(YES);
 }
 
 - (void)restoreAutoPiP {
