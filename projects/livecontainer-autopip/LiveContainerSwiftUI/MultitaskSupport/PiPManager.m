@@ -114,6 +114,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval autoLastStartCall;
 @property(nonatomic) CFTimeInterval autoLastStartRequest;
 @property(nonatomic) BOOL autoLoggedFirstFrame;
+@property(nonatomic) BOOL autoLiveViews;
 @property(nonatomic) CFTimeInterval autoLastProbe;
 @property(nonatomic, copy) NSString *autoLastProbeResult;
 @property(nonatomic) NSUInteger autoFrameCount;
@@ -360,11 +361,69 @@ static PiPManager* sharedInstance = nil;
 
     self.autoPipMode = YES;
     self.autoArmed = YES;
-    [self broadcastMirrorState:YES];
+    self.autoLiveViews = YES;
     [self syncAutoPiPItems];
     LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d", size.width, size.height,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible);
     return YES;
+}
+
+// Live-view mode: reuse the exact mechanism the working single-app PiP uses.
+// Each guest scene keeps rendering itself; we only move its content view into the
+// Picture in Picture controller and freeze the scene settings so it is not pushed
+// offscreen by the host.
+- (NSArray<DecoratedAppSceneViewController *> *)decoratedWindowsInHost {
+    NSMutableArray *windows = [NSMutableArray array];
+    UIView *host = [self autoHostView];
+    for (UIView *view in host.subviews) {
+        DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
+        if (decorated) [windows addObject:decorated];
+    }
+    return windows;
+}
+
+- (void)attachLiveViews {
+    UIView *host = [self autoHostView];
+    if (!host || !self.autoContainer) return;
+    NSInteger moved = 0;
+    for (UIView *view in host.subviews) {
+        DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
+        if (!decorated || view.hidden) continue;
+        AppSceneViewController *svc = decorated.appSceneVC;
+        UIView *content = svc.contentView;
+        if (!content) continue;
+        CGRect rect = [view convertRect:view.bounds toView:host];
+        if (rect.size.width < 1 || rect.size.height < 1) rect = view.frame;
+        if (rect.size.width < 1 || rect.size.height < 1) continue;
+        svc.shouldIgnoreSceneUpdates = YES;
+        [svc setBackgroundNotificationEnabled:NO];
+        content.transform = CGAffineTransformIdentity;
+        content.frame = rect;
+        [self.autoContainer addSubview:content];
+        moved++;
+    }
+    LCPiPLog(@"live views attached: %ld", (long)moved);
+}
+
+- (void)detachLiveViews {
+    UIView *host = [self autoHostView];
+    for (UIView *view in host.subviews) {
+        DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
+        if (!decorated) continue;
+        AppSceneViewController *svc = decorated.appSceneVC;
+        UIView *content = svc.contentView;
+        if (!content || content.superview != self.autoContainer) continue;
+        [svc.view insertSubview:content atIndex:0];
+        content.transform = CGAffineTransformIdentity;
+        content.frame = svc.view.bounds;
+        CGFloat scale = decorated.scaleRatio > 0 ? decorated.scaleRatio : 1.0;
+        if (scale != 1.0) {
+            content.transform = CGAffineTransformMakeScale(scale, scale);
+            content.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+        }
+        svc.shouldIgnoreSceneUpdates = NO;
+        [svc setBackgroundNotificationEnabled:YES];
+    }
 }
 
 - (void)startMirroringForItem:(LCPiPWindowItem *)item {
@@ -708,7 +767,6 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     [self startAutoFramePipeline];
-    [self broadcastMirrorActive:YES];
     self.autoPendingStart = YES;
     self.autoRearmCount = 0;
     self.autoTransitionStarted = NO;
@@ -785,6 +843,10 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)restoreAutoPiP {
+    if (self.autoLiveViews) {
+        [self detachLiveViews];
+        self.autoLiveViews = NO;
+    }
     [self stopAutoFramePipeline];
     for (LCPiPWindowItem *item in self.autoItems) {
         [self stopMirroringForItem:item];
@@ -842,6 +904,10 @@ static PiPManager* sharedInstance = nil;
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     if (self.autoPipMode) {
         self.autoTransitionStarted = YES;
+        if (self.autoLiveViews) {
+            [self attachLiveViews];
+            [self applyAutoContainerScale];
+        }
         LCPiPLog(@"willStart (auto)");
         return;
     }
@@ -867,6 +933,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode) {
         self.autoPendingStart = NO;
         self.autoTransitionStarted = NO;
+        if (self.autoLiveViews) [self attachLiveViews];
         [self applyAutoContainerScale];
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
