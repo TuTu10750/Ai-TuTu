@@ -7,6 +7,7 @@
 #include "PiPManager.h"
 @import CoreMedia;
 @import CoreVideo;
+@import ReplayKit;
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
 #include "../../LiveContainer/utils.h"
@@ -186,6 +187,26 @@ static PiPManager* sharedInstance = nil;
     CFRelease(sb);
 }
 
+- (void)startAutoPiPCapture {
+    if (![RPScreenRecorder sharedRecorder].isAvailable) return;
+    self.autoPiPRecorder = [RPScreenRecorder sharedRecorder];
+    __weak typeof(self) weakSelf = self;
+    [self.autoPiPRecorder startCaptureWithHandler:^(CMSampleBufferRef sampleBuffer, RPSampleBufferType bufferType, NSError *error) {
+        if (error || !sampleBuffer || bufferType != RPSampleBufferTypeVideo) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self.autoPiPLayer) return;
+            if ([self.autoPiPLayer respondsToSelector:@selector(enqueueSampleBuffer:)]) {
+                [self.autoPiPLayer enqueueSampleBuffer:sampleBuffer];
+            } else {
+                [self.autoPiPLayer.sampleBufferRenderer enqueueSampleBuffer:sampleBuffer];
+            }
+        });
+    } completionHandler:^(NSError *error) {
+        NSLog(@"ReplayKit startCapture error: %@", error);
+    }];
+}
+
 - (void)startAutoPiP {
     if (self.autoPipMode) {
         if (self.pipController.isPictureInPictureActive) return;
@@ -194,14 +215,6 @@ static PiPManager* sharedInstance = nil;
     if (self.pipController.isPictureInPictureActive) return;
     UIWindow *window = [self lcKeyWindow];
     if (!window) return;
-    UIImage *img = [self lcSnapshotWindow:window];
-    if (!img) {
-        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(2, 2)];
-        img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [[UIColor blackColor] setFill];
-            UIRectFill(CGRectMake(0, 0, 2, 2));
-        }];
-    }
     [self configurePiPAudioSession];
 
     self.autoPiPWindow = window;
@@ -217,13 +230,6 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPLayer.frame = self.autoPiPLayerHost.bounds;
     [self.autoPiPLayerHost.layer addSublayer:self.autoPiPLayer];
     [window addSubview:self.autoPiPLayerHost];
-    CMTimebaseRef tb = NULL;
-    if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
-        self.autoPiPLayer.controlTimebase = tb;
-        CMTimebaseSetRate(tb, 1.0);
-        CFRelease(tb);
-    }
-    [self enqueueAutoPiPFrame];
 
     AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithSampleBufferDisplayLayer:self.autoPiPLayer playbackDelegate:self];
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
@@ -233,23 +239,17 @@ static PiPManager* sharedInstance = nil;
     [self.pipController setValue:@1 forKey:@"controlsStyle"];
     [self.pipController startPictureInPicture];
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [self startAutoPiPCapture];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) {
-            [self restoreAutoPiP];
-        }
+        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self restoreAutoPiP];
     });
-    self.autoPiPTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
-        [self enqueueAutoPiPFrame];
-    }];
 }
 
 - (void)stopAutoPiPIfNeeded {
@@ -262,6 +262,8 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)restoreAutoPiP {
+    if (self.autoPiPRecorder.isRecording) [self.autoPiPRecorder stopCaptureWithHandler:nil];
+    self.autoPiPRecorder = nil;
     [self.autoPiPTimer invalidate];
     self.autoPiPTimer = nil;
     [self.autoPiPSnapshotView removeFromSuperview];
