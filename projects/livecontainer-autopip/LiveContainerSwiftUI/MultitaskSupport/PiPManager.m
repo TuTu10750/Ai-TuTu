@@ -28,14 +28,6 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) NSUInteger autoPiPHostIndex;
 @property(nonatomic) CGRect autoPiPHostFrame;
 @property(nonatomic, strong) UIImageView *autoPiPBackgroundView;
-- (void)pictureInPictureController:(AVPictureInPictureController *)controller setPlaying:(BOOL)playing {}
-- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)controller {
-    return CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity);
-}
-- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)controller { return NO; }
-- (void)pictureInPictureController:(AVPictureInPictureController *)controller didTransitionToRenderSize:(CMVideoDimensions)newRenderSize {}
-- (void)pictureInPictureController:(AVPictureInPictureController *)controller skipByInterval:(CMTime)skipInterval completionHandler:(void (^)(void))completionHandler { if (completionHandler) completionHandler(); }
-
 @end
 
 
@@ -303,5 +295,13 @@ static PiPManager* sharedInstance = nil;
     CGAffineTransform transform1 = CGAffineTransformScale(CGAffineTransformIdentity, rect.size.width / self.displayingVC.contentView.bounds.size.width/scale,rect.size.height /self.displayingVC.contentView.bounds.size.height/scale);
     self.pipVideoCallContentView.transform = transform1;
 }
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller setPlaying:(BOOL)playing {}
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)controller {
+    return CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity);
+}
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)controller { return NO; }
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller didTransitionToRenderSize:(CMVideoDimensions)newRenderSize {}
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller skipByInterval:(CMTime)skipInterval completionHandler:(void (^)(void))completionHandler { if (completionHandler) completionHandler(); }
 
 @end
