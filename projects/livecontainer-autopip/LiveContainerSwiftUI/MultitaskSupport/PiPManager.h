@@ -14,6 +14,9 @@ API_AVAILABLE(ios(16.0))
 @interface PiPManager : NSObject<AVPictureInPictureControllerDelegate>
 @property (class, nonatomic, readonly) PiPManager *shared;
 @property (nonatomic, readonly) bool isPiP;
+@property (nonatomic, readonly) BOOL isAutoPiPActive;
+- (void)prepareAutoPiP;
+- (NSString *)autoPiPDiagnostics;
 - (BOOL)isPiPWithVC:(AppSceneViewController*)vc;
 - (BOOL)isPiPWithDecoratedVC:(UIViewController*)vc;
 - (void)stopPiP;

@@ -218,4 +218,39 @@ static NSError *LCProcessError(NSString *description) {
     [NSUserDefaults.lcUserDefaults setObject:[NSString stringWithFormat:@"LivePlugIn encountered an error: %@", error.localizedDescription] forKey:@"error"];
 }
 
+- (void)requestFrameWithMaxWidth:(double)maxWidth
+                      completion:(void (^)(NSData *jpeg, double width, double height, NSError *error))completion {
+    if (!completion) return;
+    xpc_connection_t connection = self.connection;
+    if (!connection || self.finished) {
+        completion(nil, 0, 0, LCProcessError(@"Guest process is not connected"));
+        return;
+    }
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(message, "cmd", LCLivePlugInCommandCaptureFrame);
+    xpc_dictionary_set_double(message, "maxWidth", maxWidth > 0 ? maxWidth : 512.0);
+    xpc_connection_send_message_with_reply(connection, message, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(xpc_object_t reply) {
+        if (!reply || xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
+            completion(nil, 0, 0, LCProcessError(@"Frame request failed"));
+            return;
+        }
+        const char *failure = xpc_dictionary_get_string(reply, "error");
+        if (failure) {
+            completion(nil, 0, 0, LCProcessError([NSString stringWithUTF8String:failure]));
+            return;
+        }
+        size_t length = 0;
+        const void *bytes = xpc_dictionary_get_data(reply, "jpeg", &length);
+        if (!bytes || length == 0) {
+            completion(nil, 0, 0, LCProcessError(@"Guest returned an empty frame"));
+            return;
+        }
+        NSData *data = [NSData dataWithBytes:bytes length:length];
+        completion(data,
+                   xpc_dictionary_get_double(reply, "width"),
+                   xpc_dictionary_get_double(reply, "height"),
+                   nil);
+    });
+}
+
 @end

@@ -20,6 +20,47 @@
 
 @end
 
+static BOOL LCGuestCapturing = NO;
+
+// Runs on the guest's main thread. Renders the guest app's own window into a small
+// JPEG so the host can composite it into the PiP window at a low, steady cost.
+static NSData *LCCaptureGuestFrame(CGFloat maxWidth, CGSize *outSize) {
+    if (![NSThread isMainThread] || LCGuestCapturing) return nil;
+    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    if (!window || window.hidden || window.bounds.size.width < 2 || window.bounds.size.height < 2) {
+        window = nil;
+        for (UIWindow *candidate in [UIApplication sharedApplication].windows) {
+            if (!candidate.hidden && candidate.bounds.size.width >= 2 && candidate.bounds.size.height >= 2) {
+                window = candidate;
+                break;
+            }
+        }
+    }
+    if (!window) return nil;
+    CGSize size = window.bounds.size;
+    UIImage *image = nil;
+    LCGuestCapturing = YES;
+    @try {
+        CGFloat ratio = maxWidth > 0 ? (maxWidth / MAX(size.width, 1.0)) : 1.0;
+        ratio = MIN(MAX(ratio, 0.25), 2.0);
+        // Never downscale below the point size (scale 1 = one pixel per point).
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+        format.scale = ratio;
+        format.opaque = YES;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+        }];
+    } @catch (NSException *exception) {
+        image = nil;
+    } @finally {
+        LCGuestCapturing = NO;
+    }
+    if (!image) return nil;
+    if (outSize) *outSize = size;
+    return UIImageJPEGRepresentation(image, 0.7);
+}
+
 @implementation LivePlugInHandler
 static NSDictionary *retrievedAppInfo;
 static xpc_connection_t hostConnection;
@@ -91,11 +132,31 @@ static xpc_connection_t hostConnection;
     __block BOOL configured = NO;
     __block BOOL acceptingConfiguration = YES;
     xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
-        if (xpc_get_type(event) == XPC_TYPE_ERROR) {
-            
+        xpc_type_t type = xpc_get_type(event);
+        if (type == XPC_TYPE_ERROR) {
             return;
         }
-        
+        if (type != XPC_TYPE_DICTIONARY) return;
+        if (xpc_dictionary_get_int64(event, "cmd") != LCLivePlugInCommandCaptureFrame) return;
+        double maxWidth = xpc_dictionary_get_double(event, "maxWidth");
+        if (maxWidth <= 0) maxWidth = 512.0;
+        xpc_object_t reply = xpc_dictionary_create_reply(event);
+        if (!reply) return;
+        // Capture on the guest's main thread: this process owns the real app window,
+        // so drawViewHierarchyInRect sees locally rendered content (including remote
+        // layers such as WKWebView / Metal) that the host can never snapshot.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CGSize capturedSize = CGSizeZero;
+            NSData *frame = LCCaptureGuestFrame(maxWidth, &capturedSize);
+            if (frame.length == 0) {
+                xpc_dictionary_set_string(reply, "error", "guest window unavailable");
+            } else {
+                xpc_dictionary_set_data(reply, "jpeg", frame.bytes, frame.length);
+                xpc_dictionary_set_double(reply, "width", capturedSize.width);
+                xpc_dictionary_set_double(reply, "height", capturedSize.height);
+            }
+            xpc_connection_send_message(connection, reply);
+        });
     });
     xpc_connection_resume(connection);
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);

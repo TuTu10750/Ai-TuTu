@@ -27,7 +27,11 @@
 - 记忆开关：多任务设置里「记忆窗口位置与大小」，键 `LCWindowStateMemory`，默认开。
 - 自动 PiP 开关：多任务设置「切后台自动画中画」，键 `LCAutoPiPOnBackground`。
 - 手动测试按钮：多任务设置「测试自动画中画」。
-- 当前 PiP 实现：`PiPManager.m` 的 `startAutoPiP`，使用 `snapshotViewAfterScreenUpdates:` 镜像每个 Decorated 窗口，放进 `AVPictureInPictureVideoCallViewController`，0.2 秒刷新一次；不搬任何活视图。
+- 当前 PiP 实现（v2，真帧流）：`PiPManager.m`
+  - 前台预热：`prepareAutoPiP` 在 `didBecomeActive` 建好 `AVPictureInPictureController`，切后台只调 `startPictureInPicture`，消除「后台才建 controller → 永远不启动」的竞态。
+  - 画面来源：**guest 进程自己截自己的窗口**。新增 XPC 命令 `LCLivePlugInCommandCaptureFrame`，LiveProcess 里 `LCCaptureGuestFrame` 用 `drawViewHierarchyInRect` 渲染自己 window → JPEG(0.7, 512px 宽) → 回包；宿主把每帧塞进对应窗口的 UIImageView，15fps。
+  - 不搬任何活视图，LC 视图树零改动；跨进程内容（游戏 Metal、WKWebView）也能拿到。
+  - 诊断：`Documents/LC-AutoPiP.log`，设置页「测试自动画中画」失败会弹诊断。
 - 自动触发：`AppDelegate.swift` 监听 `willResignActive` 立即调用 `startAutoPiP`，`didEnterBackground` 兜底；0.6/1.2 秒补启动，3 秒 watchdog。
 
 ## 3. 关键源码位置
@@ -55,6 +59,7 @@
 4. 搬 `keyWindow.rootViewController.view` → 仍可能白屏。
 5. `AVSampleBufferDisplayLayer` + `drawViewHierarchy`/`layer renderInContext` 截图 → 黑屏或只截到 LC 本地 UI，guest 远程 scene 白。
 6. ReplayKit `RPScreenRecorder` → 与用户录屏冲突、重复弹权限、后台采集被停。
+6.5 宿主侧 `snapshotView` / `renderInContext` / `drawViewHierarchy` 截 Decorated 窗口 → 跨进程 scene 永远白/黑，别回头。真帧只能从 guest 进程内部截（已实现）。
 7. iOS 27 `sampleBufferReceiver` API → 当前 GitHub runner 是 Xcode 26.6/iOS 26.5 SDK，编译不了；需要 Xcode 27 构建机。
 
 ## 5. 当前已知缺陷
@@ -65,6 +70,7 @@
 - 局部缩放闪屏：窗口 frame 与 scene settings 更新不同步时可能闪一下。
 
 ## 6. 下一步建议（按优先级）
+0. **（已完成 v2）** PiP 启动竞态 + 真帧流：见第 2 节。剩下要验证的是真机是否出画中画、帧率与点击是否正常。
 1. **验证 SnapshotView 镜像是否包含 guest 远程 scene**：
    - 在 `refreshAutoPiPSnapshots` 里把每个 snapshot 存成 PNG 到 `Documents/pip-snap-*.png`，让用户从 Files 发回；确认白屏是 snapshot 本身白，还是 PiP 容器渲染问题。
 2. **若 snapshot 白屏**：改用 XPC 帧流：

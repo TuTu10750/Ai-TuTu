@@ -10,6 +10,79 @@
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
 #include "../../LiveContainer/utils.h"
+#include "../../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
+
+#pragma mark - Diagnostics
+// Written to Documents/LC-AutoPiP.log so the file can be pulled out through Files.app
+// (UIFileSharingEnabled is on) and the last lines are shown by the test button alert.
+static NSMutableArray<NSString *> *LCPiPDiagLines(void) {
+    static NSMutableArray *lines;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ lines = [NSMutableArray array]; });
+    return lines;
+}
+
+static NSString *LCPiPDiagFilePath(void) {
+    static NSString *path;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        path = [docs stringByAppendingPathComponent:@"LC-AutoPiP.log"];
+    });
+    return path;
+}
+
+static void LCPiPLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = @"HH:mm:ss.SSS";
+    NSString *line = [NSString stringWithFormat:@"[%@] %@", [formatter stringFromDate:[NSDate date]], message];
+    NSLog(@"[AutoPiP] %@", line);
+    @synchronized (LCPiPDiagLines()) {
+        [LCPiPDiagLines() addObject:line];
+        while (LCPiPDiagLines().count > 80) {
+            [LCPiPDiagLines() removeObjectAtIndex:0];
+        }
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *path = LCPiPDiagFilePath();
+        if (!path) return;
+        NSFileManager *manager = [NSFileManager defaultManager];
+        NSDictionary *attributes = [manager attributesOfItemAtPath:path error:nil];
+        if (attributes && [attributes fileSize] > 256 * 1024) {
+            [manager removeItemAtPath:path error:nil];
+        }
+        NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+        if (![manager fileExistsAtPath:path]) {
+            [data writeToFile:path atomically:YES];
+            return;
+        }
+        NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!handle) return;
+        @try {
+            [handle seekToEndOfFile];
+            [handle writeData:data];
+        } @catch (__unused NSException *exception) {
+        }
+        [handle closeFile];
+    });
+}
+
+static char kAutoPiPPossibleContext;
+
+#pragma mark - Per window frame slot
+@interface LCPiPWindowItem : NSObject
+@property(nonatomic, weak) DecoratedAppSceneViewController *decorated;
+@property(nonatomic, strong) UIImageView *imageView;
+@property(nonatomic) BOOL requestInFlight;
+@property(nonatomic) CFTimeInterval requestStartedAt;
+@end
+
+@implementation LCPiPWindowItem
+@end
 
 API_AVAILABLE(ios(16.0))
 @interface PiPManager() <AVPictureInPictureSampleBufferPlaybackDelegate>
@@ -19,17 +92,20 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) AppSceneViewController* displayingVC;
 @property(nonatomic) BOOL autoPipMode;
 @property(nonatomic, strong) NSMutableArray<NSDictionary*>* autoPipSaved;
-@property(nonatomic, strong) NSTimer *autoPiPTimer;
-@property(nonatomic, strong) UIImageView *autoPiPSnapshotView;
-@property(nonatomic, strong) NSMutableArray<UIView*> *autoPiPSnapshotViews;
 @property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
 @property(nonatomic, strong) UIView *autoPiPLayerHost;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
-@property(nonatomic, strong) UIView *autoPiPHostView;
-@property(nonatomic, weak) UIView *autoPiPHostSuper;
-@property(nonatomic) NSUInteger autoPiPHostIndex;
-@property(nonatomic) CGRect autoPiPHostFrame;
-@property(nonatomic, strong) UIImageView *autoPiPBackgroundView;
+@property(nonatomic, strong) UIView *autoPiPBackgroundView;
+// Auto PiP: live guest frame mirroring, no view reparenting at all.
+@property(nonatomic, strong) UIView *autoContainer;
+@property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
+@property(nonatomic) dispatch_source_t autoFrameTimer;
+@property(nonatomic) BOOL autoArmed;
+@property(nonatomic) BOOL autoPendingStart;
+@property(nonatomic, copy) NSString *autoLastError;
+@property(nonatomic) CFTimeInterval autoStartAttemptTime;
+@property(nonatomic) NSUInteger autoFrameCount;
+@property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
 @end
 
 
@@ -51,6 +127,32 @@ static PiPManager* sharedInstance = nil;
     return self.pipController.isPictureInPictureActive;
 }
 
+- (BOOL)isAutoPiPActive {
+    return self.autoPipMode && self.pipController.isPictureInPictureActive;
+}
+
+- (NSString *)autoPiPDiagnostics {
+    NSMutableString *text = [NSMutableString string];
+    [text appendFormat:@"supported=%d armed=%d active=%d possible=%d windows=%lu\n",
+        [AVPictureInPictureController isPictureInPictureSupported],
+        self.autoArmed,
+        [self isAutoPiPActive],
+        self.pipController.isPictureInPicturePossible,
+        (unsigned long)self.autoItems.count];
+    if (self.autoLastError.length) {
+        [text appendFormat:@"lastError=%@\n", self.autoLastError];
+    }
+    [text appendString:@"--- log ---\n"];
+    @synchronized (LCPiPDiagLines()) {
+        NSArray *lines = [LCPiPDiagLines() copy];
+        NSUInteger start = lines.count > 24 ? lines.count - 24 : 0;
+        for (NSUInteger i = start; i < lines.count; i++) {
+            [text appendFormat:@"%@\n", lines[i]];
+        }
+    }
+    return text;
+}
+
 - (BOOL)isPiPWithVC:(AppSceneViewController*)vc {
     return self.pipController.isPictureInPictureActive && self.displayingVC == vc;
 }
@@ -63,40 +165,11 @@ static PiPManager* sharedInstance = nil;
     NSError* error = nil;
     [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
     [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
+    self.autoBackgroundTask = UIBackgroundTaskInvalid;
     return self;
 }
 
-- (void)startPiPWithVC:(AppSceneViewController*)vc {
-    [self.pipController stopPictureInPicture];
-    if(self.displayingVC) {
-        [self.displayingDecoratedVC unminimizeWindowPiP];
-        [self pictureInPictureControllerDidStopPictureInPicture:self.pipController];
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        self.displayingVC = vc;
-        self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        self.pipVideoCallViewController.preferredContentSize = vc.view.bounds.size;
-        if(vc.usesHostingControllerAPI) {
-            self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
-            //self.pipVideoCallContentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
-            self.pipVideoCallContentView.layer.position = CGPointMake(0, 0);
-            [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
-        } else {
-            self.pipVideoCallContentView = vc.contentView;
-        }
-        AVPictureInPictureControllerContentSource* contentSource =  [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:vc.view contentViewController:self.pipVideoCallViewController];
-        self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:contentSource];
-        self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
-        self.pipController.delegate = self;
-        [self.pipController setValue:@1 forKey:@"controlsStyle"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self.pipController startPictureInPicture];
-        });
-    });
-
-}
-
+#pragma mark - Shared helpers
 - (UIWindow *)lcKeyWindow {
     UIApplication *app = [UIApplication sharedApplication];
     for (UIScene *scene in app.connectedScenes) {
@@ -128,173 +201,398 @@ static PiPManager* sharedInstance = nil;
     }];
 }
 
-- (void)updateAutoPiPSnapshot {
-    if (!self.autoPipMode || !self.autoPiPSnapshotView) return;
-    UIImage *img = [self lcSnapshotWindow:self.autoPiPWindow];
-    if (img) self.autoPiPSnapshotView.image = img;
+- (UIView *)findViewNamed:(NSString *)className inView:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth < 0) return nil;
+    if ([NSStringFromClass(view.class) containsString:className]) return view;
+    for (UIView *subview in view.subviews) {
+        UIView *found = [self findViewNamed:className inView:subview depth:depth - 1];
+        if (found) return found;
+    }
+    return nil;
 }
 
-- (void)enqueueAutoPiPFrame {
-    if (!self.autoPipMode || !self.autoPiPLayer) return;
-    UIWindow *window = self.autoPiPWindow;
-    if (!window) return;
-    BOOL hostHidden = self.autoPiPLayerHost.hidden;
-    self.autoPiPLayerHost.hidden = YES;
-    UIImage *img = [self lcSnapshotWindow:window];
-    self.autoPiPLayerHost.hidden = hostHidden;
-    if (!img) return;
-    CGFloat scale = 2.0;
-    size_t w = (size_t)(img.size.width * scale);
-    size_t h = (size_t)(img.size.height * scale);
-    if (w < 2 || h < 2) return;
-    NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
-    CVPixelBufferRef px = NULL;
-    if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &px) != kCVReturnSuccess || !px) return;
-    CVPixelBufferLockBaseAddress(px, 0);
-    void *base = CVPixelBufferGetBaseAddress(px);
-    size_t bytesPerRow = CVPixelBufferGetBytesPerRow(px);
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(base, w, h, 8, bytesPerRow, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(cs);
-    if (ctx) {
-        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img.CGImage);
-        CGContextRelease(ctx);
-    }
-    CVPixelBufferUnlockBaseAddress(px, 0);
-    CMVideoFormatDescriptionRef fmt = NULL;
-    if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, px, &fmt) != noErr) {
-        CVPixelBufferRelease(px);
-        return;
-    }
-    CMSampleTimingInfo timing = { CMTimeMake(1, 30), CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
-    CMSampleBufferRef sb = NULL;
-    OSStatus st = CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, px, fmt, &timing, &sb);
-    CFRelease(fmt);
-    CVPixelBufferRelease(px);
-    if (st != noErr || !sb) return;
-    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sb, true);
-    if (attachments && CFArrayGetCount(attachments) > 0) {
-        CFMutableDictionaryRef d = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-        CFDictionarySetValue(d, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
-    }
-    if ([self.autoPiPLayer respondsToSelector:@selector(enqueueSampleBuffer:)]) {
-        [self.autoPiPLayer enqueueSampleBuffer:sb];
-    } else {
-        AVSampleBufferVideoRenderer *renderer = self.autoPiPLayer.sampleBufferRenderer;
-        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [renderer flush];
-        [renderer enqueueSampleBuffer:sb];
-    }
-    CFRelease(sb);
-}
-
-- (void)refreshAutoPiPSnapshots {
-    if (!self.autoPipMode || !self.autoPiPBackgroundView) return;
-    for (UIView *v in self.autoPiPSnapshotViews) [v removeFromSuperview];
-    [self.autoPiPSnapshotViews removeAllObjects];
-    UIView *container = self.pipVideoCallContentView;
-    if (!container) return;
+- (UIView *)autoHostView {
     Class dockClass = NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager");
     if (!dockClass) dockClass = NSClassFromString(@"MultitaskDockManager");
-    id dock = [dockClass performSelector:@selector(shared)];
-    UIView *host = [dock valueForKey:@"windowHostingView"];
-    if (!host) return;
-    for (UIView *v in host.subviews) {
-        UIView *snap = [v snapshotViewAfterScreenUpdates:NO];
-        if (!snap) continue;
-        snap.frame = v.frame;
-        [container addSubview:snap];
-        [self.autoPiPSnapshotViews addObject:snap];
+    if (dockClass) {
+        id dock = [dockClass performSelector:@selector(shared)];
+        if (dock) {
+            id host = nil;
+            @try {
+                host = [dock valueForKey:@"windowHostingView"];
+            } @catch (__unused NSException *exception) {
+                host = nil;
+            }
+            if ([host isKindOfClass:UIView.class]) return host;
+        }
+    }
+    // Fallback that does not depend on the Swift symbol name or KVC.
+    UIView *root = [self lcKeyWindow].rootViewController.view;
+    UIView *found = [self findViewNamed:@"VirtualWindowsHostView" inView:root depth:12];
+    if (found) return found;
+    return nil;
+}
+
+- (DecoratedAppSceneViewController *)decoratedForWindowView:(UIView *)view {
+    id responder = view;
+    NSUInteger guard = 0;
+    while (responder && ![responder isKindOfClass:UIViewController.class] && guard < 16) {
+        responder = [responder nextResponder];
+        guard++;
+    }
+    if ([responder isKindOfClass:DecoratedAppSceneViewController.class]) {
+        return responder;
+    }
+    return nil;
+}
+
+#pragma mark - Auto PiP (foreground pre-arm + live guest frames)
+// PiP with a video-call content source is only reliable when the controller already
+// exists and reports isPictureInPicturePossible=YES *before* the app resigns active.
+// Arming while still foreground removes that race entirely.
+- (BOOL)armAutoPiP {
+    if (self.autoPipMode && self.pipController) return YES;
+    if (![AVPictureInPictureController isPictureInPictureSupported]) {
+        LCPiPLog(@"arm: PiP unsupported on this device");
+        return NO;
+    }
+    UIWindow *window = [self lcKeyWindow];
+    if (!window) {
+        LCPiPLog(@"arm: no key window yet");
+        return NO;
+    }
+    UIView *host = [self autoHostView];
+    if (!host) {
+        LCPiPLog(@"arm: MultitaskDockManager/windowHostingView unavailable");
+        return NO;
+    }
+
+    CGSize size = host.bounds.size;
+    if (size.width < 2 || size.height < 2) size = window.bounds.size;
+    if (size.width < 2 || size.height < 2) {
+        LCPiPLog(@"arm: host has zero size");
+        return NO;
+    }
+
+    [self configurePiPAudioSession];
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+    container.backgroundColor = UIColor.blackColor;
+    container.clipsToBounds = YES;
+
+    BOOL oldHidden = host.hidden;
+    host.hidden = YES;
+    UIImage *background = [self lcSnapshotWindow:window];
+    host.hidden = oldHidden;
+    if (background) {
+        UIImageView *backgroundView = [[UIImageView alloc] initWithFrame:container.bounds];
+        backgroundView.contentMode = UIViewContentModeScaleAspectFit;
+        backgroundView.image = background;
+        [container addSubview:backgroundView];
+        self.autoPiPBackgroundView = backgroundView;
+    }
+
+    self.autoContainer = container;
+    self.autoItems = [NSMutableArray array];
+    self.pipVideoCallContentView = container;
+    self.autoPiPWindow = window;
+
+    AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
+    videoCallVC.preferredContentSize = size;
+    videoCallVC.view.backgroundColor = UIColor.blackColor;
+    videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
+    [videoCallVC.view addSubview:container];
+    self.pipVideoCallViewController = videoCallVC;
+
+    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:host contentViewController:videoCallVC];
+    self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
+    self.pipController.delegate = self;
+    self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
+    @try {
+        [self.pipController setValue:@1 forKey:@"controlsStyle"];
+    } @catch (__unused NSException *exception) {
+        LCPiPLog(@"claim: controlsStyle unavailable, ignored");
+    }
+    [self.pipController addObserver:self forKeyPath:@"isPictureInPicturePossible" options:NSKeyValueObservingOptionNew context:&kAutoPiPPossibleContext];
+
+    self.autoPipMode = YES;
+    self.autoArmed = YES;
+    [self syncAutoPiPItems];
+    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d", size.width, size.height,
+             (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible);
+    return YES;
+}
+
+- (void)syncAutoPiPItems {
+    UIView *host = [self autoHostView];
+    UIView *container = self.autoContainer;
+    if (!host || !container || !self.autoPipMode) return;
+    NSMutableArray<LCPiPWindowItem *> *live = [NSMutableArray array];
+    for (UIView *view in host.subviews) {
+        DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
+        if (!decorated) continue;
+        LCPiPWindowItem *item = nil;
+        for (LCPiPWindowItem *existing in self.autoItems) {
+            if (existing.decorated == decorated) {
+                item = existing;
+                break;
+            }
+        }
+        if (!item) {
+            item = [LCPiPWindowItem new];
+            item.decorated = decorated;
+            item.imageView = [[UIImageView alloc] initWithFrame:CGRectZero];
+            item.imageView.contentMode = UIViewContentModeScaleToFill;
+            item.imageView.clipsToBounds = YES;
+            item.imageView.backgroundColor = UIColor.clearColor;
+            [container addSubview:item.imageView];
+            LCPiPLog(@"window slot added: %@ pid=%d", decorated.title, decorated.appSceneVC.pid);
+        }
+        CGRect rect = [decorated.contentView convertRect:decorated.contentView.bounds toView:host];
+        if (CGRectIsEmpty(rect) || rect.size.width < 1 || rect.size.height < 1) rect = view.frame;
+        item.imageView.frame = rect;
+        BOOL hidden = view.hidden || view.alpha < 0.05;
+        item.imageView.hidden = hidden;
+        [live addObject:item];
+    }
+    for (LCPiPWindowItem *existing in self.autoItems) {
+        if (![live containsObject:existing]) {
+            [existing.imageView removeFromSuperview];
+        }
+    }
+    self.autoItems = live;
+}
+
+- (void)startAutoFramePipeline {
+    if (self.autoFrameTimer) return;
+    dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.autopip.frames", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    uint64_t interval = NSEC_PER_SEC / 15;
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        PiPManager *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [strongSelf captureAutoPiPFrames];
+        });
+    });
+    dispatch_resume(timer);
+    self.autoFrameTimer = timer;
+    LCPiPLog(@"frame pipeline started at 15 fps");
+}
+
+- (void)stopAutoFramePipeline {
+    if (!self.autoFrameTimer) return;
+    dispatch_source_cancel(self.autoFrameTimer);
+    self.autoFrameTimer = nil;
+    for (LCPiPWindowItem *item in self.autoItems) {
+        item.requestInFlight = NO;
+    }
+    LCPiPLog(@"frame pipeline stopped (%lu frames)", (unsigned long)self.autoFrameCount);
+}
+
+- (void)captureAutoPiPFrames {
+    if (!self.autoPipMode) return;
+    [self syncAutoPiPItems];
+    CFTimeInterval now = CACurrentMediaTime();
+    for (LCPiPWindowItem *item in self.autoItems) {
+        DecoratedAppSceneViewController *decorated = item.decorated;
+        if (!decorated) continue;
+        if (item.imageView.hidden) continue;
+        if (item.requestInFlight) {
+            // A guest that stops answering must not freeze the slot forever.
+            if (now - item.requestStartedAt < 1.0) continue;
+            item.requestInFlight = NO;
+        }
+        AppSceneViewController *sceneVC = decorated.appSceneVC;
+        if (!sceneVC || !sceneVC.isAppRunning) continue;
+        LCLivePlugIn *process = [LCLivePlugIn processWithPID:sceneVC.pid];
+        if (!process) continue;
+        item.requestInFlight = YES;
+        item.requestStartedAt = now;
+        __weak typeof(self) weakSelf = self;
+        __weak typeof(item) weakItem = item;
+        [process requestFrameWithMaxWidth:512 completion:^(NSData *jpeg, double width, double height, NSError *error) {
+            LCPiPWindowItem *strongItem = weakItem;
+            PiPManager *strongSelf = weakSelf;
+            if (!strongItem) return;
+            if (jpeg.length == 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    strongItem.requestInFlight = NO;
+                });
+                return;
+            }
+            UIImage *image = [UIImage imageWithData:jpeg];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                strongItem.requestInFlight = NO;
+                if (!strongSelf.autoPipMode) return;
+                if (image) {
+                    strongItem.imageView.image = image;
+                    strongSelf.autoFrameCount++;
+                }
+            });
+        }];
+    }
+}
+
+- (void)beginAutoBackgroundTask {
+    if (self.autoBackgroundTask != UIBackgroundTaskInvalid) return;
+    __weak typeof(self) weakSelf = self;
+    self.autoBackgroundTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"LCAutoPiPStart" expirationHandler:^{
+        [weakSelf endAutoBackgroundTask];
+    }];
+}
+
+- (void)endAutoBackgroundTask {
+    if (self.autoBackgroundTask == UIBackgroundTaskInvalid) return;
+    [[UIApplication sharedApplication] endBackgroundTask:self.autoBackgroundTask];
+    self.autoBackgroundTask = UIBackgroundTaskInvalid;
+}
+
+- (void)attemptAutoPiPStart:(NSString *)reason {
+    if (!self.pipController || self.pipController.isPictureInPictureActive) return;
+    if (![self armAutoPiP]) return;
+    [self syncAutoPiPItems];
+    [self configurePiPAudioSession];
+    self.autoLastError = nil;
+    self.autoStartAttemptTime = CACurrentMediaTime();
+    LCPiPLog(@"start(%@): possible=%d windows=%lu", reason,
+             self.pipController.isPictureInPicturePossible, (unsigned long)self.autoItems.count);
+    [self.pipController startPictureInPicture];
+}
+
+// Called from AppDelegate on didBecomeActive so the controller is already warm.
+- (void)prepareAutoPiP {
+    if (self.autoPipMode) return;
+    if (![self armAutoPiP]) {
+        __weak typeof(self) weakSelf = self;
+        NSArray<NSNumber *> *delays = @[@0.5, @1.5, @3.0];
+        for (NSNumber *delay in delays) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [weakSelf armAutoPiP];
+            });
+        }
     }
 }
 
 - (void)startAutoPiP {
+    if (self.pipController.isPictureInPictureActive && self.autoPipMode) {
+        LCPiPLog(@"start ignored: auto PiP already active");
+        return;
+    }
+    if (self.pipController.isPictureInPictureActive) {
+        // A single-app PiP session is running; take it down before mirroring all windows.
+        [self.pipController stopPictureInPicture];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self startAutoPiP];
+        });
+        return;
+    }
+    if (![self armAutoPiP]) {
+        LCPiPLog(@"start aborted: arm failed");
+        return;
+    }
+    [self startAutoFramePipeline];
+    self.autoPendingStart = YES;
+    [self beginAutoBackgroundTask];
+    [self attemptAutoPiPStart:@"initial"];
+
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSNumber *> *delays = @[@0.25, @0.6, @1.0, @1.8, @3.0, @5.0];
+    for (NSNumber *delay in delays) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            PiPManager *strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.autoPendingStart) return;
+            if (strongSelf.pipController.isPictureInPictureActive) return;
+            [strongSelf attemptAutoPiPStart:[NSString stringWithFormat:@"retry %.2fs", delay.doubleValue]];
+        });
+    }
+}
+
+#pragma mark - Single app PiP (unchanged behaviour)
+- (void)startPiPWithVC:(AppSceneViewController*)vc {
     if (self.autoPipMode) {
-        if (self.pipController.isPictureInPictureActive) return;
         [self restoreAutoPiP];
     }
-    if (self.pipController.isPictureInPictureActive) return;
-    UIWindow *window = [self lcKeyWindow];
-    if (!window) return;
-    Class dockClass = NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager");
-    if (!dockClass) dockClass = NSClassFromString(@"MultitaskDockManager");
-    id dock = [dockClass performSelector:@selector(shared)];
-    UIView *host = [dock valueForKey:@"windowHostingView"];
-    if (!host || host.subviews.count == 0) return;
-    [self configurePiPAudioSession];
-
-    BOOL oldHidden = host.hidden;
-    host.hidden = YES;
-    UIImage *bg = [self lcSnapshotWindow:window];
-    host.hidden = oldHidden;
-
-    self.autoPiPSnapshotViews = [NSMutableArray array];
-    self.autoPiPWindow = window;
-    self.autoPipMode = YES;
-
-    UIView *container = [[UIView alloc] initWithFrame:host.bounds];
-    container.clipsToBounds = YES;
-    container.backgroundColor = UIColor.blackColor;
-    if (bg) {
-        self.autoPiPBackgroundView = [[UIImageView alloc] initWithFrame:container.bounds];
-        self.autoPiPBackgroundView.contentMode = UIViewContentModeScaleAspectFit;
-        self.autoPiPBackgroundView.image = bg;
-        [container addSubview:self.autoPiPBackgroundView];
+    [self.pipController stopPictureInPicture];
+    if(self.displayingVC) {
+        [self.displayingDecoratedVC unminimizeWindowPiP];
+        [self pictureInPictureControllerDidStopPictureInPicture:self.pipController];
     }
-    self.pipVideoCallContentView = container;
-    [self refreshAutoPiPSnapshots];
-
-    self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-    self.pipVideoCallViewController.preferredContentSize = host.bounds.size;
-    self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
-    [self.pipVideoCallViewController.view addSubview:container];
-    container.frame = self.pipVideoCallViewController.view.bounds;
-
-    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:window contentViewController:self.pipVideoCallViewController];
-    self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
-    self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
-    self.pipController.delegate = self;
-    [self.pipController setValue:@1 forKey:@"controlsStyle"];
-    [self.pipController startPictureInPicture];
-
-    self.autoPiPTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
-        [self refreshAutoPiPSnapshots];
-    }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self.pipController startPictureInPicture];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.autoPipMode && !self.pipController.isPictureInPictureActive) [self restoreAutoPiP];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.displayingVC = vc;
+        self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
+        self.pipVideoCallViewController.preferredContentSize = vc.view.bounds.size;
+        if(vc.usesHostingControllerAPI) {
+            self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
+            self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
+            self.pipVideoCallContentView.layer.position = CGPointMake(0, 0);
+            [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
+        } else {
+            self.pipVideoCallContentView = vc.contentView;
+        }
+        AVPictureInPictureControllerContentSource* contentSource =  [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:vc.view contentViewController:self.pipVideoCallViewController];
+        self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:contentSource];
+        self.pipController.canStartPictureInPictureAutomaticallyFromInline = YES;
+        self.pipController.delegate = self;
+        [self.pipController setValue:@1 forKey:@"controlsStyle"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self.pipController startPictureInPicture];
+        });
     });
 }
 
 - (void)stopAutoPiPIfNeeded {
     if (!self.autoPipMode) return;
     if (self.pipController.isPictureInPictureActive) {
+        // Control Center / notification shade also resign+become active. Do not kill a
+        // PiP session we just started; re-check once the app is really back in front.
+        if (CACurrentMediaTime() - self.autoStartAttemptTime < 1.5) {
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
+                    [weakSelf stopAutoPiPIfNeeded];
+                }
+            });
+            return;
+        }
+        self.autoPendingStart = NO;
         [self.pipController stopPictureInPicture];
     } else {
+        self.autoPendingStart = NO;
         [self restoreAutoPiP];
     }
 }
 
 - (void)restoreAutoPiP {
-    [self.autoPiPTimer invalidate];
-    self.autoPiPTimer = nil;
-    for (UIView *v in self.autoPiPSnapshotViews) [v removeFromSuperview];
-    [self.autoPiPSnapshotViews removeAllObjects];
-    self.autoPiPSnapshotViews = nil;
+    [self stopAutoFramePipeline];
+    for (LCPiPWindowItem *item in self.autoItems) {
+        [item.imageView removeFromSuperview];
+    }
+    [self.autoItems removeAllObjects];
+    self.autoItems = nil;
     [self.autoPiPBackgroundView removeFromSuperview];
     self.autoPiPBackgroundView = nil;
-    self.autoPiPHostView = nil;
-    self.autoPiPHostSuper = nil;
+    [self.autoContainer removeFromSuperview];
+    self.autoContainer = nil;
     self.autoPiPWindow = nil;
     self.autoPipSaved = nil;
     self.autoPipMode = NO;
-    self.pipVideoCallContentView = nil;
-    self.pipVideoCallViewController = nil;
-    self.pipController = nil;
+    self.autoArmed = NO;
+    self.autoPendingStart = NO;
+    if (self.pipController) {
+        @try {
+            [self.pipController removeObserver:self forKeyPath:@"isPictureInPicturePossible"];
+        } @catch (__unused NSException *exception) {
+        }
+    }
+    if (!self.displayingVC) {
+        self.pipVideoCallContentView = nil;
+        self.pipVideoCallViewController = nil;
+        self.pipController = nil;
+    }
+    [self endAutoBackgroundTask];
 }
 
 - (void)stopPiP {
@@ -303,7 +601,10 @@ static PiPManager* sharedInstance = nil;
 
 // PIP delegate
 - (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    if (self.autoPipMode) return;
+    if (self.autoPipMode) {
+        LCPiPLog(@"willStart (auto)");
+        return;
+    }
     [self.displayingDecoratedVC minimizeWindowPiP];
     if(self.displayingVC.usesHostingControllerAPI) {
         self.pipVideoCallContentView.frame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
@@ -322,38 +623,55 @@ static PiPManager* sharedInstance = nil;
     self.displayingVC.shouldIgnoreSceneUpdates = YES;
 }
 
-
-
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    
+    if (self.autoPipMode) {
+        self.autoPendingStart = NO;
+        [self startAutoFramePipeline];
+        [self endAutoBackgroundTask];
+        LCPiPLog(@"PiP did start (auto), windows=%lu", (unsigned long)self.autoItems.count);
+    }
 }
 
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    if (self.autoPipMode) { [self restoreAutoPiP]; return; }
+    if (self.autoPipMode) { LCPiPLog(@"willStop (auto)"); return; }
     self.displayingVC.shouldIgnoreSceneUpdates = NO;
     [self.displayingDecoratedVC unminimizeWindowPiP];
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    if (self.autoPipMode) { [self restoreAutoPiP]; return; }
+    if (self.autoPipMode) {
+        LCPiPLog(@"didStop (auto)");
+        [self restoreAutoPiP];
+        return;
+    }
     [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
     [self.displayingVC setBackgroundNotificationEnabled:true];
     // resize if needed (eg orientation differs)
     [self.displayingDecoratedVC updateVerticalConstraints];
-    
+
     self.pipVideoCallContentView.transform = CGAffineTransformIdentity;
     if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCAutoEndPiP"]) {
         self.pipController = nil;
         self.pipVideoCallViewController = nil;
     }
-    // FIXME: HostingController path causes a tiny flicker during transition to and from PiP.
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
-    NSLog(@"%@", error.description);
+    self.autoLastError = [NSString stringWithFormat:@"%@ (%@ %ld)", error.localizedDescription, error.domain, (long)error.code];
+    LCPiPLog(@"failed to start: %@", self.autoLastError);
 }
 
 - (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(NSObject*)object change:(NSDictionary<NSString *,id> *) change context:(void *) context {
+    if (context == &kAutoPiPPossibleContext) {
+        BOOL possible = [change[NSKeyValueChangeNewKey] boolValue];
+        LCPiPLog(@"isPictureInPicturePossible=%d (pending=%d)", possible, self.autoPendingStart);
+        if (possible && self.autoPendingStart && self.pipController && !self.pipController.isPictureInPictureActive) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self attemptAutoPiPStart:@"kvo-possible"];
+            });
+        }
+        return;
+    }
     CGRect rect = [change[@"new"] CGRectValue];
     CGFloat scale = self.displayingVC.usesHostingControllerAPI ? self.displayingVC.scaleRatio : 1;
     CGAffineTransform transform1 = CGAffineTransformScale(CGAffineTransformIdentity, rect.size.width / self.displayingVC.contentView.bounds.size.width/scale,rect.size.height /self.displayingVC.contentView.bounds.size.height/scale);

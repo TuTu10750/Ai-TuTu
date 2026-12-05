@@ -21,6 +21,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
+    @State private var pipDiagnostics = ""
+    @State private var showPiPDiagnostics = false
     
     var body: some View {
         List {
@@ -58,6 +60,12 @@ struct LCMultitaskSettingView: View {
                     Button {
                         if #available(iOS 16.0, *) {
                             PiPManager.shared.startAutoPiP()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                                if !PiPManager.shared.isAutoPiPActive {
+                                    pipDiagnostics = "文档/LC-AutoPiP.log 有完整日志。\n\n" + (PiPManager.shared.autoPiPDiagnostics() ?? "")
+                                    showPiPDiagnostics = true
+                                }
+                            }
                         }
                     } label: {
                         Text("lc.settings.testAutoPiP".loc)
@@ -103,5 +111,17 @@ struct LCMultitaskSettingView: View {
         }
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
+        .alert("PiP 诊断", isPresented: $showPiPDiagnostics) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(pipDiagnostics)
+        }
+        .onChange(of: autoPiPOnBackground) { enabled in
+            if enabled, #available(iOS 16.0, *) {
+                // Warm the controller right away so the next background transition
+                // only has to call startPictureInPicture().
+                PiPManager.shared.prepareAutoPiP()
+            }
+        }
     }
 }

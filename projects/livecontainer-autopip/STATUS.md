@@ -11,8 +11,10 @@ HEAD：`5dbe1ed add snapshot views array property`
 - 大小：约 23.7 MB
 - 内容：LiveContainer + SideStore + AutoPiP + 窗口/缩放记忆
 
-## 当前实现
-- PiP：`snapshotViewAfterScreenUpdates:` 镜像每个 Decorated 窗口，0.2s 刷新，放进 `AVPictureInPictureVideoCallViewController`。
+## 当前实现（v2，待真机验证）
+- PiP 启动：`didBecomeActive` 预热 controller（`prepareAutoPiP`），`willResignActive` 只 call start，0.25/0.6/1/1.8/3/5s 重试 + KVO `isPictureInPicturePossible` 触发。
+- PiP 画面：host 发 XPC `CaptureFrame` → guest 进程渲染自己窗口 → JPEG 512px/15fps → 填进每个窗口的 UIImageView。不搬视图。
+- 失败诊断：`Documents/LC-AutoPiP.log` + 测试按钮弹窗。
 - 触发：`willResignActive` 立即 + `didEnterBackground` 兜底 + 0.6/1.2s 补启动 + 3s watchdog。
 - 记忆：`LCWindowState.<dataUUID>`，开关 `LCWindowStateMemory`。
 - 设置：多任务页有「切后台自动画中画」「记忆窗口位置与大小」「测试自动画中画」。
