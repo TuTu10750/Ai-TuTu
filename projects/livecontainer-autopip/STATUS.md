@@ -1,20 +1,21 @@
 # STATUS — LiveContainer AutoPiP
 
-更新时间：2026-12-05 15:20 (+08:00)
+更新时间：2026-12-05 16:12 (+08:00)
 分支：`main`
 HEAD：见 `git log -1`（AutoPiP v2 + 扩展内动态取 UIApplication）
 
 ## 当前产物
 - 名称：`livecontainer-autopip-sidestore-ipa`
-- Actions run：`47490919607`（success，commit 54e8b09）
+- Actions run：`47496544117`（success，commit 8f39b4c）
 - 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoPiP.ipa`
-- SHA256：`f3c662fc934e478d215d42650c626c15a7622271e5be43f868a672fe541bb0a0`
+- SHA256：`3c152a03bad8e5b9c691e60f929097001a65013bfe939db69d1879b4df0c78fb`
 - 大小：约 23.85 MB
 - 内容：LiveContainer + SideStore + AutoPiP v2 + 窗口/缩放记忆
 
 ## 当前实现（v2，待真机验证）
 1. **启动**：`AppDelegate.didBecomeActive` → `prepareAutoPiP` 前台预热 `AVPictureInPictureController`（视频通话 content source）。`willResignActive` 只调 `startPictureInPicture`，0.25/0.6/1/1.8/3/5s 重试 + KVO `isPictureInPicturePossible` 触发；3 秒内仍 not possible 就重建 controller 一次（`autoRearmCount`）。
-2. **画面**：宿主通过已有 XPC 连接发 `LCLivePlugInCommandCaptureFrame`（cmd=4）→ LiveProcess 里 `LCCaptureGuestFrame` 用 `drawViewHierarchyInRect` 渲染 **guest 自己的 window** → JPEG(0.7, 512px 宽) 回包 → 宿主填进每窗口 `UIImageView`，15fps，1s 超时释放 in-flight。
+2. **画面（v3 推流）**：宿主发 `StartMirror`(5) → guest 自己起 15fps 定时器，`drawViewHierarchyInRect` 渲染 **自己的 window** → JPEG(0.7,512px) 用 `Frame`(7) 主动推给宿主（不需要回包）；宿主按 pid 播到对应 `UIImageView`。宿主每 2 秒对没画面的窗口重发 `StartMirror`。`Probe`(8) 回包打印 guest 窗口尺寸，用来确认 XPC 通不通。
+2.1 **与单一 app 画中画共存**：单应用 PiP 活跃时 `startAutoPiP` 直接放弃（不再 stop→抢），`startPiPWithVC` 会先彻底拆掉自动 PiP 的 controller。
 3. **不改视图树**：不搬 contentView / windowHostingView / rootViewController.view；PiP 里只有位图 + LC 背景快照。
 4. **诊断**：`Documents/LC-AutoPiP.log`（Files 可直接取出），设置页「测试自动画中画」3 秒未起来会弹诊断窗。
 
