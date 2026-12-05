@@ -15,6 +15,7 @@
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) UIBarButtonItem *maximizeButton;
 @property(nonatomic) bool isAppTerminationRequested;
+@property(nonatomic, strong) NSDictionary *savedWindowState;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -30,6 +31,7 @@
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
+    [self restoreSavedWindowState];
     
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
     
@@ -296,6 +298,7 @@
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
             self.isMaximized = NO;
+            [self saveWindowState];
             UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
             UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];
@@ -307,6 +310,7 @@
         [self updateOriginalFrame];
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.isMaximized = YES;
+            [self saveWindowState];
             [self updateVerticalConstraints];
             
             self.view.layer.borderWidth = 0;
@@ -582,11 +586,66 @@
     }];
 }
 
+- (NSString *)windowStateKey {
+    return [NSString stringWithFormat:@"LCWindowState.%@", self.dataUUID];
+}
+
+- (void)restoreSavedWindowState {
+    NSDictionary *st = [NSUserDefaults.lcSharedDefaults dictionaryForKey:[self windowStateKey]];
+    if (!st) return;
+    self.savedWindowState = st;
+    CGFloat scale = [st[@"scale"] doubleValue];
+    if (scale >= 0.5 && scale <= 2.0) {
+        self.scaleRatio = scale;
+        self.appSceneVC.scaleRatio = scale;
+        if (self.appSceneVC.usesHostingControllerAPI) {
+            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+        } else {
+            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+        }
+    }
+    BOOL maximized = [st[@"maximized"] boolValue];
+    if (maximized != self.isMaximized) {
+        self.isMaximized = maximized;
+        self.maximizeButton.image = [UIImage systemImageNamed:(maximized ? @"arrow.down.right.and.arrow.up.left.circle" : @"arrow.up.left.and.arrow.down.right.circle")];
+    }
+    if (!maximized && self.view.window) {
+        CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+        CGFloat w = [st[@"w"] doubleValue];
+        CGFloat h = [st[@"h"] doubleValue];
+        CGFloat x = [st[@"x"] doubleValue] * maxFrame.size.width;
+        CGFloat y = [st[@"y"] doubleValue] * maxFrame.size.height;
+        if (w > 50 && h > 50) {
+            CGRect frame = CGRectMake(x, y, MIN(w, maxFrame.size.width), MIN(h, maxFrame.size.height));
+            frame.origin.x = MAX(maxFrame.origin.x - MAX(30, frame.size.width - 30), MIN(CGRectGetMaxX(maxFrame) - frame.size.width + MAX(30, frame.size.width - 30), frame.origin.x));
+            frame.origin.y = MAX(maxFrame.origin.y, MIN(CGRectGetMaxY(maxFrame) - frame.size.height, frame.origin.y));
+            self.view.frame = frame;
+            [self updateOriginalFrame];
+        }
+    }
+}
+
+- (void)saveWindowState {
+    if (!self.view.window || self.dataUUID.length == 0) return;
+    CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+    if (maxFrame.size.width < 1 || maxFrame.size.height < 1) return;
+    NSDictionary *st = @{
+        @"x": @(self.view.frame.origin.x / maxFrame.size.width),
+        @"y": @(self.view.frame.origin.y / maxFrame.size.height),
+        @"w": @(self.view.frame.size.width),
+        @"h": @(self.view.frame.size.height),
+        @"scale": @(self.scaleRatio),
+        @"maximized": @(self.isMaximized)
+    };
+    [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];
+}
+
 - (void)updateOriginalFrame {
     if(_isMaximized) return;
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
     // save origin as normalized coordinates
     self.originalFrame = CGRectMake(self.view.frame.origin.x / maxFrame.size.width, self.view.frame.origin.y / maxFrame.size.height, self.view.frame.size.width, self.view.frame.size.height);
+    [self saveWindowState];
 }
 
 @end
