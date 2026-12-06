@@ -1,0 +1,9 @@
+Package: com.hush.bluedhush
+Name: BluedHush
+Version: 5.19.4-58
+Architecture: iphoneos-arm64
+Description: Blued 增强插件复刻（课程作业）：防撤回/闪照抢救、相册、定位模拟、偷看追踪、访客侦测、附近 NT、去广告、解锁、隐私反检测、备份、风险名单。
+Maintainer: BluedHush Rebuild (coursework)
+Author: BluedHush Rebuild (coursework)
+Section: Tweaks
+Depends: mobilesubstrate, firmware (>= 15.0)
