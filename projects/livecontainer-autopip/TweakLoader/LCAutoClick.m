@@ -427,12 +427,17 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         [self.rootVC showPanel:@"AutoClick paused"];
     } else {
         self.enabled = YES;
+        if (self.hitCount >= LCAutoClickMaxTimes) {
+            self.hitCount = 0;
+            self.lastTarget = nil;
+        }
         [self start];
         [self.rootVC showPanel:@"AutoClick running"];
     }
 }
 
 - (void)onForeground {
+    self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
     if (self.enabled) {
         [self installBall];
         [self start];
