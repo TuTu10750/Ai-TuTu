@@ -337,6 +337,16 @@ struct LCAppSettingsView: View {
                 Text("自动点击")
             } footer: {
                 Text("只对本 App 生效。保存后重新启动该 App，屏幕会出现可拖动的悬浮球；单击启停，长按看状态。")
+                if model.uiTweakLoaderInjectFailed {
+                    Text("TweakLoader 注入失败：AutoClick 不会加载。")
+                        .foregroundColor(.red)
+                } else if model.uiDontInjectTweakLoader {
+                    Text("TweakLoader 注入已关闭：AutoClick 不会加载。")
+                        .foregroundColor(.red)
+                } else {
+                    Text("TweakLoader 注入正常。")
+                        .foregroundColor(.secondary)
+                }
             }
 
             Section {

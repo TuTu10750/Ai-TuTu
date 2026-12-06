@@ -23,10 +23,22 @@ void LCAutoClickLog(NSString *format, ...) {
     va_start(args, format);
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
-    if (!LCAutoClickLogLines) LCAutoClickLogLines = [NSMutableArray new];
-    [LCAutoClickLogLines addObject:line];
-    if (LCAutoClickLogLines.count > 500) [LCAutoClickLogLines removeObjectAtIndex:0];
+    @synchronized (LCAutoClickLogLines) {
+        if (!LCAutoClickLogLines) LCAutoClickLogLines = [NSMutableArray new];
+        [LCAutoClickLogLines addObject:line];
+        if (LCAutoClickLogLines.count > 500) [LCAutoClickLogLines removeObjectAtIndex:0];
+    }
     NSLog(@"[LCAutoClick] %@", line);
+    NSString *logPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/LCAutoClick.log"];
+    NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    @synchronized (LCAutoClickLogLines) {
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:logPath];
+        if (!fh) {
+            [[NSFileManager defaultManager] createFileAtPath:logPath contents:nil attributes:nil];
+            fh = [NSFileHandle fileHandleForWritingAtPath:logPath];
+        }
+        if (fh) { [fh seekToEndOfFile]; [fh writeData:data]; [fh closeFile]; }
+    }
 }
 
 static NSDictionary *LCAutoClickSettings(void) {
@@ -257,6 +269,16 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 #pragma mark - Root VC
 
+@interface LCAutoClickPassthroughView : UIView
+@end
+
+@implementation LCAutoClickPassthroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    return (v == self) ? nil : v;
+}
+@end
+
 @interface LCAutoClickRootVC : UIViewController
 @property (nonatomic, strong) LCAutoClickBall *ball;
 @property (nonatomic, strong) UILabel *panel;
@@ -265,7 +287,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 @implementation LCAutoClickRootVC
 
 - (void)loadView {
-    self.view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    self.view = [[LCAutoClickPassthroughView alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.view.backgroundColor = [UIColor clearColor];
     self.view.userInteractionEnabled = YES;
 
@@ -356,29 +378,26 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (void)installBall {
-    if (self.window) return;
+    if (self.rootVC.view.superview) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.rootVC = [LCAutoClickRootVC new];
-        self.window = [[LCAutoClickWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-        self.window.rootViewController = self.rootVC;
-        self.window.backgroundColor = [UIColor clearColor];
-        self.window.windowLevel = UIWindowLevelAlert + 1;
-        if (@available(iOS 13.0, *)) {
-            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-                if ([scene isKindOfClass:UIWindowScene.class]) {
-                    self.window.windowScene = (UIWindowScene *)scene;
-                    break;
-                }
-            }
+        UIWindow *host = [self targetWindow];
+        if (!host) {
+            LCAutoClickLog(@"no host window yet");
+            return;
         }
-        self.window.hidden = NO;
+        self.window = host;
+        self.rootVC = [LCAutoClickRootVC new];
+        self.rootVC.view.frame = host.bounds;
+        self.rootVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 41, 150);
+        [host addSubview:self.rootVC.view];
         [self bringBallToFront];
-        LCAutoClickLog(@"ball installed");
+        LCAutoClickLog(@"ball installed in %@ level=%.0f scenes=%lu bounds=%@", NSStringFromClass(host.class), host.windowLevel, (unsigned long)[UIApplication sharedApplication].connectedScenes.count, NSStringFromCGRect(host.bounds));
     });
 }
 
 - (void)bringBallToFront {
-    [self.rootVC.view bringSubviewToFront:self.rootVC.ball];
+    [self.rootVC.view.superview bringSubviewToFront:self.rootVC.view];
 }
 
 - (void)start {
@@ -450,16 +469,19 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (UIWindow *)targetWindow {
     UIWindow *key = [UIApplication sharedApplication].keyWindow;
-    if (key && key != self.window && !key.hidden) return key;
+    if (key && !key.hidden && key.windowLevel <= UIWindowLevelNormal + 10) return key;
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (w != self.window && !w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) return w;
+        if (!w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) return w;
     }
     return key;
 }
 
 - (void)tick {
     if (!self.enabled || self.busy) return;
-    if (!self.window) return;
+    if (!self.rootVC.view.superview) {
+        [self installBall];
+        return;
+    }
     if (self.hitCount >= LCAutoClickMaxTimes && LCAutoClickMaxTimes > 0) {
         [self stop];
         return;
@@ -471,7 +493,10 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
             self.busy = NO;
             return;
         }
+        BOOL overlayHidden = self.rootVC.view.hidden;
+        self.rootVC.view.hidden = YES;
         UIImage *image = [self captureWindow:win];
+        self.rootVC.view.hidden = overlayHidden;
         if (!image) {
             self.busy = NO;
             return;
