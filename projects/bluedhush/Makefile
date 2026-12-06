@@ -17,8 +17,9 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = BluedHush
 
-BluedHush_FILES = Tweak.xm
-BluedHush_CFLAGS = -fobjc-arc
+BluedHush_FILES = Tweak.xm BHSettings.m BHOverlay.m
+BluedHush_CFLAGS = -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations
+BluedHush_FRAMEWORKS = UIKit QuartzCore CoreGraphics Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

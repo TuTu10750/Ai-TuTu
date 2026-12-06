@@ -6,6 +6,9 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import "BHSettings.h"
+#import "BHSettingsKeys.h"
+#import "BHOverlay.h"
 
 // ---- 广告相关 ----
 @interface AppDelegateModel : NSObject
@@ -102,6 +105,9 @@
 %hook GJIMSessionService
 
 - (id)p_handlePushPackage:(PushPackage *)pkg {
+    if (!BHSwitchEnabled(BHKeyMsgRecall)) {
+        return %orig(pkg);
+    }
     NSLog(@"[BLUEDHOOK] Received push package: name: %@ type:%llu msgID:%llu from:%d content:%@",
           pkg.name, pkg.messageType, pkg.messageId, pkg.from, pkg.contents);
 
@@ -179,6 +185,9 @@
 %hook UITableViewCell
 
 - (UIView *)contentView {
+    if (!BHSwitchEnabled(BHKeyMsgLabel)) {
+        return %orig;
+    }
     NSString *cellClassName = NSStringFromClass(self.class);
     if (![cellClassName containsString:@"PrivateOther"]) {
         return %orig;
@@ -264,6 +273,10 @@
 %hook AppDelegateModel
 
 - (void)showSplashAd:(BOOL)isColdLaunch {
+    if (!BHSwitchEnabled(BHKeyNoSplash)) {
+        %orig;
+        return;
+    }
     NSLog(@"[BLUEDHOOK] 开屏广告已被拦截 (isColdLaunch=%d)。", isColdLaunch);
     // 模拟 isIosForbiddenSplashAd==YES 的清理路径，防止启动页卡死
 #pragma clang diagnostic push
@@ -285,6 +298,10 @@
    currentWinAdModel:(id)winAdModel
         isColdLaunch:(BOOL)isColdLaunch
             finished:(id)finished {
+    if (!BHSwitchEnabled(BHKeyNoSplash)) {
+        %orig(adModel, winAdModel, isColdLaunch, finished);
+        return;
+    }
     NSLog(@"[BLUEDHOOK] BDIndexPageCoversManager showSplashAd 已被拦截。");
     if (finished) ((void (^)(void))finished)();
 }
@@ -303,16 +320,28 @@
                                  adBanner:(id)adBanner
                                  sortType:(id)sortType
                                 isRefresh:(BOOL)isRefresh {
+    if (!BHSwitchEnabled(BHKeyNoNearbyAd)) {
+        %orig(model, originalAd, adBanner, sortType, isRefresh);
+        return;
+    }
     %orig(model, nil, nil, sortType, isRefresh);
 }
 
 // 屏蔽服务端下发的 adms native 广告数组
 - (void)setAdmsArray:(id)arr {
+    if (!BHSwitchEnabled(BHKeyNoNearbyAd)) {
+        %orig(arr);
+        return;
+    }
     // 拦截，不存储广告数组
 }
 
 // 屏蔽原生广告用户数组
 - (void)setOriginUserAdsArray:(id)arr {
+    if (!BHSwitchEnabled(BHKeyNoNearbyAd)) {
+        %orig(arr);
+        return;
+    }
     // 拦截，不存储广告用户数组
 }
 
@@ -326,6 +355,10 @@
 
 // 隐藏 Banner 容器视图
 - (void)setBannerContainerView:(UIView *)view {
+    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
+        %orig(view);
+        return;
+    }
     if (view) {
         view.hidden = YES;
     }
@@ -334,6 +367,10 @@
 
 // 将 Banner 高度约束设为 0
 - (void)setBannerContainerViewHeightCons:(NSLayoutConstraint *)cons {
+    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
+        %orig(cons);
+        return;
+    }
     if (cons) {
         cons.constant = 0;
     }
@@ -350,6 +387,10 @@
 
 // 拦截广告数据加载，传入空数组
 - (void)setAdDataArray:(NSArray *)arr {
+    if (!BHSwitchEnabled(BHKeyNoCarousel)) {
+        %orig(arr);
+        return;
+    }
     // 不加载广告数据
 }
 
@@ -396,11 +437,19 @@ static void BDHook_FilterNearbyListAds(BDNearbyMakeFriendsSubPageManager *mgr) {
 %hook BDNearbyMakeFriendsSubPageManager
 
 - (void)p_constructWithModel:(id)model {
+    if (!BHSwitchEnabled(BHKeyNoNearbyListAd)) {
+        %orig;
+        return;
+    }
     %orig;
     BDHook_FilterNearbyListAds(self);
 }
 
 - (void)insertNewUerListWithModel:(id)model {
+    if (!BHSwitchEnabled(BHKeyNoNearbyListAd)) {
+        %orig;
+        return;
+    }
     %orig;
     BDHook_FilterNearbyListAds(self);
 }
@@ -433,18 +482,22 @@ static void BDHook_FilterNearbyListAds(BDNearbyMakeFriendsSubPageManager *mgr) {
 %hook LoginData
 
 - (unsigned int)vip_grade {
+    if (!BHSwitchEnabled(BHKeyLocalSVIP)) return %orig;
     return 2; // 2 = SVIP / Blued X
 }
 
 - (BOOL)is_vip_annual {
+    if (!BHSwitchEnabled(BHKeyLocalSVIP)) return %orig;
     return YES; // 年费 Blued X
 }
 
 - (unsigned long long)vip_exp_lvl {
+    if (!BHSwitchEnabled(BHKeyLocalSVIP)) return %orig;
     return 5; // 最高经验等级
 }
 
 - (long long)expire_type {
+    if (!BHSwitchEnabled(BHKeyLocalSVIP)) return %orig;
     return 0; // 0 = 未过期，不显示续费提示
 }
 
@@ -454,6 +507,7 @@ static void BDHook_FilterNearbyListAds(BDNearbyMakeFriendsSubPageManager *mgr) {
 
 // vip_type: 3 表示 SVIP/Blued X 状态（用于 flash 限制判定等）
 - (long long)vip_type {
+    if (!BHSwitchEnabled(BHKeyLocalSVIP)) return %orig;
     return 3;
 }
 
@@ -475,6 +529,7 @@ static void BDHook_FilterNearbyListAds(BDNearbyMakeFriendsSubPageManager *mgr) {
 %hook BDPrivilegeService
 
 + (BOOL)isHavingThePrivilege:(long long)privilegeId {
+    if (!BHSwitchEnabled(BHKeyPrivilegeAll)) return %orig(privilegeId);
     return YES; // 直接放行所有权限检查
     // if (privilegeId == 12) {
     //     return YES; // 来访查看权限
@@ -507,6 +562,7 @@ static void BDHook_FilterNearbyListAds(BDNearbyMakeFriendsSubPageManager *mgr) {
 %hook BDGlobalConfig
 
 - (BOOL)is_open_pic_ban_save {
+    if (!BHSwitchEnabled(BHKeyAlbumSave)) return %orig;
     return NO; // 关闭相册保护功能开关，跳过网络检查，直接进入保存流程
 }
 
@@ -516,11 +572,13 @@ static void BDHook_FilterNearbyListAds(BDNearbyMakeFriendsSubPageManager *mgr) {
 
 // 相册来源的保护标志（isSelf 视图下的私密相册保护）
 - (unsigned int)album_ban_save {
+    if (!BHSwitchEnabled(BHKeyAlbumSave)) return %orig;
     return 0;
 }
 
 // 动态/个人页 Feed 图片保护标志
 - (unsigned int)feed_pic_ban_save {
+    if (!BHSwitchEnabled(BHKeyAlbumSave)) return %orig;
     return 0;
 }
 
@@ -563,16 +621,28 @@ static void BDHook_FilterVisitorAds(RecentlyVisitorViewController *vc) {
 
 // 网络回调数据到达后的处理入口，是最可靠的 hook 点
 - (void)p_processWithNewVisitors:(id)visitors {
+    if (!BHSwitchEnabled(BHKeyNoVisitorAd)) {
+        %orig(visitors);
+        return;
+    }
     %orig(visitors);
     BDHook_FilterVisitorAds(self);
 }
 
 - (void)refreshVisitor {
+    if (!BHSwitchEnabled(BHKeyNoVisitorAd)) {
+        %orig;
+        return;
+    }
     %orig;
     BDHook_FilterVisitorAds(self);
 }
 
 - (void)loadMoreVisitor {
+    if (!BHSwitchEnabled(BHKeyNoVisitorAd)) {
+        %orig;
+        return;
+    }
     %orig;
     BDHook_FilterVisitorAds(self);
 }
@@ -596,14 +666,17 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 %hook BDTabBarConfig
 
 + (NSArray *)titles {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) return %orig;
     return BDHook_KeepMainTabs(%orig);
 }
 
 + (NSArray *)normalImages {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) return %orig;
     return BDHook_KeepMainTabs(%orig);
 }
 
 + (NSArray *)selectedImages {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) return %orig;
     return BDHook_KeepMainTabs(%orig);
 }
 
@@ -613,6 +686,10 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 %hook UITabBarController
 
 - (void)setViewControllers:(NSArray *)vcs animated:(BOOL)animated {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) {
+        %orig(vcs, animated);
+        return;
+    }
     if (![NSStringFromClass(self.class) isEqualToString:@"BluedBaseTabbarController"]) {
         %orig;
         return;
@@ -649,16 +726,28 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 
 // 发现热门气泡（bubble_position == 1）
 - (void)p_showFindBubble {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) {
+        %orig;
+        return;
+    }
     // 已移除发现 Tab，不显示气泡
 }
 
 // 直播气泡（bubble_position == 2）
 - (void)p_showLiveBubbble {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) {
+        %orig;
+        return;
+    }
     // 已移除直播 Tab，不显示气泡
 }
 
 // 修复消息/我的 Tab 徽章：原始索引 3→1，4→2
 - (void)setBadgeValue:(unsigned long long)value atItemIndex:(long long)index {
+    if (!BHSwitchEnabled(BHKeyCleanTabbar)) {
+        %orig(value, index);
+        return;
+    }
     if (index == 3)      index = 1; // 消息 Tab
     else if (index == 4) index = 2; // 我的 Tab
     // 索引 0(身边) 不变；索引 1/2(已删除的直播/发现)调用方不会传来
@@ -703,3 +792,15 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 //     );
 // }
 
+
+
+// ============================================================
+// 入口：悬浮球（常驻，可拖，点开水晶球面板）
+// ============================================================
+%ctor {
+    NSLog(@"[BLUEDHOOK] Loaded.");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [BHOverlay install];
+    });
+}
