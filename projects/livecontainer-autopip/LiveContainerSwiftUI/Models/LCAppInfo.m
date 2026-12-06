@@ -153,6 +153,45 @@
     [self save];
 }
 
+- (bool)autoClickEnabled {
+    return [_info[@"LCAutoClickEnabled"] boolValue];
+}
+
+- (void)setAutoClickEnabled:(bool)enabled {
+    _info[@"LCAutoClickEnabled"] = @(enabled);
+    [self save];
+}
+
+- (NSString*)autoClickTarget {
+    NSString *v = _info[@"LCAutoClickTarget"];
+    return (v.length > 0) ? v : @"2";
+}
+
+- (void)setAutoClickTarget:(NSString *)target {
+    _info[@"LCAutoClickTarget"] = (target.length > 0) ? target : @"2";
+    [self save];
+}
+
+- (CGFloat)autoClickConfidence {
+    NSNumber *v = _info[@"LCAutoClickConfidence"];
+    return v ? [v doubleValue] : 0.45;
+}
+
+- (void)setAutoClickConfidence:(CGFloat)confidence {
+    _info[@"LCAutoClickConfidence"] = @(confidence);
+    [self save];
+}
+
+- (CGFloat)autoClickCooldown {
+    NSNumber *v = _info[@"LCAutoClickCooldown"];
+    return v ? [v doubleValue] : 1.0;
+}
+
+- (void)setAutoClickCooldown:(CGFloat)cooldown {
+    _info[@"LCAutoClickCooldown"] = @(cooldown);
+    [self save];
+}
+
 - (NSString*)selectedLanguage {
     return _info[@"LCSelectedLanguage"];
 }

@@ -1236,6 +1236,10 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.2;
 				OTHER_LDFLAGS = (
+					"-framework",
+					Vision,
+					"-framework",
+					QuartzCore,
 					"-Wl,-U,_OBJC_CLASS_$_FBSSceneParameters",
 					"-Wl,-U,_OBJC_CLASS_$_LSApplicationWorkspace",
 					"-Wl,-U,_OBJC_CLASS_$_DOCConfiguration",
@@ -1260,6 +1264,10 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.2;
 				OTHER_LDFLAGS = (
+					"-framework",
+					Vision,
+					"-framework",
+					QuartzCore,
 					"-Wl,-U,_OBJC_CLASS_$_FBSSceneParameters",
 					"-Wl,-U,_OBJC_CLASS_$_LSApplicationWorkspace",
 					"-Wl,-U,_OBJC_CLASS_$_DOCConfiguration",

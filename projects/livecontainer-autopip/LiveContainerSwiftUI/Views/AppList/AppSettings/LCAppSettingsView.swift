@@ -302,6 +302,44 @@ struct LCAppSettingsView: View {
             }
             
             Section {
+                Toggle(isOn: $model.uiAutoClickEnabled) {
+                    Text("画面识别自动点击")
+                }
+                if model.uiAutoClickEnabled {
+                    HStack {
+                        Text("识别目标")
+                        Spacer()
+                        TextField("2", text: $model.uiAutoClickTarget)
+                            .multilineTextAlignment(.trailing)
+                            .foregroundColor(.gray)
+                    }
+                    HStack {
+                        Text("识别置信度")
+                        Slider(value: $model.uiAutoClickConfidence, in: 0.3...0.95)
+                        Text(String(format: "%.2f", model.uiAutoClickConfidence))
+                            .foregroundColor(.gray)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                    HStack {
+                        Text("点击冷却")
+                        Slider(value: $model.uiAutoClickCooldown, in: 0.3...3.0)
+                        Text(String(format: "%.1fs", model.uiAutoClickCooldown))
+                            .foregroundColor(.gray)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                    Button("重置为 Demo：数字 2") {
+                        model.uiAutoClickTarget = "2"
+                        model.uiAutoClickConfidence = 0.45
+                        model.uiAutoClickCooldown = 1.0
+                    }
+                }
+            } header: {
+                Text("自动点击")
+            } footer: {
+                Text("只对本 App 生效。保存后重新启动该 App，屏幕会出现可拖动的悬浮球；单击启停，长按看状态。")
+            }
+
+            Section {
                 Toggle(isOn: $model.uiFixFilePickerNew) {
                     Text("lc.appSettings.fixFilePickerNew".loc)
                 }

@@ -1,0 +1,596 @@
+#import "LCAutoClick.h"
+#import "../LiveContainer/utils.h"
+
+#import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
+#import <Vision/Vision.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+#import <mach/mach_time.h>
+
+@class LCAutoClickWindow;
+
+#define LCAutoClickMaxTimes 0
+#define LCAutoClickDefaultTarget @"2"
+
+static NSMutableArray *LCAutoClickLogLines = nil;
+
+void LCAutoClickLog(NSString *format, ...) {
+    if (!format) return;
+    va_list args;
+    va_start(args, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    if (!LCAutoClickLogLines) LCAutoClickLogLines = [NSMutableArray new];
+    [LCAutoClickLogLines addObject:line];
+    if (LCAutoClickLogLines.count > 500) [LCAutoClickLogLines removeObjectAtIndex:0];
+    NSLog(@"[LCAutoClick] %@", line);
+}
+
+static NSDictionary *LCAutoClickSettings(void) {
+    NSDictionary *guest = NSUserDefaults.guestAppInfo;
+    return guest ?: @{};
+}
+
+static BOOL LCAutoClickBool(NSString *key, BOOL fallback) {
+    NSDictionary *s = LCAutoClickSettings();
+    if (s[key] == nil) return fallback;
+    return [s[key] boolValue];
+}
+
+static NSString *LCAutoClickString(NSString *key, NSString *fallback) {
+    NSDictionary *s = LCAutoClickSettings();
+    NSString *v = s[key];
+    if (v == nil || ![v isKindOfClass:NSString.class] || v.length == 0) return fallback;
+    return v;
+}
+
+static CGFloat LCAutoClickFloat(NSString *key, CGFloat fallback) {
+    NSDictionary *s = LCAutoClickSettings();
+    if (s[key] == nil) return fallback;
+    return [s[key] doubleValue];
+}
+
+static NSString *LCAutoClickTrim(NSString *text) {
+    if (![text isKindOfClass:NSString.class]) return @"";
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *punct = [NSCharacterSet punctuationCharacterSet];
+    NSString *t = [text stringByTrimmingCharactersInSet:ws];
+    t = [t stringByTrimmingCharactersInSet:punct];
+    return t;
+}
+
+#pragma mark - HID bridge
+
+typedef CFTypeRef (*LCCreateDigitizerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, bool, bool, uint32_t);
+typedef CFTypeRef (*LCCreateFingerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, bool, bool, uint32_t);
+typedef void (*LCSetInteger)(CFTypeRef, uint32_t, int);
+typedef void (*LCSetFloat)(CFTypeRef, uint32_t, CGFloat);
+typedef void (*LCAppendEvent)(CFTypeRef, CFTypeRef, uint32_t);
+typedef void (*LCSetDigitizerInfo)(CFTypeRef, uint32_t, bool, bool, CFStringRef, double, float);
+typedef void (*LCSetSenderID)(CFTypeRef, uint64_t);
+
+static LCCreateDigitizerEvent LCCreateDigitizer = NULL;
+static LCCreateFingerEvent LCCreateFinger = NULL;
+static LCSetInteger LCSetInt = NULL;
+static LCSetFloat LCSetFloatValue = NULL;
+static LCAppendEvent LCAppend = NULL;
+static LCSetDigitizerInfo LCSetDigitizer = NULL;
+static LCSetSenderID LCSetSender = NULL;
+static BOOL LCHIDReady = NO;
+
+static void LCHIDLoad(void) {
+    if (LCHIDReady) return;
+    LCHIDReady = YES;
+    void *h = dlopen("/System/Library/PrivateFrameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!h) h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!h) {
+        LCAutoClickLog(@"IOKit not available");
+        return;
+    }
+    LCCreateDigitizer = (LCCreateDigitizerEvent)dlsym(h, "IOHIDEventCreateDigitizerEvent");
+    LCCreateFinger = (LCCreateFingerEvent)dlsym(h, "IOHIDEventCreateDigitizerFingerEvent");
+    LCSetInt = (LCSetInteger)dlsym(h, "IOHIDEventSetIntegerValue");
+    LCSetFloatValue = (LCSetFloat)dlsym(h, "IOHIDEventSetFloatValue");
+    LCAppend = (LCAppendEvent)dlsym(h, "IOHIDEventAppendEvent");
+    LCSetSender = (LCSetSenderID)dlsym(h, "IOHIDEventSetSenderID");
+
+    void *bh = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+    if (bh) LCSetDigitizer = (LCSetDigitizerInfo)dlsym(bh, "BKSHIDEventSetDigitizerInfo");
+    if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend) {
+        LCAutoClickLog(@"HID symbols incomplete");
+    }
+}
+
+static uint32_t LCContextIdForWindow(UIWindow *window) {
+    if (!window) return 0;
+    SEL sel = NSSelectorFromString(@"_contextId");
+    if (![window respondsToSelector:sel]) return 0;
+    uint32_t (*fn)(id, SEL) = (void *)objc_msgSend;
+    return fn(window, sel);
+}
+
+static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down) {
+    LCHIDLoad();
+    if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend) return;
+
+    uint64_t t = mach_absolute_time();
+    uint32_t rangeMask = 1 << 0;
+    uint32_t touchMask = 1 << 1;
+    uint32_t positionMask = 1 << 2;
+    uint32_t changed = down ? (rangeMask | touchMask) : (rangeMask | touchMask);
+
+    CFTypeRef hand = LCCreateDigitizer(NULL, t, 3, 0, 0, changed, 0, point.x, point.y, 0, 0, 0, false, true, 0);
+    if (!hand) return;
+    if (LCSetInt) LCSetInt(hand, 0xB0019, 1);
+    if (LCSetSender) LCSetSender(hand, 0x123456789);
+
+    uint32_t fingerMask = down ? (rangeMask | touchMask) : (rangeMask | touchMask);
+    CFTypeRef finger = LCCreateFinger(NULL, t, 1, 2, fingerMask, point.x, point.y, 0, 0, 0, false, down, 0);
+    if (finger) {
+        if (LCSetFloatValue) {
+            LCSetFloatValue(finger, 0xB0014, 5.0);
+            LCSetFloatValue(finger, 0xB0015, 5.0);
+        }
+        LCAppend(hand, finger, 0);
+    }
+
+    if (LCSetDigitizer) {
+        uint32_t cid = LCContextIdForWindow(window);
+        LCSetDigitizer(hand, cid, false, false, NULL, 0, 0);
+    }
+
+    UIApplication *app = UIApplication.sharedApplication;
+    SEL enqueue = NSSelectorFromString(@"_enqueueHIDEvent:");
+    if ([app respondsToSelector:enqueue]) {
+        void (*fn)(id, SEL, CFTypeRef) = (void *)objc_msgSend;
+        fn(app, enqueue, hand);
+    } else {
+        LCAutoClickLog(@"_enqueueHIDEvent: unavailable");
+    }
+}
+
+static void LCClickAtPoint(UIWindow *window, CGPoint point) {
+    LCSendTouch(window, point, YES);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LCSendTouch(window, point, NO);
+    });
+}
+
+#pragma mark - Ball
+
+@interface LCAutoClickBall : UIView
+@property (nonatomic, strong) CAShapeLayer *ring;
+@property (nonatomic, strong) CAShapeLayer *inner;
+@property (nonatomic, strong) CAShapeLayer *core;
+@property (nonatomic, strong) UILabel *icon;
+@property (nonatomic, assign) BOOL running;
+@end
+
+@implementation LCAutoClickBall
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.layer.shadowRadius = 6;
+    self.layer.shadowOpacity = 0.35;
+    self.layer.shadowOffset = CGSizeMake(0, 2);
+
+    _ring = [CAShapeLayer layer];
+    _ring.fillColor = [UIColor colorWithWhite:0.1 alpha:0.16].CGColor;
+    _ring.strokeColor = [UIColor colorWithRed:0.28 green:0.62 blue:1.0 alpha:0.95].CGColor;
+    _ring.lineWidth = 3.0;
+    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 5, 5)].CGPath;
+    [self.layer addSublayer:_ring];
+
+    _inner = [CAShapeLayer layer];
+    _inner.fillColor = UIColor.clearColor.CGColor;
+    _inner.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
+    _inner.lineWidth = 1.2;
+    _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
+    [self.layer addSublayer:_inner];
+
+    _core = [CAShapeLayer layer];
+    _core.fillColor = [UIColor colorWithRed:0.28 green:0.62 blue:1.0 alpha:0.9].CGColor;
+    _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
+    [self.layer addSublayer:_core];
+
+    _icon = [[UILabel alloc] initWithFrame:self.bounds];
+    _icon.text = @"↗";
+    _icon.textAlignment = NSTextAlignmentCenter;
+    _icon.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    _icon.textColor = UIColor.whiteColor;
+    [self addSubview:_icon];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
+    [self addGestureRecognizer:tap];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+    [self addGestureRecognizer:pan];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 5, 5)].CGPath;
+    _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
+    _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
+    _icon.frame = self.bounds;
+}
+
+- (void)setRunning:(BOOL)running {
+    _running = running;
+    _ring.strokeColor = (running ? UIColor.systemGreenColor : UIColor.systemBlueColor).CGColor;
+    _core.fillColor = (running ? UIColor.systemGreenColor : UIColor.systemBlueColor).CGColor;
+}
+
+- (void)onTap:(id)sender {
+    [[LCAutoClickOverlay shared] toggleRunning];
+}
+
+- (void)onPan:(UIPanGestureRecognizer *)pan {
+    CGPoint d = [pan translationInView:self.superview];
+    self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
+    [pan setTranslation:CGPointZero inView:self.superview];
+    CGRect bounds = self.superview.bounds;
+    self.center = CGPointMake(MIN(MAX(self.center.x, self.bounds.size.width / 2 + 6), bounds.size.width - self.bounds.size.width / 2 - 6),
+                              MIN(MAX(self.center.y, self.bounds.size.height / 2 + 30), bounds.size.height - self.bounds.size.height / 2 - 6));
+}
+
+@end
+
+#pragma mark - Root VC
+
+@interface LCAutoClickRootVC : UIViewController
+@property (nonatomic, strong) LCAutoClickBall *ball;
+@property (nonatomic, strong) UILabel *panel;
+@end
+
+@implementation LCAutoClickRootVC
+
+- (void)loadView {
+    self.view = [[UIView alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.view.backgroundColor = UIColor.clearColor;
+    self.view.userInteractionEnabled = YES;
+
+    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 70, 150, 58, 58)];
+    _ball.running = NO;
+    [self.view addSubview:_ball];
+
+    _panel = [[UILabel alloc] initWithFrame:CGRectMake(12, 80, self.view.bounds.size.width - 24, 0)];
+    _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.72];
+    _panel.textColor = UIColor.whiteColor;
+    _panel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _panel.numberOfLines = 0;
+    _panel.layer.cornerRadius = 10;
+    _panel.layer.masksToBounds = YES;
+    _panel.alpha = 0;
+    _panel.userInteractionEnabled = NO;
+    [self.view addSubview:_panel];
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    if (v == self.view) return nil;
+    return v;
+}
+
+- (void)showPanel:(NSString *)text {
+    _panel.text = text;
+    _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, 1);
+    [_panel sizeToFit];
+    _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, _panel.frame.size.height + 16);
+    _panel.alpha = 1.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [UIView animateWithDuration:0.3 animations:^{
+            self.panel.alpha = 0;
+        }];
+    });
+}
+
+@end
+
+#pragma mark - Overlay
+
+@interface LCAutoClickOverlay () <UIApplicationDelegate>
+@property (nonatomic, strong) LCAutoClickWindow *window;
+@property (nonatomic, strong) LCAutoClickRootVC *rootVC;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, assign) BOOL busy;
+@property (nonatomic, assign) NSInteger hitCount;
+@property (nonatomic, copy) NSString *lastTarget;
+@property (nonatomic, assign) CFTimeInterval lastClickTime;
+@property (nonatomic, strong) UIImage *lastImage;
+@property (nonatomic, copy) NSString *lastOCR;
+- (void)startIfEnabled;
+- (void)installBall;
+- (void)tick;
+- (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window;
+@end
+
+@implementation LCAutoClickOverlay
+
++ (instancetype)shared {
+    static LCAutoClickOverlay *instance = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        instance = [LCAutoClickOverlay new];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    _enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
+    _hitCount = 0;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onForeground) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self startIfEnabled];
+    });
+    return self;
+}
+
+- (void)startIfEnabled {
+    self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
+    if (self.enabled) {
+        [self installBall];
+        [self start];
+    } else {
+        LCAutoClickLog(@"AutoClick disabled");
+    }
+}
+
+- (void)installBall {
+    if (self.window) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.rootVC = [LCAutoClickRootVC new];
+        self.window = [[LCAutoClickWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.window.rootViewController = self.rootVC;
+        self.window.backgroundColor = UIColor.clearColor;
+        self.window.windowLevel = UIWindowLevelAlert + 1;
+        self.window.hidden = NO;
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                if ([scene isKindOfClass:UIWindowScene.class]) {
+                    self.window.windowScene = (UIWindowScene *)scene;
+                    break;
+                }
+            }
+        }
+        [self.window makeKeyAndVisible];
+        [self bringBallToFront];
+        LCAutoClickLog(@"ball installed");
+    });
+}
+
+- (void)bringBallToFront {
+    [self.rootVC.view bringSubviewToFront:self.rootVC.ball];
+}
+
+- (void)start {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.timer) return;
+        self.timer = [NSTimer scheduledTimerWithTimeInterval:0.4 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+        [self.rootVC.ball setRunning:YES];
+        LCAutoClickLog(@"engine started target=%@", LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget));
+    });
+}
+
+- (void)stop {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.timer invalidate];
+        self.timer = nil;
+        [self.rootVC.ball setRunning:NO];
+        LCAutoClickLog(@"engine stopped");
+    });
+}
+
+- (void)toggleRunning {
+    if (self.timer) {
+        self.enabled = NO;
+        [self stop];
+        [self.rootVC showPanel:@"AutoClick paused"];
+    } else {
+        self.enabled = YES;
+        [self start];
+        [self.rootVC showPanel:@"AutoClick running"];
+    }
+}
+
+- (void)onForeground {
+    if (self.enabled) {
+        [self installBall];
+        [self start];
+    }
+}
+
+- (void)onBackground {
+    [self stop];
+}
+
+- (UIWindow *)targetWindow {
+    UIWindow *key = UIApplication.sharedApplication.keyWindow;
+    if (key && key != self.window && !key.hidden) return key;
+    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+        if (w != self.window && !w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) return w;
+    }
+    return key;
+}
+
+- (void)tick {
+    if (!self.enabled || self.busy) return;
+    if (!self.window) return;
+    if (self.hitCount >= LCAutoClickMaxTimes && LCAutoClickMaxTimes > 0) {
+        [self stop];
+        return;
+    }
+    self.busy = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *win = [self targetWindow];
+        if (!win) {
+            self.busy = NO;
+            return;
+        }
+        UIImage *image = [self captureWindow:win];
+        if (!image) {
+            self.busy = NO;
+            return;
+        }
+        self.lastImage = image;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            [self recognizeImage:image inWindow:win];
+        });
+    });
+}
+
+- (UIImage *)captureWindow:(UIWindow *)window {
+    CGSize size = window.bounds.size;
+    if (size.width < 10 || size.height < 10) return nil;
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = 1.0;
+    fmt.opaque = YES;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+    }];
+    if (!image) {
+        UIGraphicsBeginImageContextWithOptions(size, YES, 1.0);
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+        image = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    }
+    [self saveDebugImage:image];
+    return image;
+}
+
+- (void)saveDebugImage:(UIImage *)image {
+    NSData *data = UIImageJPEGRepresentation(image, 0.8);
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"LCAutoClick-last.jpg"];
+    [data writeToFile:path atomically:YES];
+}
+
+- (NSString *)target {
+    NSString *t = LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget);
+    return t.length ? t : LCAutoClickDefaultTarget;
+}
+
+- (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window {
+    NSString *target = [self target];
+    CGRect roi = CGRectMake(0, 0.04, 1.0, 0.92);
+
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = NO;
+    request.regionOfInterest = roi;
+    request.recognitionLanguages = @[@"en-US", @"zh-Hans"];
+
+    NSError *error = nil;
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
+    [handler performRequests:@[request] error:&error];
+    if (error) {
+        LCAutoClickLog(@"Vision error: %@", error.localizedDescription);
+        self.busy = NO;
+        return;
+    }
+
+    NSMutableArray *candidates = [NSMutableArray new];
+    CGFloat confThreshold = LCAutoClickFloat(@"LCAutoClickConfidence", 0.45);
+    CGFloat imgW = image.size.width;
+    CGFloat imgH = image.size.height;
+
+    for (VNRecognizedTextObservation *obs in request.results) {
+        if (obs.topCandidates.count == 0) continue;
+        VNRecognizedText *cand = obs.topCandidates.firstObject;
+        NSString *trim = LCAutoClickTrim(cand.string);
+        if (trim.length == 0) continue;
+        BOOL matches = [trim isEqualToString:target];
+        if (!matches && [target isEqualToString:@"2"]) {
+            matches = [trim isEqualToString:@"②"] || [trim isEqualToString:@"２"];
+        }
+        if (!matches) continue;
+        if (cand.confidence < confThreshold) continue;
+
+        CGRect box = obs.boundingBox;
+        CGFloat h = box.size.height * imgH;
+        CGFloat w = box.size.width * imgW;
+        if (h < imgH * 0.015 || w > imgW * 0.75) continue;
+
+        CGFloat cx = (box.origin.x + box.size.width / 2.0) * imgW;
+        CGFloat cy = (1.0 - box.origin.y - box.size.height / 2.0) * imgH;
+        [candidates addObject:@{
+            @"text": trim,
+            @"confidence": @(cand.confidence),
+            @"x": @(cx),
+            @"y": @(cy),
+            @"w": @(w),
+            @"h": @(h)
+        }];
+    }
+
+    if (candidates.count == 0) {
+        NSString *msg = [NSString stringWithFormat:@"OCR: no %@  (conf>=%.2f)", target, confThreshold];
+        LCAutoClickLog(@"%@", msg);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.busy = NO;
+        });
+        return;
+    }
+
+    NSArray *sorted = [candidates sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"confidence"] compare:a[@"confidence"]];
+    }];
+    NSDictionary *best = sorted.firstObject;
+    CGFloat x = [best[@"x"] doubleValue];
+    CGFloat y = [best[@"y"] doubleValue];
+    NSString *text = best[@"text"];
+    self.lastOCR = text;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CFTimeInterval now = CACurrentMediaTime();
+        CGFloat cooldown = LCAutoClickFloat(@"LCAutoClickCooldown", 1.0);
+        BOOL same = [self.lastTarget isEqualToString:text] && (now - self.lastClickTime) < cooldown;
+        if (same) {
+            LCAutoClickLog(@"skip duplicate %@", text);
+            self.busy = NO;
+            return;
+        }
+        self.lastTarget = text;
+        self.lastClickTime = now;
+        self.hitCount += 1;
+        LCClickAtPoint(window, CGPointMake(x, y));
+        LCAutoClickLog(@"click %@ at %.1f,%.1f hit=%ld", text, x, y, (long)self.hitCount);
+        [self.rootVC showPanel:[NSString stringWithFormat:@"target: %@  click #%ld", text, (long)self.hitCount]];
+        self.busy = NO;
+    });
+}
+
+@end
+
+#pragma mark - Window
+
+@interface LCAutoClickWindow : UIWindow
+@end
+
+@implementation LCAutoClickWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self || hit == self.rootViewController.view) return nil;
+    return hit;
+}
+
+@end
+
+#pragma mark - Constructor
+
+__attribute__((constructor)) static void LCAutoClickConstructor(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LCAutoClickLog(@"constructor");
+        [LCAutoClickOverlay shared];
+    });
+}

@@ -41,6 +41,10 @@ typedef NS_ENUM(NSInteger, MultitaskSpecified){
 @property NSString* selectedLanguage;
 @property NSString* dataUUID;
 @property NSString* tweakFolder;
+@property bool autoClickEnabled;
+@property NSString* autoClickTarget;
+@property CGFloat autoClickConfidence;
+@property CGFloat autoClickCooldown;
 @property NSArray<NSDictionary*>* containerInfo;
 @property bool autoSaveDisabled;
 @property bool dontSign;
