@@ -669,6 +669,12 @@
     if (viewSize.width < 50 || viewSize.height < 50) return;
     if (CGSizeEqualToSize(viewSize, self.lastVirtualScreenSize)) return;
     self.lastVirtualScreenSize = viewSize;
+    // Guest side hook answers UIScreen with this size.
+    NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+    NSString *bundleId = self.appSceneVC.bundleId ?: @"";
+    [shared setDouble:viewSize.width forKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
+    [shared setDouble:viewSize.height forKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+    [shared synchronize];
     UIScreen *screen = [UIScreen mainScreen];
     id base = nil;
     @try {

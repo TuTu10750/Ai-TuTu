@@ -639,12 +639,42 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
         swizzle(UIWindow.class, @selector(makeKeyAndVisible), @selector(hook_makeKeyAndVisible));
+        swizzle(UIScreen.class, @selector(bounds), @selector(hook_screenBounds));
+        swizzle(UIScreen.class, @selector(nativeBounds), @selector(hook_screenNativeBounds));
         swizzle(UIWindow.class, @selector(makeKeyWindow), @selector(hook_makeKeyWindow));
         swizzle(UIWindow.class, @selector(setHidden:), @selector(hook_setHidden:));
         // Fix apps that do not support UISceneDelegate getting 0 status bar frame
         swizzle(UIApplication.class, @selector(statusBarFrame), @selector(hook_statusBarFrame));
     }
     [self hook_setDelegate:delegate];
+}
+
+// Per-app "virtual screen": apps such as bilibili compute their player layout from
+// UIScreen.main.bounds, which is process wide and unaffected by scene settings. The
+// host writes the window size into the app group; we answer UIScreen with it.
+static BOOL LCVirtualScreenSize(CGSize *outSize) {
+    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:[LCSharedUtils appGroupID]];
+    double width = [defaults doubleForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
+    double height = [defaults doubleForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+    if (width < 50 || height < 50) return NO;
+    if (outSize) *outSize = CGSizeMake(width, height);
+    return YES;
+}
+
+- (CGRect)hook_screenBounds {
+    CGSize size = CGSizeZero;
+    if (LCVirtualScreenSize(&size)) return CGRectMake(0, 0, size.width, size.height);
+    return [self hook_screenBounds];
+}
+
+- (CGRect)hook_screenNativeBounds {
+    CGSize size = CGSizeZero;
+    if (LCVirtualScreenSize(&size)) {
+        CGFloat scale = UIScreen.mainScreen.scale > 0 ? UIScreen.mainScreen.scale : 3.0;
+        return CGRectMake(0, 0, size.width * scale, size.height * scale);
+    }
+    return [self hook_screenNativeBounds];
 }
 
 + (BOOL)_wantsApplicationBehaviorAsExtension {
