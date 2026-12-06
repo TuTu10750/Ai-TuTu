@@ -1,10 +1,18 @@
 # AutoClick 实现记录（最小 Demo）
 
-## 交互（2026-12-07 更新）
+## 交互（2026-12-07 多段更新）
 - App 设置页只有总开关：`画面识别自动点击`（只决定该 App 是否启用）。
-- 进入 App 后长按悬浮球：弹出「自动点击设置」输入框，设置要识别的数字/文字（如 2、OK、再次挑戰）。
+- 进入 App 后长按悬浮球：弹出「自动点击步骤」。
+  - 第一步输入框：多个步骤用竖线 `|` 或逗号分隔，例如 `再次挑戰|开始战斗|OK`
+  - 第二步输入框：每步等待秒数，默认 `1.5`
+  - 引擎按顺序识别并点击；点完最后一步回到第一步循环。
 - 单击悬浮球：开始/暂停。
 - 拖动：移动位置。
+
+## 多段实现
+- 运行时步骤存 `NSUserDefaults`：`LCAutoClickRuntimeSteps`（数组）、`LCAutoClickRuntimeStepDelay`（秒）。
+- `currentStepIndex` 记录当前步骤；命中后 `pendingAdvanceUntil = now + delay`，等待结束再切下一步。
+- 不再按同一文字去重，允许连续步骤出现相同按钮（如 OK 两次）。
 
 ## 实现
 - `TweakLoader/LCAutoClick.m`，编进 `TweakLoader.dylib`。
@@ -17,7 +25,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`5d2a1f24c77350a1e678c639b09fc6d907d7b81f69ba03f1cf73bad8c1907aea`
+- SHA256：`c64039f8a5b5f0a4ac36b1e43a42763dddc4ff0f46a406c59bf89392d3bbbfde`
 
 ## 真机反馈
 - 2026-12-07 00:49：悬浮球已在 LiveContainer 浮窗里出现；OCR 能读 CLEARED/SUPER/2,194,977；用户当时在关卡页，不是组队页，所以找不到独立 2。
