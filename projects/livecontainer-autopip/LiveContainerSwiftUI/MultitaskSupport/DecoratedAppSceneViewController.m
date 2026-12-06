@@ -228,19 +228,11 @@
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
-    if(self.appSceneVC.usesHostingControllerAPI) {
-        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
-    } else {
-        self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(_scaleRatio, _scaleRatio, 1.0);
-    }
+    [self applyContentScaleCentered];
     [self saveWindowState];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.appSceneVC.usesHostingControllerAPI) {
-            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(self.scaleRatio, self.scaleRatio);
-        } else {
-            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(self.scaleRatio, self.scaleRatio, 1.0);
-        }
+        [weakSelf applyContentScaleCentered];
     });
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         if(weakSelf.isMaximized) {
@@ -629,8 +621,46 @@
         self.hasRestoredWindowState = YES;
         [self restoreSavedWindowState];
     }
-    [self applyContentFitIfEnabled];
+    [self applyContentScaleCentered];
     [self applyVirtualScreenIfEnabled];
+}
+
+// One place that decides how the guest picture is scaled and where it sits.
+// LC pins the scene view at anchorPoint (0,0), so a bare transform grows towards the
+// bottom-right and drags clicks out of place. We scale around the window centre and
+// fold in the window/app ratio, so dragging the resize handle rescales the picture.
+- (CGFloat)effectiveContentScale {
+    CGSize appSize = self.appSceneVC.contentView.bounds.size;
+    CGSize viewSize = self.appSceneVC.view.bounds.size;
+    CGFloat user = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
+    if (appSize.width < 2 || appSize.height < 2 || viewSize.width < 2 || viewSize.height < 2) {
+        return user;
+    }
+    CGFloat fit = viewSize.width / appSize.width;
+    CGFloat fitY = viewSize.height / appSize.height;
+    if (fitY < fit) fit = fitY;
+    if (fit > 1.0) fit = 1.0;
+    return fit * user;
+}
+
+- (void)applyContentScaleCentered {
+    UIView *content = self.appSceneVC.contentView;
+    if (!content) return;
+    CGSize appSize = content.bounds.size;
+    CGSize viewSize = self.appSceneVC.view.bounds.size;
+    if (appSize.width < 2 || appSize.height < 2 || viewSize.width < 2 || viewSize.height < 2) return;
+    CGFloat scale = [self effectiveContentScale];
+    if (self.appSceneVC.usesHostingControllerAPI) {
+        content.transform = CGAffineTransformMakeScale(scale, scale);
+    } else {
+        content.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+    }
+    CGPoint anchor = content.layer.anchorPoint;
+    CGFloat scaledWidth = appSize.width * scale;
+    CGFloat scaledHeight = appSize.height * scale;
+    content.layer.position = CGPointMake((viewSize.width - scaledWidth) * 0.5 + scaledWidth * anchor.x,
+                                         (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
+    self.lastFitScale = scale;
 }
 
 // In-place adaptation (no restart): if the app still laid itself out for a larger
@@ -730,17 +760,10 @@
     if (scale >= 0.5 && scale <= 2.0) {
         self.scaleRatio = scale;
         self.appSceneVC.scaleRatio = scale;
-        if (self.appSceneVC.usesHostingControllerAPI) {
-            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
-        } else {
-            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
-        }
+        [self applyContentScaleCentered];
+        __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self.appSceneVC.usesHostingControllerAPI) {
-                self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
-            } else {
-                self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
-            }
+            [weakSelf applyContentScaleCentered];
         });
     }
     BOOL maximized = [st[@"maximized"] boolValue];
