@@ -20,6 +20,8 @@
 @property(nonatomic) BOOL isRestartingForReflow;
 @property(nonatomic) CGFloat lastFitScale;
 @property(nonatomic) CGSize lastVirtualScreenSize;
+@property(nonatomic) CGRect resizeStartFrame;
+@property(nonatomic) CGFloat resizeStartScale;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -225,14 +227,35 @@
     return containerView;
 }
 
+// LiveContainer pins the scene view with anchorPoint (0,0), so every transform grew
+// towards the bottom-right and pushed taps off target. Move the anchor to the middle
+// and re-apply the same frame so the picture scales around the window centre.
+- (void)normalizeContentAnchor {
+    UIView *content = self.appSceneVC.contentView;
+    if (!content) return;
+    if (fabs(content.layer.anchorPoint.x - 0.5) < 0.01 &&
+        fabs(content.layer.anchorPoint.y - 0.5) < 0.01) return;
+    CGRect frame = content.frame;
+    content.layer.anchorPoint = CGPointMake(0.5, 0.5);
+    content.frame = frame;
+}
+
+- (void)applyContentScale {
+    UIView *content = self.appSceneVC.contentView;
+    if (!content) return;
+    [self normalizeContentAnchor];
+    CGFloat scale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
+    if (self.appSceneVC.usesHostingControllerAPI) {
+        content.transform = CGAffineTransformMakeScale(scale, scale);
+    } else {
+        content.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+    }
+}
+
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
-    if(self.appSceneVC.usesHostingControllerAPI) {
-        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
-    } else {
-        self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(_scaleRatio, _scaleRatio, 1.0);
-    }
+    [self applyContentScale];
     [self saveWindowState];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -490,7 +513,12 @@
 
 - (void)resizeWindow:(UIPanGestureRecognizer*)sender {
     if(_isMaximized) return;
-    
+
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        self.resizeStartFrame = self.view.frame;
+        self.resizeStartScale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
+    }
+
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
 
@@ -498,6 +526,21 @@
     frame.size.width = MAX(50, frame.size.width + point.x);
     frame.size.height = MAX(50, frame.size.height + point.y);
     self.view.frame = frame;
+
+    // Bump the picture scale by the same factor the window grew/shrank, so a free
+    // resize keeps the content proportional instead of cropping it.
+    CGRect start = self.resizeStartFrame;
+    if (start.size.width > 1 && start.size.height > 1) {
+        CGFloat factorX = frame.size.width / start.size.width;
+        CGFloat factorY = frame.size.height / start.size.height;
+        CGFloat factor = MIN(factorX, factorY);
+        CGFloat scale = MIN(2.0, MAX(0.5, self.resizeStartScale * factor));
+        if (fabs(scale - self.scaleRatio) > 0.001) {
+            self.scaleRatio = scale;
+            self.appSceneVC.scaleRatio = scale;
+            [self applyContentScale];
+        }
+    }
     [self updateOriginalFrame];
     [self saveWindowState];
     [self.view layoutIfNeeded];
@@ -629,6 +672,7 @@
         self.hasRestoredWindowState = YES;
         [self restoreSavedWindowState];
     }
+    [self applyContentScale];
     [self applyVirtualScreenIfEnabled];
 }
 
@@ -767,17 +811,10 @@
     if (scale >= 0.5 && scale <= 2.0) {
         self.scaleRatio = scale;
         self.appSceneVC.scaleRatio = scale;
-        if (self.appSceneVC.usesHostingControllerAPI) {
-            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
-        } else {
-            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
-        }
+        [self applyContentScale];
+        __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self.appSceneVC.usesHostingControllerAPI) {
-                self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
-            } else {
-                self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
-            }
+            [weakSelf applyContentScale];
         });
     }
     BOOL maximized = [st[@"maximized"] boolValue];
