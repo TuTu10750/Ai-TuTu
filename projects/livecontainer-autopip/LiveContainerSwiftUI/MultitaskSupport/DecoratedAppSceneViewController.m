@@ -228,11 +228,19 @@
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
-    [self applyContentScaleCentered];
+    if(self.appSceneVC.usesHostingControllerAPI) {
+        self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(_scaleRatio, _scaleRatio);
+    } else {
+        self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(_scaleRatio, _scaleRatio, 1.0);
+    }
     [self saveWindowState];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf applyContentScaleCentered];
+        if (self.appSceneVC.usesHostingControllerAPI) {
+            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(self.scaleRatio, self.scaleRatio);
+        } else {
+            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(self.scaleRatio, self.scaleRatio, 1.0);
+        }
     });
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         if(weakSelf.isMaximized) {
@@ -621,7 +629,6 @@
         self.hasRestoredWindowState = YES;
         [self restoreSavedWindowState];
     }
-    [self applyContentScaleCentered];
     [self applyVirtualScreenIfEnabled];
 }
 
@@ -760,10 +767,17 @@
     if (scale >= 0.5 && scale <= 2.0) {
         self.scaleRatio = scale;
         self.appSceneVC.scaleRatio = scale;
-        [self applyContentScaleCentered];
-        __weak typeof(self) weakSelf = self;
+        if (self.appSceneVC.usesHostingControllerAPI) {
+            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+        } else {
+            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+        }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf applyContentScaleCentered];
+            if (self.appSceneVC.usesHostingControllerAPI) {
+                self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(scale, scale);
+            } else {
+                self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
+            }
         });
     }
     BOOL maximized = [st[@"maximized"] boolValue];
