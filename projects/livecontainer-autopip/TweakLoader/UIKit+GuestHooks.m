@@ -662,21 +662,6 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     return YES;
 }
 
-- (CGRect)hook_screenBounds {
-    CGSize size = CGSizeZero;
-    if (LCVirtualScreenSize(&size)) return CGRectMake(0, 0, size.width, size.height);
-    return [self hook_screenBounds];
-}
-
-- (CGRect)hook_screenNativeBounds {
-    CGSize size = CGSizeZero;
-    if (LCVirtualScreenSize(&size)) {
-        CGFloat scale = UIScreen.mainScreen.scale > 0 ? UIScreen.mainScreen.scale : 3.0;
-        return CGRectMake(0, 0, size.width * scale, size.height * scale);
-    }
-    return [self hook_screenNativeBounds];
-}
-
 + (BOOL)_wantsApplicationBehaviorAsExtension {
     // Fix LiveProcess: Make _UIApplicationWantsExtensionBehavior return NO so delegate code runs in the run loop
     return YES;
@@ -694,6 +679,25 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 @end
 
 // Handler for SceneDelegate
+@implementation UIScreen(LiveContainerHook)
+
+- (CGRect)hook_screenBounds {
+    CGSize size = CGSizeZero;
+    if (LCVirtualScreenSize(&size)) return CGRectMake(0, 0, size.width, size.height);
+    return [self hook_screenBounds];
+}
+
+- (CGRect)hook_screenNativeBounds {
+    CGSize size = CGSizeZero;
+    if (LCVirtualScreenSize(&size)) {
+        CGFloat scale = UIScreen.mainScreen.scale > 0 ? UIScreen.mainScreen.scale : 3.0;
+        return CGRectMake(0, 0, size.width * scale, size.height * scale);
+    }
+    return [self hook_screenNativeBounds];
+}
+
+@end
+
 @implementation UIScene(LiveContainerHook)
 - (void)hook_scene:(id)scene didReceiveActions:(NSSet *)actions fromTransitionContext:(id)context {
     UIOpenURLAction *urlAction = nil;
