@@ -407,7 +407,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.4 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
-        LCAutoClickLog(@"engine started target=%@", LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget));
+        LCAutoClickLog(@"engine started target=%@", [self target]);
     });
 }
 
@@ -423,18 +423,29 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (void)showDebugPanel {
     NSString *target = [self target];
     NSString *state = self.timer ? @"运行中" : @"已暂停";
-    NSString *result = nil;
-    if (self.lastOCR.length > 0) {
-        result = [NSString stringWithFormat:@"已经看到 %@，准备点击", self.lastOCR];
-    } else if (self.lastSeen.length > 0) {
-        NSString *seen = self.lastSeen;
-        if (seen.length > 42) seen = [[seen substringToIndex:42] stringByAppendingString:@"…"];
-        result = [NSString stringWithFormat:@"没找到 %@。画面里有：%@", target, seen];
+    NSString *message = [NSString stringWithFormat:@"现在：%@，目标：%@\n\n输入要自动识别的数字或文字：\n例如 2、OK、再次挑戰", state, target];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自动点击设置" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.text = target;
+        tf.placeholder = @"例如 2";
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"保存并开始" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *txt = alert.textFields.firstObject.text;
+        [weakSelf saveRuntimeTarget:txt];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"只找数字 2" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf saveRuntimeTarget:@"2"];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *top = [self topViewController];
+    if (!top) top = self.rootVC;
+    if (top) {
+        [top presentViewController:alert animated:YES completion:nil];
     } else {
-        result = [NSString stringWithFormat:@"还没识别到画面"];
+        LCAutoClickLog(@"no top view controller for settings alert");
     }
-    NSString *text = [NSString stringWithFormat:@"自动点击：%@\n目标：数字 %@\n%@\n\n单击悬浮球：开/关\n长按：看这个提示", state, target, result];
-    [self.rootVC showPanel:text];
 }
 
 - (void)toggleRunning {
@@ -535,8 +546,31 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (NSString *)target {
-    NSString *t = LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget);
+    NSString *t = [[NSUserDefaults standardUserDefaults] stringForKey:@"LCAutoClickRuntimeTarget"];
+    if (t.length == 0) t = LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget);
     return t.length ? t : LCAutoClickDefaultTarget;
+}
+
+- (UIViewController *)topViewController {
+    UIWindow *win = [self targetWindow];
+    UIViewController *vc = win.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+- (void)saveRuntimeTarget:(NSString *)target {
+    if (target.length == 0) target = LCAutoClickDefaultTarget;
+    target = [target stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (target.length == 0) target = LCAutoClickDefaultTarget;
+    [[NSUserDefaults standardUserDefaults] setObject:target forKey:@"LCAutoClickRuntimeTarget"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    self.lastOCR = nil;
+    self.lastSeen = nil;
+    self.hitCount = 0;
+    self.lastTarget = nil;
+    self.enabled = YES;
+    [self start];
+    [self.rootVC showPanel:[NSString stringWithFormat:@"已经设置：找 %@\n现在切到有它的页面。", target]];
 }
 
 - (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window {
