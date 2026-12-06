@@ -12,7 +12,7 @@
 
 @class LCAutoClickWindow;
 
-#define LCAutoClickMaxTimes 0
+#define LCAutoClickMaxTimes 1
 #define LCAutoClickDefaultTarget @"2"
 
 static NSMutableArray *LCAutoClickLogLines = nil;
@@ -210,6 +210,9 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self addGestureRecognizer:tap];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [self addGestureRecognizer:pan];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
+    lp.minimumPressDuration = 0.6;
+    [self addGestureRecognizer:lp];
     return self;
 }
 
@@ -229,6 +232,12 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)onTap:(id)sender {
     [[LCAutoClickOverlay shared] toggleRunning];
+}
+
+- (void)onLongPress:(UILongPressGestureRecognizer *)lp {
+    if (lp.state == UIGestureRecognizerStateBegan) {
+        [[LCAutoClickOverlay shared] showDebugPanel];
+    }
 }
 
 - (void)onPan:(UIPanGestureRecognizer *)pan {
@@ -388,6 +397,26 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     });
 }
 
+- (void)showDebugPanel {
+    NSString *target = [self target];
+    NSMutableString *text = [NSMutableString stringWithFormat:@"AutoClick %@\ntarget: %@   conf>=%.2f   cool=%.1fs\nhits: %ld\nlast OCR: %@",
+        self.timer ? @"RUNNING" : @"PAUSED",
+        target,
+        LCAutoClickFloat(@"LCAutoClickConfidence", 0.45),
+        LCAutoClickFloat(@"LCAutoClickCooldown", 1.0),
+        (long)self.hitCount,
+        self.lastOCR ?: @"(none)"];
+    if (self.lastImage) {
+        [text appendFormat:@"\ncapture: %.0fx%.0f", self.lastImage.size.width, self.lastImage.size.height];
+    }
+    [text appendString:@"\n-- log --"];
+    NSInteger start = MAX(0, (NSInteger)LCAutoClickLogLines.count - 8);
+    for (NSInteger i = start; i < (NSInteger)LCAutoClickLogLines.count; i++) {
+        [text appendFormat:@"\n%@", LCAutoClickLogLines[i]];
+    }
+    [self.rootVC showPanel:text];
+}
+
 - (void)toggleRunning {
     if (self.timer) {
         self.enabled = NO;
@@ -532,7 +561,13 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     }
 
     if (candidates.count == 0) {
-        NSString *msg = [NSString stringWithFormat:@"OCR: no %@  (conf>=%.2f)", target, confThreshold];
+        NSMutableArray *seen = [NSMutableArray array];
+        for (VNRecognizedTextObservation *o in request.results) {
+            NSArray *tc = [o topCandidates:1];
+            if (tc.count) [seen addObject:((VNRecognizedText *)tc.firstObject).string];
+        }
+        NSString *all = [seen componentsJoinedByString:@" | "];
+        NSString *msg = [NSString stringWithFormat:@"OCR: no %@ (conf>=%.2f) saw=%@", target, confThreshold, all.length > 120 ? [all substringToIndex:120] : all];
         LCAutoClickLog(@"%@", msg);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.busy = NO;
@@ -541,7 +576,10 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     }
 
     NSArray *sorted = [candidates sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [b[@"confidence"] compare:a[@"confidence"]];
+        double aa = [a[@"w"] doubleValue] * [a[@"h"] doubleValue];
+        double bb = [b[@"w"] doubleValue] * [b[@"h"] doubleValue];
+        if (aa == bb) return [b[@"confidence"] compare:a[@"confidence"]];
+        return (aa > bb) ? NSOrderedAscending : NSOrderedDescending;
     }];
     NSDictionary *best = sorted.firstObject;
     CGFloat x = [best[@"x"] doubleValue];

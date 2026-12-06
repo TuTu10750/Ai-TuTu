@@ -6,6 +6,7 @@
 - (void)start;
 - (void)stop;
 - (void)toggleRunning;
+- (void)showDebugPanel;
 @property (nonatomic, assign) BOOL enabled;
 @end
 
