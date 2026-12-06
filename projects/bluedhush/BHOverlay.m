@@ -4,6 +4,15 @@
 #import "BHSettingsKeys.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#import <stdarg.h>
+
+static void BHLog(NSString *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+    NSLog(@"[BHOverlay] %@", msg);
+}
 
 #pragma mark - 外观常量
 
@@ -362,6 +371,8 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 @interface BHGlassPanel : UIView
 @property (nonatomic, copy) void (^onClose)(void);
 - (void)present;
+- (BOOL)bhIsRenderable;
+- (CGRect)bhFieldFrame;
 @end
 
 @implementation BHGlassPanel {
@@ -452,6 +463,18 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     [view.layer addSublayer:border];
 }
 
+- (BOOL)bhIsRenderable {
+    if (!self.superview || !self.window) return NO;
+    if (self.hidden || self.alpha < 0.01) return NO;
+    if (self.frame.size.width < 100.0 || self.frame.size.height < 100.0) return NO;
+    if (!_field || _field.frame.size.width < 100.0 || _field.frame.size.height < 100.0) return NO;
+    return YES;
+}
+
+- (CGRect)bhFieldFrame {
+    return _field ? _field.frame : CGRectZero;
+}
+
 - (void)present {
     _dim = [[UIView alloc] initWithFrame:self.bounds];
     _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.18];
@@ -461,6 +484,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     [self addSubview:_dim];
 
     _fieldSide = MIN(CGRectGetWidth(self.bounds) - 32.0, 340.0);
+    if (_fieldSide < 160.0) _fieldSide = 160.0;
     _field = [[UIView alloc] initWithFrame:CGRectMake(0, 0, _fieldSide, _fieldSide)];
     // 主面板固定屏幕正中（062：不再锚入口球）
     _field.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
@@ -939,6 +963,8 @@ static UIWindow *gBHWindow = nil;
     CGPoint _ballCenter;
     BOOL _usingWindow;
     BOOL _panelFallback;
+    __weak UIWindow *_panelHostWindow;
+    BOOL _observingWindow;
 }
 
 + (void)install {
@@ -1047,62 +1073,265 @@ static UIWindow *gBHWindow = nil;
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)tap {
-    if (_panel) return;
+    BHLog(@"tap: ballCenter=%@ overlayHidden=%d panel=%@", NSStringFromCGPoint(_ballCenter),
+          _usingWindow ? gBHWindow.hidden : 1, _panel ? @"yes" : @"no");
+    if (_panel) {
+        BOOL stale = (_panel.window == nil || _panel.window.hidden || _panel.hidden ||
+                      _panel.superview == nil ||
+                      _panel.frame.size.width < 100.0 || _panel.frame.size.height < 100.0);
+        if (!stale) return;
+        BHLog(@"stale panel detected, clearing");
+        [_panel removeFromSuperview];
+        _panel = nil;
+        gBHGlassPlainFallback = NO;
+        [self stopObservingWindowChanges];
+        [self restoreBallWindow];
+    }
+    if (_usingWindow && gBHWindow.hidden) {
+        BHLog(@"ball window was hidden without panel, restoring");
+        [self restoreBallWindow];
+    }
     [self openPanel];
 }
 
-- (UIWindow *)bhHostWindow {
+- (void)restoreBallWindow {
+    if (!_usingWindow) return;
+    gBHWindow.frame = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
+    _ball.center = CGPointMake(28.0, 28.0);
+    gBHWindow.hidden = NO;
+}
+
+- (void)logCandidates {
+    NSMutableString *line = [NSMutableString string];
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]] &&
-            s.activationState == UISceneActivationStateForegroundActive) {
-            for (UIWindow *w in ((UIWindowScene *)s).windows) {
-                if (w.isKeyWindow) return w;
-            }
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)s).windows) {
+            [line appendFormat:@"[%@ lvl=%.0f f=%@ key=%d hid=%d root=%@] ",
+             NSStringFromClass(w.class), w.windowLevel, NSStringFromCGRect(w.frame),
+             w.isKeyWindow, w.hidden, NSStringFromClass(w.rootViewController.class)];
         }
     }
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (w.isKeyWindow) return w;
+        [line appendFormat:@"{app:%@ lvl=%.0f f=%@ key=%d hid=%d} ",
+         NSStringFromClass(w.class), w.windowLevel, NSStringFromCGRect(w.frame),
+         w.isKeyWindow, w.hidden];
     }
-    return [UIApplication sharedApplication].keyWindow;
+    BHLog(@"tap candidates: %@", line);
+}
+
+- (UIWindow *)bhHostWindow {
+    CGRect screen = [UIScreen mainScreen].bounds;
+    NSMutableArray<UIWindow *> *all = [NSMutableArray array];
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]] ||
+            s.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *w in ((UIWindowScene *)s).windows) [all addObject:w];
+    }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (![all containsObject:w]) [all addObject:w];
+    }
+
+    UIWindow *best = nil;
+    for (UIWindow *w in all) {
+        if (w == gBHWindow) continue;                    // 绝不选自己的球窗口
+        if (w.hidden) continue;
+        if (w.windowLevel != UIWindowLevelNormal) continue;
+        if (w.bounds.size.width <= 0 || w.bounds.size.height <= 0) continue;
+        if (fabs(w.bounds.size.width - screen.size.width) > 1.0 ||
+            fabs(w.bounds.size.height - screen.size.height) > 1.0) continue;
+        if (w.isKeyWindow) { best = w; break; } // 只认 key window，避免加到不可见窗口
+    }
+
+    if (best) {
+        BHLog(@"host chosen: %@ isSelf=0 bounds=%@ hidden=%d key=%d",
+              NSStringFromClass(best.class), NSStringFromCGRect(best.bounds), best.hidden, best.isKeyWindow);
+    } else {
+        BHLog(@"host chosen: nil");
+    }
+    return best;
+}
+
+- (void)logPanelState:(NSString *)tag {
+    if (!_panel) { BHLog(@"%@ panel=nil", tag); return; }
+    NSInteger idx = -1;
+    if (_panel.superview) idx = (NSInteger)[_panel.superview.subviews indexOfObject:_panel];
+    NSString *superName = _panel.superview ? NSStringFromClass(_panel.superview.class) : @"nil";
+    BHLog(@"%@ frame=%@ super=%@ window=%@ alpha=%.2f hidden=%d topIndex=%ld field=%@ renderable=%d",
+          tag, NSStringFromCGRect(_panel.frame), superName,
+          _panel.window ? @"yes" : @"nil", _panel.alpha, _panel.hidden, (long)idx,
+          NSStringFromCGRect([_panel bhFieldFrame]), [_panel bhIsRenderable]);
+}
+
+- (BOOL)verifyPanelInHost:(UIWindow *)host {
+    if (!_panel) { BHLog(@"verify: panel=nil"); return NO; }
+    if (!_panel.superview) { BHLog(@"verify: no superview"); return NO; }
+    if (_panel.window != host) { BHLog(@"verify: window mismatch"); return NO; }
+    if (_panel.hidden || _panel.alpha < 0.01) { BHLog(@"verify: hidden/alpha"); return NO; }
+    if (_panel.frame.size.width < 100.0 || _panel.frame.size.height < 100.0) {
+        BHLog(@"verify: frame too small");
+        return NO;
+    }
+    if (![_panel bhIsRenderable]) { BHLog(@"verify: not renderable"); return NO; }
+
+    UIView *container = _panel.superview;
+    if (container.subviews.lastObject != _panel) [container bringSubviewToFront:_panel];
+    BOOL top = (container.subviews.lastObject == _panel);
+    BHLog(@"verify: top=%d", top);
+    return top;
 }
 
 - (void)openPanel {
-    // 面板必须放宿主 key window：独立窗口装不了 UIVisualEffectView blur，只会渲材质白。
-    UIWindow *hostWindow = [self bhHostWindow];
-    BOOL fallback = (hostWindow == nil);
+    [self logCandidates];
+    UIWindow *host = [self bhHostWindow];
+    if (host) {
+        [self showPanelInHost:host fallback:NO];
+    } else {
+        BHLog(@"no host window, go fallback");
+        [self showPanelInHost:gBHWindow fallback:YES];
+    }
+}
+
+- (void)showPanelInHost:(UIWindow *)host fallback:(BOOL)fallback {
+    if (!host) {
+        BHLog(@"showPanel: host nil, restoring ball");
+        [self restoreBallWindow];
+        return;
+    }
+    _panelFallback = fallback;
+    gBHGlassPlainFallback = fallback;
+
     if (fallback) {
-        hostWindow = gBHWindow;
         gBHWindow.frame = [UIScreen mainScreen].bounds;
         gBHWindow.hidden = NO;
-        gBHGlassPlainFallback = YES;
     }
-    if (!hostWindow) return;
-    _panelFallback = fallback;
 
-    _panel = [[BHGlassPanel alloc] initWithFrame:hostWindow.bounds];
+    _panel = [[BHGlassPanel alloc] initWithFrame:host.bounds];
     __weak typeof(self) weakSelf = self;
     _panel.onClose = ^{
         [weakSelf panelDidClose];
     };
-    [hostWindow addSubview:_panel];
-    [_panel present];
 
-    if (!fallback && _usingWindow) {
-        gBHWindow.hidden = YES; // 面板期间藏掉入口球窗口，避免 alert+1 盖住面板
+    UIView *container = fallback ? host.rootViewController.view : host;
+    [container addSubview:_panel];
+    if (!fallback) [host bringSubviewToFront:_panel];
+    [self logPanelState:@"after addSubview"];
+    [_panel present];
+    if (!fallback) [host bringSubviewToFront:_panel];
+
+    _panelHostWindow = host;
+    [self logPanelState:@"after present"];
+    [self startObservingWindowChanges];
+
+    if (![self verifyPanelInHost:host]) {
+        BHLog(@"panel verify failed immediately (fallback=%@)", fallback ? @"YES" : @"NO");
+        [self abortPanelAndMaybeFallback];
+        return;
+    }
+
+    __weak typeof(self) weakSelf2 = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf2 recheckPanelAfterDelay];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf2 logPanelState:@"+0.5s"];
+    });
+}
+
+- (void)recheckPanelAfterDelay {
+    if (!_panel) return;
+    UIWindow *host = _panelHostWindow;
+    if (![self verifyPanelInHost:host]) {
+        BHLog(@"panel verify failed at +0.3s");
+        [self abortPanelAndMaybeFallback];
+        return;
+    }
+    if (!_panelFallback && _usingWindow) {
+        gBHWindow.hidden = YES; // 只有确认面板可见后才藏球
+        BHLog(@"ball window hidden (panel verified)");
+    }
+    [self logPanelState:@"+0.3s ok"];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf watchdogPanel];
+    });
+}
+
+- (void)watchdogPanel {
+    if (!_panel) return;
+    if (![self verifyPanelInHost:_panelHostWindow]) {
+        BHLog(@"watchdog: panel lost, recovering");
+        [self abortPanelAndMaybeFallback];
     }
 }
 
-- (void)panelDidClose {
+- (void)abortPanelAndMaybeFallback {
+    BOOL wasFallback = _panelFallback;
+    [_panel removeFromSuperview];
     _panel = nil;
+    _panelHostWindow = nil;
+    _panelFallback = NO;
+    gBHGlassPlainFallback = NO;
+    [self stopObservingWindowChanges];
+
+    if (!wasFallback) {
+        BHLog(@"fallback to overlay window with plain tint");
+        [self showPanelInHost:gBHWindow fallback:YES];
+        return;
+    }
+
+    BHLog(@"fallback also failed, restoring ball");
+    [self restoreBallWindow];
+}
+
+- (void)startObservingWindowChanges {
+    if (_observingWindow) return;
+    _observingWindow = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleWindowChanged:)
+                                                 name:UIWindowDidBecomeKeyNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleWindowChanged:)
+                                                 name:UISceneDidActivateNotification
+                                               object:nil];
+}
+
+- (void)stopObservingWindowChanges {
+    if (!_observingWindow) return;
+    _observingWindow = NO;
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIWindowDidBecomeKeyNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:UISceneDidActivateNotification object:nil];
+}
+
+- (void)handleWindowChanged:(NSNotification *)note {
+    if (!_panel || _panelFallback) return;
+    UIWindow *newHost = [self bhHostWindow];
+    if (!newHost || newHost == _panelHostWindow) return;
+    BHLog(@"host changed -> %@", NSStringFromClass(newHost.class));
+    [_panel removeFromSuperview];
+    _panel.frame = newHost.bounds;
+    [newHost addSubview:_panel];
+    [newHost bringSubviewToFront:_panel];
+    _panelHostWindow = newHost;
+    [self logPanelState:@"after host change"];
+}
+
+- (void)panelDidClose {
+    [self stopObservingWindowChanges];
+    _panel = nil;
+    _panelHostWindow = nil;
     gBHGlassPlainFallback = NO;
     if (_usingWindow) {
         if (_panelFallback) {
-            CGRect ballRect = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
-            gBHWindow.frame = ballRect;
-            _ball.center = CGPointMake(28.0, 28.0);
+            [self restoreBallWindow];
         }
         gBHWindow.hidden = NO;
     }
+    _panelFallback = NO;
 }
 
 @end
