@@ -1,4 +1,5 @@
-// BHOverlay.m — 悬浮球 + 水晶球面板（公开 UIKit API，无宿主私有 API）
+// BHOverlay.m — 066 无大圆盘自由漂浮面板
+// 入口球 56pt 可拖；点开后 4 颗分类球全屏自由漂；点分类球开功能环；收子面板球弹飞、功能球追着吸回；点空白 4 球飞回入口球。
 #import "BHOverlay.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
@@ -6,7 +7,9 @@
 #import <objc/message.h>
 #import <stdarg.h>
 
-static NSString *const kBHBuildTag = @"065-20261206";
+#pragma mark - 日志（NSLog + Documents/BHOverlay.log）
+
+static NSString *const kBHBuildTag = @"066-20261206";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -76,7 +79,7 @@ static void BHLog(NSString *fmt, ...) {
     BHLogWriteLine([NSString stringWithFormat:@"[%@] %@\n", stamp, msg], YES);
 }
 
-#pragma mark - 外观常量
+#pragma mark - 外观
 
 static UIColor *BHYellow(void) {
     return [UIColor colorWithRed:1.0 green:0.835 blue:0.0 alpha:1.0];
@@ -96,9 +99,7 @@ static UIBlurEffectStyle BHBlurStyle(UIView *host) {
                : UIBlurEffectStyleSystemUltraThinMaterialLight;
 }
 
-/// 玻璃底：iOS 26+ 有 UIGlassEffect 就用，没有就普通磨砂。
-static BOOL gBHGlassPlainFallback = NO; // key window 取不到时，退化为纯半透明 tint
-static NSMutableArray *gBHCategoryVelocities = nil;
+static BOOL gBHGlassPlainFallback = NO;
 
 static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
     UIVisualEffectView *effectView = nil;
@@ -114,7 +115,6 @@ static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
                 }
             }
         }
-
         if (!effectView) {
             effectView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:BHBlurStyle(host)]];
             gBHLastGlassType = @"UIBlurEffect";
@@ -125,7 +125,6 @@ static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
         effectView.userInteractionEnabled = NO;
         effectView.frame = host.bounds;
         effectView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        // 圆角放回 effectView 自身；祖先容器不再做 mask/clips（会破坏 blur）。
         effectView.layer.cornerRadius = cornerRadius;
         effectView.layer.masksToBounds = YES;
         [host insertSubview:effectView atIndex:0];
@@ -133,12 +132,13 @@ static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
 
     CGFloat tintAlpha;
     if (gBHGlassPlainFallback) {
-        tintAlpha = 0.14; // 退路：只铺很淡的白，保证透
+        tintAlpha = 0.30; // 退路：30% 白，保证可见
         gBHLastGlassType = @"none";
     } else {
         tintAlpha = (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.06 : 0.08;
     }
     gBHLastTintAlpha = tintAlpha;
+
     UIView *tint = [[UIView alloc] initWithFrame:host.bounds];
     tint.tag = 0x424854;
     tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:tintAlpha];
@@ -189,13 +189,14 @@ static CAGradientLayer *BHYellowGradient(void) {
 static UIImage *BHIcon(NSString *name, CGFloat size) {
     UIImageConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:size
                                                                                weight:UIImageSymbolWeightBold];
-    UIImage *img = [UIImage systemImageNamed:name withConfiguration:cfg];
-    return img;
+    return [UIImage systemImageNamed:name withConfiguration:cfg];
 }
 
-#pragma mark - 悬浮球
+#pragma mark - 入口球
 
 @interface BHBallView : UIControl
+- (void)startBreathing;
+- (void)stopBreathing;
 @end
 
 @implementation BHBallView {
@@ -214,7 +215,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         _clip = [[UIView alloc] initWithFrame:self.bounds];
         _clip.userInteractionEnabled = NO;
         [self addSubview:_clip];
-
         BHAddGlass(_clip, 28.0);
         [_clip addSubview:BHHighlight(CGRectMake(11, 8, 14, 8))];
 
@@ -246,7 +246,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     [p addLineToPoint:CGPointMake(16.5, 18.5)];
     [p moveToPoint:CGPointMake(10, 21)];
     [p addLineToPoint:CGPointMake(14, 21)];
-
     [p moveToPoint:CGPointMake(19.5, 2.5)];
     [p addLineToPoint:CGPointMake(20.4, 5.1)];
     [p addLineToPoint:CGPointMake(22.5, 6.0)];
@@ -267,9 +266,25 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     self.layer.borderColor = BHInk().CGColor;
 }
 
+- (void)startBreathing {
+    [self.layer removeAnimationForKey:@"breathe"];
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    a.fromValue = @1.0;
+    a.toValue = @1.06;
+    a.duration = 1.7;
+    a.autoreverses = YES;
+    a.repeatCount = HUGE_VALF;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.layer addAnimation:a forKey:@"breathe"];
+}
+
+- (void)stopBreathing {
+    [self.layer removeAnimationForKey:@"breathe"];
+}
+
 @end
 
-#pragma mark - 分类球
+#pragma mark - 分类球 / 功能球
 
 @interface BHCategoryBall : UIControl
 @property (nonatomic, copy) NSString *titleText;
@@ -296,7 +311,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         _clip = [[UIView alloc] initWithFrame:self.bounds];
         _clip.userInteractionEnabled = NO;
         [self addSubview:_clip];
-
         _glass = BHAddGlass(_clip, CGRectGetWidth(frame) / 2.0);
 
         _yellow = BHYellowGradient();
@@ -305,7 +319,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         _yellow.masksToBounds = YES;
         _yellow.hidden = YES;
         [_clip.layer addSublayer:_yellow];
-
         [_clip addSubview:BHHighlight(CGRectMake(11, 8, 14, 8))];
 
         _iconView = [[UIImageView alloc] initWithFrame:CGRectMake(20, 10, 16, 16)];
@@ -359,8 +372,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 }
 
 @end
-
-#pragma mark - 功能圈
 
 @interface BHFuncButton : UIControl
 @property (nonatomic, copy) NSString *key;
@@ -437,64 +448,78 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
 @end
 
-#pragma mark - 水晶球面板
+#pragma mark - 自由漂浮面板
 
-@interface BHGlassPanel : UIView
-@property (nonatomic, copy) void (^onClose)(void);
-- (void)presentAtPoint:(CGPoint)point;
-- (void)bhMoveFieldToPoint:(CGPoint)point;
-- (void)closeAll;
+@interface BHPanel : UIView
+@property (nonatomic, copy) void (^onCloseAll)(void);
+- (instancetype)initWithFrame:(CGRect)frame entryCenter:(CGPoint)entryCenter fallback:(BOOL)fallback;
+- (void)presentFromEntry;
 - (BOOL)bhIsRenderable;
-- (CGRect)bhFieldFrame;
+- (void)closeAll;
+- (void)stopAnimation;
 @end
 
-@implementation BHGlassPanel {
-    UIView *_dim;
-    UIView *_field;
-    CGFloat _fieldSide;
-    CGFloat _fieldR;
-
+@implementation BHPanel {
+    NSArray<NSDictionary *> *_groups;
     NSMutableArray<BHCategoryBall *> *_balls;
     NSMutableArray<NSValue *> *_velocities;
+    NSMutableArray<NSValue *> *_flyFrom;
+    NSMutableArray<NSValue *> *_flyTo;
+    NSMutableArray<NSNumber *> *_flyStart;
+    NSMutableArray<NSNumber *> *_flyActive;
     NSMutableArray<NSNumber *> *_jelly;
     NSMutableArray<NSNumber *> *_jellyT;
+    NSMutableArray<NSNumber *> *_brSp;
+    NSMutableArray<NSNumber *> *_brPhase;
 
     CADisplayLink *_link;
     CFTimeInterval _lastTime;
     NSUInteger _tickCount;
-    NSUInteger _lastTickCount;
-    NSTimer *_tickWatchdog;
-    NSTimer *_fallbackTimer;
 
-    UIView *_funcPanel;
-    UIView *_circleView;
-    BHCategoryBall *_centerBall;
+    NSInteger _openGroup;
+    CGPoint _openBase;
+    CGFloat _bobT;
+    UIView *_bg;
     NSMutableArray<BHFuncButton *> *_funcButtons;
+    NSMutableArray<NSValue *> *_funcOffsets;
+    NSMutableArray<BHFuncButton *> *_closingButtons;
     UIView *_bar;
     UILabel *_barLabel;
     UIButton *_allBtn;
-
-    NSInteger _openGroup;
-    CGPoint _followCenter;
+    UIButton *_closeBtn;
+    NSUInteger _ringGen;
     BOOL _closingSub;
     BOOL _closingAll;
-    UIView *_barClip;
-    UIButton *_closeAllBtn;
-    NSArray<NSDictionary *> *_groups;
+    NSInteger _closingAllDone;
+    BOOL _closeAllNotified;
+    BHCategoryBall *_closingBall;
+
+    CGPoint _entryCenter;
+    BOOL _fallback;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
+- (instancetype)initWithFrame:(CGRect)frame entryCenter:(CGPoint)entryCenter fallback:(BOOL)fallback {
     self = [super initWithFrame:frame];
     if (self) {
         self.backgroundColor = [UIColor clearColor];
+        _entryCenter = entryCenter;
+        _fallback = fallback;
         _openGroup = -1;
         _balls = [NSMutableArray array];
-        if (!gBHCategoryVelocities) gBHCategoryVelocities = [NSMutableArray array];
-        _velocities = gBHCategoryVelocities;
+        _velocities = [NSMutableArray array];
+        _flyFrom = [NSMutableArray array];
+        _flyTo = [NSMutableArray array];
+        _flyStart = [NSMutableArray array];
+        _flyActive = [NSMutableArray array];
         _jelly = [NSMutableArray array];
         _jellyT = [NSMutableArray array];
+        _brSp = [NSMutableArray array];
+        _brPhase = [NSMutableArray array];
         _funcButtons = [NSMutableArray array];
+        _funcOffsets = [NSMutableArray array];
+        _closingButtons = [NSMutableArray array];
         [self buildGroups];
+        [self buildBalls];
     }
     return self;
 }
@@ -503,92 +528,50 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _groups = @[
         @{ @"name": @"消息", @"full": @"消息", @"icon": @"bubble.left",
            @"items": @[
-               @{ @"key": BHKeyMsgRecall, @"short": @"防撤", @"title": @"防撤回 · 闪照转正常" },
-               @{ @"key": BHKeyMsgLabel, @"short": @"标签", @"title": @"消息小标签" }
+               @{ @"key": BHKeyMsgRecall, @"short": @"防撤" },
+               @{ @"key": BHKeyMsgLabel, @"short": @"标签" }
            ] },
         @{ @"name": @"去广", @"full": @"广告净化", @"icon": @"sparkles",
            @"items": @[
-               @{ @"key": BHKeyNoSplash, @"short": @"开屏", @"title": @"去开屏广告" },
-               @{ @"key": BHKeyNoNearbyAd, @"short": @"身边", @"title": @"去身边广告" },
-               @{ @"key": BHKeyNoDatingBanner, @"short": @"横幅", @"title": @"去交友横幅" },
-               @{ @"key": BHKeyNoCarousel, @"short": @"轮播", @"title": @"去轮播广告" },
-               @{ @"key": BHKeyNoNearbyListAd, @"short": @"列表", @"title": @"身边列表去广告" },
-               @{ @"key": BHKeyNoVisitorAd, @"short": @"访客", @"title": @"访客广告过滤" },
-               @{ @"key": BHKeyCleanTabbar, @"short": @"底栏", @"title": @"底栏净化" }
+               @{ @"key": BHKeyNoSplash, @"short": @"开屏" },
+               @{ @"key": BHKeyNoNearbyAd, @"short": @"身边" },
+               @{ @"key": BHKeyNoDatingBanner, @"short": @"横幅" },
+               @{ @"key": BHKeyNoCarousel, @"short": @"轮播" },
+               @{ @"key": BHKeyNoNearbyListAd, @"short": @"列表" },
+               @{ @"key": BHKeyNoVisitorAd, @"short": @"访客" },
+               @{ @"key": BHKeyCleanTabbar, @"short": @"底栏" }
            ] },
         @{ @"name": @"特权", @"full": @"特权", @"icon": @"crown",
            @"items": @[
-               @{ @"key": BHKeyLocalSVIP, @"short": @"SVIP", @"title": @"本地 SVIP" },
-               @{ @"key": BHKeyPrivilegeAll, @"short": @"全开", @"title": @"特权全开" }
+               @{ @"key": BHKeyLocalSVIP, @"short": @"SVIP" },
+               @{ @"key": BHKeyPrivilegeAll, @"short": @"全开" }
            ] },
         @{ @"name": @"相册", @"full": @"相册", @"icon": @"photo",
            @"items": @[
-               @{ @"key": BHKeyAlbumSave, @"short": @"保存", @"title": @"相册保存解锁" }
+               @{ @"key": BHKeyAlbumSave, @"short": @"保存" }
            ] }
     ];
 }
 
-#pragma mark 展示
-
-- (void)addCircleBorder:(UIView *)view width:(CGFloat)width {
-    CAShapeLayer *border = [CAShapeLayer layer];
-    border.frame = view.bounds;
-    border.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(view.bounds, width / 2.0, width / 2.0)].CGPath;
-    border.fillColor = [UIColor clearColor].CGColor;
-    border.strokeColor = BHInk().CGColor;
-    border.lineWidth = width;
-    [view.layer addSublayer:border];
-}
-
-- (BOOL)bhIsRenderable {
-    if (!self.superview || !self.window) return NO;
-    if (self.hidden || self.alpha < 0.01) return NO;
-    if (self.frame.size.width < 100.0 || self.frame.size.height < 100.0) return NO;
-    if (!_field || _field.frame.size.width < 100.0 || _field.frame.size.height < 100.0) return NO;
-    return YES;
-}
-
-- (CGRect)bhFieldFrame {
-    return _field ? _field.frame : CGRectZero;
-}
-
-- (void)presentAtPoint:(CGPoint)point {
-    _followCenter = point;
-    _dim = [[UIView alloc] initWithFrame:self.bounds];
-    _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:kBHDimAlpha];
-    _dim.alpha = 0.0;
-    _dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [_dim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleBackgroundTap)]];
-    [self addSubview:_dim];
-
-    _fieldSide = MIN(CGRectGetWidth(self.bounds) - 32.0, 340.0);
-    if (_fieldSide < 160.0) _fieldSide = 160.0;
-    _field = [[UIView alloc] initWithFrame:CGRectMake(0, 0, _fieldSide, _fieldSide)];
-    // 主面板从球心展开（064），之后由 BHOverlay 每帧跟随
-    CGFloat halfSide = _fieldSide / 2.0;
-    CGFloat fcx = MIN(MAX(point.x, halfSide + 8.0), CGRectGetWidth(self.bounds) - halfSide - 8.0);
-    CGFloat fcy = MIN(MAX(point.y, halfSide + 8.0), CGRectGetHeight(self.bounds) - halfSide - 8.0);
-    if (point.x <= 0.0 && point.y <= 0.0) {
-        fcx = CGRectGetMidX(self.bounds);
-        fcy = CGRectGetMidY(self.bounds);
+- (CGPoint)spotForIndex:(NSInteger)idx {
+    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
+    CGPoint p;
+    switch (idx) {
+        case 0: p = CGPointMake(0.18 * W, 0.22 * H); break;
+        case 1: p = CGPointMake(0.55 * W, 0.16 * H); break;
+        case 2: p = CGPointMake(0.30 * W, 0.55 * H); break;
+        default: p = CGPointMake(0.62 * W, 0.62 * H); break;
     }
-    _field.center = CGPointMake(fcx, fcy);
-    _field.backgroundColor = [UIColor clearColor];
-    BHHardShadow(_field, 4.0, 4.0, 0.10);
-    _field.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_field.bounds].CGPath;
-    [self addSubview:_field];
+    p.x = MIN(MAX(p.x, 28.0), W - 28.0);
+    p.y = MIN(MAX(p.y, 28.0), H - 28.0);
+    return p;
+}
 
-    BHAddGlass(_field, _fieldSide / 2.0);
-    [self addFieldDecorations];
-    [self addCircleBorder:_field width:2.5];
-
-    UIView *fieldBg = [[UIView alloc] initWithFrame:_field.bounds];
-    fieldBg.backgroundColor = [UIColor clearColor];
-    [fieldBg addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleBackgroundTap)]];
-    [_field addSubview:fieldBg];
-
-    _fieldR = (_fieldSide - 56.0) / 2.0 - 2.0;
-    CGPoint c = CGPointMake(_fieldSide / 2.0, _fieldSide / 2.0);
+- (void)buildBalls {
+    _bg = [[UIView alloc] initWithFrame:self.bounds];
+    _bg.backgroundColor = [UIColor clearColor];
+    [_bg addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(backgroundTapped)]];
+    [self addSubview:_bg];
 
     for (NSInteger i = 0; i < (NSInteger)_groups.count; i++) {
         NSDictionary *g = _groups[i];
@@ -597,126 +580,67 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         ball.iconName = g[@"icon"];
         ball.on = NO;
         ball.tag = i;
-        [ball addTarget:self action:@selector(categoryTapped:) forControlEvents:UIControlEventTouchUpInside];
-
-        CGFloat angle = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
-        CGFloat radius = _fieldR * 0.72 * sqrtf((CGFloat)arc4random_uniform(1000) / 1000.0);
-        ball.center = CGPointMake(c.x + cos(angle) * radius, c.y + sin(angle) * radius);
-        [_field addSubview:ball];
+        ball.center = _entryCenter;
+        ball.transform = CGAffineTransformMakeScale(0.35, 0.35);
+        [ball addTarget:self action:@selector(ballTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:ball];
         [_balls addObject:ball];
 
-        if (i >= (NSInteger)_velocities.count) {
-            CGFloat va = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
-            CGFloat speed = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0; // 20~28
-            [_velocities addObject:[NSValue valueWithCGPoint:CGPointMake(cos(va) * speed, sin(va) * speed)]];
-        }
+        CGFloat va = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
+        CGFloat sp = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0;
+        [_velocities addObject:[NSValue valueWithCGPoint:CGPointMake(cos(va) * sp, sin(va) * sp)]];
+        [_flyFrom addObject:[NSValue valueWithCGPoint:_entryCenter]];
+        [_flyTo addObject:[NSValue valueWithCGPoint:[self spotForIndex:i]]];
+        [_flyStart addObject:@0.0];
+        [_flyActive addObject:@0.0];
         [_jelly addObject:@0.0];
         [_jellyT addObject:@((CGFloat)arc4random_uniform(100) / 100.0)];
+        [_brSp addObject:@(1.2 + (CGFloat)arc4random_uniform(600) / 1000.0)];
+        [_brPhase addObject:@((CGFloat)arc4random_uniform(628) / 100.0)];
     }
+}
 
-    _closeAllBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    CGFloat closeR = 120.0;
-    _closeAllBtn.frame = CGRectMake(_fieldSide / 2.0 + closeR * cos(-M_PI / 4.0) - 14.0,
-                                    _fieldSide / 2.0 + closeR * sin(-M_PI / 4.0) - 14.0,
-                                    28.0, 28.0);
-    _closeAllBtn.backgroundColor = BHYellow();
-    _closeAllBtn.layer.cornerRadius = 14.0;
-    _closeAllBtn.layer.borderWidth = 2.0;
-    _closeAllBtn.layer.borderColor = BHInk().CGColor;
-    [_closeAllBtn setTitle:@"✕" forState:UIControlStateNormal];
-    [_closeAllBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-    _closeAllBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightHeavy];
-    [_closeAllBtn addTarget:self action:@selector(closeAll) forControlEvents:UIControlEventTouchUpInside];
-    [_field addSubview:_closeAllBtn];
+- (void)stopAnimation {
+    [_link invalidate];
+    _link = nil;
+}
 
-    _field.transform = CGAffineTransformMakeScale(0.6, 0.6);
-    [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.55 initialSpringVelocity:0.6 options:0 animations:^{
-        self->_dim.alpha = 1.0;
-        self->_field.transform = CGAffineTransformIdentity;
-    } completion:nil];
+- (void)dealloc {
+    [_link invalidate];
+}
 
+- (void)presentFromEntry {
+    CFTimeInterval now = CACurrentMediaTime();
+    for (NSInteger i = 0; i < (NSInteger)_balls.count; i++) {
+        [_flyStart replaceObjectAtIndex:i withObject:@(now + i * 0.06)];
+        [_flyActive replaceObjectAtIndex:i withObject:@1.0];
+    }
     _lastTime = 0.0;
-    _tickCount = 0;
-    _lastTickCount = 0;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     _link.preferredFramesPerSecond = 60;
     [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-
-    _tickWatchdog = [NSTimer scheduledTimerWithTimeInterval:1.0
-                                                     target:self
-                                                   selector:@selector(checkTickProgress:)
-                                                   userInfo:nil
-                                                    repeats:YES];
 }
 
-- (void)addFieldDecorations {
-    // 装饰层单独裁剪，不能裁 _field（会把 effectView 的 blur 裁坏）
-    UIView *decor = [[UIView alloc] initWithFrame:_field.bounds];
-    decor.backgroundColor = [UIColor clearColor];
-    decor.layer.cornerRadius = _fieldSide / 2.0;
-    decor.clipsToBounds = YES;
-    decor.userInteractionEnabled = NO;
-    [_field addSubview:decor];
+- (BOOL)bhIsRenderable {
+    if (!self.superview || !self.window) return NO;
+    if (self.hidden || self.alpha < 0.01) return NO;
+    if (self.frame.size.width < 100.0 || self.frame.size.height < 100.0) return NO;
+    if (_balls.count < 4) return NO;
+    BHCategoryBall *b = _balls[0];
+    if (b.hidden || b.alpha < 0.01) return NO;
+    return YES;
+}
 
-    // 左上高光
-    CAGradientLayer *hl = [CAGradientLayer layer];
-    hl.type = kCAGradientLayerRadial;
-    hl.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.25].CGColor,
-                  (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
-    hl.frame = CGRectMake(_fieldSide * 0.08, _fieldSide * 0.05, _fieldSide * 0.56, _fieldSide * 0.34);
-    hl.startPoint = CGPointMake(0.5, 0.5);
-    hl.endPoint = CGPointMake(1.0, 1.0);
-    hl.transform = CATransform3DMakeRotation(-0.31, 0, 0, 1);
-    [decor.layer addSublayer:hl];
-
-    // 底部内阴影
-    CAGradientLayer *sh = [CAGradientLayer layer];
-    sh.colors = @[(id)[UIColor colorWithWhite:0.0 alpha:0.0].CGColor,
-                  (id)[UIColor colorWithWhite:0.0 alpha:0.06].CGColor];
-    sh.frame = CGRectMake(0, _fieldSide * 0.55, _fieldSide, _fieldSide * 0.45);
-    [decor.layer addSublayer:sh];
-
-    // 一条虚线球面线
-    CAShapeLayer *dash = [CAShapeLayer layer];
-    dash.frame = decor.bounds;
-    dash.fillColor = [UIColor clearColor].CGColor;
-    dash.strokeColor = [BHInk() colorWithAlphaComponent:0.18].CGColor;
-    dash.lineWidth = 1.0;
-    dash.lineDashPattern = @[@4, @6];
-    UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(decor.bounds, _fieldSide * 0.16, _fieldSide * 0.16)];
-    dash.path = path.CGPath;
-    [decor.layer addSublayer:dash];
+static CGFloat BHEaseOutBack(CGFloat t) {
+    CGFloat c1 = 1.70158;
+    CGFloat c3 = c1 + 1.0;
+    CGFloat x = t - 1.0;
+    return 1.0 + c3 * x * x * x + c1 * x * x;
 }
 
 #pragma mark 物理
 
 - (void)tick:(CADisplayLink *)link {
-    [self stepPhysics];
-}
-
-- (void)fallbackTick:(NSTimer *)timer {
-    [self stepPhysics];
-}
-
-- (void)checkTickProgress:(NSTimer *)timer {
-    if (_tickCount == _lastTickCount) {
-        BHLog(@"tick stalled (count=%lu), switching to NSTimer", (unsigned long)_tickCount);
-        [_link invalidate];
-        _link = nil;
-        if (!_fallbackTimer) {
-            _fallbackTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0
-                                                     target:self
-                                                   selector:@selector(fallbackTick:)
-                                                   userInfo:nil
-                                                    repeats:YES];
-            [[NSRunLoop mainRunLoop] addTimer:_fallbackTimer forMode:NSRunLoopCommonModes];
-        }
-    } else {
-        _lastTickCount = _tickCount;
-    }
-}
-
-- (void)stepPhysics {
     CFTimeInterval now = CACurrentMediaTime();
     if (_lastTime <= 0.0) {
         _lastTime = now;
@@ -726,52 +650,96 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _lastTime = now;
     if (dt > 0.05) dt = 0.05;
 
-    CGPoint c = CGPointMake(_fieldSide / 2.0, _fieldSide / 2.0);
+    if (_closingAll) return;
+
+    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
+    CGFloat base = 24.0;
 
     for (NSInteger i = 0; i < (NSInteger)_balls.count; i++) {
         BHCategoryBall *ball = _balls[i];
-        CGPoint v = [_velocities[i] CGPointValue];
-        CGFloat speed = hypot(v.x, v.y);
-        CGFloat base = 24.0;
-        if (speed > base * 1.5) {
-            CGFloat ns = base + (speed - base) * expf(-(float)dt * 1.8f);
-            v.x *= ns / speed;
-            v.y *= ns / speed;
+
+        if ([_flyActive[i] boolValue]) {
+            CFTimeInterval start = [_flyStart[i] doubleValue];
+            CGFloat t = (CGFloat)((now - start) / 0.55);
+            CGPoint from = [_flyFrom[i] CGPointValue];
+            CGPoint to = [_flyTo[i] CGPointValue];
+            if (t <= 0.0) {
+                ball.center = from;
+                ball.transform = CGAffineTransformMakeScale(0.35, 0.35);
+                continue;
+            }
+            if (t < 1.0) {
+                CGFloat e = BHEaseOutBack(t);
+                ball.center = CGPointMake(from.x + (to.x - from.x) * e,
+                                          from.y + (to.y - from.y) * e);
+                CGFloat sc = 0.35 + 0.65 * e;
+                ball.transform = CGAffineTransformMakeScale(sc, sc);
+                continue;
+            }
+            ball.center = to;
+            ball.transform = CGAffineTransformIdentity;
+            [_flyActive replaceObjectAtIndex:i withObject:@0.0];
+            [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:CGPointMake(cos(arc4random_uniform(360) * M_PI / 180.0) * 24.0,
+                                                                                                sin(arc4random_uniform(360) * M_PI / 180.0) * 24.0)]];
         }
 
+        if (_openGroup == i) {
+            _bobT += dt;
+            ball.center = CGPointMake(_openBase.x + sin(_bobT * 0.9) * 6.0,
+                                      _openBase.y + sin(_bobT * 1.25) * 9.0);
+            CGFloat br = 1.0 + 0.045 * sin(now * [_brSp[i] doubleValue] + [_brPhase[i] doubleValue]);
+            CGFloat sc = 1.15 * br;
+            ball.transform = CGAffineTransformMakeScale(sc, sc);
+            continue;
+        }
+
+        CGPoint v = [_velocities[i] CGPointValue];
+        CGFloat sp = hypot(v.x, v.y);
+        if (sp > base * 1.5) {
+            CGFloat ns = base + (sp - base) * expf(-(float)dt * 1.8f);
+            v.x *= ns / sp;
+            v.y *= ns / sp;
+        }
+        if ((CGFloat)arc4random_uniform(1000) < 10.0) {
+            CGFloat a = ((CGFloat)arc4random_uniform(90) - 45.0) * M_PI / 180.0;
+            CGFloat co = cos(a), si = sin(a);
+            CGFloat vx = v.x * co - v.y * si;
+            CGFloat vy = v.x * si + v.y * co;
+            v.x = vx; v.y = vy;
+        }
         ball.center = CGPointMake(ball.center.x + v.x * dt, ball.center.y + v.y * dt);
 
-        CGFloat bx = ball.center.x - c.x;
-        CGFloat by = ball.center.y - c.y;
-        CGFloat d = hypot(bx, by);
-        if (d > _fieldR) {
-            CGFloat nx = bx / d, ny = by / d;
-            ball.center = CGPointMake(c.x + nx * _fieldR, c.y + ny * _fieldR);
-            CGFloat vn = v.x * nx + v.y * ny;
-            if (vn > 0) {
-                v.x -= 2.0 * vn * nx;
-                v.y -= 2.0 * vn * ny;
-            }
-        }
-
-        CGFloat j = [_jelly[i] doubleValue];
-        CGFloat jt = [_jellyT[i] doubleValue];
-        if (j > 0.01) {
-            jt += dt;
-            j *= expf(-(float)dt * 2.0f);
-        }
-        [_jelly replaceObjectAtIndex:i withObject:@(j)];
-        [_jellyT replaceObjectAtIndex:i withObject:@(jt)];
-        CGFloat scale = 1.0 + 0.18 * j * sin(jt * 14.0);
-        ball.transform = CGAffineTransformMakeScale(scale, scale);
-
+        CGFloat minX = 28.0, maxX = W - 28.0, minY = 28.0, maxY = H - 28.0;
+        if (ball.center.x < minX) { ball.center = CGPointMake(minX, ball.center.y); v.x = fabs(v.x); }
+        if (ball.center.x > maxX) { ball.center = CGPointMake(maxX, ball.center.y); v.x = -fabs(v.x); }
+        if (ball.center.y < minY) { ball.center = CGPointMake(ball.center.x, minY); v.y = fabs(v.y); }
+        if (ball.center.y > maxY) { ball.center = CGPointMake(ball.center.x, maxY); v.y = -fabs(v.y); }
         [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:v]];
+
+        CGFloat sp2 = hypot(v.x, v.y);
+        CGFloat k = MIN(0.22, MAX(0.0, sp2 - base) / 2000.0);
+        CGFloat th = atan2(v.y, v.x);
+        CGFloat jelly = [_jelly[i] doubleValue];
+        CGFloat jt = [_jellyT[i] doubleValue];
+        if (jelly > 0.01) {
+            jt += dt;
+            jelly *= expf(-(float)dt * 2.0f);
+            [_jelly replaceObjectAtIndex:i withObject:@(jelly)];
+            [_jellyT replaceObjectAtIndex:i withObject:@(jt)];
+        }
+        CGFloat br = 1.0 + 0.045 * sin(now * [_brSp[i] doubleValue] + [_brPhase[i] doubleValue]);
+        CGFloat jf = 1.0 + 0.1 * jelly * sin(jt * 14.0);
+        CGAffineTransform tr = CGAffineTransformMakeRotation(th);
+        tr = CGAffineTransformScale(tr, 1.0 + k, 1.0 - 0.7 * k);
+        tr = CGAffineTransformRotate(tr, -th);
+        tr = CGAffineTransformScale(tr, br * jf, br * jf);
+        ball.transform = tr;
     }
 
+    // 两两不重叠
     for (NSInteger i = 0; i < (NSInteger)_balls.count; i++) {
         for (NSInteger j = i + 1; j < (NSInteger)_balls.count; j++) {
-            BHCategoryBall *a = _balls[i];
-            BHCategoryBall *b = _balls[j];
+            BHCategoryBall *a = _balls[i], *b = _balls[j];
             CGFloat dx = b.center.x - a.center.x;
             CGFloat dy = b.center.y - a.center.y;
             CGFloat d2 = dx * dx + dy * dy;
@@ -785,57 +753,103 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         }
     }
 
-    if (_openGroup >= 0) {
-        [self positionFuncPanelForGroup:_openGroup];
+    // 打开球半径 170 内推开其他球
+    if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
+        BHCategoryBall *ob = _balls[_openGroup];
+        for (NSInteger i = 0; i < (NSInteger)_balls.count; i++) {
+            if (i == _openGroup) continue;
+            BHCategoryBall *b = _balls[i];
+            CGFloat dx = b.center.x - ob.center.x;
+            CGFloat dy = b.center.y - ob.center.y;
+            CGFloat d = hypot(dx, dy);
+            if (d < 170.0 && d > 0.01) {
+                CGFloat nx = dx / d, ny = dy / d;
+                b.center = CGPointMake(ob.center.x + nx * 170.0, ob.center.y + ny * 170.0);
+            }
+        }
+    }
+
+    // 环与横条跟实时球心
+    if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
+        BHCategoryBall *ob = _balls[_openGroup];
+        for (NSInteger i = 0; i < (NSInteger)_funcButtons.count; i++) {
+            BHFuncButton *btn = _funcButtons[i];
+            CGPoint off = [_funcOffsets[i] CGPointValue];
+            btn.center = CGPointMake(ob.center.x + off.x, ob.center.y + off.y);
+        }
+        if (_bar) {
+            CGFloat bx = MIN(MAX(ob.center.x, 8.0 + CGRectGetWidth(_bar.bounds) / 2.0),
+                             W - 8.0 - CGRectGetWidth(_bar.bounds) / 2.0);
+            CGFloat by = MIN(ob.center.y + 78.0, H - 44.0);
+            _bar.center = CGPointMake(bx, by);
+        }
+    }
+
+    // 收子面板：功能球追实时球心
+    if (_closingButtons.count) {
+        BHCategoryBall *ob = _balls[_openGroup >= 0 ? _openGroup : 0];
+        // 被点球在 closeSubPanel 时已脱离 openGroup，用 _closingTarget 球
+        if (_openGroup < 0 && _balls.count) {
+            ob = _closingBall;
+        }
+        NSMutableArray *done = [NSMutableArray array];
+        for (BHFuncButton *btn in _closingButtons) {
+            CGPoint target = ob.center;
+            CGFloat k = 1.0 - expf(-(float)dt * 14.0f);
+            btn.center = CGPointMake(btn.center.x + (target.x - btn.center.x) * k,
+                                     btn.center.y + (target.y - btn.center.y) * k);
+            CGFloat d = hypot(btn.center.x - target.x, btn.center.y - target.y);
+            CGFloat sc = MIN(1.0, MAX(0.15, d / 110.0));
+            btn.transform = CGAffineTransformMakeScale(sc, sc);
+            btn.alpha = sc;
+            if (d < 12.0) {
+                [btn removeFromSuperview];
+                [done addObject:btn];
+            }
+        }
+        if (done.count) [_closingButtons removeObjectsInArray:done];
+        if (_closingButtons.count == 0) {
+            _closingSub = NO;
+        }
     }
 
     _tickCount++;
     if (_tickCount % 60 == 0) {
-        CGPoint ballScreen = _followCenter;
-        CGPoint fieldScreen = _field.center;
-        CGPoint off = CGPointMake(fieldScreen.x - ballScreen.x, fieldScreen.y - ballScreen.y);
-        NSString *subStr = @"none";
-        NSString *subOffStr = @"none";
-        if (_funcPanel && _openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
-            CGPoint subCircle = CGPointMake(_funcPanel.center.x, _funcPanel.center.y - 29.0);
-            CGPoint tappedScreen = [_field convertPoint:_balls[_openGroup].center toView:self];
-            subStr = NSStringFromCGPoint(subCircle);
-            subOffStr = NSStringFromCGPoint(CGPointMake(subCircle.x - tappedScreen.x,
-                                                        subCircle.y - tappedScreen.y));
+        NSMutableString *bs = [NSMutableString string];
+        for (BHCategoryBall *b in _balls) {
+            [bs appendFormat:@"%@ ", NSStringFromCGPoint(b.center)];
         }
-        BHLog(@"tick#%lu ball=%@ field=%@ sub=%@ off=%@ subOff=%@",
-              (unsigned long)_tickCount, NSStringFromCGPoint(ballScreen),
-              NSStringFromCGPoint(fieldScreen), subStr,
-              NSStringFromCGPoint(off), subOffStr);
+        NSString *openStr = @"none", *ringStr = @"none", *offStr = @"none", *subOffStr = @"none";
+        if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
+            BHCategoryBall *ob = _balls[_openGroup];
+            openStr = [NSString stringWithFormat:@"%ld", (long)_openGroup];
+            ringStr = NSStringFromCGPoint(ob.center);
+            offStr = NSStringFromCGPoint(CGPointMake(0, 0));
+            if (_bar) {
+                subOffStr = NSStringFromCGPoint(CGPointMake(_bar.center.x - ob.center.x,
+                                                            _bar.center.y - ob.center.y));
+            }
+        }
+        BHLog(@"tick#%lu ball=%@ balls={%@} open=%@ ring=%@ off=%@ subOff=%@",
+              (unsigned long)_tickCount, NSStringFromCGPoint(_entryCenter), bs,
+              openStr, ringStr, offStr, subOffStr);
     }
 }
 
-- (void)positionFuncPanelForGroup:(NSInteger)idx {
-    if (!_funcPanel || idx < 0 || idx >= (NSInteger)_balls.count) return;
-    CGPoint bc = [_field convertPoint:_balls[idx].center toView:self];
-    // 圆心 = 被点球心；x [148, W-148]（280 宽 + 8 边距），y [148, H-206]（圆心 + 29 + 169 = 底边 ≤ H-8）
-    CGFloat cx = MIN(MAX(bc.x, 148.0), CGRectGetWidth(self.bounds) - 148.0);
-    CGFloat cy = MIN(MAX(bc.y, 148.0), CGRectGetHeight(self.bounds) - 206.0);
-    if (CGRectGetWidth(self.bounds) < 296.0) cx = CGRectGetMidX(self.bounds);
-    if (CGRectGetHeight(self.bounds) < 354.0) cy = CGRectGetMidY(self.bounds);
-    _funcPanel.center = CGPointMake(cx, cy + 29.0);
+#pragma mark 点按 / 开环
+
+- (void)backgroundTapped {
+    if (_closingAll) return;
+    if (_openGroup >= 0) {
+        [self closeSubPanel];
+    } else {
+        [self closeAll];
+    }
 }
 
-- (void)bhMoveFieldToPoint:(CGPoint)point {
-    if (!_field) return;
-    _followCenter = point;
-    CGFloat half = _fieldSide / 2.0;
-    CGFloat cx = MIN(MAX(point.x, half + 8.0), CGRectGetWidth(self.bounds) - half - 8.0);
-    CGFloat cy = MIN(MAX(point.y, half + 8.0), CGRectGetHeight(self.bounds) - half - 8.0);
-    _field.center = CGPointMake(cx, cy);
-    if (_openGroup >= 0) [self positionFuncPanelForGroup:_openGroup];
-}
-
-#pragma mark 展开 / 收起
-
-- (void)categoryTapped:(BHCategoryBall *)sender {
-    if (_closingSub) return;
-    NSInteger idx = sender.tag;
+- (void)ballTapped:(BHCategoryBall *)ball {
+    if (_closingAll) return;
+    NSInteger idx = ball.tag;
     if (_openGroup == idx) {
         [self closeSubPanel];
         return;
@@ -844,91 +858,109 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 }
 
 - (void)openGroupAtIndex:(NSInteger)idx {
-    if (_closingSub) return;
-    if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
-        _balls[_openGroup].on = NO;
+    if (_closingAll || idx < 0 || idx >= (NSInteger)_balls.count) return;
+
+    if (_closingSub) {
+        for (BHFuncButton *b in _closingButtons) [b removeFromSuperview];
+        [_closingButtons removeAllObjects];
+        _closingSub = NO;
+        _ringGen++;
     }
+
+    if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
+        BHCategoryBall *old = _balls[_openGroup];
+        old.on = NO;
+        CGFloat a = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
+        CGFloat sp = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0;
+        [_velocities replaceObjectAtIndex:_openGroup withObject:[NSValue valueWithCGPoint:CGPointMake(cos(a) * sp, sin(a) * sp)]];
+    }
+    if (_bar) { [_bar removeFromSuperview]; _bar = nil; }
+    for (BHFuncButton *b in _funcButtons) [b removeFromSuperview];
+    [_funcButtons removeAllObjects];
+    [_funcOffsets removeAllObjects];
+    _ringGen++;
+
     _openGroup = idx;
+    BHCategoryBall *ball = _balls[idx];
+    ball.on = YES;
+    [_velocities replaceObjectAtIndex:idx withObject:[NSValue valueWithCGPoint:CGPointZero]];
+    _openBase = ball.center;
+    _bobT = 0.0;
+
+    [self showRippleAt:ball.center];
+
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
-    _balls[idx].on = YES;
-
-    if (_funcPanel) {
-        [_funcPanel removeFromSuperview];
-        _funcPanel = nil;
-    }
-    [_funcButtons removeAllObjects];
-
-    CGFloat circleSide = 280.0;
-    _funcPanel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, circleSide, circleSide + 58.0)];
-    _funcPanel.backgroundColor = [UIColor clearColor];
-
-    _circleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, circleSide, circleSide)];
-    BHHardShadow(_circleView, 4.0, 4.0, 0.10);
-    _circleView.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_circleView.bounds].CGPath;
-    BHAddGlass(_circleView, circleSide / 2.0);
-    [self addCircleBorder:_circleView width:2.5];
-    UIView *circleBg = [[UIView alloc] initWithFrame:_circleView.bounds];
-    circleBg.backgroundColor = [UIColor clearColor];
-    [circleBg addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeSubPanel)]];
-    [_circleView addSubview:circleBg];
-    [_funcPanel addSubview:_circleView];
-
-    _centerBall = [[BHCategoryBall alloc] initWithFrame:CGRectMake(0, 0, 64, 64)];
-    _centerBall.titleText = g[@"name"];
-    _centerBall.iconName = g[@"icon"];
-    _centerBall.on = YES;
-    _centerBall.center = CGPointMake(circleSide / 2.0, circleSide / 2.0);
-    [_centerBall addTarget:self action:@selector(closeSubPanel) forControlEvents:UIControlEventTouchUpInside];
-    [_circleView addSubview:_centerBall];
-
     NSInteger n = (NSInteger)items.count;
+    CGFloat radius = (n == 7) ? 110.0 : 100.0;
+    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
+
     for (NSInteger i = 0; i < n; i++) {
         NSDictionary *item = items[i];
-        CGFloat angle = (-90.0 + (CGFloat)i * 360.0 / (CGFloat)n) * M_PI / 180.0;
-        CGPoint pos = CGPointMake(circleSide / 2.0 + cos(angle) * 110.0,
-                                  circleSide / 2.0 + sin(angle) * 110.0);
-
         BHFuncButton *btn = [[BHFuncButton alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
-        btn.center = pos;
         btn.key = item[@"key"];
         btn.shortTitle = item[@"short"];
         btn.on = BHSwitchEnabled(item[@"key"]);
-        btn.tag = i;
+        btn.center = ball.center;
+        btn.transform = CGAffineTransformMakeScale(0.25, 0.25);
+        btn.alpha = 0.0;
         [btn addTarget:self action:@selector(funcTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_circleView addSubview:btn];
+        [self addSubview:btn];
         [_funcButtons addObject:btn];
+
+        CGFloat angle = (-90.0 + (CGFloat)i * 360.0 / (CGFloat)n) * M_PI / 180.0;
+        CGPoint target = CGPointMake(ball.center.x + cos(angle) * radius,
+                                     ball.center.y + sin(angle) * radius);
+        target.x = MIN(MAX(target.x, 28.0), W - 28.0);
+        target.y = MIN(MAX(target.y, 28.0), H - 28.0);
+        [_funcOffsets addObject:[NSValue valueWithCGPoint:CGPointMake(target.x - ball.center.x,
+                                                                      target.y - ball.center.y)]];
+
+        CGPoint overshoot = CGPointMake(target.x - (target.x - ball.center.x) * 0.14,
+                                        target.y - (target.y - ball.center.y) * 0.14);
+        CGFloat finalScale = btn.on ? 1.06 : 1.0;
+        [UIView animateKeyframesWithDuration:0.52 delay:(0.045 * i)
+                                     options:UIViewKeyframeAnimationOptionCalculationModeCubic
+                                  animations:^{
+            [UIView addKeyframeWithRelativeStartTime:0.70 relativeDuration:0.02 animations:^{
+                btn.center = overshoot;
+                btn.transform = CGAffineTransformMakeScale(1.14, 1.14);
+                btn.alpha = 1.0;
+            }];
+            [UIView addKeyframeWithRelativeStartTime:0.72 relativeDuration:0.28 animations:^{
+                btn.center = target;
+                btn.transform = CGAffineTransformMakeScale(finalScale, finalScale);
+                btn.alpha = 1.0;
+            }];
+        } completion:^(BOOL finished) {
+            btn.center = target;
+            btn.transform = CGAffineTransformMakeScale(finalScale, finalScale);
+            btn.alpha = 1.0;
+        }];
     }
 
     [self buildBarForGroup:idx];
+}
 
-    [self positionFuncPanelForGroup:idx];
-    [self addSubview:_funcPanel];
-    [UIView animateWithDuration:0.15 animations:^{
-        self->_field.alpha = 0.0; // 064 的 0.12 残影会重影，这里彻底隐藏
+- (void)showRippleAt:(CGPoint)center {
+    UIView *r = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 56, 56)];
+    r.center = center;
+    r.backgroundColor = [UIColor clearColor];
+    r.layer.cornerRadius = 28.0;
+    r.layer.borderWidth = 2.5;
+    r.layer.borderColor = BHYellow().CGColor;
+    r.userInteractionEnabled = NO;
+    [self addSubview:r];
+    [UIView animateWithDuration:0.55 animations:^{
+        r.transform = CGAffineTransformMakeScale(2.1, 2.1);
+        r.alpha = 0.0;
+    } completion:^(BOOL finished) {
+        [r removeFromSuperview];
     }];
-
-    _funcPanel.transform = CGAffineTransformMakeScale(0.6, 0.6);
-    _funcPanel.alpha = 0.0;
-    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.55 initialSpringVelocity:0.6 options:0 animations:^{
-        self->_funcPanel.transform = CGAffineTransformIdentity;
-        self->_funcPanel.alpha = 1.0;
-    } completion:nil];
-
-    for (NSInteger i = 0; i < (NSInteger)_funcButtons.count; i++) {
-        BHFuncButton *btn = _funcButtons[i];
-        btn.transform = CGAffineTransformMakeScale(0.01, 0.01);
-        [UIView animateWithDuration:0.32 delay:(0.035 * i) usingSpringWithDamping:0.6 initialSpringVelocity:0.8 options:0 animations:^{
-            btn.transform = CGAffineTransformIdentity;
-        } completion:nil];
-    }
 }
 
 - (void)buildBarForGroup:(NSInteger)idx {
-    if (_bar) {
-        [_bar removeFromSuperview];
-        _bar = nil;
-    }
+    if (_bar) { [_bar removeFromSuperview]; _bar = nil; }
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
     NSInteger onCount = 0;
@@ -941,12 +973,8 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _bar.layer.cornerRadius = 17.0;
     BHBorder(_bar, 2.0);
     BHHardShadow(_bar, 3.0, 3.0, 0.22);
-
-    _barClip = [[UIView alloc] initWithFrame:_bar.bounds];
-    _barClip.userInteractionEnabled = NO;
-    [_bar addSubview:_barClip];
-    BHAddGlass(_barClip, 17.0);
-    [_funcPanel addSubview:_bar];
+    BHAddGlass(_bar, 17.0);
+    [self addSubview:_bar];
 
     _barLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _barLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
@@ -965,31 +993,43 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     [_allBtn addTarget:self action:@selector(allTapped) forControlEvents:UIControlEventTouchUpInside];
     [_bar addSubview:_allBtn];
 
-    UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];
-    close.frame = CGRectMake(0, 0, 24, 24);
-    close.backgroundColor = BHYellow();
-    close.layer.cornerRadius = 12.0;
-    close.layer.borderWidth = 2.0;
-    close.layer.borderColor = BHInk().CGColor;
-    [close setTitle:@"✕" forState:UIControlStateNormal];
-    [close setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-    close.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightHeavy];
-    [close addTarget:self action:@selector(closeSubPanel) forControlEvents:UIControlEventTouchUpInside];
-    [_bar addSubview:close];
+    _closeBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    _closeBtn.frame = CGRectMake(0, 0, 24, 24);
+    _closeBtn.backgroundColor = BHYellow();
+    _closeBtn.layer.cornerRadius = 12.0;
+    _closeBtn.layer.borderWidth = 2.0;
+    _closeBtn.layer.borderColor = BHInk().CGColor;
+    [_closeBtn setTitle:@"✕" forState:UIControlStateNormal];
+    [_closeBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+    _closeBtn.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightHeavy];
+    [_closeBtn addTarget:self action:@selector(closeSubPanel) forControlEvents:UIControlEventTouchUpInside];
+    [_bar addSubview:_closeBtn];
 
-    CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(200, 20)];
+    [self layoutBar];
+    BHCategoryBall *ball = _balls[_openGroup];
+    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
+    _bar.center = CGPointMake(MIN(MAX(ball.center.x, 8.0 + CGRectGetWidth(_bar.bounds) / 2.0),
+                                  W - 8.0 - CGRectGetWidth(_bar.bounds) / 2.0),
+                              MIN(ball.center.y + 78.0, H - 44.0));
+    _bar.alpha = 0.0;
+    _bar.transform = CGAffineTransformMakeTranslation(0, 8);
+    [UIView animateWithDuration:0.28 animations:^{
+        self->_bar.alpha = 1.0;
+        self->_bar.transform = CGAffineTransformIdentity;
+    }];
+}
+
+- (void)layoutBar {
+    CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(220, 20)];
     CGFloat width = 12 + labelSize.width + 8 + 46 + 8 + 24 + 12;
     _bar.frame = CGRectMake(0, 0, width, 34);
-    _barClip.frame = _bar.bounds;
-    _bar.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_bar.bounds cornerRadius:17.0].CGPath;
-    _bar.center = CGPointMake(140.0, 280.0 + 29.0);
-
     _barLabel.frame = CGRectMake(12, 7, labelSize.width, 20);
     _allBtn.frame = CGRectMake(CGRectGetMaxX(_barLabel.frame) + 8, 5, 46, 24);
-    close.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 24, 24);
+    _closeBtn.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 24, 24);
 }
 
 - (void)funcTapped:(BHFuncButton *)btn {
+    if (_closingSub || _closingAll) return;
     BOOL now = !BHSwitchEnabled(btn.key);
     BHSetSwitch(btn.key, now);
     btn.on = now;
@@ -998,7 +1038,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 }
 
 - (void)allTapped {
-    if (_openGroup < 0) return;
+    if (_openGroup < 0 || _closingSub || _closingAll) return;
     NSDictionary *g = _groups[_openGroup];
     NSArray *items = g[@"items"];
     NSInteger onCount = 0;
@@ -1017,7 +1057,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 }
 
 - (void)refreshBar {
-    if (_openGroup < 0) return;
+    if (_openGroup < 0 || !_bar) return;
     NSDictionary *g = _groups[_openGroup];
     NSArray *items = g[@"items"];
     NSInteger onCount = 0;
@@ -1026,87 +1066,112 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     }
     _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
     [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
+    [self layoutBar];
 
-    CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(200, 20)];
-    CGFloat width = 12 + labelSize.width + 8 + 46 + 8 + 24 + 12;
-    CGRect barFrame = _bar.frame;
-    barFrame.size.width = width;
-    _bar.frame = barFrame;
-    _barClip.frame = _bar.bounds;
-    _barLabel.frame = CGRectMake(12, 7, labelSize.width, 20);
-    _allBtn.frame = CGRectMake(CGRectGetMaxX(_barLabel.frame) + 8, 5, 46, 24);
-    // close 按钮位置随宽度更新
-    for (UIView *v in _bar.subviews) {
-        if ([v isKindOfClass:[UIButton class]] && v != _allBtn) {
-            v.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 24, 24);
-        }
-    }
-}
-
-- (void)handleBackgroundTap {
-    if (_openGroup >= 0) {
-        [self closeSubPanel];
-    } else {
-        [self closeAll];
-    }
+    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
+    BHCategoryBall *ball = _balls[_openGroup];
+    _bar.center = CGPointMake(MIN(MAX(ball.center.x, 8.0 + CGRectGetWidth(_bar.bounds) / 2.0),
+                                  W - 8.0 - CGRectGetWidth(_bar.bounds) / 2.0),
+                              MIN(ball.center.y + 78.0, H - 44.0));
+    [UIView animateWithDuration:0.22 animations:^{
+        self->_barLabel.transform = CGAffineTransformMakeScale(1.3, 1.3);
+    } completion:^(BOOL finished) {
+        [UIView animateWithDuration:0.22 animations:^{
+            self->_barLabel.transform = CGAffineTransformIdentity;
+        }];
+    }];
 }
 
 - (void)closeSubPanel {
     if (_openGroup < 0 || _closingSub) return;
     _closingSub = YES;
-
     NSInteger idx = _openGroup;
-    if (idx >= 0 && idx < (NSInteger)_balls.count) {
-        BHCategoryBall *ball = _balls[idx];
-        CGFloat intensity = 0.2 + (CGFloat)arc4random_uniform(800) / 1000.0;
-        CGFloat angle = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
-        CGFloat speed = 184.0 + intensity * 336.0;
-        CGPoint v = CGPointMake(cos(angle) * speed, sin(angle) * speed);
-        [_velocities replaceObjectAtIndex:idx withObject:[NSValue valueWithCGPoint:v]];
-        [_jelly replaceObjectAtIndex:idx withObject:@1.0];
-        [_jellyT replaceObjectAtIndex:idx withObject:@((CGFloat)arc4random_uniform(100) / 100.0)];
-        ball.on = NO;
-    }
-    [UIView animateWithDuration:0.15 animations:^{
-        self->_field.alpha = 1.0;
-    }];
+    _openGroup = -1;
 
-    UIView *panel = _funcPanel;
-    [UIView animateWithDuration:0.14 animations:^{
-        panel.transform = CGAffineTransformMakeScale(0.5, 0.5);
-        panel.alpha = 0.0;
-    } completion:^(BOOL finished) {
-        [panel removeFromSuperview];
-        if (self->_funcPanel == panel) self->_funcPanel = nil;
-        self->_openGroup = -1;
-        self->_closingSub = NO;
-    }];
+    BHCategoryBall *ball = _balls[idx];
+    _closingBall = ball;
+    ball.on = NO;
+    CGFloat intensity = 0.2 + (CGFloat)arc4random_uniform(800) / 1000.0;
+    CGFloat angle = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
+    CGFloat sp = 100.0 + intensity * 420.0;
+    [_velocities replaceObjectAtIndex:idx withObject:[NSValue valueWithCGPoint:CGPointMake(cos(angle) * sp, sin(angle) * sp)]];
+    [_jelly replaceObjectAtIndex:idx withObject:@(intensity)];
+    [_jellyT replaceObjectAtIndex:idx withObject:@((CGFloat)arc4random_uniform(100) / 100.0)];
+
+    [_closingButtons addObjectsFromArray:_funcButtons];
+    for (BHFuncButton *b in _closingButtons) {
+        b.userInteractionEnabled = NO;
+        [b.layer removeAllAnimations];
+    }
+    [_funcButtons removeAllObjects];
+    [_funcOffsets removeAllObjects];
+
+    if (_bar) {
+        UIView *bar = _bar;
+        _bar = nil;
+        bar.userInteractionEnabled = NO;
+        [UIView animateWithDuration:0.28 animations:^{
+            bar.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            [bar removeFromSuperview];
+        }];
+    }
+    _ringGen++;
 }
 
 - (void)closeAll {
     if (_closingAll) return;
-    _closingAll = YES;
-    if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
-        _balls[_openGroup].on = NO;
+    if (_openGroup >= 0) {
+        [self closeSubPanel];
     }
-    _openGroup = -1;
+    _closingAll = YES;
+    _closingAllDone = 0;
+    _closeAllNotified = NO;
 
-    [UIView animateWithDuration:0.16 animations:^{
-        self->_funcPanel.transform = CGAffineTransformMakeScale(0.5, 0.5);
-        self->_funcPanel.alpha = 0.0;
-        self->_field.transform = CGAffineTransformMakeScale(0.9, 0.9);
-        self->_field.alpha = 0.0;
-        self->_dim.alpha = 0.0;
-    } completion:^(BOOL finished) {
-        [self->_link invalidate];
-        self->_link = nil;
-        [self->_tickWatchdog invalidate];
-        self->_tickWatchdog = nil;
-        [self->_fallbackTimer invalidate];
-        self->_fallbackTimer = nil;
-        [self removeFromSuperview];
-        if (self.onClose) self.onClose();
-    }];
+    for (BHCategoryBall *b in _balls) {
+        b.userInteractionEnabled = NO;
+    }
+    if (_bar) { [_bar removeFromSuperview]; _bar = nil; }
+
+    CGPoint entry = _entryCenter;
+    NSInteger total = (NSInteger)_balls.count;
+    __weak typeof(self) weakSelf = self;
+    for (NSInteger i = 0; i < total; i++) {
+        BHCategoryBall *ball = _balls[i];
+        [UIView animateWithDuration:0.45 delay:(0.05 * i)
+                            options:UIViewAnimationOptionCurveEaseIn
+                         animations:^{
+            ball.center = entry;
+            ball.transform = CGAffineTransformMakeScale(0.35, 0.35);
+            ball.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            ball.hidden = YES;
+            BHPanel *ss = weakSelf;
+            if (!ss) return;
+            ss->_closingAllDone++;
+            if (ss->_closingAllDone >= total) {
+                [ss notifyCloseAll];
+            }
+        }];
+    }
+
+    __weak typeof(self) weakSelf2 = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BHPanel *ss = weakSelf2;
+        if (ss && ss->_closingAll && !ss->_closeAllNotified) {
+            BHLog(@"closeAll watchdog fired");
+            [ss notifyCloseAll];
+        }
+    });
+}
+
+- (void)notifyCloseAll {
+    if (_closeAllNotified) return;
+    _closeAllNotified = YES;
+    [_link invalidate];
+    _link = nil;
+    if (self.onCloseAll) self.onCloseAll();
 }
 
 @end
@@ -1124,13 +1189,12 @@ static UIWindow *gBHWindow = nil;
 
 @implementation BHOverlay {
     BHBallView *_ball;
-    BHGlassPanel *_panel;
+    BHPanel *_panel;
     CGPoint _ballCenter;
     BOOL _usingWindow;
     BOOL _panelFallback;
     __weak UIWindow *_panelHostWindow;
-    BOOL _observingWindow;
-    BOOL _dragging;
+    BOOL _entryHidden;
 }
 
 + (void)install {
@@ -1151,8 +1215,8 @@ static UIWindow *gBHWindow = nil;
     CGFloat sx = [defaults doubleForKey:@"BHBallCenterX"];
     CGFloat sy = [defaults doubleForKey:@"BHBallCenterY"];
     if (sx <= 0.0 || sy <= 0.0) {
-        sx = CGRectGetWidth(screen) - 40.0;
-        sy = CGRectGetHeight(screen) * 0.62;
+        sx = CGRectGetWidth(screen) - 38.0;
+        sy = CGRectGetHeight(screen) * 0.42 + 28.0;
     }
     _ballCenter = [self clampCenter:CGPointMake(sx, sy) inBounds:screen];
 
@@ -1179,9 +1243,7 @@ static UIWindow *gBHWindow = nil;
         usingWindow = YES;
         host = window.rootViewController.view;
     }
-
     if (!host) {
-        // 兜底：拿不到 scene 就挂到 keyWindow 上
         host = [UIApplication sharedApplication].keyWindow;
         usingWindow = NO;
         if (!host) return;
@@ -1197,10 +1259,10 @@ static UIWindow *gBHWindow = nil;
     _ball.autoresizingMask = UIViewAutoresizingNone;
     _ball.accessibilityLabel = @"BluedHush 面板";
     [host addSubview:_ball];
+    [_ball startBreathing];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     [_ball addGestureRecognizer:pan];
-
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
     [_ball addGestureRecognizer:tap];
 
@@ -1209,10 +1271,8 @@ static UIWindow *gBHWindow = nil;
 }
 
 - (CGPoint)clampCenter:(CGPoint)center inBounds:(CGRect)bounds {
-    CGFloat minX = 30.0;
-    CGFloat maxX = CGRectGetWidth(bounds) - 30.0;
-    CGFloat minY = 50.0;
-    CGFloat maxY = CGRectGetHeight(bounds) - 40.0;
+    CGFloat minX = 30.0, maxX = CGRectGetWidth(bounds) - 30.0;
+    CGFloat minY = 50.0, maxY = CGRectGetHeight(bounds) - 40.0;
     if (maxX < minX) maxX = minX;
     if (maxY < minY) maxY = minY;
     center.x = MIN(MAX(center.x, minX), maxX);
@@ -1221,34 +1281,25 @@ static UIWindow *gBHWindow = nil;
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)pan {
-    // host 分支用 56x56 球窗口；fallback 分支球窗口已扩成全屏，必须用球自身坐标
-    BOOL windowMode = _usingWindow && !_panelFallback;
-    UIView *ref = windowMode ? gBHWindow : _ball.superview;
+    if (_panel) return;
+    UIView *ref = _usingWindow ? gBHWindow : _ball.superview;
     if (!ref) return;
 
-    if (pan.state == UIGestureRecognizerStateBegan) {
-        _dragging = YES;
-    }
-
     CGPoint translation = [pan translationInView:ref];
-    CGPoint base = windowMode ? gBHWindow.center : _ball.center;
+    CGPoint base = _usingWindow ? gBHWindow.center : _ball.center;
     CGPoint newCenter = CGPointMake(base.x + translation.x, base.y + translation.y);
     [pan setTranslation:CGPointZero inView:ref];
 
     newCenter = [self clampCenter:newCenter inBounds:[UIScreen mainScreen].bounds];
     _ballCenter = newCenter;
-    if (windowMode) {
+    if (_usingWindow) {
         gBHWindow.center = newCenter;
     } else {
         _ball.center = newCenter;
     }
-    if (_panel) {
-        [_panel bhMoveFieldToPoint:newCenter];
-    }
 
     if (pan.state == UIGestureRecognizerStateEnded ||
         pan.state == UIGestureRecognizerStateCancelled) {
-        _dragging = NO;
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         [defaults setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
         [defaults setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
@@ -1257,35 +1308,43 @@ static UIWindow *gBHWindow = nil;
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)tap {
-    BHLog(@"tap: ballCenter=%@ overlayHidden=%d panel=%@", NSStringFromCGPoint(_ballCenter),
-          _usingWindow ? gBHWindow.hidden : 1, _panel ? @"yes" : @"no");
-    if (_panel) {
-        BOOL stale = (_panel.window == nil || _panel.window.hidden || _panel.hidden ||
-                      _panel.superview == nil ||
-                      _panel.frame.size.width < 100.0 || _panel.frame.size.height < 100.0);
-        if (!stale) {
-            [_panel closeAll];
-            return;
-        }
-        BHLog(@"stale panel detected, clearing");
-        [_panel removeFromSuperview];
-        _panel = nil;
-        gBHGlassPlainFallback = NO;
-        [self stopObservingWindowChanges];
-        [self restoreBallWindow];
-    }
-    if (_usingWindow && gBHWindow.hidden) {
-        BHLog(@"ball window was hidden without panel, restoring");
-        [self restoreBallWindow];
-    }
+    BHLog(@"tap: ballCenter=%@ panel=%@", NSStringFromCGPoint(_ballCenter), _panel ? @"yes" : @"no");
+    if (_panel) return;
     [self openPanel];
 }
 
-- (void)restoreBallWindow {
-    if (!_usingWindow) return;
-    gBHWindow.frame = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
-    _ball.center = CGPointMake(28.0, 28.0);
-    gBHWindow.hidden = NO;
+- (void)hideEntry {
+    _entryHidden = YES;
+    [_ball stopBreathing];
+    if (_usingWindow) {
+        if (_panelFallback) {
+            _ball.hidden = YES;
+        } else {
+            gBHWindow.hidden = YES;
+        }
+    } else {
+        _ball.hidden = YES;
+    }
+}
+
+- (void)restoreEntry {
+    _entryHidden = NO;
+    if (_usingWindow) {
+        if (_panelFallback) {
+            gBHWindow.frame = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
+            _ball.center = CGPointMake(28.0, 28.0);
+        }
+        gBHWindow.hidden = NO;
+    }
+    _ball.hidden = NO;
+    [_ball startBreathing];
+
+    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    a.values = @[@0.4, @1.08, @0.96, @1.0];
+    a.keyTimes = @[@0.0, @0.55, @0.8, @1.0];
+    a.duration = 0.45;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [_ball.layer addAnimation:a forKey:@"bounce"];
 }
 
 - (void)logCandidates {
@@ -1323,14 +1382,13 @@ static UIWindow *gBHWindow = nil;
     Class tabbarClass = NSClassFromString(@"BluedBaseTabbarController");
 
     for (UIWindow *w in all) {
-        if (w == gBHWindow) continue;                    // 绝不选自己的球窗口
+        if (w == gBHWindow) continue;
         if (w.hidden) continue;
         if (w.windowLevel != UIWindowLevelNormal) continue;
         if (w.bounds.size.width <= 0 || w.bounds.size.height <= 0) continue;
         if (fabs(w.bounds.size.width - screen.size.width) > 1.0 ||
             fabs(w.bounds.size.height - screen.size.height) > 1.0) continue;
 
-        // 日志铁证：宿主 root 是 BluedBaseTabbarController，但 key=0（被自家球窗口抢了 key）
         if (tabbarClass && [w.rootViewController isKindOfClass:tabbarClass]) {
             best = w;
             break;
@@ -1362,11 +1420,11 @@ static UIWindow *gBHWindow = nil;
     if (!_panel) { BHLog(@"%@ panel=nil", tag); return; }
     NSInteger idx = -1;
     if (_panel.superview) idx = (NSInteger)[_panel.superview.subviews indexOfObject:_panel];
-    NSString *superName = _panel.superview ? NSStringFromClass(_panel.superview.class) : @"nil";
-    BHLog(@"%@ frame=%@ super=%@ window=%@ alpha=%.2f hidden=%d topIndex=%ld field=%@ renderable=%d",
-          tag, NSStringFromCGRect(_panel.frame), superName,
+    BHLog(@"%@ frame=%@ super=%@ window=%@ alpha=%.2f hidden=%d topIndex=%ld renderable=%d",
+          tag, NSStringFromCGRect(_panel.frame),
+          _panel.superview ? NSStringFromClass(_panel.superview.class) : @"nil",
           _panel.window ? @"yes" : @"nil", _panel.alpha, _panel.hidden, (long)idx,
-          NSStringFromCGRect([_panel bhFieldFrame]), [_panel bhIsRenderable]);
+          [_panel bhIsRenderable]);
 }
 
 - (BOOL)verifyPanelInHost:(UIWindow *)host {
@@ -1379,13 +1437,8 @@ static UIWindow *gBHWindow = nil;
         return NO;
     }
     if (![_panel bhIsRenderable]) { BHLog(@"verify: not renderable"); return NO; }
-    if (_panelFallback) return YES; // 退路里球在面板上层，不要求 panel 是最上层
-
-    UIView *container = _panel.superview;
-    if (container.subviews.lastObject != _panel) [container bringSubviewToFront:_panel];
-    BOOL top = (container.subviews.lastObject == _panel);
-    BHLog(@"verify: top=%d", top);
-    return top;
+    BHLog(@"verify: ok");
+    return YES;
 }
 
 - (void)openPanel {
@@ -1401,8 +1454,8 @@ static UIWindow *gBHWindow = nil;
 
 - (void)showPanelInHost:(UIWindow *)host fallback:(BOOL)fallback {
     if (!host) {
-        BHLog(@"showPanel: host nil, restoring ball");
-        [self restoreBallWindow];
+        BHLog(@"showPanel: host nil, restoring entry");
+        [self restoreEntry];
         return;
     }
     _panelFallback = fallback;
@@ -1411,23 +1464,20 @@ static UIWindow *gBHWindow = nil;
     if (fallback) {
         gBHWindow.frame = [UIScreen mainScreen].bounds;
         gBHWindow.hidden = NO;
+        _ball.center = _ballCenter; // 扩成全屏后球仍停在原屏幕位置
     }
 
-    _panel = [[BHGlassPanel alloc] initWithFrame:host.bounds];
+    _panel = [[BHPanel alloc] initWithFrame:host.bounds entryCenter:_ballCenter fallback:fallback];
     __weak typeof(self) weakSelf = self;
-    _panel.onClose = ^{
-        [weakSelf panelDidClose];
+    _panel.onCloseAll = ^{
+        [weakSelf panelDidCloseAll];
     };
 
     UIView *container = fallback ? host.rootViewController.view : host;
     [container addSubview:_panel];
     if (!fallback) [host bringSubviewToFront:_panel];
     [self logPanelState:@"after addSubview"];
-    CGPoint anchor = fallback ? CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds)) : _ballCenter;
-    [_panel presentAtPoint:anchor];
-    if (fallback && _ball.superview == container) {
-        [container bringSubviewToFront:_ball]; // 退路里球要能拖/能点，放面板上层
-    }
+    [_panel presentFromEntry];
     if (!fallback) [host bringSubviewToFront:_panel];
 
     _panelHostWindow = host;
@@ -1435,7 +1485,6 @@ static UIWindow *gBHWindow = nil;
           fallback ? @"fallback" : @"host", gBHLastGlassType, gBHLastTintAlpha,
           kBHDimAlpha, NSStringFromClass(host.class));
     [self logPanelState:@"after present"];
-    [self startObservingWindowChanges];
 
     if (![self verifyPanelInHost:host]) {
         BHLog(@"panel verify failed immediately (fallback=%@)", fallback ? @"YES" : @"NO");
@@ -1456,13 +1505,13 @@ static UIWindow *gBHWindow = nil;
 
 - (void)recheckPanelAfterDelay {
     if (!_panel) return;
-    UIWindow *host = _panelHostWindow;
-    if (![self verifyPanelInHost:host]) {
+    if (![self verifyPanelInHost:_panelHostWindow]) {
         BHLog(@"panel verify failed at +0.3s");
         [self abortPanelAndMaybeFallback];
         return;
     }
-    BHLog(@"panel verified (ball stays visible)");
+    [self hideEntry];
+    BHLog(@"entry hidden (panel verified)");
     [self logPanelState:@"+0.3s ok"];
 
     __weak typeof(self) weakSelf = self;
@@ -1482,68 +1531,31 @@ static UIWindow *gBHWindow = nil;
 
 - (void)abortPanelAndMaybeFallback {
     BOOL wasFallback = _panelFallback;
+    [_panel stopAnimation];
     [_panel removeFromSuperview];
     _panel = nil;
     _panelHostWindow = nil;
     _panelFallback = NO;
     gBHGlassPlainFallback = NO;
-    [self stopObservingWindowChanges];
 
     if (!wasFallback) {
         BHLog(@"fallback to overlay window with plain tint");
         [self showPanelInHost:gBHWindow fallback:YES];
         return;
     }
-
-    BHLog(@"fallback also failed, restoring ball");
-    [self restoreBallWindow];
+    BHLog(@"fallback also failed, restoring entry");
+    [self restoreEntry];
 }
 
-- (void)startObservingWindowChanges {
-    if (_observingWindow) return;
-    _observingWindow = YES;
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(handleWindowChanged:)
-                                                 name:UIWindowDidBecomeKeyNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(handleWindowChanged:)
-                                                 name:UISceneDidActivateNotification
-                                               object:nil];
-}
-
-- (void)stopObservingWindowChanges {
-    if (!_observingWindow) return;
-    _observingWindow = NO;
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIWindowDidBecomeKeyNotification object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:UISceneDidActivateNotification object:nil];
-}
-
-- (void)handleWindowChanged:(NSNotification *)note {
-    if (!_panel || _panelFallback) return;
-    UIWindow *newHost = [self bhHostWindow];
-    if (!newHost || newHost == _panelHostWindow) return;
-    BHLog(@"host changed -> %@", NSStringFromClass(newHost.class));
+- (void)panelDidCloseAll {
+    [_panel stopAnimation];
     [_panel removeFromSuperview];
-    _panel.frame = newHost.bounds;
-    [newHost addSubview:_panel];
-    [newHost bringSubviewToFront:_panel];
-    _panelHostWindow = newHost;
-    [self logPanelState:@"after host change"];
-}
-
-- (void)panelDidClose {
-    [self stopObservingWindowChanges];
     _panel = nil;
     _panelHostWindow = nil;
-    gBHGlassPlainFallback = NO;
-    if (_usingWindow) {
-        if (_panelFallback) {
-            [self restoreBallWindow];
-        }
-        gBHWindow.hidden = NO;
-    }
     _panelFallback = NO;
+    gBHGlassPlainFallback = NO;
+    [self restoreEntry];
+    BHLog(@"panel closed, entry restored");
 }
 
 @end
