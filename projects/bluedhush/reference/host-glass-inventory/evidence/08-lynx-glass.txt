@@ -1,0 +1,11 @@
+#################### LynxUIBlurView methods= 39
+## setGlassInteractive:requestReset:
+    SEL:glassInteractive | SEL:setGlassInteractive:
+## setGlassTintColor:requestReset:
+    SEL:convertNSStringToUIColor: | SEL:glassTintColor | SEL:isEqual: | SEL:setGlassTintColor: | SEL:arrayWithObjects:count: | SEL:isEqualToString: | SEL:glassStyle | SEL:setGlassStyle: | SEL:arrayWithObjects:count: | SEL:isEqualToString: | SEL:view | SEL:setOverrideUserInterfaceStyle: | SEL:view | SEL:setEffect: | SEL:createEffectForCurrentMode | SEL:view | SEL:setEffect:
+## setGlassStyle:requestReset:
+    SEL:isEqualToString: | SEL:glassStyle | SEL:setGlassStyle: | SEL:arrayWithObjects:count: | SEL:isEqualToString: | SEL:view | SEL:setOverrideUserInterfaceStyle: | SEL:view | SEL:setEffect: | SEL:createEffectForCurrentMode | SEL:view | SEL:setEffect:
+## createEffectForCurrentMode
+    SEL:mode | SEL:createBlurEffect | SEL:glassStyle | SEL:effectWithStyle: | SEL:glassInteractive | SEL:setInteractive: | SEL:glassTintColor | SEL:setTintColor: | SEL:createGlassContainerEffect | SEL:radius | SEL:style | SEL:radius | SEL:effectWithStyle:blurRadius: | SEL:new | SEL:spacing | SEL:setSpacing:
+## createGlassContainerEffect
+    SEL:new | SEL:spacing | SEL:setSpacing:
