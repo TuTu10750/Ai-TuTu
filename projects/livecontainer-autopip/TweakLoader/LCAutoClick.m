@@ -2,6 +2,7 @@
 #import "../LiveContainer/utils.h"
 
 #import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Vision/Vision.h>
 #import <objc/runtime.h>
@@ -141,7 +142,7 @@ static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down) {
         LCSetDigitizer(hand, cid, false, false, NULL, 0, 0);
     }
 
-    UIApplication *app = UIApplication.sharedApplication;
+    UIApplication *app = [UIApplication sharedApplication];
     SEL enqueue = NSSelectorFromString(@"_enqueueHIDEvent:");
     if ([app respondsToSelector:enqueue]) {
         void (*fn)(id, SEL, CFTypeRef) = (void *)objc_msgSend;
@@ -173,8 +174,8 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = UIColor.clearColor;
-    self.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.backgroundColor = [UIColor clearColor];
+    self.layer.shadowColor = [UIColor blackColor].CGColor;
     self.layer.shadowRadius = 6;
     self.layer.shadowOpacity = 0.35;
     self.layer.shadowOffset = CGSizeMake(0, 2);
@@ -187,7 +188,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self.layer addSublayer:_ring];
 
     _inner = [CAShapeLayer layer];
-    _inner.fillColor = UIColor.clearColor.CGColor;
+    _inner.fillColor = [UIColor clearColor].CGColor;
     _inner.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
     _inner.lineWidth = 1.2;
     _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
@@ -202,7 +203,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     _icon.text = @"↗";
     _icon.textAlignment = NSTextAlignmentCenter;
     _icon.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
-    _icon.textColor = UIColor.whiteColor;
+    _icon.textColor = [UIColor whiteColor];
     [self addSubview:_icon];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
@@ -222,8 +223,8 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)setRunning:(BOOL)running {
     _running = running;
-    _ring.strokeColor = (running ? UIColor.systemGreenColor : UIColor.systemBlueColor).CGColor;
-    _core.fillColor = (running ? UIColor.systemGreenColor : UIColor.systemBlueColor).CGColor;
+    _ring.strokeColor = (running ? [UIColor systemGreenColor] : [UIColor systemBlueColor]).CGColor;
+    _core.fillColor = (running ? [UIColor systemGreenColor] : [UIColor systemBlueColor]).CGColor;
 }
 
 - (void)onTap:(id)sender {
@@ -251,8 +252,8 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 @implementation LCAutoClickRootVC
 
 - (void)loadView {
-    self.view = [[UIView alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.view.backgroundColor = UIColor.clearColor;
+    self.view = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    self.view.backgroundColor = [UIColor clearColor];
     self.view.userInteractionEnabled = YES;
 
     _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 70, 150, 58, 58)];
@@ -261,7 +262,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
     _panel = [[UILabel alloc] initWithFrame:CGRectMake(12, 80, self.view.bounds.size.width - 24, 0)];
     _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.72];
-    _panel.textColor = UIColor.whiteColor;
+    _panel.textColor = [UIColor whiteColor];
     _panel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
     _panel.numberOfLines = 0;
     _panel.layer.cornerRadius = 10;
@@ -348,13 +349,13 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     if (self.window) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         self.rootVC = [LCAutoClickRootVC new];
-        self.window = [[LCAutoClickWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.window = [[LCAutoClickWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
         self.window.rootViewController = self.rootVC;
-        self.window.backgroundColor = UIColor.clearColor;
+        self.window.backgroundColor = [UIColor clearColor];
         self.window.windowLevel = UIWindowLevelAlert + 1;
         self.window.hidden = NO;
         if (@available(iOS 13.0, *)) {
-            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                 if ([scene isKindOfClass:UIWindowScene.class]) {
                     self.window.windowScene = (UIWindowScene *)scene;
                     break;
@@ -414,9 +415,9 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (UIWindow *)targetWindow {
-    UIWindow *key = UIApplication.sharedApplication.keyWindow;
+    UIWindow *key = [UIApplication sharedApplication].keyWindow;
     if (key && key != self.window && !key.hidden) return key;
-    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (w != self.window && !w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) return w;
     }
     return key;
@@ -504,8 +505,9 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     CGFloat imgH = image.size.height;
 
     for (VNRecognizedTextObservation *obs in request.results) {
-        if (obs.topCandidates.count == 0) continue;
-        VNRecognizedText *cand = obs.topCandidates.firstObject;
+        NSArray<VNRecognizedText *> *tops = [obs topCandidates:1];
+        if (tops.count == 0) continue;
+        VNRecognizedText *cand = tops.firstObject;
         NSString *trim = LCAutoClickTrim(cand.string);
         if (trim.length == 0) continue;
         BOOL matches = [trim isEqualToString:target];
