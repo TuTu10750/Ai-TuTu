@@ -6,12 +6,74 @@
 #import <objc/message.h>
 #import <stdarg.h>
 
+static NSString *const kBHBuildTag = @"064-20261206";
+static NSString *gBHLogPath = nil;
+static NSString *gBHLastGlassType = @"none";
+static CGFloat gBHLastTintAlpha = 0.0;
+static const CGFloat kBHDimAlpha = 0.05;
+
+static NSString *BHLogFilePath(void) {
+    if (gBHLogPath) return gBHLogPath;
+    NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *dir = docs.firstObject;
+    if (!dir) {
+        dir = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    }
+    gBHLogPath = [dir stringByAppendingPathComponent:@"BHOverlay.log"];
+    return gBHLogPath;
+}
+
+static void BHLogWriteLine(NSString *line, BOOL allowFallback) {
+    static NSLock *lock = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [[NSLock alloc] init]; });
+    [lock lock];
+
+    NSString *path = BHLogFilePath();
+    NSFileManager *fm = [NSFileManager defaultManager];
+    @try {
+        if (![fm fileExistsAtPath:path]) {
+            [[NSData data] writeToFile:path atomically:YES];
+        }
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        unsigned long long size = [attrs fileSize];
+        if (size > 200 * 1024) {
+            NSFileHandle *rf = [NSFileHandle fileHandleForReadingAtPath:path];
+            [rf seekToFileOffset:size - 100 * 1024];
+            NSData *tail = [rf readDataToEndOfFile];
+            [rf closeFile];
+            [tail writeToFile:path atomically:YES];
+        }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        [fh seekToEndOfFile];
+        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    } @catch (NSException *e) {
+        NSLog(@"[BHOverlay] log write failed: %@", e);
+        if (allowFallback) {
+            NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+            gBHLogPath = [caches stringByAppendingPathComponent:@"BHOverlay.log"];
+            [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:gBHLogPath atomically:YES];
+        }
+    }
+    [lock unlock];
+}
+
 static void BHLog(NSString *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
     NSLog(@"[BHOverlay] %@", msg);
+
+    static NSDateFormatter *df = nil;
+    static dispatch_once_t once2;
+    dispatch_once(&once2, ^{
+        df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+    });
+    NSString *stamp = [df stringFromDate:[NSDate date]];
+    BHLogWriteLine([NSString stringWithFormat:@"[%@] %@\n", stamp, msg], YES);
 }
 
 #pragma mark - 外观常量
@@ -36,6 +98,7 @@ static UIBlurEffectStyle BHBlurStyle(UIView *host) {
 
 /// 玻璃底：iOS 26+ 有 UIGlassEffect 就用，没有就普通磨砂。
 static BOOL gBHGlassPlainFallback = NO; // key window 取不到时，退化为纯半透明 tint
+static NSMutableArray *gBHCategoryVelocities = nil;
 
 static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
     UIVisualEffectView *effectView = nil;
@@ -54,6 +117,9 @@ static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
 
         if (!effectView) {
             effectView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:BHBlurStyle(host)]];
+            gBHLastGlassType = @"UIBlurEffect";
+        } else {
+            gBHLastGlassType = @"UIGlassEffect";
         }
 
         effectView.userInteractionEnabled = NO;
@@ -67,10 +133,12 @@ static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
 
     CGFloat tintAlpha;
     if (gBHGlassPlainFallback) {
-        tintAlpha = 0.30; // 跨窗口 alpha 合成可用，保证至少是透的
+        tintAlpha = 0.14; // 退路：只铺很淡的白，保证透
+        gBHLastGlassType = @"none";
     } else {
-        tintAlpha = (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.22 : 0.38;
+        tintAlpha = (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.06 : 0.08;
     }
+    gBHLastTintAlpha = tintAlpha;
     UIView *tint = [[UIView alloc] initWithFrame:host.bounds];
     tint.tag = 0x424854;
     tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:tintAlpha];
@@ -250,6 +318,8 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         _label.textAlignment = NSTextAlignmentCenter;
         _label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightHeavy];
         _label.textColor = BHInk();
+        _label.adjustsFontSizeToFitWidth = YES;
+        _label.minimumScaleFactor = 0.75;
         _label.userInteractionEnabled = NO;
         [self addSubview:_label];
     }
@@ -284,7 +354,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _clip.frame = self.bounds;
     _yellow.frame = _clip.bounds;
     _yellow.cornerRadius = side / 2.0;
-    _label.frame = CGRectMake(0, side * 0.48, side, 17);
+    _label.frame = CGRectMake(0, side * 0.48, side, 18);
     _iconView.frame = CGRectMake((side - 16) / 2.0, side * 0.18, 16, 16);
 }
 
@@ -344,6 +414,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _dot.frame = CGRectMake(inset, inset, side - inset * 2.0, side - inset * 2.0);
     _dot.layer.cornerRadius = (side - inset * 2.0) / 2.0;
     _dot.backgroundColor = on ? BHYellow() : [UIColor clearColor];
+    _label.frame = _dot.bounds;
     _label.textColor = on ? [UIColor blackColor] : BHInk();
 }
 
@@ -370,7 +441,9 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
 @interface BHGlassPanel : UIView
 @property (nonatomic, copy) void (^onClose)(void);
-- (void)present;
+- (void)presentAtPoint:(CGPoint)point;
+- (void)bhMoveFieldToPoint:(CGPoint)point;
+- (void)closeAll;
 - (BOOL)bhIsRenderable;
 - (CGRect)bhFieldFrame;
 @end
@@ -388,6 +461,10 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
     CADisplayLink *_link;
     CFTimeInterval _lastTime;
+    NSUInteger _tickCount;
+    NSUInteger _lastTickCount;
+    NSTimer *_tickWatchdog;
+    NSTimer *_fallbackTimer;
 
     UIView *_funcPanel;
     UIView *_circleView;
@@ -398,7 +475,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     UIButton *_allBtn;
 
     NSInteger _openGroup;
-    NSInteger _frozenIndex;
     BOOL _closingSub;
     BOOL _closingAll;
     UIView *_barClip;
@@ -411,9 +487,9 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     if (self) {
         self.backgroundColor = [UIColor clearColor];
         _openGroup = -1;
-        _frozenIndex = -1;
         _balls = [NSMutableArray array];
-        _velocities = [NSMutableArray array];
+        if (!gBHCategoryVelocities) gBHCategoryVelocities = [NSMutableArray array];
+        _velocities = gBHCategoryVelocities;
         _jelly = [NSMutableArray array];
         _jellyT = [NSMutableArray array];
         _funcButtons = [NSMutableArray array];
@@ -475,9 +551,9 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     return _field ? _field.frame : CGRectZero;
 }
 
-- (void)present {
+- (void)presentAtPoint:(CGPoint)point {
     _dim = [[UIView alloc] initWithFrame:self.bounds];
-    _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.18];
+    _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:kBHDimAlpha];
     _dim.alpha = 0.0;
     _dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [_dim addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleBackgroundTap)]];
@@ -486,10 +562,17 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _fieldSide = MIN(CGRectGetWidth(self.bounds) - 32.0, 340.0);
     if (_fieldSide < 160.0) _fieldSide = 160.0;
     _field = [[UIView alloc] initWithFrame:CGRectMake(0, 0, _fieldSide, _fieldSide)];
-    // 主面板固定屏幕正中（062：不再锚入口球）
-    _field.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    // 主面板从球心展开（064），之后由 BHOverlay 每帧跟随
+    CGFloat halfSide = _fieldSide / 2.0;
+    CGFloat fcx = MIN(MAX(point.x, halfSide + 8.0), CGRectGetWidth(self.bounds) - halfSide - 8.0);
+    CGFloat fcy = MIN(MAX(point.y, halfSide + 8.0), CGRectGetHeight(self.bounds) - halfSide - 8.0);
+    if (point.x <= 0.0 && point.y <= 0.0) {
+        fcx = CGRectGetMidX(self.bounds);
+        fcy = CGRectGetMidY(self.bounds);
+    }
+    _field.center = CGPointMake(fcx, fcy);
     _field.backgroundColor = [UIColor clearColor];
-    BHHardShadow(_field, 4.0, 4.0, 0.18);
+    BHHardShadow(_field, 4.0, 4.0, 0.10);
     _field.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_field.bounds].CGPath;
     [self addSubview:_field];
 
@@ -520,9 +603,11 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         [_field addSubview:ball];
         [_balls addObject:ball];
 
-        CGFloat va = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
-        CGFloat speed = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0; // 20~28
-        [_velocities addObject:[NSValue valueWithCGPoint:CGPointMake(cos(va) * speed, sin(va) * speed)]];
+        if (i >= (NSInteger)_velocities.count) {
+            CGFloat va = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
+            CGFloat speed = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0; // 20~28
+            [_velocities addObject:[NSValue valueWithCGPoint:CGPointMake(cos(va) * speed, sin(va) * speed)]];
+        }
         [_jelly addObject:@0.0];
         [_jellyT addObject:@((CGFloat)arc4random_uniform(100) / 100.0)];
     }
@@ -549,9 +634,17 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     } completion:nil];
 
     _lastTime = 0.0;
+    _tickCount = 0;
+    _lastTickCount = 0;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     _link.preferredFramesPerSecond = 60;
     [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+
+    _tickWatchdog = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                     target:self
+                                                   selector:@selector(checkTickProgress:)
+                                                   userInfo:nil
+                                                    repeats:YES];
 }
 
 - (void)addFieldDecorations {
@@ -566,7 +659,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     // 左上高光
     CAGradientLayer *hl = [CAGradientLayer layer];
     hl.type = kCAGradientLayerRadial;
-    hl.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.50].CGColor,
+    hl.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.25].CGColor,
                   (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
     hl.frame = CGRectMake(_fieldSide * 0.08, _fieldSide * 0.05, _fieldSide * 0.56, _fieldSide * 0.34);
     hl.startPoint = CGPointMake(0.5, 0.5);
@@ -577,7 +670,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     // 底部内阴影
     CAGradientLayer *sh = [CAGradientLayer layer];
     sh.colors = @[(id)[UIColor colorWithWhite:0.0 alpha:0.0].CGColor,
-                  (id)[UIColor colorWithWhite:0.0 alpha:0.14].CGColor];
+                  (id)[UIColor colorWithWhite:0.0 alpha:0.06].CGColor];
     sh.frame = CGRectMake(0, _fieldSide * 0.55, _fieldSide, _fieldSide * 0.45);
     [decor.layer addSublayer:sh];
 
@@ -596,7 +689,33 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 #pragma mark 物理
 
 - (void)tick:(CADisplayLink *)link {
-    CFTimeInterval now = link.timestamp;
+    [self stepPhysics];
+}
+
+- (void)fallbackTick:(NSTimer *)timer {
+    [self stepPhysics];
+}
+
+- (void)checkTickProgress:(NSTimer *)timer {
+    if (_tickCount == _lastTickCount) {
+        BHLog(@"tick stalled (count=%lu), switching to NSTimer", (unsigned long)_tickCount);
+        [_link invalidate];
+        _link = nil;
+        if (!_fallbackTimer) {
+            _fallbackTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0
+                                                     target:self
+                                                   selector:@selector(fallbackTick:)
+                                                   userInfo:nil
+                                                    repeats:YES];
+            [[NSRunLoop mainRunLoop] addTimer:_fallbackTimer forMode:NSRunLoopCommonModes];
+        }
+    } else {
+        _lastTickCount = _tickCount;
+    }
+}
+
+- (void)stepPhysics {
+    CFTimeInterval now = CACurrentMediaTime();
     if (_lastTime <= 0.0) {
         _lastTime = now;
         return;
@@ -608,7 +727,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     CGPoint c = CGPointMake(_fieldSide / 2.0, _fieldSide / 2.0);
 
     for (NSInteger i = 0; i < (NSInteger)_balls.count; i++) {
-        if (i == _frozenIndex) continue; // 子面板打开时，被点的球定住
         BHCategoryBall *ball = _balls[i];
         CGPoint v = [_velocities[i] CGPointValue];
         CGFloat speed = hypot(v.x, v.y);
@@ -650,7 +768,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
     for (NSInteger i = 0; i < (NSInteger)_balls.count; i++) {
         for (NSInteger j = i + 1; j < (NSInteger)_balls.count; j++) {
-            if (i == _frozenIndex || j == _frozenIndex) continue;
             BHCategoryBall *a = _balls[i];
             BHCategoryBall *b = _balls[j];
             CGFloat dx = b.center.x - a.center.x;
@@ -665,6 +782,39 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
             }
         }
     }
+
+    if (_openGroup >= 0) {
+        [self positionFuncPanelForGroup:_openGroup];
+    }
+
+    _tickCount++;
+    if (_tickCount % 60 == 0) {
+        CGPoint b0 = _balls.count ? _balls[0].center : CGPointZero;
+        CGPoint v0 = _velocities.count ? [_velocities[0] CGPointValue] : CGPointZero;
+        BHLog(@"tick#%lu ball0=%@ v=%@ field=%@ panel=%@",
+              (unsigned long)_tickCount, NSStringFromCGPoint(b0), NSStringFromCGPoint(v0),
+              NSStringFromCGPoint(_field.center),
+              _funcPanel ? NSStringFromCGPoint(_funcPanel.center) : @"nil");
+    }
+}
+
+- (void)positionFuncPanelForGroup:(NSInteger)idx {
+    if (!_funcPanel || idx < 0 || idx >= (NSInteger)_balls.count) return;
+    CGPoint bc = [_field convertPoint:_balls[idx].center toView:self];
+    CGFloat cx = MIN(MAX(bc.x, 148.0), CGRectGetWidth(self.bounds) - 148.0);
+    CGFloat cy = MIN(MAX(bc.y, 148.0), CGRectGetHeight(self.bounds) - 184.0);
+    if (CGRectGetWidth(self.bounds) < 296.0) cx = CGRectGetMidX(self.bounds);
+    if (CGRectGetHeight(self.bounds) < 354.0) cy = CGRectGetMidY(self.bounds);
+    _funcPanel.center = CGPointMake(cx, cy + 29.0);
+}
+
+- (void)bhMoveFieldToPoint:(CGPoint)point {
+    if (!_field) return;
+    CGFloat half = _fieldSide / 2.0;
+    CGFloat cx = MIN(MAX(point.x, half + 8.0), CGRectGetWidth(self.bounds) - half - 8.0);
+    CGFloat cy = MIN(MAX(point.y, half + 8.0), CGRectGetHeight(self.bounds) - half - 8.0);
+    _field.center = CGPointMake(cx, cy);
+    if (_openGroup >= 0) [self positionFuncPanelForGroup:_openGroup];
 }
 
 #pragma mark 展开 / 收起
@@ -685,7 +835,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         _balls[_openGroup].on = NO;
     }
     _openGroup = idx;
-    _frozenIndex = idx;
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
     _balls[idx].on = YES;
@@ -701,7 +850,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _funcPanel.backgroundColor = [UIColor clearColor];
 
     _circleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, circleSide, circleSide)];
-    BHHardShadow(_circleView, 4.0, 4.0, 0.18);
+    BHHardShadow(_circleView, 4.0, 4.0, 0.10);
     _circleView.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_circleView.bounds].CGPath;
     BHAddGlass(_circleView, circleSide / 2.0);
     [self addCircleBorder:_circleView width:2.5];
@@ -739,14 +888,11 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
     [self buildBarForGroup:idx];
 
-    // 位置：子面板圆中心 = 被点分类球中心（field 坐标转 self 坐标，再夹紧）
-    CGPoint bc = [_field convertPoint:_balls[idx].center toView:self];
-    CGFloat cx = MIN(MAX(bc.x, 148.0), CGRectGetWidth(self.bounds) - 148.0);
-    CGFloat cy = MIN(MAX(bc.y, 148.0), CGRectGetHeight(self.bounds) - 184.0);
-    if (CGRectGetWidth(self.bounds) < 296.0) cx = CGRectGetMidX(self.bounds);
-    if (CGRectGetHeight(self.bounds) < 354.0) cy = CGRectGetMidY(self.bounds);
-    _funcPanel.center = CGPointMake(cx, cy + 29.0);
+    [self positionFuncPanelForGroup:idx];
     [self addSubview:_funcPanel];
+    [UIView animateWithDuration:0.15 animations:^{
+        self->_field.alpha = 0.12;
+    }];
 
     _funcPanel.transform = CGAffineTransformMakeScale(0.6, 0.6);
     _funcPanel.alpha = 0.0;
@@ -907,7 +1053,9 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         [_jellyT replaceObjectAtIndex:idx withObject:@((CGFloat)arc4random_uniform(100) / 100.0)];
         ball.on = NO;
     }
-    _frozenIndex = -1;
+    [UIView animateWithDuration:0.15 animations:^{
+        self->_field.alpha = 1.0;
+    }];
 
     UIView *panel = _funcPanel;
     [UIView animateWithDuration:0.14 animations:^{
@@ -924,7 +1072,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 - (void)closeAll {
     if (_closingAll) return;
     _closingAll = YES;
-    _frozenIndex = -1;
     if (_openGroup >= 0 && _openGroup < (NSInteger)_balls.count) {
         _balls[_openGroup].on = NO;
     }
@@ -939,6 +1086,10 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     } completion:^(BOOL finished) {
         [self->_link invalidate];
         self->_link = nil;
+        [self->_tickWatchdog invalidate];
+        self->_tickWatchdog = nil;
+        [self->_fallbackTimer invalidate];
+        self->_fallbackTimer = nil;
         [self removeFromSuperview];
         if (self.onClose) self.onClose();
     }];
@@ -965,6 +1116,11 @@ static UIWindow *gBHWindow = nil;
     BOOL _panelFallback;
     __weak UIWindow *_panelHostWindow;
     BOOL _observingWindow;
+    CADisplayLink *_ballLink;
+    CFTimeInterval _ballLastTime;
+    CGPoint _ballVelocity;
+    NSUInteger _ballTickCount;
+    BOOL _dragging;
 }
 
 + (void)install {
@@ -1037,6 +1193,61 @@ static UIWindow *gBHWindow = nil;
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
     [_ball addGestureRecognizer:tap];
+
+    CGFloat va = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
+    CGFloat vs = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0;
+    _ballVelocity = CGPointMake(cos(va) * vs, sin(va) * vs);
+    _ballLastTime = 0.0;
+    _ballLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(ballTick:)];
+    [_ballLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+
+    BHLog(@"build=%@", kBHBuildTag);
+    BHLog(@"log=%@", BHLogFilePath());
+}
+
+- (void)ballTick:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (_ballLastTime <= 0.0) {
+        _ballLastTime = now;
+        return;
+    }
+    CGFloat dt = (CGFloat)(now - _ballLastTime);
+    _ballLastTime = now;
+    if (dt > 0.05) dt = 0.05;
+
+    if (_dragging) return;
+    if (_panel && _panelFallback) return; // 退路：面板居中，不跟随
+
+    CGRect screen = [UIScreen mainScreen].bounds;
+    CGFloat minX = 30.0, maxX = CGRectGetWidth(screen) - 30.0;
+    CGFloat minY = 50.0, maxY = CGRectGetHeight(screen) - 40.0;
+
+    _ballCenter.x += _ballVelocity.x * dt;
+    _ballCenter.y += _ballVelocity.y * dt;
+
+    if (_ballCenter.x < minX) { _ballCenter.x = minX; _ballVelocity.x = fabs(_ballVelocity.x); }
+    if (_ballCenter.x > maxX) { _ballCenter.x = maxX; _ballVelocity.x = -fabs(_ballVelocity.x); }
+    if (_ballCenter.y < minY) { _ballCenter.y = minY; _ballVelocity.y = fabs(_ballVelocity.y); }
+    if (_ballCenter.y > maxY) { _ballCenter.y = maxY; _ballVelocity.y = -fabs(_ballVelocity.y); }
+
+    if (_usingWindow) {
+        gBHWindow.center = _ballCenter;
+    } else {
+        _ball.center = _ballCenter;
+    }
+    if (_panel) {
+        [_panel bhMoveFieldToPoint:_ballCenter];
+    }
+
+    _ballTickCount++;
+    if (_ballTickCount % 120 == 0) {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        [defaults setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
+        [defaults setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
+        BHLog(@"ball tick#%lu center=%@ v=%@ panel=%@", (unsigned long)_ballTickCount,
+              NSStringFromCGPoint(_ballCenter), NSStringFromCGPoint(_ballVelocity),
+              _panel ? @"open" : @"closed");
+    }
 }
 
 - (CGPoint)clampCenter:(CGPoint)center inBounds:(CGRect)bounds {
@@ -1052,19 +1263,33 @@ static UIWindow *gBHWindow = nil;
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)pan {
-    if (!_usingWindow || _panel) return;
+    if (_panel && _panelFallback) return; // 退路面板居中，不跟随拖动
+    UIView *ref = _usingWindow ? gBHWindow : _ball.superview;
+    if (!ref) return;
 
-    CGPoint translation = [pan translationInView:gBHWindow];
-    CGPoint newCenter = CGPointMake(gBHWindow.center.x + translation.x,
-                                    gBHWindow.center.y + translation.y);
-    [pan setTranslation:CGPointZero inView:gBHWindow];
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _dragging = YES;
+    }
+
+    CGPoint translation = [pan translationInView:ref];
+    CGPoint base = _usingWindow ? gBHWindow.center : _ball.center;
+    CGPoint newCenter = CGPointMake(base.x + translation.x, base.y + translation.y);
+    [pan setTranslation:CGPointZero inView:ref];
 
     newCenter = [self clampCenter:newCenter inBounds:[UIScreen mainScreen].bounds];
-    gBHWindow.center = newCenter;
     _ballCenter = newCenter;
+    if (_usingWindow) {
+        gBHWindow.center = newCenter;
+    } else {
+        _ball.center = newCenter;
+    }
+    if (_panel) {
+        [_panel bhMoveFieldToPoint:newCenter];
+    }
 
     if (pan.state == UIGestureRecognizerStateEnded ||
         pan.state == UIGestureRecognizerStateCancelled) {
+        _dragging = NO;
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         [defaults setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
         [defaults setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
@@ -1079,7 +1304,10 @@ static UIWindow *gBHWindow = nil;
         BOOL stale = (_panel.window == nil || _panel.window.hidden || _panel.hidden ||
                       _panel.superview == nil ||
                       _panel.frame.size.width < 100.0 || _panel.frame.size.height < 100.0);
-        if (!stale) return;
+        if (!stale) {
+            [_panel closeAll];
+            return;
+        }
         BHLog(@"stale panel detected, clearing");
         [_panel removeFromSuperview];
         _panel = nil;
@@ -1215,10 +1443,14 @@ static UIWindow *gBHWindow = nil;
     [container addSubview:_panel];
     if (!fallback) [host bringSubviewToFront:_panel];
     [self logPanelState:@"after addSubview"];
-    [_panel present];
+    CGPoint anchor = fallback ? CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds)) : _ballCenter;
+    [_panel presentAtPoint:anchor];
     if (!fallback) [host bringSubviewToFront:_panel];
 
     _panelHostWindow = host;
+    BHLog(@"render: branch=%@ glass=%@ tintAlpha=%.2f dimAlpha=%.2f host=%@",
+          fallback ? @"fallback" : @"host", gBHLastGlassType, gBHLastTintAlpha,
+          kBHDimAlpha, NSStringFromClass(host.class));
     [self logPanelState:@"after present"];
     [self startObservingWindowChanges];
 
@@ -1247,10 +1479,7 @@ static UIWindow *gBHWindow = nil;
         [self abortPanelAndMaybeFallback];
         return;
     }
-    if (!_panelFallback && _usingWindow) {
-        gBHWindow.hidden = YES; // 只有确认面板可见后才藏球
-        BHLog(@"ball window hidden (panel verified)");
-    }
+    BHLog(@"panel verified (ball stays visible)");
     [self logPanelState:@"+0.3s ok"];
 
     __weak typeof(self) weakSelf = self;
