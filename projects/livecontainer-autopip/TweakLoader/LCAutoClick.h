@@ -5,6 +5,7 @@
 + (instancetype)shared;
 - (void)start;
 - (void)stop;
+- (void)toggleRunning;
 @property (nonatomic, assign) BOOL enabled;
 @end
 

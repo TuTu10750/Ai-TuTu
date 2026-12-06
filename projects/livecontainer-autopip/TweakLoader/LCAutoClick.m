@@ -272,12 +272,6 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self.view addSubview:_panel];
 }
 
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *v = [super hitTest:point withEvent:event];
-    if (v == self.view) return nil;
-    return v;
-}
-
 - (void)showPanel:(NSString *)text {
     _panel.text = text;
     _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, 1);
@@ -295,7 +289,10 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 #pragma mark - Overlay
 
-@interface LCAutoClickOverlay () <UIApplicationDelegate>
+@interface LCAutoClickWindow : UIWindow
+@end
+
+@interface LCAutoClickOverlay ()
 @property (nonatomic, strong) LCAutoClickWindow *window;
 @property (nonatomic, strong) LCAutoClickRootVC *rootVC;
 @property (nonatomic, strong) NSTimer *timer;
@@ -574,9 +571,6 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 @end
 
 #pragma mark - Window
-
-@interface LCAutoClickWindow : UIWindow
-@end
 
 @implementation LCAutoClickWindow
 
