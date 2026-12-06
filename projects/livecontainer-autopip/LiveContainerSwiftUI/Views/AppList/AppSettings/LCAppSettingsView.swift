@@ -290,6 +290,23 @@ struct LCAppSettingsView: View {
                     Toggle(isOn: Binding(
                         get: {
                             let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            return LCUtils.appGroupUserDefault.bool(forKey: "LCAspectLockOnResize." + uuid)
+                        },
+                        set: { newValue in
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
+                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCAspectLockOnResize." + uuid)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("拖动时锁定画面比例")
+                            Text("拖右下角时窗口按 App 画面的长宽比同步缩放，不会把它拉变形或留黑边。适合按启动分辨率渲染的游戏。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
+                    }
+                    Toggle(isOn: Binding(
+                        get: {
+                            let uuid = model.uiSelectedContainer?.folderName ?? ""
                             return LCUtils.appGroupUserDefault.bool(forKey: "LCVirtualScreen." + uuid)
                         },
                         set: { newValue in

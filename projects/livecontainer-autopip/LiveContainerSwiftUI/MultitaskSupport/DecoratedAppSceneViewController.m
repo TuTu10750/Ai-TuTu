@@ -525,6 +525,20 @@
     CGRect frame = self.view.frame;
     frame.size.width = MAX(50, frame.size.width + point.x);
     frame.size.height = MAX(50, frame.size.height + point.y);
+    // Optional: keep the window at the picture's own aspect so games (fixed launch
+    // resolution) never get stretched or letterboxed by a free resize.
+    NSString *aspectKey = [NSString stringWithFormat:@"LCAspectLockOnResize.%@", self.dataUUID];
+    if ([NSUserDefaults.lcSharedDefaults boolForKey:aspectKey]) {
+        CGSize appSize = self.appSceneVC.contentView.bounds.size;
+        if (appSize.width > 1 && appSize.height > 1) {
+            CGFloat aspect = appSize.width / appSize.height;
+            if (fabs(point.x) >= fabs(point.y)) {
+                frame.size.height = MAX(50, frame.size.width / aspect);
+            } else {
+                frame.size.width = MAX(50, frame.size.height * aspect);
+            }
+        }
+    }
     self.view.frame = frame;
 
     // Bump the picture scale by the same factor the window grew/shrank, so a free
