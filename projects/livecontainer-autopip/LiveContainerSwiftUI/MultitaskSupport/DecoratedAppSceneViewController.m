@@ -230,6 +230,11 @@
 // LiveContainer pins the scene view with anchorPoint (0,0), so every transform grew
 // towards the bottom-right and pushed taps off target. Move the anchor to the middle
 // and re-apply the same frame so the picture scales around the window centre.
+- (BOOL)scaleWithResizeEnabled {
+    NSString *key = [NSString stringWithFormat:@"LCFitOnResize.%@", self.dataUUID];
+    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
+}
+
 - (void)normalizeContentAnchor {
     UIView *content = self.appSceneVC.contentView;
     if (!content) return;
@@ -243,7 +248,9 @@
 - (void)applyContentScale {
     UIView *content = self.appSceneVC.contentView;
     if (!content) return;
-    [self normalizeContentAnchor];
+    if ([self scaleWithResizeEnabled]) {
+        [self normalizeContentAnchor];
+    }
     CGFloat scale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
     if (self.appSceneVC.usesHostingControllerAPI) {
         content.transform = CGAffineTransformMakeScale(scale, scale);
@@ -529,14 +536,16 @@
     // resolution) never get stretched or letterboxed by a free resize.
     NSString *aspectKey = [NSString stringWithFormat:@"LCAspectLockOnResize.%@", self.dataUUID];
     if ([NSUserDefaults.lcSharedDefaults boolForKey:aspectKey]) {
-        CGSize appSize = self.appSceneVC.contentView.bounds.size;
-        if (appSize.width > 1 && appSize.height > 1) {
-            CGFloat aspect = appSize.width / appSize.height;
-            if (fabs(point.x) >= fabs(point.y)) {
-                frame.size.height = MAX(50, frame.size.width / aspect);
-            } else {
-                frame.size.width = MAX(50, frame.size.height * aspect);
-            }
+        // Scale BOTH axes by one factor taken from the dominant drag direction, so the
+        // window really changes height too instead of only getting wider.
+        CGRect start = self.resizeStartFrame;
+        if (start.size.width > 1 && start.size.height > 1) {
+            CGFloat dx = frame.size.width / start.size.width;
+            CGFloat dy = frame.size.height / start.size.height;
+            CGFloat factor = fabs(point.x) >= fabs(point.y) ? dx : dy;
+            factor = MAX(0.2, factor);
+            frame.size.width = MAX(50, start.size.width * factor);
+            frame.size.height = MAX(50, start.size.height * factor);
         }
     }
     self.view.frame = frame;
@@ -544,7 +553,7 @@
     // Bump the picture scale by the same factor the window grew/shrank, so a free
     // resize keeps the content proportional instead of cropping it.
     CGRect start = self.resizeStartFrame;
-    if (start.size.width > 1 && start.size.height > 1) {
+    if ([self scaleWithResizeEnabled] && start.size.width > 1 && start.size.height > 1) {
         CGFloat factorX = frame.size.width / start.size.width;
         CGFloat factorY = frame.size.height / start.size.height;
         CGFloat factor = MIN(factorX, factorY);
@@ -686,7 +695,9 @@
         self.hasRestoredWindowState = YES;
         [self restoreSavedWindowState];
     }
-    [self applyContentScale];
+    if ([self scaleWithResizeEnabled]) {
+        [self applyContentScale];
+    }
     [self applyVirtualScreenIfEnabled];
 }
 

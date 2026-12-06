@@ -281,8 +281,8 @@ struct LCAppSettingsView: View {
                         }
                     )) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("自适应缩放画面（不重启）")
-                            Text("不改 App、不杀进程。窗口比 App 排版小时，把整幅画面等比缩进窗口，不再裁掉边角。适合不听尺寸的 App。")
+                            Text("自适应缩放画面")
+                            Text("拖右下角时画面跟着窗口一起等比缩放，并绕窗口中心缩放（点击位置不偏）。不改 App、不杀进程，也不会干扰“按新尺寸重启适配”。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }
