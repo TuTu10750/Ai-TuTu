@@ -12,7 +12,7 @@
 
 @class LCAutoClickWindow;
 
-#define LCAutoClickMaxTimes 1
+#define LCAutoClickMaxTimes 0
 #define LCAutoClickDefaultTarget @"2"
 
 static NSMutableArray *LCAutoClickLogLines = nil;
@@ -338,6 +338,8 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, strong) UIImage *lastImage;
 @property (nonatomic, copy) NSString *lastOCR;
 @property (nonatomic, copy) NSString *lastSeen;
+@property (nonatomic, assign) NSInteger currentStepIndex;
+@property (nonatomic, assign) CFTimeInterval pendingAdvanceUntil;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -421,19 +423,29 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (void)showDebugPanel {
-    NSString *target = [self target];
+    NSArray *steps = [self steps];
+    NSInteger idx = self.currentStepIndex % (NSInteger)steps.count;
     NSString *state = self.timer ? @"运行中" : @"已暂停";
-    NSString *message = [NSString stringWithFormat:@"现在：%@，目标：%@\n\n输入要自动识别的数字或文字：\n例如 2、OK、再次挑戰", state, target];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自动点击设置" message:message preferredStyle:UIAlertControllerStyleAlert];
+    NSString *joined = [steps componentsJoinedByString:@"|"];
+    NSString *message = [NSString stringWithFormat:@"现在：%@，第 %ld/%lu 步，找「%@」。\n\n一行一个步骤，用竖线 | 或逗号分隔。\n例如：再次挑戰|开始战斗|OK", state, (long)(idx+1), (unsigned long)steps.count, steps[idx]];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自动点击步骤" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = target;
-        tf.placeholder = @"例如 2";
+        tf.text = joined;
+        tf.placeholder = @"再次挑戰|开始战斗|OK";
         tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.text = [NSString stringWithFormat:@"%.1f", [self stepDelay]];
+        tf.placeholder = @"每步等待秒数";
+        tf.keyboardType = UIKeyboardTypeDecimalPad;
     }];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"保存并开始" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *txt = alert.textFields.firstObject.text;
-        [weakSelf saveRuntimeTarget:txt];
+        NSString *raw = alert.textFields.firstObject.text;
+        NSString *delayStr = alert.textFields.lastObject.text;
+        NSArray *parsed = [weakSelf parseSteps:raw];
+        double d = delayStr.length ? [delayStr doubleValue] : 1.5;
+        [weakSelf saveSteps:parsed delay:d];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"只找数字 2" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [weakSelf saveRuntimeTarget:@"2"];
@@ -441,11 +453,8 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     UIViewController *top = [self topViewController];
     if (!top) top = self.rootVC;
-    if (top) {
-        [top presentViewController:alert animated:YES completion:nil];
-    } else {
-        LCAutoClickLog(@"no top view controller for settings alert");
-    }
+    if (top) [top presentViewController:alert animated:YES completion:nil];
+    else LCAutoClickLog(@"no top view controller for settings alert");
 }
 
 - (void)toggleRunning {
@@ -461,8 +470,11 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         }
         self.lastOCR = nil;
         self.lastSeen = nil;
+        self.pendingAdvanceUntil = 0;
+        self.currentStepIndex = 0;
         [self start];
-        [self.rootVC showPanel:[NSString stringWithFormat:@"开始找数字 %@。\n切到组队页，看到大数字按钮就会点。", [self target]]];
+        NSArray *st = [self steps];
+        [self.rootVC showPanel:[NSString stringWithFormat:@"开始：共 %lu 步。\n第 1 步：找「%@」", (unsigned long)st.count, [self target]]];
     }
 }
 
@@ -493,9 +505,14 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         [self installBall];
         return;
     }
-    if (self.hitCount >= LCAutoClickMaxTimes && LCAutoClickMaxTimes > 0) {
-        [self stop];
-        return;
+    if (self.pendingAdvanceUntil > 0) {
+        if (CACurrentMediaTime() < self.pendingAdvanceUntil) return;
+        self.pendingAdvanceUntil = 0;
+        NSArray *st = [self steps];
+        if (st.count > 0) self.currentStepIndex = (self.currentStepIndex + 1) % (NSInteger)st.count;
+        self.lastOCR = nil;
+        self.lastSeen = nil;
+        self.lastTarget = nil;
     }
     self.busy = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -545,10 +562,32 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     [data writeToFile:path atomically:YES];
 }
 
+- (NSArray<NSString *> *)steps {
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:@"LCAutoClickRuntimeSteps"];
+    if (arr.count == 0) {
+        NSString *t = [[NSUserDefaults standardUserDefaults] stringForKey:@"LCAutoClickRuntimeTarget"];
+        if (t.length == 0) t = LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget);
+        if (t.length == 0) t = LCAutoClickDefaultTarget;
+        return @[t];
+    }
+    NSMutableArray *clean = [NSMutableArray array];
+    for (id v in arr) {
+        if ([v isKindOfClass:NSString.class] && [v length] > 0) [clean addObject:v];
+    }
+    return clean.count ? clean : @[LCAutoClickDefaultTarget];
+}
+
+- (CGFloat)stepDelay {
+    NSNumber *n = [[NSUserDefaults standardUserDefaults] objectForKey:@"LCAutoClickRuntimeStepDelay"];
+    if (!n) return 1.5;
+    return MAX(0.3, MIN(10.0, [n doubleValue]));
+}
+
 - (NSString *)target {
-    NSString *t = [[NSUserDefaults standardUserDefaults] stringForKey:@"LCAutoClickRuntimeTarget"];
-    if (t.length == 0) t = LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget);
-    return t.length ? t : LCAutoClickDefaultTarget;
+    NSArray *s = [self steps];
+    if (s.count == 0) return LCAutoClickDefaultTarget;
+    NSInteger idx = self.currentStepIndex % (NSInteger)s.count;
+    return s[idx];
 }
 
 - (UIViewController *)topViewController {
@@ -558,19 +597,44 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     return vc;
 }
 
-- (void)saveRuntimeTarget:(NSString *)target {
-    if (target.length == 0) target = LCAutoClickDefaultTarget;
-    target = [target stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (target.length == 0) target = LCAutoClickDefaultTarget;
-    [[NSUserDefaults standardUserDefaults] setObject:target forKey:@"LCAutoClickRuntimeTarget"];
+- (NSArray<NSString *> *)parseSteps:(NSString *)raw {
+    if (raw.length == 0) return @[];
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"|,，\n\r"];
+    NSArray *parts = [raw componentsSeparatedByCharactersInSet:seps];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *p in parts) {
+        NSString *t = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length > 0) [out addObject:t];
+    }
+    return out;
+}
+
+- (void)saveSteps:(NSArray *)steps delay:(double)delay {
+    NSMutableArray *clean = [NSMutableArray array];
+    for (id v in steps) {
+        if ([v isKindOfClass:NSString.class]) {
+            NSString *t = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (t.length) [clean addObject:t];
+        }
+    }
+    if (clean.count == 0) [clean addObject:LCAutoClickDefaultTarget];
+    [[NSUserDefaults standardUserDefaults] setObject:clean forKey:@"LCAutoClickRuntimeSteps"];
+    [[NSUserDefaults standardUserDefaults] setObject:@(MAX(0.3, MIN(10.0, delay))) forKey:@"LCAutoClickRuntimeStepDelay"];
     [[NSUserDefaults standardUserDefaults] synchronize];
+    self.currentStepIndex = 0;
+    self.pendingAdvanceUntil = 0;
     self.lastOCR = nil;
     self.lastSeen = nil;
     self.hitCount = 0;
     self.lastTarget = nil;
     self.enabled = YES;
     [self start];
-    [self.rootVC showPanel:[NSString stringWithFormat:@"已经设置：找 %@\n现在切到有它的页面。", target]];
+    [self.rootVC showPanel:[NSString stringWithFormat:@"已设置 %lu 步，开始执行。\n第 1 步：找「%@」", (unsigned long)clean.count, clean.firstObject]];
+}
+
+- (void)saveRuntimeTarget:(NSString *)target {
+    if (target.length == 0) target = LCAutoClickDefaultTarget;
+    [self saveSteps:@[target] delay:[self stepDelay]];
 }
 
 - (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window {
@@ -657,19 +721,16 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
     dispatch_async(dispatch_get_main_queue(), ^{
         CFTimeInterval now = CACurrentMediaTime();
-        CGFloat cooldown = LCAutoClickFloat(@"LCAutoClickCooldown", 1.0);
-        BOOL same = [self.lastTarget isEqualToString:text] && (now - self.lastClickTime) < cooldown;
-        if (same) {
-            LCAutoClickLog(@"skip duplicate %@", text);
-            self.busy = NO;
-            return;
-        }
+        CGFloat wait = [self stepDelay];
         self.lastTarget = text;
         self.lastClickTime = now;
         self.hitCount += 1;
+        self.pendingAdvanceUntil = now + wait;
         LCClickAtPoint(window, CGPointMake(x, y));
-        LCAutoClickLog(@"click %@ at %.1f,%.1f hit=%ld", text, x, y, (long)self.hitCount);
-        [self.rootVC showPanel:[NSString stringWithFormat:@"已经点到 %@（第 %ld 次）。", text, (long)self.hitCount]];
+        NSArray *st = [self steps];
+        NSInteger nextIdx = (self.currentStepIndex + 1) % (NSInteger)st.count;
+        LCAutoClickLog(@"step %ld clicked %@ -> next %@", (long)(self.currentStepIndex+1), text, st[nextIdx]);
+        [self.rootVC showPanel:[NSString stringWithFormat:@"已点「%@」\n%0.1f 秒后进入第 %ld/%lu 步：%@" , text, wait, (long)(nextIdx+1), (unsigned long)st.count, st[nextIdx]]];
         self.busy = NO;
     });
 }
