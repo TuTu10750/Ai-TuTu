@@ -298,7 +298,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     _panel = [[UILabel alloc] initWithFrame:CGRectMake(12, 80, self.view.bounds.size.width - 24, 0)];
     _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.72];
     _panel.textColor = [UIColor whiteColor];
-    _panel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _panel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
     _panel.numberOfLines = 0;
     _panel.layer.cornerRadius = 10;
     _panel.layer.masksToBounds = YES;
@@ -337,6 +337,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) CFTimeInterval lastClickTime;
 @property (nonatomic, strong) UIImage *lastImage;
 @property (nonatomic, copy) NSString *lastOCR;
+@property (nonatomic, copy) NSString *lastSeen;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -421,21 +422,18 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)showDebugPanel {
     NSString *target = [self target];
-    NSMutableString *text = [NSMutableString stringWithFormat:@"AutoClick %@\ntarget: %@   conf>=%.2f   cool=%.1fs\nhits: %ld\nlast OCR: %@",
-        self.timer ? @"RUNNING" : @"PAUSED",
-        target,
-        LCAutoClickFloat(@"LCAutoClickConfidence", 0.45),
-        LCAutoClickFloat(@"LCAutoClickCooldown", 1.0),
-        (long)self.hitCount,
-        self.lastOCR ?: @"(none)"];
-    if (self.lastImage) {
-        [text appendFormat:@"\ncapture: %.0fx%.0f", self.lastImage.size.width, self.lastImage.size.height];
+    NSString *state = self.timer ? @"运行中" : @"已暂停";
+    NSString *result = nil;
+    if (self.lastOCR.length > 0) {
+        result = [NSString stringWithFormat:@"已经看到 %@，准备点击", self.lastOCR];
+    } else if (self.lastSeen.length > 0) {
+        NSString *seen = self.lastSeen;
+        if (seen.length > 42) seen = [[seen substringToIndex:42] stringByAppendingString:@"…"];
+        result = [NSString stringWithFormat:@"没找到 %@。画面里有：%@", target, seen];
+    } else {
+        result = [NSString stringWithFormat:@"还没识别到画面"];
     }
-    [text appendString:@"\n-- log --"];
-    NSInteger start = MAX(0, (NSInteger)LCAutoClickLogLines.count - 8);
-    for (NSInteger i = start; i < (NSInteger)LCAutoClickLogLines.count; i++) {
-        [text appendFormat:@"\n%@", LCAutoClickLogLines[i]];
-    }
+    NSString *text = [NSString stringWithFormat:@"自动点击：%@\n目标：数字 %@\n%@\n\n单击悬浮球：开/关\n长按：看这个提示", state, target, result];
     [self.rootVC showPanel:text];
 }
 
@@ -443,15 +441,17 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     if (self.timer) {
         self.enabled = NO;
         [self stop];
-        [self.rootVC showPanel:@"AutoClick paused"];
+        [self.rootVC showPanel:@"已暂停自动点击。\n再点一下悬浮球继续。"];
     } else {
         self.enabled = YES;
         if (self.hitCount >= LCAutoClickMaxTimes) {
             self.hitCount = 0;
             self.lastTarget = nil;
         }
+        self.lastOCR = nil;
+        self.lastSeen = nil;
         [self start];
-        [self.rootVC showPanel:@"AutoClick running"];
+        [self.rootVC showPanel:[NSString stringWithFormat:@"开始找数字 %@。\n切到组队页，看到大数字按钮就会点。", [self target]]];
     }
 }
 
@@ -600,6 +600,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
             if (tc.count) [seen addObject:((VNRecognizedText *)tc.firstObject).string];
         }
         NSString *all = [seen componentsJoinedByString:@" | "];
+        self.lastSeen = all;
         NSString *msg = [NSString stringWithFormat:@"OCR: no %@ (conf>=%.2f) saw=%@", target, confThreshold, all.length > 120 ? [all substringToIndex:120] : all];
         LCAutoClickLog(@"%@", msg);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -634,7 +635,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.hitCount += 1;
         LCClickAtPoint(window, CGPointMake(x, y));
         LCAutoClickLog(@"click %@ at %.1f,%.1f hit=%ld", text, x, y, (long)self.hitCount);
-        [self.rootVC showPanel:[NSString stringWithFormat:@"target: %@  click #%ld", text, (long)self.hitCount]];
+        [self.rootVC showPanel:[NSString stringWithFormat:@"已经点到 %@（第 %ld 次）。", text, (long)self.hitCount]];
         self.busy = NO;
     });
 }
