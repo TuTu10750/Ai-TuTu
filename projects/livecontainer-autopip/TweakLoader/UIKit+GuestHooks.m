@@ -652,9 +652,23 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 // Per-app "virtual screen": apps such as bilibili compute their player layout from
 // UIScreen.main.bounds, which is process wide and unaffected by scene settings. The
 // host writes the window size into the app group; we answer UIScreen with it.
+// TweakLoader is not linked against LCSharedUtils; look the class up at runtime.
+static NSString *LCGuestAppGroupID(void) {
+    Class cls = NSClassFromString(@"LCSharedUtils");
+    if (cls && [cls respondsToSelector:@selector(appGroupID)]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        return [cls performSelector:@selector(appGroupID)];
+#pragma clang diagnostic pop
+    }
+    return nil;
+}
+
 static BOOL LCVirtualScreenSize(CGSize *outSize) {
+    NSString *group = LCGuestAppGroupID();
+    if (!group.length) return NO;
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:[LCSharedUtils appGroupID]];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:group];
     double width = [defaults doubleForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
     double height = [defaults doubleForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
     if (width < 50 || height < 50) return NO;
