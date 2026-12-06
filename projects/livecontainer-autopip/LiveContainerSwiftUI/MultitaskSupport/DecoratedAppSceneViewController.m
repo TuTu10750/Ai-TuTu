@@ -664,7 +664,16 @@
 // apps reading UIScreen.main.bounds lay themselves out for this window size.
 - (void)applyVirtualScreenIfEnabled {
     NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
-    if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) return;
+    NSString *bundleIdKey = self.appSceneVC.bundleId ?: @"";
+    if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) {
+        // Leaving stale values behind would keep the guest's UIScreen overridden even
+        // after the toggle is turned off.
+        NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+        [shared removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleIdKey]];
+        [shared removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleIdKey]];
+        self.lastVirtualScreenSize = CGSizeZero;
+        return;
+    }
     CGSize viewSize = self.appSceneVC.view.bounds.size;
     if (viewSize.width < 50 || viewSize.height < 50) return;
     if (CGSizeEqualToSize(viewSize, self.lastVirtualScreenSize)) return;
