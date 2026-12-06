@@ -175,7 +175,7 @@
   - 属性 `glassStyle` / `glassTintColor` / `glassInteractive`（✅）
   - `createEffectForCurrentMode`：`glassStyle` → `effectWithStyle:` → `setInteractive:` → `setTintColor:` → `createGlassContainerEffect`（✅）
   - `createGlassContainerEffect`：`new` + `spacing` + `setSpacing:`（✅）
-- 2,001 个 UI 相关类（44,169 个方法）的逐方法扫描里，`cls` 命中 `UIGlassEffect` 的为 0（✅ 抽样；其中 755 个类有玻璃/模糊/背景类选择器命中记录）；`UIVisualEffectView` 只出现在 `BDNavigationBarBaseView`、`BDMapBlurBaseView`、`BDChatImageCell`、`BDChatVideoCell`、`BDStarRateAlertView`、`BDChatInfoCardView`、`ZXSDKAlertView`、`LynxUIBlurView` 等少数类（✅）。
+- 2,001 个 UI 相关类（44,169 个方法）的逐方法扫描里，没有发现主界面类加载 `UIGlassEffect` 类引用（✅ 抽样；755 个类有玻璃/模糊/背景类选择器命中记录）。走 `effectWithStyle:`（即 `UIVisualEffectView` + `UIBlurEffect` 路径）的只有 `BDNavigationBarBaseView`、`BDMapBlurBaseView`、`BDChatImageCell`、`BDChatVideoCell`、`BDStarRateAlertView`、`BDChatInfoCardView`、`ZXSDKAlertView`、`LynxUIBlurView` 等少数类（✅ 选择器证据）。
 - nib 里只有 3 个包含 `UIVisualEffectView`：`BDChatExchangePhotoContentView.nib`、`BDCircleFounditionApplyJoinView.nib`、`BDSuperExposureHeaderCell.nib`，都不是主界面（✅）。
 - ⚠️ 未证实：14,839 个类的**全量**交叉引用（本次只对 2,001 个 UI 相关类（44,169 个方法）做了逐方法类引用扫描；其余 12,838 个非 UI 类/工具类未逐一扫）。
 
