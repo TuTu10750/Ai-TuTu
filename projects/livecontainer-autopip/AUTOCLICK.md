@@ -2,7 +2,7 @@
 
 ## 交互（2026-12-07 多段更新）
 - App 设置页只有总开关：`画面识别自动点击`（只决定该 App 是否启用）。
-- 进入 App 后长按悬浮球：弹出「自动点击步骤」。
+- 进入 App 后长按悬浮球：在 App 窗口内弹出「自动点击步骤」自绘面板，面板随 App 缩放，不再用系统 UIAlertController 铺全屏。
   - 第一步输入框：多个步骤用竖线 `|` 或逗号分隔，例如 `再次挑戰|开始战斗|OK`
   - 第二步输入框：每步等待秒数，默认 `1.5`
   - 引擎按顺序识别并点击；点完最后一步回到第一步循环。
@@ -25,7 +25,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`c64039f8a5b5f0a4ac36b1e43a42763dddc4ff0f46a406c59bf89392d3bbbfde`
+- SHA256：`d1b8c03fa673548a2b3b958c81a02c5504daea51828dd67e0fb2a8ecbf3b07d7`
 
 ## 真机反馈
 - 2026-12-07 00:49：悬浮球已在 LiveContainer 浮窗里出现；OCR 能读 CLEARED/SUPER/2,194,977；用户当时在关卡页，不是组队页，所以找不到独立 2。
