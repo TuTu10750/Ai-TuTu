@@ -26,38 +26,50 @@ static UIBlurEffectStyle BHBlurStyle(UIView *host) {
 }
 
 /// 玻璃底：iOS 26+ 有 UIGlassEffect 就用，没有就普通磨砂。
+static BOOL gBHGlassPlainFallback = NO; // key window 取不到时，退化为纯半透明 tint
+
 static UIVisualEffectView *BHAddGlass(UIView *host, CGFloat cornerRadius) {
-    (void)cornerRadius;
     UIVisualEffectView *effectView = nil;
 
-    Class glassClass = NSClassFromString(@"UIGlassEffect");
-    if (glassClass) {
-        SEL sel = NSSelectorFromString(@"effectWithStyle:");
-        if ([glassClass respondsToSelector:sel]) {
-            id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glassClass, sel, (NSInteger)0);
-            if (effect) {
-                effectView = [[UIVisualEffectView alloc] initWithEffect:effect];
+    if (!gBHGlassPlainFallback) {
+        Class glassClass = NSClassFromString(@"UIGlassEffect");
+        if (glassClass) {
+            SEL sel = NSSelectorFromString(@"effectWithStyle:");
+            if ([glassClass respondsToSelector:sel]) {
+                id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glassClass, sel, (NSInteger)0);
+                if (effect) {
+                    effectView = [[UIVisualEffectView alloc] initWithEffect:effect];
+                }
             }
         }
+
+        if (!effectView) {
+            effectView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:BHBlurStyle(host)]];
+        }
+
+        effectView.userInteractionEnabled = NO;
+        effectView.frame = host.bounds;
+        effectView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        // 圆角放回 effectView 自身；祖先容器不再做 mask/clips（会破坏 blur）。
+        effectView.layer.cornerRadius = cornerRadius;
+        effectView.layer.masksToBounds = YES;
+        [host insertSubview:effectView atIndex:0];
     }
 
-    if (!effectView) {
-        effectView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:BHBlurStyle(host)]];
+    CGFloat tintAlpha;
+    if (gBHGlassPlainFallback) {
+        tintAlpha = 0.30; // 跨窗口 alpha 合成可用，保证至少是透的
+    } else {
+        tintAlpha = (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.22 : 0.38;
     }
-
-    effectView.userInteractionEnabled = NO;
-    effectView.frame = host.bounds;
-    effectView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    // 注意：UIVisualEffectView 不能自己裁剪圆角，否则会退化成实心材质；圆角交给宿主裁剪。
-    [host insertSubview:effectView atIndex:0];
-
-    CGFloat tintAlpha = (host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) ? 0.22 : 0.38;
     UIView *tint = [[UIView alloc] initWithFrame:host.bounds];
     tint.tag = 0x424854;
     tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:tintAlpha];
     tint.userInteractionEnabled = NO;
     tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [host insertSubview:tint atIndex:1];
+    tint.layer.cornerRadius = cornerRadius;
+    tint.layer.masksToBounds = YES;
+    [host insertSubview:tint atIndex:(effectView ? 1 : 0)];
     return effectView;
 }
 
@@ -123,8 +135,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         BHHardShadow(self, 2.0, 2.0, 0.30);
 
         _clip = [[UIView alloc] initWithFrame:self.bounds];
-        _clip.layer.cornerRadius = 28.0;
-        _clip.clipsToBounds = YES;
         _clip.userInteractionEnabled = NO;
         [self addSubview:_clip];
 
@@ -176,7 +186,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     [super layoutSubviews];
     self.layer.cornerRadius = CGRectGetWidth(self.bounds) / 2.0;
     _clip.frame = self.bounds;
-    _clip.layer.cornerRadius = CGRectGetWidth(self.bounds) / 2.0;
     _icon.strokeColor = BHInk().CGColor;
     self.layer.borderColor = BHInk().CGColor;
 }
@@ -208,8 +217,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         BHHardShadow(self, 2.0, 2.0, 0.28);
 
         _clip = [[UIView alloc] initWithFrame:self.bounds];
-        _clip.layer.cornerRadius = CGRectGetWidth(frame) / 2.0;
-        _clip.clipsToBounds = YES;
         _clip.userInteractionEnabled = NO;
         [self addSubview:_clip];
 
@@ -217,6 +224,8 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
         _yellow = BHYellowGradient();
         _yellow.frame = _clip.bounds;
+        _yellow.cornerRadius = CGRectGetWidth(frame) / 2.0;
+        _yellow.masksToBounds = YES;
         _yellow.hidden = YES;
         [_clip.layer addSublayer:_yellow];
 
@@ -264,8 +273,8 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     self.layer.cornerRadius = side / 2.0;
     self.layer.borderColor = BHInk().CGColor;
     _clip.frame = self.bounds;
-    _clip.layer.cornerRadius = side / 2.0;
     _yellow.frame = _clip.bounds;
+    _yellow.cornerRadius = side / 2.0;
     _label.frame = CGRectMake(0, side * 0.48, side, 17);
     _iconView.frame = CGRectMake((side - 16) / 2.0, side * 0.18, 16, 16);
 }
@@ -296,8 +305,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         BHHardShadow(self, 2.0, 2.0, 0.26);
 
         _clip = [[UIView alloc] initWithFrame:self.bounds];
-        _clip.layer.cornerRadius = CGRectGetWidth(frame) / 2.0;
-        _clip.clipsToBounds = YES;
         _clip.userInteractionEnabled = NO;
         [self addSubview:_clip];
         BHAddGlass(_clip, CGRectGetWidth(frame) / 2.0);
@@ -336,7 +343,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     self.layer.cornerRadius = CGRectGetWidth(self.bounds) / 2.0;
     self.layer.borderColor = BHInk().CGColor;
     _clip.frame = self.bounds;
-    _clip.layer.cornerRadius = CGRectGetWidth(self.bounds) / 2.0;
     [self setOn:_on];
 }
 
@@ -355,7 +361,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
 @interface BHGlassPanel : UIView
 @property (nonatomic, copy) void (^onClose)(void);
-- (void)presentFromPoint:(CGPoint)point;
+- (void)present;
 @end
 
 @implementation BHGlassPanel {
@@ -436,7 +442,17 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
 #pragma mark 展示
 
-- (void)presentFromPoint:(CGPoint)point {
+- (void)addCircleBorder:(UIView *)view width:(CGFloat)width {
+    CAShapeLayer *border = [CAShapeLayer layer];
+    border.frame = view.bounds;
+    border.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(view.bounds, width / 2.0, width / 2.0)].CGPath;
+    border.fillColor = [UIColor clearColor].CGColor;
+    border.strokeColor = BHInk().CGColor;
+    border.lineWidth = width;
+    [view.layer addSublayer:border];
+}
+
+- (void)present {
     _dim = [[UIView alloc] initWithFrame:self.bounds];
     _dim.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.18];
     _dim.alpha = 0.0;
@@ -446,22 +462,16 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
     _fieldSide = MIN(CGRectGetWidth(self.bounds) - 32.0, 340.0);
     _field = [[UIView alloc] initWithFrame:CGRectMake(0, 0, _fieldSide, _fieldSide)];
-    // 主面板从入口球位置展开：水晶球区域中心 = 入口球中心（夹紧在屏内）
-    CGFloat half = _fieldSide / 2.0;
-    CGFloat fcx = MIN(MAX(point.x, half + 8.0), CGRectGetWidth(self.bounds) - half - 8.0);
-    CGFloat fcy = MIN(MAX(point.y, half + 8.0), CGRectGetHeight(self.bounds) - half - 8.0);
-    if (CGRectGetWidth(self.bounds) < _fieldSide + 16.0) fcx = CGRectGetMidX(self.bounds);
-    if (CGRectGetHeight(self.bounds) < _fieldSide + 16.0) fcy = CGRectGetMidY(self.bounds);
-    _field.center = CGPointMake(fcx, fcy);
+    // 主面板固定屏幕正中（062：不再锚入口球）
+    _field.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     _field.backgroundColor = [UIColor clearColor];
-    _field.layer.cornerRadius = _fieldSide / 2.0;
-    _field.clipsToBounds = YES;
-    BHBorder(_field, 2.5);
     BHHardShadow(_field, 4.0, 4.0, 0.18);
+    _field.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_field.bounds].CGPath;
     [self addSubview:_field];
 
     BHAddGlass(_field, _fieldSide / 2.0);
     [self addFieldDecorations];
+    [self addCircleBorder:_field width:2.5];
 
     UIView *fieldBg = [[UIView alloc] initWithFrame:_field.bounds];
     fieldBg.backgroundColor = [UIColor clearColor];
@@ -494,7 +504,10 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     }
 
     _closeAllBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _closeAllBtn.frame = CGRectMake(_fieldSide - 40.0, 12.0, 28.0, 28.0);
+    CGFloat closeR = 120.0;
+    _closeAllBtn.frame = CGRectMake(_fieldSide / 2.0 + closeR * cos(-M_PI / 4.0) - 14.0,
+                                    _fieldSide / 2.0 + closeR * sin(-M_PI / 4.0) - 14.0,
+                                    28.0, 28.0);
     _closeAllBtn.backgroundColor = BHYellow();
     _closeAllBtn.layer.cornerRadius = 14.0;
     _closeAllBtn.layer.borderWidth = 2.0;
@@ -518,6 +531,14 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 }
 
 - (void)addFieldDecorations {
+    // 装饰层单独裁剪，不能裁 _field（会把 effectView 的 blur 裁坏）
+    UIView *decor = [[UIView alloc] initWithFrame:_field.bounds];
+    decor.backgroundColor = [UIColor clearColor];
+    decor.layer.cornerRadius = _fieldSide / 2.0;
+    decor.clipsToBounds = YES;
+    decor.userInteractionEnabled = NO;
+    [_field addSubview:decor];
+
     // 左上高光
     CAGradientLayer *hl = [CAGradientLayer layer];
     hl.type = kCAGradientLayerRadial;
@@ -527,25 +548,25 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     hl.startPoint = CGPointMake(0.5, 0.5);
     hl.endPoint = CGPointMake(1.0, 1.0);
     hl.transform = CATransform3DMakeRotation(-0.31, 0, 0, 1);
-    [_field.layer addSublayer:hl];
+    [decor.layer addSublayer:hl];
 
     // 底部内阴影
     CAGradientLayer *sh = [CAGradientLayer layer];
     sh.colors = @[(id)[UIColor colorWithWhite:0.0 alpha:0.0].CGColor,
                   (id)[UIColor colorWithWhite:0.0 alpha:0.14].CGColor];
     sh.frame = CGRectMake(0, _fieldSide * 0.55, _fieldSide, _fieldSide * 0.45);
-    [_field.layer addSublayer:sh];
+    [decor.layer addSublayer:sh];
 
     // 一条虚线球面线
     CAShapeLayer *dash = [CAShapeLayer layer];
-    dash.frame = _field.bounds;
+    dash.frame = decor.bounds;
     dash.fillColor = [UIColor clearColor].CGColor;
     dash.strokeColor = [BHInk() colorWithAlphaComponent:0.18].CGColor;
     dash.lineWidth = 1.0;
     dash.lineDashPattern = @[@4, @6];
-    UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(_field.bounds, _fieldSide * 0.16, _fieldSide * 0.16)];
+    UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(decor.bounds, _fieldSide * 0.16, _fieldSide * 0.16)];
     dash.path = path.CGPath;
-    [_field.layer addSublayer:dash];
+    [decor.layer addSublayer:dash];
 }
 
 #pragma mark 物理
@@ -656,11 +677,10 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     _funcPanel.backgroundColor = [UIColor clearColor];
 
     _circleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, circleSide, circleSide)];
-    _circleView.layer.cornerRadius = circleSide / 2.0;
-    _circleView.clipsToBounds = YES;
-    BHBorder(_circleView, 2.5);
     BHHardShadow(_circleView, 4.0, 4.0, 0.18);
+    _circleView.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_circleView.bounds].CGPath;
     BHAddGlass(_circleView, circleSide / 2.0);
+    [self addCircleBorder:_circleView width:2.5];
     UIView *circleBg = [[UIView alloc] initWithFrame:_circleView.bounds];
     circleBg.backgroundColor = [UIColor clearColor];
     [circleBg addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeSubPanel)]];
@@ -739,8 +759,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     BHHardShadow(_bar, 3.0, 3.0, 0.22);
 
     _barClip = [[UIView alloc] initWithFrame:_bar.bounds];
-    _barClip.layer.cornerRadius = 17.0;
-    _barClip.clipsToBounds = YES;
     _barClip.userInteractionEnabled = NO;
     [_bar addSubview:_barClip];
     BHAddGlass(_barClip, 17.0);
@@ -779,6 +797,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     CGFloat width = 12 + labelSize.width + 8 + 46 + 8 + 24 + 12;
     _bar.frame = CGRectMake(0, 0, width, 34);
     _barClip.frame = _bar.bounds;
+    _bar.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_bar.bounds cornerRadius:17.0].CGPath;
     _bar.center = CGPointMake(140.0, 280.0 + 29.0);
 
     _barLabel.frame = CGRectMake(12, 7, labelSize.width, 20);
@@ -919,6 +938,7 @@ static UIWindow *gBHWindow = nil;
     BHGlassPanel *_panel;
     CGPoint _ballCenter;
     BOOL _usingWindow;
+    BOOL _panelFallback;
 }
 
 + (void)install {
@@ -1031,32 +1051,57 @@ static UIWindow *gBHWindow = nil;
     [self openPanel];
 }
 
-- (void)openPanel {
-    CGRect screen = [UIScreen mainScreen].bounds;
-    UIView *host = _usingWindow ? gBHWindow.rootViewController.view
-                                : [UIApplication sharedApplication].keyWindow;
-    if (!host) return;
-
-    if (_usingWindow) {
-        gBHWindow.frame = screen;
-        _ball.center = _ballCenter;
+- (UIWindow *)bhHostWindow {
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+        if ([s isKindOfClass:[UIWindowScene class]] &&
+            s.activationState == UISceneActivationStateForegroundActive) {
+            for (UIWindow *w in ((UIWindowScene *)s).windows) {
+                if (w.isKeyWindow) return w;
+            }
+        }
     }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isKeyWindow) return w;
+    }
+    return [UIApplication sharedApplication].keyWindow;
+}
 
-    _panel = [[BHGlassPanel alloc] initWithFrame:host.bounds];
+- (void)openPanel {
+    // 面板必须放宿主 key window：独立窗口装不了 UIVisualEffectView blur，只会渲材质白。
+    UIWindow *hostWindow = [self bhHostWindow];
+    BOOL fallback = (hostWindow == nil);
+    if (fallback) {
+        hostWindow = gBHWindow;
+        gBHWindow.frame = [UIScreen mainScreen].bounds;
+        gBHWindow.hidden = NO;
+        gBHGlassPlainFallback = YES;
+    }
+    if (!hostWindow) return;
+    _panelFallback = fallback;
+
+    _panel = [[BHGlassPanel alloc] initWithFrame:hostWindow.bounds];
     __weak typeof(self) weakSelf = self;
     _panel.onClose = ^{
         [weakSelf panelDidClose];
     };
-    [host addSubview:_panel];
-    [_panel presentFromPoint:_ballCenter];
+    [hostWindow addSubview:_panel];
+    [_panel present];
+
+    if (!fallback && _usingWindow) {
+        gBHWindow.hidden = YES; // 面板期间藏掉入口球窗口，避免 alert+1 盖住面板
+    }
 }
 
 - (void)panelDidClose {
     _panel = nil;
+    gBHGlassPlainFallback = NO;
     if (_usingWindow) {
-        CGRect ballRect = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
-        gBHWindow.frame = ballRect;
-        _ball.center = CGPointMake(28.0, 28.0);
+        if (_panelFallback) {
+            CGRect ballRect = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
+            gBHWindow.frame = ballRect;
+            _ball.center = CGPointMake(28.0, 28.0);
+        }
+        gBHWindow.hidden = NO;
     }
 }
 
