@@ -1,0 +1,88 @@
+name: BluedHush
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'projects/bluedhush/**'
+      - '.github/workflows/bluedhush.yml'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Build the release version (artifact bluedhush instead of bluedhush-beta)'
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    env:
+      THEOS: ${{ github.workspace }}/theos
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.app 2>/dev/null || sudo xcode-select -s /Applications/Xcode.app 2>/dev/null || true
+          xcodebuild -version
+
+      - name: Install packaging tools
+        run: brew install dpkg ldid
+
+      - name: Clone Theos
+        run: git clone --recursive https://github.com/theos/theos.git theos
+
+      - name: Fetch iPhoneOS16.5 SDK (sparse)
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/theos/sdks.git sdks-tmp
+          cd sdks-tmp
+          git sparse-checkout set iPhoneOS16.5.sdk
+          git checkout
+          mkdir -p "$THEOS/sdks"
+          cp -R iPhoneOS16.5.sdk "$THEOS/sdks/"
+
+      - name: Build package
+        run: |
+          cd projects/bluedhush
+          make package FINALPACKAGE=1
+
+      - name: Collect outputs
+        run: |
+          mkdir -p dist deb-extract
+          DEB=$(ls -t projects/bluedhush/rootless/*.deb projects/bluedhush/packages/*.deb 2>/dev/null | head -1)
+          test -n "$DEB" || { echo "no deb found"; ls -R projects/bluedhush; exit 1; }
+          cp "$DEB" dist/BluedHush.deb
+          dpkg-deb -x dist/BluedHush.deb deb-extract
+          DYLIB=$(find deb-extract -name 'BluedHush.dylib' | head -1)
+          PLIST=$(find deb-extract -name 'BluedHush.plist' | head -1)
+          cp "$DYLIB" dist/BluedHush.dylib
+          cp "$PLIST" dist/BluedHush.plist
+          ls -la dist/
+
+      - name: Upload test artifact
+        if: github.event_name == 'push' || github.event.inputs.release != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bluedhush-beta
+          path: dist/
+          retention-days: 7
+
+      - name: Upload release artifact
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bluedhush
+          path: dist/
+          retention-days: 7
+
+      - name: Append build log
+        if: always()
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          echo "| $(date -u '+%Y-%m-%d %H:%M UTC') | ${{ github.event.inputs.release == 'true' && 'release' || 'beta' }} | ${{ job.status }} | ${{ github.sha }} |" >> projects/bluedhush/BUILD-LOG.md
+          git add projects/bluedhush/BUILD-LOG.md
+          git commit -m "bluedhush: build log [skip ci]" || exit 0
+          git push || true
