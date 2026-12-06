@@ -175,9 +175,9 @@
   - 属性 `glassStyle` / `glassTintColor` / `glassInteractive`（✅）
   - `createEffectForCurrentMode`：`glassStyle` → `effectWithStyle:` → `setInteractive:` → `setTintColor:` → `createGlassContainerEffect`（✅）
   - `createGlassContainerEffect`：`new` + `spacing` + `setSpacing:`（✅）
-- 主界面 755 个 UI 类抽样里，`cls` 命中 `UIGlassEffect` 的为 0（✅ 抽样）；`UIVisualEffectView` 只出现在 `BDNavigationBarBaseView`、`BDMapBlurBaseView`、`BDChatImageCell`、`BDChatVideoCell`、`BDStarRateAlertView`、`BDChatInfoCardView`、`ZXSDKAlertView`、`LynxUIBlurView` 等少数类（✅）。
+- 2,001 个 UI 相关类（44,169 个方法）的逐方法扫描里，`cls` 命中 `UIGlassEffect` 的为 0（✅ 抽样；其中 755 个类有玻璃/模糊/背景类选择器命中记录）；`UIVisualEffectView` 只出现在 `BDNavigationBarBaseView`、`BDMapBlurBaseView`、`BDChatImageCell`、`BDChatVideoCell`、`BDStarRateAlertView`、`BDChatInfoCardView`、`ZXSDKAlertView`、`LynxUIBlurView` 等少数类（✅）。
 - nib 里只有 3 个包含 `UIVisualEffectView`：`BDChatExchangePhotoContentView.nib`、`BDCircleFounditionApplyJoinView.nib`、`BDSuperExposureHeaderCell.nib`，都不是主界面（✅）。
-- ⚠️ 未证实：14,839 个类的**全量**交叉引用（本次只对 755 个 UI 类做了逐方法类引用扫描；非 UI 类/工具类未逐一扫）。
+- ⚠️ 未证实：14,839 个类的**全量**交叉引用（本次只对 2,001 个 UI 相关类（44,169 个方法）做了逐方法类引用扫描；其余 12,838 个非 UI 类/工具类未逐一扫）。
 
 ---
 
@@ -198,7 +198,7 @@
 1. `ColorMid01` / `Color_B` / `Color_C` / `Color_L` / `Color_HomePageList` 等主题色的**具体 RGB/深浅模式值**未取值（需要运行时或主题表，未证实）。
 2. `BDNearbyBViewController.isClearBackgroundColor` 的调用方/用途未找到（⚠️ 可能是“身边页背景”开关的预留）。
 3. `BDSessionBackgroundManager` 在主会话列表是否也生效未证实（目前只确认消息页 `sessionBackgroundView` 会换图）。
-4. 主界面 755 类之外的 14,084 个类未做 `UIGlassEffect` 全量交叉引用（⚠️）。
+4. 2,001 个 UI 相关类之外的 12,838 个类未做 `UIGlassEffect` 全量交叉引用（⚠️）。
 5. 所有结论来自静态反汇编，**未做真机/模拟器渲染验证**；玻璃叠加后的实际对比度、性能、滚动掉帧未测。
 6. `BluedTabBar` 的 item 图标来自主题配置（`normalImages`/`selectedImages`/`animationImages`），具体资源名未逐个列出（⚠️）。
 
