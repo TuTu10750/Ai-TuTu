@@ -96,9 +96,13 @@ static void LCHIDLoad(void) {
     LCSetFloatValue = (LCSetFloat)dlsym(h, "IOHIDEventSetFloatValue");
     LCAppend = (LCAppendEvent)dlsym(h, "IOHIDEventAppendEvent");
     LCSetSender = (LCSetSenderID)dlsym(h, "IOHIDEventSetSenderID");
+    if (!LCCreateDigitizer) LCCreateDigitizer = (LCCreateDigitizerEvent)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
+    if (!LCCreateFinger) LCCreateFinger = (LCCreateFingerEvent)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
+    if (!LCAppend) LCAppend = (LCAppendEvent)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
 
     void *bh = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
     if (bh) LCSetDigitizer = (LCSetDigitizerInfo)dlsym(bh, "BKSHIDEventSetDigitizerInfo");
+    if (!LCSetDigitizer) LCSetDigitizer = (LCSetDigitizerInfo)dlsym(RTLD_DEFAULT, "BKSHIDEventSetDigitizerInfo");
     if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend) {
         LCAutoClickLog(@"HID symbols incomplete");
     }
@@ -359,7 +363,6 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.window.rootViewController = self.rootVC;
         self.window.backgroundColor = [UIColor clearColor];
         self.window.windowLevel = UIWindowLevelAlert + 1;
-        self.window.hidden = NO;
         if (@available(iOS 13.0, *)) {
             for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                 if ([scene isKindOfClass:UIWindowScene.class]) {
@@ -368,7 +371,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
                 }
             }
         }
-        [self.window makeKeyAndVisible];
+        self.window.hidden = NO;
         [self bringBallToFront];
         LCAutoClickLog(@"ball installed");
     });
