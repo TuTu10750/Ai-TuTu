@@ -279,9 +279,131 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 @end
 
+@class LCAutoClickConfigPanel;
+
+@interface LCAutoClickConfigPanel : UIView
+@property (nonatomic, strong) UITextView *textView;
+@property (nonatomic, strong) UITextField *delayField;
+@property (nonatomic, copy) void (^onSave)(NSString *rawSteps, double delay);
+@property (nonatomic, copy) void (^onCancel)(void);
+- (instancetype)initWithFrame:(CGRect)frame steps:(NSArray<NSString *> *)steps delay:(double)delay;
+@end
+
+@implementation LCAutoClickConfigPanel
+
+- (instancetype)initWithFrame:(CGRect)frame steps:(NSArray<NSString *> *)steps delay:(double)delay {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.95];
+    self.layer.cornerRadius = 14;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectZero];
+    title.text = @"自动点击步骤";
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = [UIColor whiteColor];
+    title.tag = 1001;
+    [self addSubview:title];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectZero];
+    hint.text = @"一行一个步骤，按顺序执行。\n例如：再次挑戰 / 开始战斗 / OK";
+    hint.font = [UIFont systemFontOfSize:10.5];
+    hint.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    hint.numberOfLines = 0;
+    hint.tag = 1002;
+    [self addSubview:hint];
+
+    _textView = [[UITextView alloc] initWithFrame:CGRectZero];
+    _textView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+    _textView.textColor = [UIColor whiteColor];
+    _textView.font = [UIFont systemFontOfSize:12.5];
+    _textView.layer.cornerRadius = 8;
+    _textView.textContainerInset = UIEdgeInsetsMake(8, 6, 8, 6);
+    _textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    _textView.autocorrectionType = UITextAutocorrectionTypeNo;
+    _textView.keyboardType = UIKeyboardTypeDefault;
+    _textView.text = [steps componentsJoinedByString:@"\n"];
+    [self addSubview:_textView];
+
+    UILabel *delayLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    delayLabel.text = @"每步等待(秒)";
+    delayLabel.font = [UIFont systemFontOfSize:11];
+    delayLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    delayLabel.tag = 1003;
+    [self addSubview:delayLabel];
+
+    _delayField = [[UITextField alloc] initWithFrame:CGRectZero];
+    _delayField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+    _delayField.textColor = [UIColor whiteColor];
+    _delayField.font = [UIFont systemFontOfSize:12.5];
+    _delayField.textAlignment = NSTextAlignmentRight;
+    _delayField.keyboardType = UIKeyboardTypeDecimalPad;
+    _delayField.layer.cornerRadius = 8;
+    _delayField.text = [NSString stringWithFormat:@"%.1f", delay];
+    [self addSubview:_delayField];
+
+    UIButton *preset = [UIButton buttonWithType:UIButtonTypeSystem];
+    [preset setTitle:@"填入 2" forState:UIControlStateNormal];
+    [preset setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    preset.titleLabel.font = [UIFont systemFontOfSize:12];
+    preset.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    preset.layer.cornerRadius = 8;
+    preset.tag = 1004;
+    [preset addTarget:self action:@selector(presetTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:preset];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:13];
+    cancel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    cancel.layer.cornerRadius = 8;
+    [cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:cancel];
+
+    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
+    [save setTitle:@"保存并开始" forState:UIControlStateNormal];
+    [save setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    save.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    save.backgroundColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0];
+    save.layer.cornerRadius = 8;
+    [save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:save];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width;
+    CGFloat H = self.bounds.size.height;
+    CGFloat pad = 10;
+    [self viewWithTag:1001].frame = CGRectMake(pad, 8, W - 2*pad, 22);
+    [self viewWithTag:1002].frame = CGRectMake(pad, 32, W - 2*pad, 30);
+    _textView.frame = CGRectMake(pad, 64, W - 2*pad, MAX(60, H - 64 - 104));
+    [self viewWithTag:1003].frame = CGRectMake(pad, H - 96, 86, 24);
+    _delayField.frame = CGRectMake(pad + 88, H - 96, W - 2*pad - 88, 26);
+    UIButton *preset = (UIButton *)[self viewWithTag:1004];
+    CGFloat btnY = H - 62;
+    preset.frame = CGRectMake(pad, btnY, 58, 30);
+    CGFloat cancelX = pad + 64;
+    CGFloat saveX = cancelX + 64;
+    ((UIButton *)[self.subviews objectAtIndex:self.subviews.count - 2]).frame = CGRectMake(cancelX, btnY, 58, 30);
+    ((UIButton *)[self.subviews objectAtIndex:self.subviews.count - 1]).frame = CGRectMake(saveX, btnY, W - pad - saveX, 30);
+}
+
+- (void)presetTapped { _textView.text = @"2"; }
+- (void)cancelTapped { if (self.onCancel) self.onCancel(); }
+- (void)saveTapped { if (self.onSave) self.onSave(_textView.text ?: @"", [_delayField.text doubleValue]); }
+
+@end
+
 @interface LCAutoClickRootVC : UIViewController
 @property (nonatomic, strong) LCAutoClickBall *ball;
 @property (nonatomic, strong) UILabel *panel;
+@property (nonatomic, strong) LCAutoClickConfigPanel *configPanel;
+- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *rawSteps, double delay))onSave;
+- (void)hideConfigPanel;
 @end
 
 @implementation LCAutoClickRootVC
@@ -318,6 +440,27 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
             self.panel.alpha = 0;
         }];
     });
+}
+
+- (void)hideConfigPanel {
+    [self.configPanel removeFromSuperview];
+    self.configPanel = nil;
+}
+
+- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *, double))onSave {
+    [self hideConfigPanel];
+    CGFloat w = MIN(360.0, MAX(200.0, self.view.bounds.size.width - 16));
+    CGFloat h = MIN(330.0, MAX(240.0, self.view.bounds.size.height - 24));
+    CGRect f = CGRectMake((self.view.bounds.size.width - w) / 2.0, (self.view.bounds.size.height - h) / 2.0, w, h);
+    LCAutoClickConfigPanel *p = [[LCAutoClickConfigPanel alloc] initWithFrame:f steps:steps delay:delay];
+    __weak typeof(self) weakSelf = self;
+    p.onCancel = ^{ [weakSelf hideConfigPanel]; };
+    p.onSave = ^(NSString *raw, double d) {
+        [weakSelf hideConfigPanel];
+        if (onSave) onSave(raw, d);
+    };
+    [self.view addSubview:p];
+    self.configPanel = p;
 }
 
 @end
@@ -424,37 +567,11 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)showDebugPanel {
     NSArray *steps = [self steps];
-    NSInteger idx = self.currentStepIndex % (NSInteger)steps.count;
-    NSString *state = self.timer ? @"运行中" : @"已暂停";
-    NSString *joined = [steps componentsJoinedByString:@"|"];
-    NSString *message = [NSString stringWithFormat:@"现在：%@，第 %ld/%lu 步，找「%@」。\n\n一行一个步骤，用竖线 | 或逗号分隔。\n例如：再次挑戰|开始战斗|OK", state, (long)(idx+1), (unsigned long)steps.count, steps[idx]];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"自动点击步骤" message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = joined;
-        tf.placeholder = @"再次挑戰|开始战斗|OK";
-        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-    }];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = [NSString stringWithFormat:@"%.1f", [self stepDelay]];
-        tf.placeholder = @"每步等待秒数";
-        tf.keyboardType = UIKeyboardTypeDecimalPad;
-    }];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存并开始" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *raw = alert.textFields.firstObject.text;
-        NSString *delayStr = alert.textFields.lastObject.text;
+    [self.rootVC showConfigPanelWithSteps:steps delay:[self stepDelay] onSave:^(NSString *raw, double d) {
         NSArray *parsed = [weakSelf parseSteps:raw];
-        double d = delayStr.length ? [delayStr doubleValue] : 1.5;
         [weakSelf saveSteps:parsed delay:d];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"只找数字 2" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf saveRuntimeTarget:@"2"];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    UIViewController *top = [self topViewController];
-    if (!top) top = self.rootVC;
-    if (top) [top presentViewController:alert animated:YES completion:nil];
-    else LCAutoClickLog(@"no top view controller for settings alert");
+    }];
 }
 
 - (void)toggleRunning {
