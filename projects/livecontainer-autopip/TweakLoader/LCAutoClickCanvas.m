@@ -235,8 +235,10 @@ static NSString *LCNodeRegionText(NSString *r) {
     xy.axis = UILayoutConstraintAxisHorizontal;
     xy.spacing = 8;
     xy.distribution = UIStackViewDistributionFillEqually;
-    UIStackView *xf = [self fieldStack:@"X 百分比" field:&_xField value:[NSString stringWithFormat:@"%.0f", [node[@"xpct"] doubleValue] * 100.0]];
-    UIStackView *yf = [self fieldStack:@"Y 百分比" field:&_yField value:[NSString stringWithFormat:@"%.0f", [node[@"ypct"] doubleValue] * 100.0]];
+    _xField = [[UITextField alloc] init];
+    _yField = [[UITextField alloc] init];
+    UIStackView *xf = [self fieldStack:@"X 百分比" field:_xField value:[NSString stringWithFormat:@"%.0f", [node[@"xpct"] doubleValue] * 100.0]];
+    UIStackView *yf = [self fieldStack:@"Y 百分比" field:_yField value:[NSString stringWithFormat:@"%.0f", [node[@"ypct"] doubleValue] * 100.0]];
     [xy addArrangedSubview:xf];
     [xy addArrangedSubview:yf];
     [_stack addArrangedSubview:xy];
@@ -248,8 +250,10 @@ static NSString *LCNodeRegionText(NSString *r) {
     wr.axis = UILayoutConstraintAxisHorizontal;
     wr.spacing = 8;
     wr.distribution = UIStackViewDistributionFillEqually;
-    UIStackView *wf = [self fieldStack:@"等多久(秒)" field:&_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]];
-    UIStackView *rf = [self fieldStack:@"找不到重试" field:&_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]];
+    _waitField = [[UITextField alloc] init];
+    _retryField = [[UITextField alloc] init];
+    UIStackView *wf = [self fieldStack:@"等多久(秒)" field:_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]];
+    UIStackView *rf = [self fieldStack:@"找不到重试" field:_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]];
     [wr addArrangedSubview:wf];
     [wr addArrangedSubview:rf];
     [_stack addArrangedSubview:wr];
@@ -294,12 +298,11 @@ static NSString *LCNodeRegionText(NSString *r) {
     return l;
 }
 
-- (UIStackView *)fieldStack:(NSString *)label field:(UITextField **)out value:(NSString *)value {
+- (UIStackView *)fieldStack:(NSString *)label field:(UITextField *)f value:(NSString *)value {
     UIStackView *s = [[UIStackView alloc] init];
     s.axis = UILayoutConstraintAxisVertical;
     s.spacing = 4;
     [s addArrangedSubview:[self label:label]];
-    UITextField *f = [[UITextField alloc] init];
     f.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
     f.textColor = UIColor.whiteColor;
     f.font = [UIFont systemFontOfSize:13];
@@ -312,7 +315,6 @@ static NSString *LCNodeRegionText(NSString *r) {
     f.leftViewMode = UITextFieldViewModeAlways;
     [f.heightAnchor constraintEqualToConstant:34].active = YES;
     [s addArrangedSubview:f];
-    *out = f;
     return s;
 }
 
@@ -633,7 +635,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     s.onCancel = ^{ [weakSelf closeSettings]; };
     s.onSave = ^(NSMutableDictionary *node) { [weakSelf closeSettings]; [weakSelf reloadCanvas]; };
     s.onDelete = ^(NSString *delId) {
-        [weakSelf.nodes removeObject:node];
+        [weakSelf.nodes removeObject:n];
         for (NSMutableDictionary *other in weakSelf.nodes) {
             if ([other[@"next"] isEqualToString:delId]) [other removeObjectForKey:@"next"];
             if ([other[@"failNext"] isEqualToString:delId]) [other removeObjectForKey:@"failNext"];
