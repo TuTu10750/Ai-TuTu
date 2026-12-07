@@ -33,6 +33,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *subLabel;
 @property (nonatomic, copy) void (^onTap)(NSString *nodeId);
+@property (nonatomic, copy) void (^onKeyword)(NSString *nodeId);
 @property (nonatomic, copy) void (^onMove)(NSString *nodeId, CGPoint center);
 @end
 
@@ -78,6 +79,16 @@ static NSString *LCNodeRegionText(NSString *r) {
     orderLabel.layer.masksToBounds = YES;
     [self addSubview:orderLabel];
 
+    UIButton *kw = [UIButton buttonWithType:UIButtonTypeSystem];
+    kw.frame = CGRectMake(88, 30, 18, 15);
+    [kw setTitle:@"词" forState:UIControlStateNormal];
+    kw.titleLabel.font = [UIFont boldSystemFontOfSize:9];
+    [kw setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    kw.backgroundColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0];
+    kw.layer.cornerRadius = 5;
+    [kw addTarget:self action:@selector(keywordTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:kw];
+
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
     [self addGestureRecognizer:tap];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
@@ -89,12 +100,93 @@ static NSString *LCNodeRegionText(NSString *r) {
     if (self.onTap) self.onTap(self.nodeId);
 }
 
+- (void)keywordTapped:(id)s {
+    if (self.onKeyword) self.onKeyword(self.nodeId);
+}
+
 - (void)panned:(UIPanGestureRecognizer *)p {
     CGPoint d = [p translationInView:self.superview];
     self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
     [p setTranslation:CGPointZero inView:self.superview];
     self.center = CGPointMake(MAX(60, MIN(640, self.center.x)), MAX(30, MIN(670, self.center.y)));
     if (self.onMove) self.onMove(self.nodeId, self.center);
+}
+
+@end
+
+#pragma mark - Keyword branch card
+
+@interface LCAutoClickKeywordCard : UIView
+@property (nonatomic, strong) NSMutableDictionary *node;
+@property (nonatomic, strong) UITextView *wordView;
+@property (nonatomic, copy) void (^onSave)(NSArray<NSString *> *words);
+@property (nonatomic, copy) void (^onCancel)(void);
+@end
+
+@implementation LCAutoClickKeywordCard
+
+- (instancetype)initWithFrame:(CGRect)frame node:(NSMutableDictionary *)node {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.node = node;
+    self.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
+    self.layer.cornerRadius = 14;
+    self.layer.borderWidth = 1;
+    self.layer.borderColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0].CGColor;
+
+    CGFloat w = frame.size.width;
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, 12, w - 28, 24)];
+    title.text = [NSString stringWithFormat:@"关键词分支 · %@", node[@"title"] ?: @"新步骤"];
+    title.font = [UIFont boldSystemFontOfSize:14];
+    title.textColor = UIColor.whiteColor;
+    [self addSubview:title];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(14, 40, w - 28, 34)];
+    hint.text = @"输入要识别的关键词，多个用 / 分开\n识别到就点这一节点";
+    hint.font = [UIFont systemFontOfSize:10.5];
+    hint.textColor = [UIColor colorWithWhite:0.75 alpha:1];
+    hint.numberOfLines = 2;
+    [self addSubview:hint];
+
+    _wordView = [[UITextView alloc] initWithFrame:CGRectMake(14, 80, w - 28, 70)];
+    _wordView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    _wordView.textColor = UIColor.whiteColor;
+    _wordView.font = [UIFont systemFontOfSize:13];
+    _wordView.layer.cornerRadius = 8;
+    NSArray *aliases = node[@"aliases"];
+    _wordView.text = [aliases isKindOfClass:NSArray.class] ? [aliases componentsJoinedByString:@" / "] : (node[@"title"] ?: @"");
+    [self addSubview:_wordView];
+
+    NSArray *items = @[@"取消", @"保存"];
+    for (NSInteger i = 0; i < 2; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(14 + i * (w - 28) / 2.0, 160, (w - 28) / 2.0 - 6, 34);
+        [b setTitle:items[i] forState:UIControlStateNormal];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+        b.backgroundColor = (i == 1) ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.16];
+        b.layer.cornerRadius = 9;
+        b.tag = i;
+        [b addTarget:self action:@selector(act:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:b];
+    }
+    return self;
+}
+
+- (void)act:(UIButton *)b {
+    [self endEditing:YES];
+    if (b.tag == 0) {
+        if (self.onCancel) self.onCancel();
+        return;
+    }
+    NSString *txt = self.wordView.text ?: @"";
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"/,，\n"];
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSString *s in [txt componentsSeparatedByCharactersInSet:seps]) {
+        NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) [words addObject:t];
+    }
+    if (self.onSave) self.onSave(words);
 }
 
 @end
@@ -723,6 +815,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, copy) void (^onTest)(NSString *nodeId);
 @property (nonatomic, copy) void (^onCancel)(void);
 @property (nonatomic, strong) LCAutoClickNodeSettings *settings;
+@property (nonatomic, strong) LCAutoClickKeywordCard *keywordCard;
 @property (nonatomic, strong) NSMutableDictionary *planStore;
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plans;
 @property (nonatomic, copy) NSString *activePlanId;
@@ -946,6 +1039,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         LCAutoClickNodeCard *card = [[LCAutoClickNodeCard alloc] initWithNode:n];
         __weak typeof(self) weakSelf = self;
         card.onTap = ^(NSString *nid) { [weakSelf editNode:nid]; };
+        card.onKeyword = ^(NSString *nid) { [weakSelf showKeywordCard:nid]; };
         card.onMove = ^(NSString *nid, CGPoint center) { [weakSelf moveNode:nid center:center]; };
         [self.content addSubview:card];
         [self.cards addObject:card];
@@ -1002,6 +1096,34 @@ static NSString *LCNodeRegionText(NSString *r) {
     }
     self.failLines.frame = self.content.bounds;
     self.failLines.path = failPath.CGPath;
+}
+
+- (void)showKeywordCard:(NSString *)nid {
+    NSMutableDictionary *n = [self nodeById:nid];
+    if (!n) return;
+    CGRect b = self.bounds;
+    CGFloat w = MIN(250.0, b.size.width - 30.0);
+    CGRect f = CGRectMake((b.size.width - w) / 2.0, (b.size.height - 210.0) / 2.0, w, 210.0);
+    LCAutoClickKeywordCard *card = [[LCAutoClickKeywordCard alloc] initWithFrame:f node:n];
+    __weak typeof(self) ws = self;
+    card.onSave = ^(NSArray<NSString *> *words) {
+        if (words.count) {
+            n[@"aliases"] = words;
+            n[@"title"] = words.firstObject;
+        }
+        [card removeFromSuperview];
+        ws.keywordCard = nil;
+        [ws renumberNode:n];
+        [ws reloadCanvas];
+        [ws saveActivePlanTree];
+    };
+    card.onCancel = ^{
+        [card removeFromSuperview];
+        ws.keywordCard = nil;
+    };
+    self.keywordCard = card;
+    [self addSubview:card];
+    [self popIn:card];
 }
 
 - (void)editNode:(NSString *)nid {

@@ -77,6 +77,13 @@ static CGFloat LCAutoClickFloat(NSString *key, CGFloat fallback) {
     return [s[key] doubleValue];
 }
 
+// 画中画/镜像活跃时宿主进入后台，guest 仍在推流，不能停掉自动点击
+static BOOL LCAutoClickMirrorActive(void) {
+    NSUserDefaults *d = [NSUserDefaults lcSharedDefaults];
+    if (!d) return NO;
+    return [d boolForKey:@"LCMirrorOn"] && [d boolForKey:@"LCMirrorActive"];
+}
+
 static NSString *LCAutoClickTrim(NSString *text) {
     if (![text isKindOfClass:NSString.class]) return @"";
     NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
@@ -233,7 +240,13 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, assign) BOOL battle;
 @property (nonatomic, assign) BOOL animated;
+@property (nonatomic, assign) BOOL ssj;
+@property (nonatomic, assign) NSInteger ssjToken;
+@property (nonatomic, strong) CAShapeLayer *boltA;
+@property (nonatomic, strong) CAShapeLayer *boltB;
 - (void)setBattle:(BOOL)battle;
+- (void)setSuperSaiyan:(BOOL)on;
+- (void)burstSuperSaiyan;
 @end
 
 @implementation LCAutoClickBall
@@ -291,6 +304,22 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _spark.fillColor = [UIColor colorWithRed:1.0 green:0.92 blue:0.35 alpha:0.95].CGColor;
     [self.layer addSublayer:_spark];
 
+    _boltA = [CAShapeLayer layer];
+    _boltA.fillColor = UIColor.clearColor.CGColor;
+    _boltA.strokeColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.45 alpha:0.95].CGColor;
+    _boltA.lineWidth = 1.4;
+    _boltA.lineCap = kCALineCapRound;
+    _boltA.hidden = YES;
+    [self.layer addSublayer:_boltA];
+
+    _boltB = [CAShapeLayer layer];
+    _boltB.fillColor = UIColor.clearColor.CGColor;
+    _boltB.strokeColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.45 alpha:0.95].CGColor;
+    _boltB.lineWidth = 1.2;
+    _boltB.lineCap = kCALineCapRound;
+    _boltB.hidden = YES;
+    [self.layer addSublayer:_boltB];
+
     _stateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _stateLabel.text = @"关";
     _stateLabel.textAlignment = NSTextAlignmentCenter;
@@ -319,32 +348,67 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 1, 1)].CGPath;
     _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 3, 3)].CGPath;
 
+    // 常态：圆润短发；超级赛亚人：尖长立发
     UIBezierPath *hp = [UIBezierPath bezierPath];
-    [hp moveToPoint:CGPointMake(d*0.18, d*0.40)];
-    [hp addLineToPoint:CGPointMake(d*0.21, d*0.16)];
-    [hp addLineToPoint:CGPointMake(d*0.30, d*0.29)];
-    [hp addLineToPoint:CGPointMake(d*0.36, d*0.08)];
-    [hp addLineToPoint:CGPointMake(d*0.44, d*0.26)];
-    [hp addLineToPoint:CGPointMake(d*0.50, d*0.04)];
-    [hp addLineToPoint:CGPointMake(d*0.56, d*0.26)];
-    [hp addLineToPoint:CGPointMake(d*0.64, d*0.08)];
-    [hp addLineToPoint:CGPointMake(d*0.70, d*0.29)];
-    [hp addLineToPoint:CGPointMake(d*0.79, d*0.16)];
-    [hp addLineToPoint:CGPointMake(d*0.82, d*0.40)];
-    [hp addLineToPoint:CGPointMake(d*0.68, d*0.44)];
-    [hp addLineToPoint:CGPointMake(d*0.32, d*0.44)];
-    [hp closePath];
+    if (_ssj) {
+        [hp moveToPoint:CGPointMake(d*0.14, d*0.42)];
+        [hp addLineToPoint:CGPointMake(d*0.13, d*0.05)];
+        [hp addLineToPoint:CGPointMake(d*0.27, d*0.26)];
+        [hp addLineToPoint:CGPointMake(d*0.31, -d*0.02)];
+        [hp addLineToPoint:CGPointMake(d*0.43, d*0.22)];
+        [hp addLineToPoint:CGPointMake(d*0.50, -d*0.06)];
+        [hp addLineToPoint:CGPointMake(d*0.57, d*0.22)];
+        [hp addLineToPoint:CGPointMake(d*0.69, -d*0.02)];
+        [hp addLineToPoint:CGPointMake(d*0.73, d*0.26)];
+        [hp addLineToPoint:CGPointMake(d*0.87, d*0.05)];
+        [hp addLineToPoint:CGPointMake(d*0.86, d*0.42)];
+        [hp closePath];
+    } else {
+        [hp moveToPoint:CGPointMake(d*0.18, d*0.40)];
+        [hp addLineToPoint:CGPointMake(d*0.21, d*0.16)];
+        [hp addLineToPoint:CGPointMake(d*0.30, d*0.29)];
+        [hp addLineToPoint:CGPointMake(d*0.36, d*0.08)];
+        [hp addLineToPoint:CGPointMake(d*0.44, d*0.26)];
+        [hp addLineToPoint:CGPointMake(d*0.50, d*0.04)];
+        [hp addLineToPoint:CGPointMake(d*0.56, d*0.26)];
+        [hp addLineToPoint:CGPointMake(d*0.64, d*0.08)];
+        [hp addLineToPoint:CGPointMake(d*0.70, d*0.29)];
+        [hp addLineToPoint:CGPointMake(d*0.79, d*0.16)];
+        [hp addLineToPoint:CGPointMake(d*0.82, d*0.40)];
+        [hp addLineToPoint:CGPointMake(d*0.68, d*0.44)];
+        [hp addLineToPoint:CGPointMake(d*0.32, d*0.44)];
+        [hp closePath];
+    }
     _hair.path = hp.CGPath;
 
     _face.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.24, d*0.35, d*0.52, d*0.50)].CGPath;
-    _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.36, d*0.52, d*0.08, d*0.10)].CGPath;
-    _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.52, d*0.08, d*0.10)].CGPath;
+    if (_ssj) {
+        _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.34, d*0.525, d*0.11, d*0.055)].CGPath;
+        _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.55, d*0.525, d*0.11, d*0.055)].CGPath;
+    } else {
+        _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.36, d*0.52, d*0.08, d*0.10)].CGPath;
+        _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.52, d*0.08, d*0.10)].CGPath;
+    }
     _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.485, d*0.63, d*0.03, d*0.028)].CGPath;
 
     UIBezierPath *sm = [UIBezierPath bezierPath];
     [sm moveToPoint:CGPointMake(d*0.40, d*0.69)];
     [sm addQuadCurveToPoint:CGPointMake(d*0.60, d*0.69) controlPoint:CGPointMake(d*0.50, d*0.78)];
     _smile.path = sm.CGPath;
+
+    UIBezierPath *b1 = [UIBezierPath bezierPath];
+    [b1 moveToPoint:CGPointMake(d*0.06, d*0.30)];
+    [b1 addLineToPoint:CGPointMake(d*0.17, d*0.24)];
+    [b1 addLineToPoint:CGPointMake(d*0.10, d*0.16)];
+    [b1 addLineToPoint:CGPointMake(d*0.22, d*0.10)];
+    _boltA.path = b1.CGPath;
+    UIBezierPath *b2 = [UIBezierPath bezierPath];
+    [b2 moveToPoint:CGPointMake(d*0.94, d*0.36)];
+    [b2 addLineToPoint:CGPointMake(d*0.83, d*0.29)];
+    [b2 addLineToPoint:CGPointMake(d*0.90, d*0.21)];
+    [b2 addLineToPoint:CGPointMake(d*0.78, d*0.15)];
+    _boltB.path = b2.CGPath;
+
     _spark.hidden = YES;
     _stateLabel.frame = CGRectMake(d + 2, (self.bounds.size.height - 11) / 2.0, 12, 11);
 }
@@ -385,8 +449,16 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
             [CATransaction commit];
         });
     }
-    _spark.transform = CATransform3DRotate(_spark.transform, M_PI / 14.0, 0, 0, 1);
-    _aura.opacity = (self.animTick % 6 < 3) ? 0.65 : 1.0;
+    _spark.transform = CATransform3DRotate(_spark.transform, M_PI / 9.0, 0, 0, 1);
+    if (self.ssj) {
+        _aura.opacity = (self.animTick % 3 == 0) ? 1.0 : 0.7;
+        _boltA.hidden = (self.animTick % 4 == 0);
+        _boltB.hidden = (self.animTick % 4 == 2);
+    } else {
+        _aura.opacity = (self.animTick % 6 < 3) ? 0.65 : 1.0;
+        _boltA.hidden = YES;
+        _boltB.hidden = YES;
+    }
     __weak typeof(self) ws = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (ws.window) [ws animationTick];
@@ -425,21 +497,70 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     });
 }
 
+- (void)refreshAppearance {
+    UIColor *ring;
+    if (self.battle) ring = [UIColor systemOrangeColor];
+    else if (self.ssj) ring = [UIColor colorWithRed:1.0 green:0.80 blue:0.10 alpha:1.0];
+    else if (self.running) ring = [UIColor systemGreenColor];
+    else ring = [UIColor systemGrayColor];
+    _ring.strokeColor = ring.CGColor;
+
+    if (self.battle) {
+        _stateLabel.text = @"战";
+    } else if (self.ssj) {
+        _stateLabel.text = @"中";
+    } else if (self.running) {
+        _stateLabel.text = @"找";
+    } else {
+        _stateLabel.text = @"关";
+    }
+    _stateLabel.backgroundColor = (self.battle || self.ssj || self.running) ? ring : [UIColor colorWithWhite:0.0 alpha:0.55];
+}
+
+- (void)setSuperSaiyan:(BOOL)on {
+    if (_ssj == on) return;
+    _ssj = on;
+    if (on) {
+        _hair.fillColor = [UIColor colorWithRed:1.0 green:0.91 blue:0.22 alpha:1.0].CGColor;
+        _bg.fillColor = [UIColor colorWithRed:1.0 green:0.72 blue:0.06 alpha:1.0].CGColor;
+        _aura.fillColor = [UIColor colorWithRed:1.0 green:0.78 blue:0.12 alpha:0.42].CGColor;
+        _eyeL.fillColor = [UIColor colorWithRed:0.12 green:0.55 blue:1.0 alpha:1.0].CGColor;
+        _eyeR.fillColor = [UIColor colorWithRed:0.12 green:0.55 blue:1.0 alpha:1.0].CGColor;
+        _boltA.hidden = NO;
+        _boltB.hidden = NO;
+    } else {
+        _hair.fillColor = [UIColor colorWithRed:1.0 green:0.82 blue:0.15 alpha:1.0].CGColor;
+        _bg.fillColor = [UIColor colorWithRed:1.0 green:0.55 blue:0.08 alpha:1.0].CGColor;
+        _aura.fillColor = [UIColor colorWithRed:0.2 green:0.65 blue:1.0 alpha:0.28].CGColor;
+        _eyeL.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+        _eyeR.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+        _boltA.hidden = YES;
+        _boltB.hidden = YES;
+    }
+    [self setNeedsLayout];
+    [self refreshAppearance];
+}
+
+- (void)burstSuperSaiyan {
+    self.ssjToken += 1;
+    NSInteger token = self.ssjToken;
+    [self setSuperSaiyan:YES];
+    __weak typeof(self) ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (ws.ssjToken == token && !ws.battle) [ws setSuperSaiyan:NO];
+    });
+}
+
 - (void)setRunning:(BOOL)running {
     _running = running;
-    if (self.battle) { [self setBattle:YES]; return; }
-    UIColor *c = running ? [UIColor systemGreenColor] : [UIColor systemGrayColor];
-    _ring.strokeColor = c.CGColor;
-    _stateLabel.text = running ? @"开" : @"关";
-    _stateLabel.backgroundColor = running ? [UIColor systemGreenColor] : [UIColor colorWithWhite:0.0 alpha:0.55];
+    if (!running && !self.battle) [self setSuperSaiyan:NO];
+    [self refreshAppearance];
 }
 
 - (void)setBattle:(BOOL)battle {
     _battle = battle;
-    UIColor *c = battle ? [UIColor systemOrangeColor] : (self.running ? [UIColor systemGreenColor] : [UIColor systemGrayColor]);
-    _ring.strokeColor = c.CGColor;
-    _stateLabel.text = battle ? @"战" : (self.running ? @"开" : @"关");
-    _stateLabel.backgroundColor = c;
+    [self setSuperSaiyan:battle];
+    [self refreshAppearance];
 }
 
 - (void)onTap:(id)sender { [[LCAutoClickOverlay shared] toggleRunning]; }
@@ -698,6 +819,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) NSInteger nodeRetryCount;
 @property (nonatomic, copy) NSString *pendingNextId;
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
+@property (nonatomic, strong) UIWindow *cachedHostWindow;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -798,6 +920,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.battleMissCount = 0;
         self.lastBattleCheck = 0;
         [self.rootVC.ball setBattle:NO];
+        [self.rootVC.ball setSuperSaiyan:NO];
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
@@ -857,7 +980,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     if (self.timer) {
         self.enabled = NO;
         [self stop];
-        [self.rootVC showPanel:@"已停止"];
+        [self.rootVC showPanel:@"已停"];
     } else {
         self.enabled = YES;
         if (self.hitCount >= LCAutoClickMaxTimes) {
@@ -870,29 +993,45 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.currentStepIndex = 0;
         [self start];
         NSArray *st = [self steps];
-        [self.rootVC showPanel:@"已开始"];
+        [self.rootVC showPanel:@"开始"];
     }
 }
 
 - (void)onForeground {
+    BOOL wasRunning = (self.timer != nil);
     self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
     if (self.enabled) {
         [self installBall];
+        if (!wasRunning && self.hitCount > 0) {
+            LCAutoClickLog(@"foreground after PiP, resume engine");
+            [self start];
+        }
     } else {
         [self stop];
     }
 }
 
 - (void)onBackground {
+    if (LCAutoClickMirrorActive() && self.timer) {
+        LCAutoClickLog(@"background with PiP mirror, keep engine running");
+        return;
+    }
     [self stop];
 }
 
 - (UIWindow *)targetWindow {
     UIWindow *key = [UIApplication sharedApplication].keyWindow;
-    if (key && !key.hidden && key.windowLevel <= UIWindowLevelNormal + 10) return key;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (!w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) return w;
+    if (key && !key.hidden && key.windowLevel <= UIWindowLevelNormal + 10) {
+        self.cachedHostWindow = key;
+        return key;
     }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (!w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) {
+            self.cachedHostWindow = w;
+            return w;
+        }
+    }
+    if (self.cachedHostWindow && self.cachedHostWindow.superview) return self.cachedHostWindow;
     return key;
 }
 
@@ -1240,7 +1379,7 @@ static CGRect LCRegionROI(NSString *region) {
             self.battleMode = NO;
             self.battleMissCount = 0;
             [self.rootVC.ball setBattle:NO];
-            [self.rootVC showPanel:@"战斗结束，继续"];
+            [self.rootVC showPanel:@"继续"];
             LCAutoClickLog(@"battle ended by result/nonbattle");
         } else {
             self.battleMissCount += 1;
@@ -1250,7 +1389,7 @@ static CGRect LCRegionROI(NSString *region) {
                 self.battleMode = NO;
                 self.battleMissCount = 0;
                 [self.rootVC.ball setBattle:NO];
-                [self.rootVC showPanel:@"战斗结束，继续"];
+                [self.rootVC showPanel:@"继续"];
                 LCAutoClickLog(@"battle ended by timeout");
             }
         }
@@ -1300,7 +1439,7 @@ static CGRect LCRegionROI(NSString *region) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.busy = NO;
             [self.rootVC.ball setBattle:YES];
-            [self.rootVC showPanel:@"检测到对战中，暂停点击"];
+            [self.rootVC showPanel:@"战斗中"];
             LCAutoClickLog(@"battle detected, pause clicking");
         });
         return;
@@ -1388,12 +1527,13 @@ static CGRect LCRegionROI(NSString *region) {
                 self.lastClickedTime = CACurrentMediaTime();
             }
             if (clicked) {
+                [self.rootVC.ball burstSuperSaiyan];
                 if ([bestNode[@"order"] integerValue] > currentOrder) {
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"跳过前面，点到第 %ld 步", (long)[bestNode[@"order"] integerValue]]];
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"跳过 → %ld %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"] ?: @""]];
                 } else {
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"点到了第 %ld 步", (long)[bestNode[@"order"] integerValue]]];
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"命中 %ld %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"] ?: @""]];
                 }
-            } else [self.rootVC showPanel:@"找到了，但点不动"];
+            } else [self.rootVC showPanel:@"命中·点不动"];
             double wait = [bestNode[@"wait"] doubleValue] ?: 1.5;
             [self scheduleNext:[self nextIdForNode:bestNode] after:wait];
             LCAutoClickLog(@"tree skip->step%ld %@ hit %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"], best[@"text"]);
@@ -1410,12 +1550,12 @@ static CGRect LCRegionROI(NSString *region) {
             if (fail.length && retryMax > 0 && self.nodeRetryCount > retryMax) {
                 self.nodeRetryCount = 0;
                 self.currentNodeId = fail;
-                [self.rootVC showPanel:[NSString stringWithFormat:@"走备用：%@", node[@"title"] ?: @""]];
+                [self.rootVC showPanel:[NSString stringWithFormat:@"备用 %@", node[@"title"] ?: @""]];
             } else {
                 CFTimeInterval now = CACurrentMediaTime();
                 if (now - self.lastNoMatchPanelTime > 3.0) {
                     self.lastNoMatchPanelTime = now;
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"还在等第 %ld 步", (long)[node[@"order"] integerValue]]];
+                    [self.rootVC showPanel:@"寻找中"];
                 }
             }
         }
