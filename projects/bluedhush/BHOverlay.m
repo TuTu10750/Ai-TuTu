@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"067-20261207";
+static NSString *const kBHBuildTag = @"068-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -1324,6 +1324,10 @@ static UIWindow *gBHTrailWindow = nil;
     [_ball startBreathing];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    // 068：默认参数会扣住 UIControl 的 touchesBegan，且不允许与轨迹 LP0 同时识别（球拖不动）
+    pan.cancelsTouchesInView = NO;
+    pan.delaysTouchesBegan = NO;
+    pan.delegate = self;
     [_ball addGestureRecognizer:pan];
     // 067：入口球按压 → 回弹 → 爆开，UIControl 四事件驱动，唯一打开路径
     [_ball addTarget:self action:@selector(ballTouchDown:) forControlEvents:UIControlEventTouchDown];
@@ -1346,6 +1350,16 @@ static UIWindow *gBHTrailWindow = nil;
         });
     }
 
+    BHLog(@"ball: window=%@ frame=%@ center=%@ hidden=%d interaction=%d superview=%@",
+          gBHWindow ? NSStringFromClass(gBHWindow.class) : @"nil",
+          gBHWindow ? NSStringFromCGRect(gBHWindow.frame) : @"nil",
+          NSStringFromCGPoint(_ball.center), _ball.hidden, _ball.userInteractionEnabled,
+          _ball.superview ? NSStringFromClass(_ball.superview.class) : @"nil");
+    if (gBHTrailWindow) {
+        UIView *hit = [gBHTrailWindow hitTest:_ballCenter withEvent:nil];
+        BHLog(@"trail: hitTest probe ballCenter=%@ -> %@", NSStringFromCGPoint(_ballCenter),
+              hit ? NSStringFromClass(hit.class) : @"nil");
+    }
     BHLog(@"build=%@", kBHBuildTag);
     BHLog(@"log=%@", BHLogFilePath());
 }
@@ -1393,6 +1407,8 @@ static UIWindow *gBHTrailWindow = nil;
 #pragma mark 入口球按压 → 回弹 → 爆开（067）
 
 - (void)ballTouchDown:(BHBallView *)ball {
+    // 068：日志放到守卫之前，下次卡住时一眼能看 panel / springing 的取值
+    BHLog(@"press: down? panel=%@ springing=%@", _panel ? @"yes" : @"no", _ballSpringing ? @"yes" : @"no");
     if (_panel || _ballSpringing) return; // _panel 非 nil 即含收回动画进行中（closeAll 未调 onCloseAll 前 _panel 仍在），球已隐藏，压不到
     _ballPressed = YES;
     [_ball stopBreathing]; // 呼吸是 layer 循环缩放，与按压 transform 打架，必须先停
@@ -1721,7 +1737,8 @@ static UIWindow *gBHTrailWindow = nil;
 //
 // 观测只读、不拦截的证明：全部识别器 cancelsTouchesInView=NO、delaysTouchesBegan=NO，
 // delegate 只返回 shouldRecognizeSimultaneously=YES（允许共存，不拦截）；
-// 轨迹窗 rootView 与全部子视图 userInteractionEnabled=NO，命中测试永远返回 nil。
+// 轨迹窗窗口本身 userInteractionEnabled=NO（hitTest 第一步直接返回 nil），触摸漏到下层；
+// 只给 rootView 设 NO 是不够的——窗口自身会接住触摸（067 的错误假设，068 已修）。
 // 分类阈值（任务书 §1.4③写死）：点按 <0.25s 且位移 <10pt；按压 0.5s 未抬起且位移 <10pt；
 // 滑动峰值速度 >500pt/s；拖动持续 >0.25s 且峰值 ≤500pt/s；一次手势只判一种。
 // 补充说明：裸 tap+pan 观测不到静止 0.5s 的按压（pan 要位移才触发，tap 只在抬起时触发），
@@ -1750,10 +1767,13 @@ static UIWindow *gBHTrailWindow = nil;
     w.rootViewController = [[UIViewController alloc] init];
     w.rootViewController.view.backgroundColor = [UIColor clearColor];
     w.rootViewController.view.userInteractionEnabled = NO;
+    // 068：只给 root view 设 NO 不够——窗口自身默认 YES，全屏窗口会把所有触摸领走
+    w.userInteractionEnabled = NO;
     w.hidden = NO; // 只 install 时设一次，之后永不改 hidden，永不 makeKeyWindow
     gBHTrailWindow = w;
     if (!_trailMarks) _trailMarks = [NSMutableArray array];
-    BHLog(@"trail: window installed level=2001 interaction=NO");
+    BHLog(@"trail: window installed level=2001 interaction=NO windowInteraction=%d",
+          gBHTrailWindow.userInteractionEnabled);
 }
 
 - (NSArray<UIGestureRecognizer *> *)trailMakeRecognizers {
