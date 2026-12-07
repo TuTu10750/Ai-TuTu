@@ -1345,7 +1345,8 @@ static UIWindow *gBHTrailWindow = nil;
         [self ballCancelPress];
     }
 
-    UIView *panSpace = ([UIScreen mainScreen].windows.count ? [UIScreen mainScreen].windows.firstObject : ref);
+    UIWindow *panWin = [UIApplication sharedApplication].keyWindow;
+    UIView *panSpace = panWin ? panWin : ref;
     CGPoint loc = [pan locationInView:panSpace];
     CGPoint speed = [pan velocityInView:panSpace];
 
