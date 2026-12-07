@@ -4,12 +4,12 @@
 分支：`autoclick2`（源码）
 基于：`2dd50e5`
 AutoClick 代码：`b668a0c`
-最新构建：run `47860811835` success
+最新构建：run `47865615590` success
 
 ## 最新产物
 - 名称：`livecontainer-autopip-sidestore-ipa`
 - 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`177f7ee88e6bda1d07a718159e39532c859951b40d6bf8eefc14861e3dde1176`
+- SHA256：`21d6013b5cd45646734145de4ca98847f188f93edc6deabef4c7cf044fcf16d9`
 - 大小：约 23.8 MB
 
 ## 已实现
