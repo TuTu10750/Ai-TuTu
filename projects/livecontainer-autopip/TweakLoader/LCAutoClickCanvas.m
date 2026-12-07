@@ -556,8 +556,8 @@ static NSString *LCNodeRegionText(NSString *r) {
                       onSelect:(void (^)(NSString *planId))onSelect
                         onNew:(void (^)(NSString *name))onNew
                      onRename:(void (^)(NSString *name))onRename
-                     onDelete:(void (^)(void))onDelete
-                       onLoop:(void (^)(NSInteger loop))onLoop;
+                       onLoop:(void (^)(NSInteger loop))onLoop
+                     onDelete:(void (^)(void))onDelete;
 @end
 
 @interface LCAutoClickPlanPanel ()
@@ -572,7 +572,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @implementation LCAutoClickPlanPanel
 - (instancetype)initWithFrame:(CGRect)frame plans:(NSArray<NSMutableDictionary *> *)plans activeId:(NSString *)activeId
                       onSelect:(void (^)(NSString *))onSelect onNew:(void (^)(NSString *))onNew
-                     onRename:(void (^)(NSString *))onRename onDelete:(void (^)(void))onDelete onLoop:(void (^)(NSInteger))onLoop {
+                     onRename:(void (^)(NSString *))onRename onLoop:(void (^)(NSInteger))onLoop onDelete:(void (^)(void))onDelete {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.98];
