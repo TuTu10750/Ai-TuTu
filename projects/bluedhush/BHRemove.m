@@ -98,7 +98,7 @@ static BOOL BHShouldRemoveClass(NSString *cls, BHGroupMask *outGroup) {
     if (!gBHLastCount) gBHLastCount = [NSMapTable weakToStrongObjectsMapTable];
     if (!gBHLogged) gBHLogged = [NSMutableSet set];
     if (!gBHPatchedDelegateNames) gBHPatchedDelegateNames = [NSMutableSet set];
-    BHRemoveLog(@"installed (074R6: per-row switch mask + dirty purge + non-consuming scroll)");
+    BHRemoveLog(@"installed (%@: per-row switch mask + dirty purge + non-consuming scroll)", BHCurrentBuildTag());
 }
 
 + (void)noteDelegatePatched:(Class)cls {
