@@ -19,6 +19,7 @@
 
 extern void BHLog(NSString *fmt, ...);
 void BHRemoveSweepRunMineProbe(void);
+void BHChatKickHeaderRelayout(void);
 static void BHRemoveSweepStartMineProbe(void);
 NSString *BHCurrentBuildTag(void);
 
@@ -40,6 +41,91 @@ static BOOL BHSweepHeartView(UIView *v) {
         p = p.superview;
     }
     return NO;
+}
+
+// ===== REV9 §1.1：身边 header 的嵌套表 y 必须归 0（REV8 只在 markTarget 时写一次，活实例没吃到）=====
+// 每次 sweep 经过 BDNearbyHeaderView 都校验：嵌套表 y != 0 就重写 y=0 + 高度收到内容高度，并重设 tableHeaderView。
+static void BHSweepFixNearbyHeader(UIView *header) {
+    if (!header) return;
+    UIView *topFix = nil;
+    for (UIView *v in header.subviews) {
+        if ([NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) { topFix = v; break; }
+    }
+    if (!topFix) return;
+
+    UITableView *nested = nil;
+    for (UIView *v in topFix.subviews) {
+        if ([v isKindOfClass:[UITableView class]]) { nested = (UITableView *)v; break; }
+    }
+    if (!nested) return;
+    if (nested.isTracking || nested.isDragging || nested.isDecelerating) return;
+
+    // 嵌套表：y 归 0，高度收到 contentSize（兜底未隐藏 cell 行高之和）
+    CGFloat ch = nested.contentSize.height;
+    if (ch <= 1.0) {
+        ch = 0.0;
+        for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
+            for (NSInteger r = 0; r < (NSInteger)[nested numberOfRowsInSection:s]; r++) {
+                UITableViewCell *c = [nested cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:s]];
+                if (c && !c.hidden) ch += (c.frame.size.height > 1.0 ? c.frame.size.height : nested.rowHeight);
+            }
+        }
+    }
+    if (ch < 1.0) ch = 1.0;
+    CGRect nf = nested.frame;
+    BOOL changed = NO;
+    if (fabs(nf.origin.y) >= 1.0) { nf.origin.y = 0.0; changed = YES; }
+    if (fabs(nf.size.height - ch) >= 1.0) { nf.size.height = ch; changed = YES; }
+    if (changed) nested.frame = nf;
+
+    // TopFixView 高度 = 未隐藏子视图最大底边（嵌套表已收紧到 y=0 起）
+    CGFloat contentH = 0.0;
+    for (UIView *v in topFix.subviews) {
+        if (v.hidden || v.alpha < 0.01) continue;
+        CGFloat b = CGRectGetMaxY(v.frame);
+        if (b > contentH) contentH = b;
+    }
+    if (contentH <= 1.0) return;
+    CGRect tf = topFix.frame;
+    if (fabs(tf.size.height - contentH) >= 1.0) { tf.size.height = contentH; topFix.frame = tf; }
+
+    // 外层表：tableHeaderView 高度收紧（1pt 容差幂等）
+    UIView *p = header.superview;
+    UITableView *outer = nil;
+    while (p) {
+        if ([p isKindOfClass:[UITableView class]] && ((UITableView *)p).tableHeaderView == header) {
+            outer = (UITableView *)p; break;
+        }
+        p = p.superview;
+    }
+    if (!outer) return;
+    if (outer.isTracking || outer.isDragging || outer.isDecelerating) return;
+    CGRect hf = header.frame;
+    if (fabs(hf.size.height - contentH) < 1.0) return;
+    hf.size.height = contentH;
+    header.frame = hf;
+    outer.tableHeaderView = header;
+    BHLog(@"[BHRemove] nearby header fixed: nestedY=0 nestedH=%.1f headerH=%.1f", ch, contentH);
+}
+
+// ===== REV9 §1.5：我的页 header 收缩 =====
+// dump 234052 结构：主 UICollectionView(L12) → BDMineHeaderView3(L148，含 BDMineNewHeaderView3@y=252 与 5 张 VIP 卡)
+//   5 张 VIP 卡（Operate/Privilege/Purchase/PendingPay/Carousel）全 hidden=1，但 header 高 324pt 一分没缩。
+// 做法：header 内所有可见子视图的最大底边作为新高度；只改 header 自身 frame，不碰 collection layout（禁 reloadData）。
+static void BHSweepFixMineHeader(UIView *header) {
+    if (!header) return;
+    CGFloat contentH = 0.0;
+    for (UIView *v in header.subviews) {
+        if (v.hidden || v.alpha < 0.01) continue;
+        CGFloat b = CGRectGetMaxY(v.frame);
+        if (b > contentH) contentH = b;
+    }
+    if (contentH <= 1.0) return;   // 算不出来：不动
+    CGRect hf = header.frame;
+    if (fabs(hf.size.height - contentH) < 1.0) return;   // 幂等
+    hf.size.height = contentH;
+    header.frame = hf;
+    BHLog(@"[BHRemove] mine header shrunk to %.1f", contentH);
 }
 
 static BOOL BHSweepClass(NSString *cls) {
@@ -111,6 +197,33 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         } else {
             BHLog(@"[BHRemove] probe BDVIPPrivilegeConfigModel: absent");
         }
+        // REV9 §1.8：只读探测第三处 BDPagView @382,2.5（HPGrowingTextView 输入框内），不改隐藏逻辑
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            UIWindow *host = nil;
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]] ||
+                    sc.activationState != UISceneActivationStateForegroundActive) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) { if (w.isKeyWindow) { host = w; break; } }
+                if (host) break;
+            }
+            if (!host) return;
+            NSMutableArray *st = [NSMutableArray arrayWithObject:host];
+            while (st.count) {
+                UIView *v = [st lastObject];
+                [st removeLastObject];
+                if ([NSStringFromClass([v class]) isEqualToString:@"BDPagView"]) {
+                    CGRect f = v.frame;
+                    if (fabs(f.origin.x - 382.0) < 4.0 && fabs(f.origin.y - 2.5) < 4.0) {
+                        NSString *sup = v.superview ? NSStringFromClass([v.superview class]) : @"nil";
+                        NSString *sup2 = (v.superview && v.superview.superview) ? NSStringFromClass([v.superview.superview class]) : @"nil";
+                        BHLog(@"[BHRemove] probe BDPagView@382,2.5: super=%@ super2=%@ hidden=%d size=%@",
+                              sup, sup2, v.hidden, NSStringFromCGRect(f));
+                    }
+                }
+                for (UIView *s in v.subviews) [st addObject:s];
+            }
+        });
         BHRemoveSweepStartMineProbe();   // REV8 §1.2：每 2s 重试，命中即停
         BHLog(@"[BHRemove] sweep installed (%@: didAddSubview throttled 0.5s + activate + install-now)", BHCurrentBuildTag());
         // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
@@ -139,6 +252,11 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
             }
         }
     }
+    if (BHSweepHeartView(root) && root.hidden && ![gBHSweepLogged containsObject:@"BDPagView-heart-sync"]) {
+        [gBHSweepLogged addObject:@"BDPagView-heart-sync"];
+        BHLog(@"[BHRemove] removed BDPagView (heart, sync on didAddSubview)");   // REV9 §1.7 首帧同步藏的证据行
+    }
+    if ([cls containsString:@"BDSessionCallLiveCardView"]) BHChatKickHeaderRelayout();   // REV9 §1.3/1.4
     for (UIView *sub in root.subviews) [self inspectSubtree:sub depth:depth + 1];
 }
 
@@ -188,6 +306,9 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         if (BHSweepHeartView(sub)) hit = YES;
         if (BHSweepKeyboardHeart(sub)) hit = YES;
         if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
+        if ([cls isEqualToString:@"BDNearbyHeaderView"]) BHSweepFixNearbyHeader(sub);   // REV9 §1.1
+        if ([cls isEqualToString:@"BDMineHeaderView3"]) BHSweepFixMineHeader(sub);      // REV9 §1.5
+        if ([cls containsString:@"BDSessionCallLiveCardView"]) BHChatKickHeaderRelayout();   // REV9 §1.3
         if (hit) {
             if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
                 // REV6 §2.1：每次遍历都要重新设 hidden=YES —— 宿主会复位 disabled，去重只去重日志
@@ -214,13 +335,22 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 static BOOL gBHMineProbeDone = NO;
 static NSTimer *gBHMineProbeTimer = nil;
 
+// REV9 §1.6：判据改成「后代 cell/header 类前缀」——REV8 的祖先链判据永远命中不了
+// （我的页主 collection 及其全部祖先都是通用 UIKit 容器，BDMineHeaderView3 是后代 supplementary view）。
 static BOOL BHRemoveSweepIsMineContainer(UIView *v) {
-    if ([NSStringFromClass([v class]) containsString:@"BDMine"]) return YES;
-    UIView *p = v.superview;
-    int depth = 0;
-    while (p && depth++ < 20) {
-        if ([NSStringFromClass([p class]) containsString:@"BDMine"]) return YES;
-        p = p.superview;
+    if (![v isKindOfClass:[UICollectionView class]]) return NO;
+    NSMutableArray *stack = [NSMutableArray arrayWithArray:v.subviews];
+    int guard = 0;
+    while (stack.count && guard++ < 2000) {
+        UIView *c = [stack lastObject];
+        [stack removeLastObject];
+        NSString *cls = NSStringFromClass([c class]);
+        if ([cls hasPrefix:@"BDMine"] || [cls hasPrefix:@"BDOtherService"] ||
+            [cls hasPrefix:@"BDLiveService"] || [cls hasPrefix:@"BDHealthService"] ||
+            [cls hasPrefix:@"BDMenHealthCare"]) {
+            return YES;
+        }
+        for (UIView *s in c.subviews) [stack addObject:s];
     }
     return NO;
 }
