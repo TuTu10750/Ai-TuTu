@@ -1,5 +1,6 @@
 #import "LCAutoClick.h"
 #import "LCAutoClickCanvas.h"
+#import "LCStyle.h"
 #import "../LiveContainer/utils.h"
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -261,43 +262,49 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.layer.shadowOffset = CGSizeMake(0, 2);
 
     _aura = [CAShapeLayer layer];
-    _aura.fillColor = [UIColor colorWithRed:0.2 green:0.65 blue:1.0 alpha:0.28].CGColor;
+    _aura.fillColor = [UIColor colorWithRed:0.20 green:0.55 blue:0.88 alpha:0.22].CGColor;
+    _aura.strokeColor = LCInk().CGColor;
+    _aura.lineWidth = 1.0;
     [self.layer addSublayer:_aura];
 
     _ring = [CAShapeLayer layer];
-    _ring.fillColor = UIColor.clearColor.CGColor;
-    _ring.strokeColor = [UIColor systemGrayColor].CGColor;
-    _ring.lineWidth = 2.0;
+    _ring.fillColor = LCPaper().CGColor;
+    _ring.strokeColor = LCInk().CGColor;
+    _ring.lineWidth = 2.2;
     [self.layer addSublayer:_ring];
 
     _bg = [CAShapeLayer layer];
-    _bg.fillColor = [UIColor colorWithRed:1.0 green:0.55 blue:0.08 alpha:1.0].CGColor;
+    _bg.fillColor = LCBlue().CGColor;
     [self.layer addSublayer:_bg];
 
     _hair = [CAShapeLayer layer];
-    _hair.fillColor = [UIColor colorWithRed:1.0 green:0.82 blue:0.15 alpha:1.0].CGColor;
+    _hair.fillColor = LCGold().CGColor;
+    _hair.strokeColor = LCInk().CGColor;
+    _hair.lineWidth = 1.5;
     [self.layer addSublayer:_hair];
 
     _face = [CAShapeLayer layer];
-    _face.fillColor = [UIColor colorWithRed:0.98 green:0.78 blue:0.57 alpha:1.0].CGColor;
+    _face.fillColor = [UIColor colorWithRed:0.99 green:0.90 blue:0.78 alpha:1.0].CGColor;
+    _face.strokeColor = LCInk().CGColor;
+    _face.lineWidth = 1.2;
     [self.layer addSublayer:_face];
 
     _eyeL = [CAShapeLayer layer];
-    _eyeL.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+    _eyeL.fillColor = LCInk().CGColor;
     [self.layer addSublayer:_eyeL];
     _eyeR = [CAShapeLayer layer];
-    _eyeR.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+    _eyeR.fillColor = LCInk().CGColor;
     [self.layer addSublayer:_eyeR];
 
     _smile = [CAShapeLayer layer];
     _smile.fillColor = UIColor.clearColor.CGColor;
-    _smile.strokeColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
-    _smile.lineWidth = 1.3;
+    _smile.strokeColor = LCInk().CGColor;
+    _smile.lineWidth = 1.4;
     _smile.lineCap = kCALineCapRound;
     [self.layer addSublayer:_smile];
 
     _nose = [CAShapeLayer layer];
-    _nose.fillColor = [UIColor colorWithRed:0.85 green:0.55 blue:0.35 alpha:1.0].CGColor;
+    _nose.fillColor = LCRed().CGColor;
     [self.layer addSublayer:_nose];
 
     _spark = [CAShapeLayer layer];
@@ -306,7 +313,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
     _boltA = [CAShapeLayer layer];
     _boltA.fillColor = UIColor.clearColor.CGColor;
-    _boltA.strokeColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.45 alpha:0.95].CGColor;
+    _boltA.strokeColor = LCGold().CGColor;
     _boltA.lineWidth = 1.4;
     _boltA.lineCap = kCALineCapRound;
     _boltA.hidden = YES;
@@ -314,7 +321,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
     _boltB = [CAShapeLayer layer];
     _boltB.fillColor = UIColor.clearColor.CGColor;
-    _boltB.strokeColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.45 alpha:0.95].CGColor;
+    _boltB.strokeColor = LCGold().CGColor;
     _boltB.lineWidth = 1.2;
     _boltB.lineCap = kCALineCapRound;
     _boltB.hidden = YES;
@@ -324,9 +331,11 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _stateLabel.text = @"关";
     _stateLabel.textAlignment = NSTextAlignmentCenter;
     _stateLabel.font = [UIFont boldSystemFontOfSize:7.5];
-    _stateLabel.textColor = UIColor.whiteColor;
-    _stateLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    _stateLabel.textColor = LCPaper();
+    _stateLabel.backgroundColor = LCInk();
     _stateLabel.layer.cornerRadius = 5;
+    _stateLabel.layer.borderWidth = 1.0;
+    _stateLabel.layer.borderColor = LCPaper().CGColor;
     _stateLabel.layer.masksToBounds = YES;
     [self addSubview:_stateLabel];
 
@@ -514,26 +523,26 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     } else {
         _stateLabel.text = @"关";
     }
-    _stateLabel.backgroundColor = (self.battle || self.ssj || self.running) ? ring : [UIColor colorWithWhite:0.0 alpha:0.55];
+    _stateLabel.backgroundColor = (self.battle || self.ssj || self.running) ? ring : LCInk();
 }
 
 - (void)setSuperSaiyan:(BOOL)on {
     if (_ssj == on) return;
     _ssj = on;
     if (on) {
-        _hair.fillColor = [UIColor colorWithRed:1.0 green:0.91 blue:0.22 alpha:1.0].CGColor;
-        _bg.fillColor = [UIColor colorWithRed:1.0 green:0.72 blue:0.06 alpha:1.0].CGColor;
+        _hair.fillColor = LCGold().CGColor;
+        _bg.fillColor = LCRed().CGColor;
         _aura.fillColor = [UIColor colorWithRed:1.0 green:0.78 blue:0.12 alpha:0.42].CGColor;
-        _eyeL.fillColor = [UIColor colorWithRed:0.12 green:0.55 blue:1.0 alpha:1.0].CGColor;
-        _eyeR.fillColor = [UIColor colorWithRed:0.12 green:0.55 blue:1.0 alpha:1.0].CGColor;
+        _eyeL.fillColor = LCBlue().CGColor;
+        _eyeR.fillColor = LCBlue().CGColor;
         _boltA.hidden = NO;
         _boltB.hidden = NO;
     } else {
-        _hair.fillColor = [UIColor colorWithRed:1.0 green:0.82 blue:0.15 alpha:1.0].CGColor;
-        _bg.fillColor = [UIColor colorWithRed:1.0 green:0.55 blue:0.08 alpha:1.0].CGColor;
-        _aura.fillColor = [UIColor colorWithRed:0.2 green:0.65 blue:1.0 alpha:0.28].CGColor;
-        _eyeL.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
-        _eyeR.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+        _hair.fillColor = LCGold().CGColor;
+        _bg.fillColor = LCBlue().CGColor;
+        _aura.fillColor = [UIColor colorWithRed:0.20 green:0.55 blue:0.88 alpha:0.22].CGColor;
+        _eyeL.fillColor = LCInk().CGColor;
+        _eyeR.fillColor = LCInk().CGColor;
         _boltA.hidden = YES;
         _boltB.hidden = YES;
     }
@@ -738,30 +747,12 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 64, 150, 52, 40)];
     _ball.running = NO;
     [self.view addSubview:_ball];
-
-    _panel = [[UILabel alloc] initWithFrame:CGRectMake(12, 80, self.view.bounds.size.width - 24, 0)];
-    _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.72];
-    _panel.textColor = [UIColor whiteColor];
-    _panel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
-    _panel.numberOfLines = 0;
-    _panel.layer.cornerRadius = 10;
-    _panel.layer.masksToBounds = YES;
-    _panel.alpha = 0;
-    _panel.userInteractionEnabled = NO;
-    [self.view addSubview:_panel];
 }
 
+// 状态提示浮窗已移除：状态全部由悬浮球表达（关/找/中/战 + 赛亚人形态）。
+// 保留方法签名，仅写日志，避免改动所有调用点。
 - (void)showPanel:(NSString *)text {
-    _panel.text = text;
-    _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, 1);
-    [_panel sizeToFit];
-    _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, _panel.frame.size.height + 16);
-    _panel.alpha = 1.0;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [UIView animateWithDuration:0.3 animations:^{
-            self.panel.alpha = 0;
-        }];
-    });
+    if (text.length) LCAutoClickLog(@"状态: %@", text);
 }
 
 - (void)hideConfigPanel {

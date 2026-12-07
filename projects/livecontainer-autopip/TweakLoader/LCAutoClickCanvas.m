@@ -1,11 +1,12 @@
 #import "LCAutoClickCanvas.h"
 #import <QuartzCore/QuartzCore.h>
+#import "LCStyle.h"
 
 static UIColor *LCNodeColor(NSString *type) {
-    if ([type isEqualToString:@"start"]) return [UIColor colorWithRed:0.23 green:0.51 blue:0.96 alpha:1];
-    if ([type isEqualToString:@"tap"]) return [UIColor colorWithRed:0.96 green:0.62 blue:0.04 alpha:1];
-    if ([type isEqualToString:@"wait"]) return [UIColor colorWithWhite:0.55 alpha:1];
-    return [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:1];
+    if ([type isEqualToString:@"start"]) return LCBlue();
+    if ([type isEqualToString:@"tap"]) return LCGold();
+    if ([type isEqualToString:@"wait"]) return LCMuted();
+    return LCGreen();
 }
 
 static NSString *LCNodeActionText(NSDictionary *node) {
@@ -44,26 +45,30 @@ static NSString *LCNodeRegionText(NSString *r) {
     if (!self) return nil;
     _nodeId = node[@"id"];
     NSString *type = node[@"type"] ?: @"find";
-    self.backgroundColor = [UIColor colorWithWhite:0.19 alpha:0.97];
-    self.layer.cornerRadius = 13;
-    self.layer.borderWidth = 1.5;
-    self.layer.borderColor = LCNodeColor(type).CGColor;
-    self.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.layer.shadowOpacity = 0.35;
-    self.layer.shadowRadius = 6;
+    self.backgroundColor = LCPaper();
+    self.layer.cornerRadius = 14;
+    self.layer.borderWidth = 2.0;
+    self.layer.borderColor = LCInk().CGColor;
+    self.layer.shadowColor = LCInk().CGColor;
+    self.layer.shadowOpacity = 0.28;
+    self.layer.shadowRadius = 5;
     self.layer.shadowOffset = CGSizeMake(0, 3);
+    UIView *accent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 5, 50)];
+    accent.backgroundColor = LCNodeColor(type);
+    accent.layer.cornerRadius = 2;
+    [self addSubview:accent];
 
     _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 5, 78, 18)];
     _titleLabel.text = node[@"title"] ?: @"新步骤";
     _titleLabel.font = [UIFont boldSystemFontOfSize:11.5];
-    _titleLabel.textColor = UIColor.whiteColor;
+    _titleLabel.textColor = LCInk();
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_titleLabel];
 
     _subLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 22, 94, 25)];
     _subLabel.numberOfLines = 2;
     _subLabel.font = [UIFont systemFontOfSize:8.5];
-    _subLabel.textColor = [UIColor colorWithWhite:0.92 alpha:1];
+    _subLabel.textColor = LCInkSoft();
     NSString *region = LCNodeRegionText(node[@"region"] ?: @"full");
     _subLabel.text = [NSString stringWithFormat:@"%@ · %@\n等 %.1fs · 重试 %@", LCNodeActionText(node), region,
                       [node[@"wait"] doubleValue] ?: 1.5, node[@"retry"] ?: @3];
@@ -73,8 +78,8 @@ static NSString *LCNodeRegionText(NSString *r) {
     orderLabel.text = [NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 0)];
     orderLabel.textAlignment = NSTextAlignmentCenter;
     orderLabel.font = [UIFont boldSystemFontOfSize:9];
-    orderLabel.textColor = [UIColor colorWithWhite:0.95 alpha:1];
-    orderLabel.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1];
+    orderLabel.textColor = LCPaper();
+    orderLabel.backgroundColor = LCInk();
     orderLabel.layer.cornerRadius = 5;
     orderLabel.layer.masksToBounds = YES;
     [self addSubview:orderLabel];
@@ -83,9 +88,11 @@ static NSString *LCNodeRegionText(NSString *r) {
     kw.frame = CGRectMake(88, 30, 18, 15);
     [kw setTitle:@"词" forState:UIControlStateNormal];
     kw.titleLabel.font = [UIFont boldSystemFontOfSize:9];
-    [kw setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    kw.backgroundColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0];
+    [kw setTitleColor:LCInk() forState:UIControlStateNormal];
+    kw.backgroundColor = LCBlue();
     kw.layer.cornerRadius = 5;
+    kw.layer.borderWidth = 1.2;
+    kw.layer.borderColor = LCInk().CGColor;
     [kw addTarget:self action:@selector(keywordTapped:) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:kw];
 
@@ -129,30 +136,35 @@ static NSString *LCNodeRegionText(NSString *r) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.node = node;
-    self.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.98];
-    self.layer.cornerRadius = 14;
-    self.layer.borderWidth = 1;
-    self.layer.borderColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0].CGColor;
+    self.backgroundColor = LCPaper();
+    self.layer.cornerRadius = 16;
+    self.layer.borderWidth = 2.0;
+    self.layer.borderColor = LCInk().CGColor;
+    self.layer.shadowColor = LCInk().CGColor;
+    self.layer.shadowOpacity = 0.35;
+    self.layer.shadowRadius = 8;
 
     CGFloat w = frame.size.width;
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, 12, w - 28, 24)];
     title.text = [NSString stringWithFormat:@"关键词分支 · %@", node[@"title"] ?: @"新步骤"];
-    title.font = [UIFont boldSystemFontOfSize:14];
-    title.textColor = UIColor.whiteColor;
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = LCInk();
     [self addSubview:title];
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(14, 40, w - 28, 34)];
     hint.text = @"输入要识别的关键词，多个用 / 分开\n识别到就点这一节点";
     hint.font = [UIFont systemFontOfSize:10.5];
-    hint.textColor = [UIColor colorWithWhite:0.75 alpha:1];
+    hint.textColor = LCInkSoft();
     hint.numberOfLines = 2;
     [self addSubview:hint];
 
     _wordView = [[UITextView alloc] initWithFrame:CGRectMake(14, 80, w - 28, 70)];
-    _wordView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
-    _wordView.textColor = UIColor.whiteColor;
+    _wordView.backgroundColor = [UIColor whiteColor];
+    _wordView.textColor = LCInk();
     _wordView.font = [UIFont systemFontOfSize:13];
-    _wordView.layer.cornerRadius = 8;
+    _wordView.layer.cornerRadius = 9;
+    _wordView.layer.borderWidth = 1.6;
+    _wordView.layer.borderColor = LCInkSoft().CGColor;
     NSArray *aliases = node[@"aliases"];
     _wordView.text = [aliases isKindOfClass:NSArray.class] ? [aliases componentsJoinedByString:@" / "] : (node[@"title"] ?: @"");
     [self addSubview:_wordView];
@@ -162,10 +174,9 @@ static NSString *LCNodeRegionText(NSString *r) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         b.frame = CGRectMake(14 + i * (w - 28) / 2.0, 160, (w - 28) / 2.0 - 6, 34);
         [b setTitle:items[i] forState:UIControlStateNormal];
-        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-        b.backgroundColor = (i == 1) ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.16];
-        b.layer.cornerRadius = 9;
+        b.backgroundColor = (i == 1) ? LCBlue() : LCPaper2();
+        LCStyleButton(b, (i == 1) ? LCBlue() : LCPaper2(), 9);
         b.tag = i;
         [b addTarget:self action:@selector(act:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:b];
@@ -207,12 +218,14 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.userInteractionEnabled = YES;
 
     _hint = [[UILabel alloc] initWithFrame:CGRectMake(12, 60, frame.size.width - 24, 46)];
-    _hint.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.8];
-    _hint.textColor = UIColor.whiteColor;
+    _hint.backgroundColor = LCInk();
+    _hint.textColor = LCPaper();
     _hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     _hint.textAlignment = NSTextAlignmentCenter;
     _hint.numberOfLines = 2;
     _hint.layer.cornerRadius = 10;
+    _hint.layer.borderWidth = 2;
+    _hint.layer.borderColor = LCGold().CGColor;
     _hint.layer.masksToBounds = YES;
     _hint.text = @"点一下要按的位置\n点空白处取消";
     [self addSubview:_hint];
@@ -244,12 +257,12 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (instancetype)initWithFrame:(CGRect)frame nodes:(NSArray<NSMutableDictionary *> *)nodes currentId:(NSString *)currentId selectedId:(NSString *)selectedId {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.98];
+    self.backgroundColor = LCPaper();
     _orderToId = [NSMutableDictionary dictionary];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, frame.size.width - 60, 26)];
     title.text = @"选跳到哪一步";
     title.font = [UIFont boldSystemFontOfSize:15];
-    title.textColor = UIColor.whiteColor;
+    title.textColor = LCInk();
     [self addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(frame.size.width - 52, 6, 44, 34);
@@ -275,10 +288,8 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     UIButton *stop = [UIButton buttonWithType:UIButtonTypeSystem];
     [stop setTitle:@"停住 · 不跳到其他节点" forState:UIControlStateNormal];
-    [stop setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    stop.titleLabel.font = [UIFont systemFontOfSize:12.5];
-    stop.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
-    stop.layer.cornerRadius = 9;
+    stop.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
+    LCStyleButton(stop, LCPaper2(), 9);
     [stop.heightAnchor constraintEqualToConstant:40].active = YES;
     [stop addTarget:self action:@selector(stopTapped) forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:stop];
@@ -288,13 +299,11 @@ static NSString *LCNodeRegionText(NSString *r) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         NSString *t = [NSString stringWithFormat:@"第 %ld 步 · %@", (long)[n[@"order"] integerValue], n[@"title"] ?: @"新步骤"];
         [b setTitle:t forState:UIControlStateNormal];
-        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
         BOOL on = [n[@"id"] isEqualToString:selectedId];
-        b.backgroundColor = on ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.12];
-        b.layer.cornerRadius = 9;
+        LCStyleButton(b, on ? LCBlue() : LCPaper2(), 9);
         [b.heightAnchor constraintEqualToConstant:42].active = YES;
         b.tag = [n[@"order"] integerValue];
         self.orderToId[@(b.tag)] = n[@"id"];
@@ -346,23 +355,26 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (instancetype)initWithFrame:(CGRect)frame node:(NSMutableDictionary *)node allNodes:(NSArray<NSMutableDictionary *> *)allNodes {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.98];
+    self.backgroundColor = LCPaper();
+    self.layer.borderWidth = 2;
+    self.layer.borderColor = LCInk().CGColor;
     self.node = node;
     self.allNodes = allNodes;
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 46)];
-    bar.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
+    bar.backgroundColor = LCInk();
     [self addSubview:bar];
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
     back.frame = CGRectMake(6, 6, 64, 34);
     [back setTitle:@"‹ 画布" forState:UIControlStateNormal];
-    back.titleLabel.font = [UIFont systemFontOfSize:13];
+    back.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [back setTitleColor:LCPaper() forState:UIControlStateNormal];
     [back addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:back];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(74, 8, frame.size.width - 140, 30)];
     title.text = [NSString stringWithFormat:@"节点设置 · %@", node[@"title"] ?: @"新步骤"];
     title.font = [UIFont boldSystemFontOfSize:15];
-    title.textColor = UIColor.whiteColor;
+    title.textColor = LCPaper();
     title.lineBreakMode = NSLineBreakByTruncatingTail;
     [bar addSubview:title];
 
@@ -386,10 +398,12 @@ static NSString *LCNodeRegionText(NSString *r) {
     UILabel *aliasLabel = [self label:@"要找的字（多个用 / 分隔）"];
     [_stack addArrangedSubview:aliasLabel];
     _aliasView = [[UITextView alloc] init];
-    _aliasView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
-    _aliasView.textColor = UIColor.whiteColor;
+    _aliasView.backgroundColor = [UIColor whiteColor];
+    _aliasView.textColor = LCInk();
     _aliasView.font = [UIFont systemFontOfSize:13];
-    _aliasView.layer.cornerRadius = 8;
+    _aliasView.layer.cornerRadius = 9;
+    _aliasView.layer.borderWidth = 1.6;
+    _aliasView.layer.borderColor = LCInkSoft().CGColor;
     _aliasView.textContainerInset = UIEdgeInsetsMake(7, 5, 7, 5);
     NSArray *aliases = node[@"aliases"];
     _aliasView.text = [aliases isKindOfClass:NSArray.class] ? [aliases componentsJoinedByString:@" / "] : (node[@"title"] ?: @"");
@@ -469,9 +483,9 @@ static NSString *LCNodeRegionText(NSString *r) {
     buttons.axis = UILayoutConstraintAxisHorizontal;
     buttons.spacing = 8;
     buttons.distribution = UIStackViewDistributionFillEqually;
-    [buttons addArrangedSubview:[self button:@"删除" color:[UIColor systemRedColor] action:@selector(deleteTapped)]];
-    [buttons addArrangedSubview:[self button:@"取消" color:[UIColor colorWithWhite:0.25 alpha:1] action:@selector(cancelTapped)]];
-    [buttons addArrangedSubview:[self button:@"保存" color:[UIColor systemBlueColor] action:@selector(saveTapped)]];
+    [buttons addArrangedSubview:[self button:@"删除" color:LCRed() action:@selector(deleteTapped)]];
+    [buttons addArrangedSubview:[self button:@"取消" color:LCMuted() action:@selector(cancelTapped)]];
+    [buttons addArrangedSubview:[self button:@"保存" color:LCBlue() action:@selector(saveTapped)]];
     [_stack addArrangedSubview:buttons];
 
     [self actionChanged];
@@ -481,8 +495,8 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (UILabel *)label:(NSString *)text {
     UILabel *l = [[UILabel alloc] init];
     l.text = text;
-    l.font = [UIFont systemFontOfSize:11];
-    l.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    l.font = [UIFont boldSystemFontOfSize:11];
+    l.textColor = LCInkSoft();
     return l;
 }
 
@@ -491,12 +505,14 @@ static NSString *LCNodeRegionText(NSString *r) {
     s.axis = UILayoutConstraintAxisVertical;
     s.spacing = 4;
     [s addArrangedSubview:[self label:label]];
-    f.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
-    f.textColor = UIColor.whiteColor;
+    f.backgroundColor = [UIColor whiteColor];
+    f.textColor = LCInk();
     f.font = [UIFont systemFontOfSize:13];
     f.textAlignment = NSTextAlignmentRight;
     f.keyboardType = UIKeyboardTypeDecimalPad;
     f.layer.cornerRadius = 8;
+    f.layer.borderWidth = 1.5;
+    f.layer.borderColor = LCInkSoft().CGColor;
     f.text = value;
     UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 30)];
     f.leftView = pad;
@@ -509,10 +525,8 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (UIButton *)smallButton:(NSString *)title action:(SEL)action {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:title forState:UIControlStateNormal];
-    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:12.5];
-    b.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
-    b.layer.cornerRadius = 8;
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
+    LCStyleButton(b, LCPaper2(), 8);
     [b.heightAnchor constraintEqualToConstant:30].active = YES;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
@@ -523,8 +537,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-    b.backgroundColor = color;
-    b.layer.cornerRadius = 9;
+    LCStyleButton(b, color, 9);
     [b.heightAnchor constraintEqualToConstant:34].active = YES;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
@@ -667,11 +680,14 @@ static NSString *LCNodeRegionText(NSString *r) {
                      onRename:(void (^)(NSString *))onRename onLoop:(void (^)(NSInteger))onLoop onDelete:(void (^)(void))onDelete {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.98];
+    self.backgroundColor = LCPaper();
+    self.layer.borderWidth = 2;
+    self.layer.borderColor = LCInk().CGColor;
+    self.layer.cornerRadius = 16;
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, frame.size.width - 60, 26)];
     title.text = @"方案";
     title.font = [UIFont boldSystemFontOfSize:16];
-    title.textColor = UIColor.whiteColor;
+    title.textColor = LCInk();
     [self addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(frame.size.width - 54, 6, 44, 34);
@@ -682,24 +698,18 @@ static NSString *LCNodeRegionText(NSString *r) {
     UILabel *current = [[UILabel alloc] initWithFrame:CGRectMake(12, 38, frame.size.width - 24, 18)];
     current.text = [NSString stringWithFormat:@"当前：%@", @"方案"];
     current.tag = 302;
-    current.font = [UIFont systemFontOfSize:11];
-    current.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    current.font = [UIFont boldSystemFontOfSize:11];
+    current.textColor = LCInkSoft();
     [self addSubview:current];
 
     UITextField *nameField = [[UITextField alloc] initWithFrame:CGRectMake(12, 58, frame.size.width - 24, 32)];
-    nameField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
-    nameField.textColor = UIColor.whiteColor;
-    nameField.font = [UIFont systemFontOfSize:13];
-    nameField.layer.cornerRadius = 8;
+    LCStyleField(nameField);
     nameField.placeholder = @"方案名称";
     nameField.tag = 301;
     [self addSubview:nameField];
 
     UITextField *loopField = [[UITextField alloc] initWithFrame:CGRectMake(12, 94, frame.size.width - 90, 30)];
-    loopField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
-    loopField.textColor = UIColor.whiteColor;
-    loopField.font = [UIFont systemFontOfSize:12];
-    loopField.layer.cornerRadius = 8;
+    LCStyleField(loopField);
     loopField.placeholder = @"循环次数 0=无限";
     loopField.keyboardType = UIKeyboardTypeNumberPad;
     loopField.tag = 304;
@@ -708,9 +718,8 @@ static NSString *LCNodeRegionText(NSString *r) {
     loopSave.frame = CGRectMake(frame.size.width - 74, 94, 62, 30);
     [loopSave setTitle:@"存循环" forState:UIControlStateNormal];
     [loopSave setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    LCStyleButton(loopSave, LCGold(), 8);
     loopSave.titleLabel.font = [UIFont boldSystemFontOfSize:10.5];
-    loopSave.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
-    loopSave.layer.cornerRadius = 8;
     [loopSave addTarget:self action:@selector(loopTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:loopSave];
 
@@ -720,9 +729,8 @@ static NSString *LCNodeRegionText(NSString *r) {
         b.frame = CGRectMake(12 + i * ((frame.size.width - 24) / 3.0), 136, (frame.size.width - 24) / 3.0 - 4, 34);
         [b setTitle:titles[i] forState:UIControlStateNormal];
         [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        LCStyleButton(b, i == 2 ? LCRed() : LCPaper2(), 8);
         b.titleLabel.font = [UIFont boldSystemFontOfSize:10.5];
-        b.backgroundColor = i == 2 ? [UIColor systemRedColor] : [UIColor colorWithWhite:1.0 alpha:0.18];
-        b.layer.cornerRadius = 8;
         b.tag = 310 + i;
         [b addTarget:self action:@selector(actionTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:b];
@@ -885,7 +893,14 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (instancetype)initWithFrame:(CGRect)frame tree:(NSMutableDictionary *)tree onSave:(void (^)(NSMutableDictionary *))onSave onTest:(void (^)(NSString *))onTest onCancel:(void (^)(void))onCancel {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0.14 alpha:0.98];
+    self.backgroundColor = LCPaper();
+    self.layer.cornerRadius = 18;
+    self.layer.borderWidth = 2.5;
+    self.layer.borderColor = LCInk().CGColor;
+    self.layer.shadowColor = LCInk().CGColor;
+    self.layer.shadowOpacity = 0.4;
+    self.layer.shadowRadius = 10;
+    self.layer.shadowOffset = CGSizeMake(0, 5);
     self.planStore = [self.class planStore];
     self.plans = [self.planStore[@"plans"] mutableCopy];
     self.planStore[@"plans"] = self.plans;
@@ -912,11 +927,11 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.nodes = mutableNodes;
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
-    bar.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
+    bar.backgroundColor = LCInk();
     CAGradientLayer *barGrad = [CAGradientLayer layer];
     barGrad.frame = bar.bounds;
-    barGrad.colors = @[(__bridge id)[UIColor colorWithRed:0.12 green:0.24 blue:0.40 alpha:1.0].CGColor,
-                       (__bridge id)[UIColor colorWithWhite:0.10 alpha:1.0].CGColor];
+    barGrad.colors = @[(__bridge id)LCInk().CGColor,
+                       (__bridge id)[UIColor colorWithRed:0.22 green:0.24 blue:0.31 alpha:1.0].CGColor];
     barGrad.startPoint = CGPointMake(0, 0);
     barGrad.endPoint = CGPointMake(1, 1);
     [bar.layer insertSublayer:barGrad atIndex:0];
@@ -924,25 +939,27 @@ static NSString *LCNodeRegionText(NSString *r) {
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 124, 28)];
     title.text = @"自动点击画布";
     title.font = [UIFont boldSystemFontOfSize:15.5];
-    title.textColor = UIColor.whiteColor;
+    title.textColor = LCPaper();
     [bar addSubview:title];
     UIButton *planBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     planBtn.frame = CGRectMake(frame.size.width - 110, 5, 50, 34);
     [planBtn setTitle:@"方案" forState:UIControlStateNormal];
     planBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    [planBtn setTitleColor:LCPaper() forState:UIControlStateNormal];
     [planBtn addTarget:self action:@selector(planTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:planBtn];
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(frame.size.width - 58, 5, 52, 34);
     [close setTitle:@"关闭" forState:UIControlStateNormal];
-    close.titleLabel.font = [UIFont systemFontOfSize:13];
+    close.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    [close setTitleColor:LCPaper() forState:UIControlStateNormal];
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:close];
 
     CGFloat bottomH = 52;
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 44, frame.size.width, frame.size.height - 44 - bottomH)];
-    _scroll.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
+    _scroll.backgroundColor = LCPaper2();
     _scroll.minimumZoomScale = 0.34;
     _scroll.maximumZoomScale = 1.5;
     _scroll.delegate = self;
@@ -958,12 +975,13 @@ static NSString *LCNodeRegionText(NSString *r) {
     _lines = [CAShapeLayer layer];
     _lines.frame = _content.bounds;
     _lines.fillColor = UIColor.clearColor.CGColor;
-    _lines.strokeColor = [UIColor colorWithRed:0.35 green:0.51 blue:0.68 alpha:1].CGColor;
-    _lines.lineWidth = 2.0;
+    _lines.strokeColor = LCInk().CGColor;
+    _lines.lineWidth = 2.4;
+    _lines.lineCap = kCALineCapRound;
     [_content.layer addSublayer:_lines];
 
     UIView *bottom = [[UIView alloc] initWithFrame:CGRectMake(0, frame.size.height - bottomH, frame.size.width, bottomH)];
-    bottom.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
+    bottom.backgroundColor = LCInk();
     [self addSubview:bottom];
     NSArray *titles = @[@"＋ 节点", @"适应", @"测一测", @"保存"];
     CGFloat w = frame.size.width / 4.0;
@@ -971,10 +989,9 @@ static NSString *LCNodeRegionText(NSString *r) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         b.frame = CGRectMake(i * w + 4, 7, w - 8, 38);
         [b setTitle:titles[i] forState:UIControlStateNormal];
-        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-        b.backgroundColor = (i == 3) ? [UIColor systemBlueColor] : [UIColor colorWithWhite:1.0 alpha:0.10];
-        b.layer.cornerRadius = 9;
+        LCStyleButton(b, (i == 3) ? LCBlue() : [UIColor colorWithWhite:0.22 alpha:1.0], 9);
+        [b setTitleColor:LCPaper() forState:UIControlStateNormal];
         b.tag = 200 + i;
         [b addTarget:self action:@selector(toolTapped:) forControlEvents:UIControlEventTouchUpInside];
         [bottom addSubview:b];
@@ -1089,7 +1106,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     if (!self.failLines) {
         self.failLines = [CAShapeLayer layer];
         self.failLines.fillColor = UIColor.clearColor.CGColor;
-        self.failLines.strokeColor = [UIColor colorWithRed:0.96 green:0.62 blue:0.04 alpha:0.8].CGColor;
+        self.failLines.strokeColor = LCRed().CGColor;
         self.failLines.lineWidth = 2;
         self.failLines.lineDashPattern = @[@5, @4];
         [self.content.layer insertSublayer:self.failLines below:self.lines];
