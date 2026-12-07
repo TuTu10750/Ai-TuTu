@@ -7,7 +7,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`545706fbf1e79eb3c185f2a168a96d6a7f77ffa03a5a3a1da01d8eb6d9033fb4`
+- SHA256：`eef4bacdfbc97227d40f2f4ecc9690dab527574cdbe7b8185a5d4c6a4ae57c70`
 
 ## 说明
 - 之前误基于 `5dbe1ed`，缺少后面 44 个缩放/PiP 提交；本次已改基到 `2dd50e5`。
@@ -112,3 +112,10 @@
 - 战斗判定改为强特征：TURN / NEXT CHARACTER / DAMAGES / K.O. / MENU+DOKKAN / MENU+HP；战前页不再触发。
 - 退出战斗需连续 3 次未检测到（每 2.5s）；CONGRATULATIONS/過關時間 立即结束。
 - 最新包 SHA256 `545706fbf1e79eb3c185f2a168a96d6a7f77ffa03a5a3a1da01d8eb6d9033fb4`，run `47793835662`。
+
+## 2026-12-07 18:27 战斗粘滞 + 方案循环
+- 战斗判定只认 TURN/NEXT CHARACTER/DAMAGES/K.O./MENU+DOKKAN/MENU+HP；战前 ENEMY 页不再误判。
+- 战斗模式粘滞：非战斗/结算有明确关键词才立即退出；不确定时最多 6 次（每2.5s）再退出，避免战斗中被误判。
+- 方案新增循环次数：0=无限，>0=轮次；回到根节点算一轮，达到轮次自动停。
+- 面板/球继续缩小、渐变标题、圆角；球 40px 圆+右侧徽章。
+- 最新包 SHA256 `eef4bacdfbc97227d40f2f4ecc9690dab527574cdbe7b8185a5d4c6a4ae57c70`，run `47802036345`。
