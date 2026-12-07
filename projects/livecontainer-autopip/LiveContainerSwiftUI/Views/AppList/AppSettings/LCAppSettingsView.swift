@@ -326,37 +326,8 @@ struct LCAppSettingsView: View {
                 }
             }
             
-            Section {
-                Toggle(isOn: $model.uiAutoClickEnabled) {
-                    Text("画面识别自动点击")
-                }
-                Button("查看 AutoClick 日志") {
-                    let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
-                    let folder = model.uiSelectedContainer?.folderName ?? appInfo.dataUUID ?? ""
-                    let url = base.appendingPathComponent(folder).appendingPathComponent("Documents/LCAutoClick.log")
-                    if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
-                        autoClickLogText = text
-                    } else {
-                        autoClickLogText = "还没有日志：\n\(url.path)"
-                    }
-                    autoClickLogShow = true
-                }
-            } header: {
-                Text("自动点击")
-            } footer: {
-                Text("这个开关只决定本 App 是否启用自动点击。要识别什么数字/文字，进 App 后长按悬浮球设置。")
-                if model.uiTweakLoaderInjectFailed {
-                    Text("TweakLoader 注入失败：AutoClick 不会加载。")
-                        .foregroundColor(.red)
-                } else if model.uiDontInjectTweakLoader {
-                    Text("TweakLoader 注入已关闭：AutoClick 不会加载。")
-                        .foregroundColor(.red)
-                } else {
-                    Text("TweakLoader 注入正常。保存后重新启动该 App 生效。")
-                        .foregroundColor(.secondary)
-                }
-            }
-
+            autoClickSection
+            
             Section {
                 NavigationLink {
                     if let supportedLanguage = model.supportedLanguages {
@@ -603,6 +574,41 @@ struct LCAppSettingsView: View {
         .fileImporter(isPresented: $choosingStorage, allowedContentTypes: [.folder]) { result in
             Task { await importDataStorage(result: result) }
         }
+    }
+
+    @ViewBuilder
+    private var autoClickSection: some View {
+        Section {
+            Toggle(isOn: $model.uiAutoClickEnabled) {
+                Text("画面识别自动点击")
+            }
+            Button("查看 AutoClick 日志") {
+                let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
+                let folder = model.uiSelectedContainer?.folderName ?? appInfo.dataUUID ?? ""
+                let url = base.appendingPathComponent(folder).appendingPathComponent("Documents/LCAutoClick.log")
+                if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+                    autoClickLogText = text
+                } else {
+                    autoClickLogText = "还没有日志：\n\(url.path)"
+                }
+                autoClickLogShow = true
+            }
+        } header: {
+            Text("自动点击")
+        } footer: {
+            Text(autoClickStatusText)
+                .foregroundColor(autoClickStatusIsError ? .red : .secondary)
+        }
+    }
+
+    private var autoClickStatusIsError: Bool {
+        model.uiTweakLoaderInjectFailed || model.uiDontInjectTweakLoader
+    }
+
+    private var autoClickStatusText: String {
+        if model.uiTweakLoaderInjectFailed { return "TweakLoader 注入失败：AutoClick 不会加载。" }
+        if model.uiDontInjectTweakLoader { return "TweakLoader 注入已关闭：AutoClick 不会加载。" }
+        return "这个开关只决定本 App 是否启用自动点击。要识别什么，进 App 后长按悬浮球设置；改完重新启动 App 生效。"
     }
 
     func createFolder() async {

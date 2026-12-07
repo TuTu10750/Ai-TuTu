@@ -129,6 +129,12 @@ class LCAppModel: ObservableObject, Hashable {
             appInfo.remark = uiRemark
         }
     }
+
+    @Published var uiAutoClickEnabled : Bool {
+        didSet {
+            appInfo.autoClickEnabled = uiAutoClickEnabled
+        }
+    }
     
     @Published var uiIsMultitaskModeSpecificed : MultitaskSpecified {
         didSet {
