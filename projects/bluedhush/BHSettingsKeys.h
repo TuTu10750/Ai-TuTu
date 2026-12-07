@@ -13,3 +13,4 @@
 #define BHKeyLocalSVIP        @"BHSwitch_local_svip"
 #define BHKeyPrivilegeAll     @"BHSwitch_privilege_all"
 #define BHKeyAlbumSave        @"BHSwitch_album_save"
+#define BHKeyTouchTrail       @"BHSwitch_touch_trail"
