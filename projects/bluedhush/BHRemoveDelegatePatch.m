@@ -11,6 +11,7 @@
 #import "BHRemove.h"
 #import <objc/runtime.h>
 #import <UIKit/UIKit.h>
+extern void BHLog(NSString *fmt, ...);
 
 // 原实现：key 为 "定义方类名::selector"
 static NSMapTable<NSString *, NSValue *> *gBHOrigIMPs = nil;
@@ -121,7 +122,14 @@ static void BHPatchClass(Class cls) {
     for (size_t i = 0; i < sizeof(specs) / sizeof(specs[0]); i++) {
         SEL sel = specs[i].sel;
         Method m = class_getInstanceMethod(cls, sel);
-        if (!m) continue;   // 这个 delegate 类没有实现该方法：不补（保持宿主协议可选语义）
+        if (!m) {
+            // REV4 1.3：没实现也补一个再 patch（BDSessionCallLiveItemCell 的 delegate 就属于这种），
+            // 否则 willDisplay 永远不开火。补的时候没有原实现，orig 为 NULL，回退逻辑已内置。
+            BHStoreOrig(cls, sel, NULL);
+            class_addMethod(cls, sel, specs[i].imp, specs[i].types);
+            BHLog(@"[BHRemove] added missing %@ on %@", NSStringFromSelector(sel), key);
+            continue;
+        }
 
         IMP cur = method_getImplementation(m);
         if (cur == specs[i].imp) {
