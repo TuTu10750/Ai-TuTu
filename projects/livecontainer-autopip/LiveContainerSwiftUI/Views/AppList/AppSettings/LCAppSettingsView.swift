@@ -37,6 +37,8 @@ struct LCAppSettingsView: View {
     @State private var errorShow = false
     @State private var errorInfo = ""
     @State private var selectUnusedContainerSheetShow = false
+    @State private var autoClickLogShow = false
+    @State private var autoClickLogText = ""
     
     @EnvironmentObject private var sharedModel : SharedModel
     
@@ -305,6 +307,17 @@ struct LCAppSettingsView: View {
                 Toggle(isOn: $model.uiAutoClickEnabled) {
                     Text("画面识别自动点击")
                 }
+                Button("查看 AutoClick 日志") {
+                    let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
+                    let folder = model.uiSelectedContainer?.folderName ?? appInfo.dataUUID ?? ""
+                    let url = base.appendingPathComponent(folder).appendingPathComponent("Documents/LCAutoClick.log")
+                    if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+                        autoClickLogText = text
+                    } else {
+                        autoClickLogText = "还没有日志：\n\(url.path)"
+                    }
+                    autoClickLogShow = true
+                }
             } header: {
                 Text("自动点击")
             } footer: {
@@ -498,6 +511,24 @@ struct LCAppSettingsView: View {
         }
         .sheet(isPresented: $selectUnusedContainerSheetShow) {
             LCSelectContainerView(isPresent: $selectUnusedContainerSheetShow, delegate: self)
+        }
+        .sheet(isPresented: $autoClickLogShow) {
+            NavigationView {
+                ScrollView {
+                    Text(autoClickLogText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle("AutoClick 日志")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { autoClickLogShow = false }
+                    }
+                }
+            }
         }
         .fileImporter(isPresented: $choosingStorage, allowedContentTypes: [.folder]) { result in
             Task { await importDataStorage(result: result) }

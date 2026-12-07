@@ -314,6 +314,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, strong) UITextField *delayField;
 @property (nonatomic, copy) void (^onSave)(NSString *rawSteps, double delay);
 @property (nonatomic, copy) void (^onCancel)(void);
+@property (nonatomic, copy) void (^onTest)(void);
 - (instancetype)initWithFrame:(CGRect)frame steps:(NSArray<NSString *> *)steps delay:(double)delay;
 @end
 
@@ -380,13 +381,13 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _delayField.inputAccessoryView = kbBar;
 
     UIButton *preset = [UIButton buttonWithType:UIButtonTypeSystem];
-    [preset setTitle:@"填入 2" forState:UIControlStateNormal];
+    [preset setTitle:@"测一测" forState:UIControlStateNormal];
     [preset setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     preset.titleLabel.font = [UIFont systemFontOfSize:12];
     preset.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
     preset.layer.cornerRadius = 8;
     preset.tag = 1004;
-    [preset addTarget:self action:@selector(presetTapped) forControlEvents:UIControlEventTouchUpInside];
+    [preset addTarget:self action:@selector(testTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:preset];
 
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -429,6 +430,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (void)presetTapped { _textView.text = @"2"; }
+- (void)testTapped { [self endEditing:YES]; if (self.onTest) self.onTest(); }
 - (void)dismissKeyboard { [self endEditing:YES]; }
 - (void)cancelTapped { if (self.onCancel) self.onCancel(); }
 - (void)saveTapped { if (self.onSave) self.onSave(_textView.text ?: @"", [_delayField.text doubleValue]); }
@@ -439,7 +441,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, strong) LCAutoClickBall *ball;
 @property (nonatomic, strong) UILabel *panel;
 @property (nonatomic, strong) LCAutoClickConfigPanel *configPanel;
-- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *rawSteps, double delay))onSave;
+- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *rawSteps, double delay))onSave onTest:(void (^)(void))onTest;
 - (void)hideConfigPanel;
 @end
 
@@ -484,7 +486,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.configPanel = nil;
 }
 
-- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *, double))onSave {
+- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *, double))onSave onTest:(void (^)(void))onTest {
     [self hideConfigPanel];
     CGFloat w = MIN(360.0, MAX(200.0, self.view.bounds.size.width - 16));
     CGFloat h = MIN(330.0, MAX(240.0, self.view.bounds.size.height - 24));
@@ -492,6 +494,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     LCAutoClickConfigPanel *p = [[LCAutoClickConfigPanel alloc] initWithFrame:f steps:steps delay:delay];
     __weak typeof(self) weakSelf = self;
     p.onCancel = ^{ [weakSelf hideConfigPanel]; };
+    p.onTest = ^{ [weakSelf hideConfigPanel]; if (onTest) onTest(); };
     p.onSave = ^(NSString *raw, double d) {
         [weakSelf hideConfigPanel];
         if (onSave) onSave(raw, d);
@@ -520,10 +523,13 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, copy) NSString *lastSeen;
 @property (nonatomic, assign) NSInteger currentStepIndex;
 @property (nonatomic, assign) CFTimeInterval pendingAdvanceUntil;
+@property (nonatomic, assign) CFTimeInterval lastNoMatchPanelTime;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
 - (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window;
+- (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image;
+- (void)testRecognition;
 @end
 
 @implementation LCAutoClickOverlay
@@ -609,6 +615,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self.rootVC showConfigPanelWithSteps:steps delay:[self stepDelay] onSave:^(NSString *raw, double d) {
         NSArray *parsed = [weakSelf parseSteps:raw];
         [weakSelf saveSteps:parsed delay:d];
+    } onTest:^{
+        [weakSelf testRecognition];
     }];
 }
 
@@ -812,6 +820,50 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     [self saveSteps:@[target] delay:[self stepDelay]];
 }
 
+- (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image {
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = NO;
+    request.regionOfInterest = CGRectMake(0, 0.04, 1.0, 0.92);
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
+    NSError *error = nil;
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
+    [handler performRequests:@[request] error:&error];
+    if (error) { LCAutoClickLog(@"test Vision error: %@", error); return @[]; }
+    NSMutableArray *out = [NSMutableArray array];
+    for (VNRecognizedTextObservation *obs in request.results) {
+        NSArray *tops = [obs topCandidates:1];
+        if (tops.count) [out addObject:((VNRecognizedText *)tops.firstObject).string];
+    }
+    return out;
+}
+
+- (void)testRecognition {
+    if (self.busy) return;
+    UIWindow *win = [self targetWindow];
+    if (!win) { [self.rootVC showPanel:@"没有找到 App 窗口"]; return; }
+    self.busy = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIImage *img = [self captureWindow:win];
+        if (!img) {
+            self.busy = NO;
+            [self.rootVC showPanel:@"截图失败"];
+            return;
+        }
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSArray *texts = [self recognizeAllTexts:img];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.busy = NO;
+                NSString *all = [texts componentsJoinedByString:@" | "];
+                if (all.length > 120) all = [[all substringToIndex:120] stringByAppendingString:@"…"];
+                if (all.length == 0) all = @"（什么也没看到）";
+                LCAutoClickLog(@"test capture %.0fx%.0f texts=%@", img.size.width, img.size.height, all);
+                [self.rootVC showPanel:[NSString stringWithFormat:@"测试截图 %.0f×%.0f\nOCR 看到：%@", img.size.width, img.size.height, all]];
+            });
+        });
+    });
+}
+
 - (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window {
     NSString *target = [self target];
     CGRect roi = CGRectMake(0, 0.04, 1.0, 0.92);
@@ -820,7 +872,9 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     request.usesLanguageCorrection = NO;
     request.regionOfInterest = roi;
-    request.recognitionLanguages = @[@"en-US", @"zh-Hans"];
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
+    request.customWords = @[target];
+    if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
 
     NSError *error = nil;
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
@@ -881,6 +935,13 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         NSString *msg = [NSString stringWithFormat:@"OCR: no %@ (conf>=%.2f) saw=%@", target, confThreshold, all.length > 120 ? [all substringToIndex:120] : all];
         LCAutoClickLog(@"%@", msg);
         dispatch_async(dispatch_get_main_queue(), ^{
+            CFTimeInterval now = CACurrentMediaTime();
+            if (now - self.lastNoMatchPanelTime > 3.0) {
+                self.lastNoMatchPanelTime = now;
+                NSString *shortSeen = all.length > 44 ? [[all substringToIndex:44] stringByAppendingString:@"…"] : all;
+                if (shortSeen.length == 0) shortSeen = @"（什么也没看到）";
+                [self.rootVC showPanel:[NSString stringWithFormat:@"没找到「%@」\n画面看到：%@", target, shortSeen]];
+            }
             self.busy = NO;
         });
         return;
