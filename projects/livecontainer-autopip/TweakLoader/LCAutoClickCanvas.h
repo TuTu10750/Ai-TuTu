@@ -8,4 +8,6 @@
                        onTest:(void (^)(NSString *nodeId))onTest
                      onCancel:(void (^)(void))onCancel;
 + (NSMutableDictionary *)treeFromSteps:(NSArray<NSString *> *)steps;
++ (NSMutableDictionary *)planStore;
++ (void)savePlanStore:(NSDictionary *)store;
 @end
