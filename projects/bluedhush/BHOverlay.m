@@ -10,7 +10,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R3-20261207";
+static NSString *const kBHBuildTag = @"074R4-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -1293,6 +1293,7 @@ static UIWindow *gBHTrailWindow = nil;
     }
     // 074：去广三页（路线 A，willDisplay 钩子 + reloadData，全部挂已有开关）
     [BHRemove install];
+    [BHRemoveSweep install];   // 074 REV4：第二种杀法（普通 UIView 目标，有界遍历）
 
     BHLog(@"build=%@", kBHBuildTag);
     BHLog(@"log=%@", BHLogFilePath());
