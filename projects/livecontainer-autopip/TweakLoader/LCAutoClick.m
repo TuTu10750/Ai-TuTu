@@ -95,7 +95,7 @@ static NSString *LCAutoClickNormalize(NSString *text) {
     NSArray *parts = [lower componentsSeparatedByCharactersInSet:junk];
     NSMutableString *out = [[parts componentsJoinedByString:@""] mutableCopy];
     NSArray *map = @[
-        @[@"戰",@"战"], @[@"擊",@"击"], @[@"開",@"开"], @[@"發",@"发"], @[@"発",@"发"],
+        @[@"戰",@"战"], @[@"戦",@"战"], @[@"擊",@"击"], @[@"開",@"开"], @[@"發",@"发"], @[@"発",@"发"], @[@"乙",@"z"], @[@"闘",@"斗"], @[@"竜",@"龙"], @[@"図",@"图"], @[@"覧",@"览"], @[@"薬",@"药"],
         @[@"鬥",@"斗"], @[@"隊",@"队"], @[@"選",@"选"], @[@"擇",@"择"], @[@"確",@"确"],
         @[@"認",@"认"], @[@"頁",@"页"], @[@"購",@"购"], @[@"買",@"买"], @[@"賣",@"卖"],
         @[@"這",@"这"], @[@"裡",@"里"], @[@"來",@"来"], @[@"時",@"时"], @[@"間",@"间"],
@@ -985,7 +985,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         CGFloat px = [node[@"xpct"] doubleValue] * win.bounds.size.width;
         CGFloat py = [node[@"ypct"] doubleValue] * win.bounds.size.height;
         LCClickAtPoint(win, CGPointMake(px, py));
-        [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", node[@"title"] ?: @""]];
+        [self.rootVC showPanel:[NSString stringWithFormat:@"点到了第 %ld 步", (long)[node[@"order"] integerValue]]];
     } else if ([type isEqualToString:@"wait"]) {
         [self.rootVC showPanel:[NSString stringWithFormat:@"等待 %.1fs", wait]];
     }
@@ -1036,7 +1036,7 @@ static CGRect LCRegionROI(NSString *region) {
     NSMutableDictionary *bestNode = nil;
     NSMutableDictionary *best = nil;
     NSInteger bestOrder = -1;
-    double bestArea = 0;
+    double bestScore = -1;
 
     for (VNRecognizedTextObservation *obs in request.results) {
         NSArray<VNRecognizedText *> *tops = [obs topCandidates:3];
@@ -1065,7 +1065,7 @@ static CGRect LCRegionROI(NSString *region) {
                 NSString *region = candNode[@"region"] ?: @"full";
                 CGRect rr = LCRegionROI(region);
                 CGPoint center = CGPointMake(box.origin.x + box.size.width/2.0, box.origin.y + box.size.height/2.0);
-                if (!CGRectContainsPoint(rr, center)) continue;
+                BOOL inRegion = CGRectContainsPoint(rr, center);
                 NSArray *aliases = candNode[@"aliases"];
                 if (![aliases isKindOfClass:NSArray.class] || aliases.count == 0) aliases = @[candNode[@"title"] ?: @""];
                 BOOL contains = [candNode[@"match"] isEqualToString:@"contains"];
@@ -1074,14 +1074,16 @@ static CGRect LCRegionROI(NSString *region) {
                     NSString *nA = LCAutoClickNormalize(a);
                     if (!nA.length) continue;
                     if ([nText isEqualToString:nA]) { hit = YES; break; }
+                    if (nA.length >= 3 && nText.length <= nA.length + 2 && [nText hasPrefix:nA]) { hit = YES; break; }
                     if (contains && nA.length >= 3 && nText.length <= nA.length + 3 && [nText containsString:nA]) { hit = YES; break; }
                 }
                 if (!hit) continue;
                 NSInteger order = [candNode[@"order"] integerValue];
                 double area = w * h;
-                if (order > bestOrder || (order == bestOrder && area > bestArea)) {
+                double score = order * 1000000.0 + (inRegion ? 500000.0 : 0.0) + area;
+                if (score > bestScore) {
+                    bestScore = score;
                     bestOrder = order;
-                    bestArea = area;
                     bestNode = candNode;
                     best = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @""} mutableCopy];
                 }
@@ -1107,9 +1109,9 @@ static CGRect LCRegionROI(NSString *region) {
             if (![bestNode[@"action"] isEqualToString:@"wait"]) clicked = LCClickAtPoint(win, p);
             if (clicked) {
                 if ([bestNode[@"order"] integerValue] > currentOrder) {
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"跳过前面，点到：%@", bestNode[@"title"] ?: @""]];
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"跳过前面，点到第 %ld 步", (long)[bestNode[@"order"] integerValue]]];
                 } else {
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", bestNode[@"title"] ?: @""]];
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"点到了第 %ld 步", (long)[bestNode[@"order"] integerValue]]];
                 }
             } else [self.rootVC showPanel:@"找到了，但点不动"];
             double wait = [bestNode[@"wait"] doubleValue] ?: 1.5;
@@ -1121,7 +1123,7 @@ static CGRect LCRegionROI(NSString *region) {
                 NSArray *tc = [o topCandidates:1];
                 if (tc.count) [seen addObject:((VNRecognizedText *)tc.firstObject).string];
             }
-            LCAutoClickLog(@"tree no match order=%ld need=%@ seen=%@", (long)currentOrder, node[@"title"], [seen componentsJoinedByString:@" | "]);
+            LCAutoClickLog(@"tree no match order=%ld need=%@ region=%@ seen=%@", (long)currentOrder, node[@"title"], node[@"region"] ?: @"full", [seen componentsJoinedByString:@" | "]);
             NSInteger retryMax = [node[@"retry"] integerValue];
             self.nodeRetryCount += 1;
             NSString *fail = node[@"failNext"];
@@ -1133,7 +1135,7 @@ static CGRect LCRegionROI(NSString *region) {
                 CFTimeInterval now = CACurrentMediaTime();
                 if (now - self.lastNoMatchPanelTime > 3.0) {
                     self.lastNoMatchPanelTime = now;
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"还在等：%@", node[@"title"] ?: @""]];
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"还在等第 %ld 步", (long)[node[@"order"] integerValue]]];
                 }
             }
         }
