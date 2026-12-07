@@ -1346,7 +1346,7 @@ static UIWindow *gBHTrailWindow = nil;
     CFTimeInterval now = CACurrentMediaTime();
     CGFloat dt = (CGFloat)(now - _slideLastTime);
     _slideLastTime = now;
-    if (dt > 0.05) dt = 0.05;
+    if (dt > 0.10) dt = 0.10; // 070 滑行单独限幅（漂移 tick 仍 0.05）
 
     // 摩擦衰减 exp(-dt*3)
     CGFloat decay = expf(-3.0f * (float)dt);
