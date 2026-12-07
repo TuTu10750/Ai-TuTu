@@ -12,6 +12,7 @@ typedef NSUInteger BHGroupType;
 
 // REV8 §1.3：安装日志统一读这里，避免连续几轮写死旧 tag 文案
 NSString *BHCurrentBuildTag(void);
+void BHChatKickHeaderRelayout(void);
 
 @interface BHRemove : NSObject
 + (void)install;
@@ -23,6 +24,7 @@ NSString *BHCurrentBuildTag(void);
                  indexPath:(NSIndexPath *)ip
                  container:(UICollectionView *)cv;
 + (BOOL)isTargetIndexPath:(NSIndexPath *)ip container:(UIView *)container;
++ (BOOL)isEmptyPlainCellAtIndexPath:(NSIndexPath *)ip container:(UITableView *)tv;
 
 + (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip;
 + (void)purgeIfDirty:(NSIndexPath *)ip container:(UIView *)container;
