@@ -1,0 +1,1003 @@
+#import "LCAutoClick.h"
+#import "../LiveContainer/utils.h"
+
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
+#import <Vision/Vision.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+#import <mach/mach_time.h>
+
+@class LCAutoClickWindow;
+
+#define LCAutoClickMaxTimes 0
+#define LCAutoClickDefaultTarget @"2"
+
+static NSMutableArray *LCAutoClickLogLines = nil;
+
+void LCAutoClickLog(NSString *format, ...) {
+    if (!format) return;
+    va_list args;
+    va_start(args, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    @synchronized (LCAutoClickLogLines) {
+        if (!LCAutoClickLogLines) LCAutoClickLogLines = [NSMutableArray new];
+        [LCAutoClickLogLines addObject:line];
+        if (LCAutoClickLogLines.count > 500) [LCAutoClickLogLines removeObjectAtIndex:0];
+    }
+    NSLog(@"[LCAutoClick] %@", line);
+    NSString *logPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/LCAutoClick.log"];
+    NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    @synchronized (LCAutoClickLogLines) {
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:logPath];
+        if (!fh) {
+            [[NSFileManager defaultManager] createFileAtPath:logPath contents:nil attributes:nil];
+            fh = [NSFileHandle fileHandleForWritingAtPath:logPath];
+        }
+        if (fh) { [fh seekToEndOfFile]; [fh writeData:data]; [fh closeFile]; }
+    }
+}
+
+static NSDictionary *LCAutoClickSettings(void) {
+    NSDictionary *guest = NSUserDefaults.guestAppInfo;
+    return guest ?: @{};
+}
+
+static BOOL LCAutoClickBool(NSString *key, BOOL fallback) {
+    NSDictionary *s = LCAutoClickSettings();
+    if (s[key] == nil) return fallback;
+    return [s[key] boolValue];
+}
+
+static NSString *LCAutoClickString(NSString *key, NSString *fallback) {
+    NSDictionary *s = LCAutoClickSettings();
+    NSString *v = s[key];
+    if (v == nil || ![v isKindOfClass:NSString.class] || v.length == 0) return fallback;
+    return v;
+}
+
+static CGFloat LCAutoClickFloat(NSString *key, CGFloat fallback) {
+    NSDictionary *s = LCAutoClickSettings();
+    if (s[key] == nil) return fallback;
+    return [s[key] doubleValue];
+}
+
+static NSString *LCAutoClickTrim(NSString *text) {
+    if (![text isKindOfClass:NSString.class]) return @"";
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSCharacterSet *punct = [NSCharacterSet punctuationCharacterSet];
+    NSString *t = [text stringByTrimmingCharactersInSet:ws];
+    t = [t stringByTrimmingCharactersInSet:punct];
+    return t;
+}
+
+static NSString *LCAutoClickNormalize(NSString *text) {
+    if (![text isKindOfClass:NSString.class]) return @"";
+    NSMutableString *m = [text mutableCopy];
+    CFStringTransform((__bridge CFMutableStringRef)m, NULL, CFSTR("Hant-Hans"), NO);
+    NSString *lower = [m lowercaseString];
+    NSCharacterSet *junk = [NSCharacterSet characterSetWithCharactersInString:@" \t\r\n　.,，。!！?？:：;；·•|/\\-—_()（）[]【】<>《》\"'“”‘’"];
+    NSArray *parts = [lower componentsSeparatedByCharactersInSet:junk];
+    NSMutableString *out = [[parts componentsJoinedByString:@""] mutableCopy];
+    NSArray *map = @[
+        @[@"戰",@"战"], @[@"擊",@"击"], @[@"開",@"开"], @[@"發",@"发"], @[@"発",@"发"],
+        @[@"鬥",@"斗"], @[@"隊",@"队"], @[@"選",@"选"], @[@"擇",@"择"], @[@"確",@"确"],
+        @[@"認",@"认"], @[@"頁",@"页"], @[@"購",@"购"], @[@"買",@"买"], @[@"賣",@"卖"],
+        @[@"這",@"这"], @[@"裡",@"里"], @[@"來",@"来"], @[@"時",@"时"], @[@"間",@"间"],
+        @[@"後",@"后"], @[@"進",@"进"], @[@"動",@"动"], @[@"點",@"点"], @[@"畫",@"画"],
+        @[@"關",@"关"], @[@"們",@"们"], @[@"勝",@"胜"], @[@"敗",@"败"], @[@"獎",@"奖"],
+        @[@"勵",@"励"], @[@"體",@"体"], @[@"力",@"力"], @[@"練",@"练"], @[@"習",@"习"]
+    ];
+    for (NSArray *pair in map) {
+        [out replaceOccurrencesOfString:pair[0] withString:pair[1] options:0 range:NSMakeRange(0, out.length)];
+    }
+    return out;
+}
+
+#pragma mark - HID bridge
+
+typedef CFTypeRef (*LCCreateDigitizerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, bool, bool, uint32_t);
+typedef CFTypeRef (*LCCreateFingerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, bool, bool, uint32_t);
+typedef void (*LCSetInteger)(CFTypeRef, uint32_t, int);
+typedef void (*LCSetFloat)(CFTypeRef, uint32_t, CGFloat);
+typedef void (*LCAppendEvent)(CFTypeRef, CFTypeRef, uint32_t);
+typedef void (*LCSetDigitizerInfo)(CFTypeRef, uint32_t, bool, bool, CFStringRef, double, float);
+typedef void (*LCSetSenderID)(CFTypeRef, uint64_t);
+
+static LCCreateDigitizerEvent LCCreateDigitizer = NULL;
+static LCCreateFingerEvent LCCreateFinger = NULL;
+static LCSetInteger LCSetInt = NULL;
+static LCSetFloat LCSetFloatValue = NULL;
+static LCAppendEvent LCAppend = NULL;
+static LCSetDigitizerInfo LCSetDigitizer = NULL;
+static LCSetSenderID LCSetSender = NULL;
+static BOOL LCHIDReady = NO;
+
+static void LCHIDLoad(void) {
+    if (LCHIDReady) return;
+    LCHIDReady = YES;
+    void *h = dlopen("/System/Library/PrivateFrameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!h) h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    if (!h) {
+        LCAutoClickLog(@"IOKit not available");
+        return;
+    }
+    LCCreateDigitizer = (LCCreateDigitizerEvent)dlsym(h, "IOHIDEventCreateDigitizerEvent");
+    LCCreateFinger = (LCCreateFingerEvent)dlsym(h, "IOHIDEventCreateDigitizerFingerEvent");
+    LCSetInt = (LCSetInteger)dlsym(h, "IOHIDEventSetIntegerValue");
+    LCSetFloatValue = (LCSetFloat)dlsym(h, "IOHIDEventSetFloatValue");
+    LCAppend = (LCAppendEvent)dlsym(h, "IOHIDEventAppendEvent");
+    LCSetSender = (LCSetSenderID)dlsym(h, "IOHIDEventSetSenderID");
+    if (!LCCreateDigitizer) LCCreateDigitizer = (LCCreateDigitizerEvent)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
+    if (!LCCreateFinger) LCCreateFinger = (LCCreateFingerEvent)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
+    if (!LCAppend) LCAppend = (LCAppendEvent)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
+
+    void *bh = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+    if (bh) LCSetDigitizer = (LCSetDigitizerInfo)dlsym(bh, "BKSHIDEventSetDigitizerInfo");
+    if (!LCSetDigitizer) LCSetDigitizer = (LCSetDigitizerInfo)dlsym(RTLD_DEFAULT, "BKSHIDEventSetDigitizerInfo");
+    if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend) {
+        LCAutoClickLog(@"HID symbols incomplete");
+    }
+}
+
+static uint32_t LCContextIdForWindow(UIWindow *window) {
+    if (!window) return 0;
+    SEL sel = NSSelectorFromString(@"_contextId");
+    if (![window respondsToSelector:sel]) return 0;
+    uint32_t (*fn)(id, SEL) = (void *)objc_msgSend;
+    return fn(window, sel);
+}
+
+static uint32_t LCLastTouchID = 1;
+
+static BOOL LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t touchID) {
+    LCHIDLoad();
+    if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend || !LCSetDigitizer) {
+        LCAutoClickLog(@"HID unavailable create=%p finger=%p append=%p digitizer=%p", LCCreateDigitizer, LCCreateFinger, LCAppend, LCSetDigitizer);
+        return NO;
+    }
+
+    uint64_t t = mach_absolute_time();
+    uint32_t rangeMask = 1 << 0;
+    uint32_t touchMask = 1 << 1;
+    uint32_t changed = touchMask;
+
+    CFTypeRef hand = LCCreateDigitizer(NULL, t, 3, 0, 0, changed, 0, 0, 0, 0, 0, 0, false, down, 0);
+    if (!hand) return NO;
+    if (LCSetInt) LCSetInt(hand, 0xB0019, 1);
+    if (LCSetSender) LCSetSender(hand, 0x123456789);
+
+    CFTypeRef finger = LCCreateFinger(NULL, t, touchID, 2, rangeMask | touchMask, point.x, point.y, 0, 0, 0, down, down, 0);
+    if (finger) {
+        if (LCSetFloatValue) {
+            LCSetFloatValue(finger, 0xB0014, 5.0);
+            LCSetFloatValue(finger, 0xB0015, 5.0);
+        }
+        LCAppend(hand, finger, 0);
+    }
+
+    uint32_t cid = LCContextIdForWindow(window);
+    LCSetDigitizer(hand, cid, false, false, NULL, 0, 0);
+
+    UIApplication *app = [UIApplication sharedApplication];
+    SEL enqueue = NSSelectorFromString(@"_enqueueHIDEvent:");
+    if ([app respondsToSelector:enqueue]) {
+        void (*fn)(id, SEL, CFTypeRef) = (void *)objc_msgSend;
+        fn(app, enqueue, hand);
+        return YES;
+    }
+    LCAutoClickLog(@"_enqueueHIDEvent: unavailable");
+    return NO;
+}
+
+static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
+    uint32_t touchID = ++LCLastTouchID;
+    LCAutoClickLog(@"HID click id=%u point=%.1f,%.1f ctx=%u", touchID, point.x, point.y, LCContextIdForWindow(window));
+    BOOL ok = LCSendTouch(window, point, YES, touchID);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LCSendTouch(window, point, NO, touchID);
+    });
+    return ok;
+}
+
+#pragma mark - Ball
+
+@interface LCAutoClickBall : UIView
+@property (nonatomic, strong) CAShapeLayer *ring;
+@property (nonatomic, strong) CAShapeLayer *inner;
+@property (nonatomic, strong) CAShapeLayer *core;
+@property (nonatomic, strong) UILabel *icon;
+@property (nonatomic, assign) BOOL running;
+@end
+
+@implementation LCAutoClickBall
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor clearColor];
+    self.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.layer.shadowRadius = 6;
+    self.layer.shadowOpacity = 0.35;
+    self.layer.shadowOffset = CGSizeMake(0, 2);
+
+    _ring = [CAShapeLayer layer];
+    _ring.fillColor = [UIColor colorWithWhite:0.1 alpha:0.16].CGColor;
+    _ring.strokeColor = [UIColor colorWithRed:0.28 green:0.62 blue:1.0 alpha:0.95].CGColor;
+    _ring.lineWidth = 3.0;
+    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 5, 5)].CGPath;
+    [self.layer addSublayer:_ring];
+
+    _inner = [CAShapeLayer layer];
+    _inner.fillColor = [UIColor clearColor].CGColor;
+    _inner.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
+    _inner.lineWidth = 1.2;
+    _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
+    [self.layer addSublayer:_inner];
+
+    _core = [CAShapeLayer layer];
+    _core.fillColor = [UIColor colorWithRed:0.28 green:0.62 blue:1.0 alpha:0.9].CGColor;
+    _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
+    [self.layer addSublayer:_core];
+
+    _icon = [[UILabel alloc] initWithFrame:self.bounds];
+    _icon.text = @"↗";
+    _icon.textAlignment = NSTextAlignmentCenter;
+    _icon.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    _icon.textColor = [UIColor whiteColor];
+    [self addSubview:_icon];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
+    [self addGestureRecognizer:tap];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+    [self addGestureRecognizer:pan];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
+    lp.minimumPressDuration = 0.6;
+    [self addGestureRecognizer:lp];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 5, 5)].CGPath;
+    _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
+    _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
+    _icon.frame = self.bounds;
+}
+
+- (void)setRunning:(BOOL)running {
+    _running = running;
+    _ring.strokeColor = (running ? [UIColor systemGreenColor] : [UIColor systemBlueColor]).CGColor;
+    _core.fillColor = (running ? [UIColor systemGreenColor] : [UIColor systemBlueColor]).CGColor;
+}
+
+- (void)onTap:(id)sender {
+    [[LCAutoClickOverlay shared] toggleRunning];
+}
+
+- (void)onLongPress:(UILongPressGestureRecognizer *)lp {
+    if (lp.state == UIGestureRecognizerStateBegan) {
+        [[LCAutoClickOverlay shared] showDebugPanel];
+    }
+}
+
+- (void)onPan:(UIPanGestureRecognizer *)pan {
+    CGPoint d = [pan translationInView:self.superview];
+    self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
+    [pan setTranslation:CGPointZero inView:self.superview];
+    CGRect bounds = self.superview.bounds;
+    self.center = CGPointMake(MIN(MAX(self.center.x, self.bounds.size.width / 2 + 6), bounds.size.width - self.bounds.size.width / 2 - 6),
+                              MIN(MAX(self.center.y, self.bounds.size.height / 2 + 30), bounds.size.height - self.bounds.size.height / 2 - 6));
+}
+
+@end
+
+#pragma mark - Root VC
+
+@interface LCAutoClickPassthroughView : UIView
+@end
+
+@implementation LCAutoClickPassthroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    return (v == self) ? nil : v;
+}
+@end
+
+@class LCAutoClickConfigPanel;
+
+@interface LCAutoClickConfigPanel : UIView
+@property (nonatomic, strong) UITextView *textView;
+@property (nonatomic, strong) UITextField *delayField;
+@property (nonatomic, copy) void (^onSave)(NSString *rawSteps, double delay);
+@property (nonatomic, copy) void (^onCancel)(void);
+@property (nonatomic, copy) void (^onTest)(void);
+- (instancetype)initWithFrame:(CGRect)frame steps:(NSArray<NSString *> *)steps delay:(double)delay;
+@end
+
+@implementation LCAutoClickConfigPanel
+
+- (instancetype)initWithFrame:(CGRect)frame steps:(NSArray<NSString *> *)steps delay:(double)delay {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.95];
+    self.layer.cornerRadius = 14;
+    self.layer.borderWidth = 1.0;
+    self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectZero];
+    title.text = @"自动点击步骤";
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = [UIColor whiteColor];
+    title.tag = 1001;
+    [self addSubview:title];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectZero];
+    hint.text = @"一行一个步骤，按顺序执行。\n例如：再次挑戰 / 开始战斗 / OK";
+    hint.font = [UIFont systemFontOfSize:10.5];
+    hint.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    hint.numberOfLines = 0;
+    hint.tag = 1002;
+    [self addSubview:hint];
+
+    _textView = [[UITextView alloc] initWithFrame:CGRectZero];
+    _textView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+    _textView.textColor = [UIColor whiteColor];
+    _textView.font = [UIFont systemFontOfSize:12.5];
+    _textView.layer.cornerRadius = 8;
+    _textView.textContainerInset = UIEdgeInsetsMake(8, 6, 8, 6);
+    _textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    _textView.autocorrectionType = UITextAutocorrectionTypeNo;
+    _textView.keyboardType = UIKeyboardTypeDefault;
+    _textView.text = [steps componentsJoinedByString:@"\n"];
+    [self addSubview:_textView];
+
+    UILabel *delayLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    delayLabel.text = @"每步等待(秒)";
+    delayLabel.font = [UIFont systemFontOfSize:11];
+    delayLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    delayLabel.tag = 1003;
+    [self addSubview:delayLabel];
+
+    _delayField = [[UITextField alloc] initWithFrame:CGRectZero];
+    _delayField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+    _delayField.textColor = [UIColor whiteColor];
+    _delayField.font = [UIFont systemFontOfSize:12.5];
+    _delayField.textAlignment = NSTextAlignmentRight;
+    _delayField.keyboardType = UIKeyboardTypeDecimalPad;
+    _delayField.layer.cornerRadius = 8;
+    _delayField.text = [NSString stringWithFormat:@"%.1f", delay];
+    [self addSubview:_delayField];
+
+    UIToolbar *kbBar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 40)];
+    UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"收起键盘" style:UIBarButtonItemStylePlain target:self action:@selector(dismissKeyboard)];
+    UIBarButtonItem *saveBar = [[UIBarButtonItem alloc] initWithTitle:@"保存并开始" style:UIBarButtonItemStyleDone target:self action:@selector(saveTapped)];
+    kbBar.items = @[flex, done, saveBar];
+    _textView.inputAccessoryView = kbBar;
+    _delayField.inputAccessoryView = kbBar;
+
+    UIButton *preset = [UIButton buttonWithType:UIButtonTypeSystem];
+    [preset setTitle:@"测一测" forState:UIControlStateNormal];
+    [preset setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    preset.titleLabel.font = [UIFont systemFontOfSize:12];
+    preset.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    preset.layer.cornerRadius = 8;
+    preset.tag = 1004;
+    [preset addTarget:self action:@selector(testTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:preset];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:13];
+    cancel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    cancel.layer.cornerRadius = 8;
+    [cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:cancel];
+
+    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
+    [save setTitle:@"保存并开始" forState:UIControlStateNormal];
+    [save setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    save.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    save.backgroundColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0];
+    save.layer.cornerRadius = 8;
+    [save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:save];
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.bounds.size.width;
+    CGFloat H = self.bounds.size.height;
+    CGFloat pad = 10;
+    [self viewWithTag:1001].frame = CGRectMake(pad, 8, W - 2*pad, 22);
+    [self viewWithTag:1002].frame = CGRectMake(pad, 32, W - 2*pad, 30);
+    _textView.frame = CGRectMake(pad, 64, W - 2*pad, MAX(60, H - 64 - 104));
+    [self viewWithTag:1003].frame = CGRectMake(pad, H - 96, 86, 24);
+    _delayField.frame = CGRectMake(pad + 88, H - 96, W - 2*pad - 88, 26);
+    UIButton *preset = (UIButton *)[self viewWithTag:1004];
+    CGFloat btnY = H - 62;
+    preset.frame = CGRectMake(pad, btnY, 58, 30);
+    CGFloat cancelX = pad + 64;
+    CGFloat saveX = cancelX + 64;
+    ((UIButton *)[self.subviews objectAtIndex:self.subviews.count - 2]).frame = CGRectMake(cancelX, btnY, 58, 30);
+    ((UIButton *)[self.subviews objectAtIndex:self.subviews.count - 1]).frame = CGRectMake(saveX, btnY, W - pad - saveX, 30);
+}
+
+- (void)presetTapped { _textView.text = @"2"; }
+- (void)testTapped { [self endEditing:YES]; if (self.onTest) self.onTest(); }
+- (void)dismissKeyboard { [self endEditing:YES]; }
+- (void)cancelTapped { if (self.onCancel) self.onCancel(); }
+- (void)saveTapped { if (self.onSave) self.onSave(_textView.text ?: @"", [_delayField.text doubleValue]); }
+
+@end
+
+@interface LCAutoClickRootVC : UIViewController
+@property (nonatomic, strong) LCAutoClickBall *ball;
+@property (nonatomic, strong) UILabel *panel;
+@property (nonatomic, strong) LCAutoClickConfigPanel *configPanel;
+- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *rawSteps, double delay))onSave onTest:(void (^)(void))onTest;
+- (void)hideConfigPanel;
+@end
+
+@implementation LCAutoClickRootVC
+
+- (void)loadView {
+    self.view = [[LCAutoClickPassthroughView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    self.view.backgroundColor = [UIColor clearColor];
+    self.view.userInteractionEnabled = YES;
+
+    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 70, 150, 58, 58)];
+    _ball.running = NO;
+    [self.view addSubview:_ball];
+
+    _panel = [[UILabel alloc] initWithFrame:CGRectMake(12, 80, self.view.bounds.size.width - 24, 0)];
+    _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.72];
+    _panel.textColor = [UIColor whiteColor];
+    _panel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
+    _panel.numberOfLines = 0;
+    _panel.layer.cornerRadius = 10;
+    _panel.layer.masksToBounds = YES;
+    _panel.alpha = 0;
+    _panel.userInteractionEnabled = NO;
+    [self.view addSubview:_panel];
+}
+
+- (void)showPanel:(NSString *)text {
+    _panel.text = text;
+    _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, 1);
+    [_panel sizeToFit];
+    _panel.frame = CGRectMake(12, 80, self.view.bounds.size.width - 24, _panel.frame.size.height + 16);
+    _panel.alpha = 1.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [UIView animateWithDuration:0.3 animations:^{
+            self.panel.alpha = 0;
+        }];
+    });
+}
+
+- (void)hideConfigPanel {
+    [self.configPanel removeFromSuperview];
+    self.configPanel = nil;
+}
+
+- (void)showConfigPanelWithSteps:(NSArray<NSString *> *)steps delay:(double)delay onSave:(void (^)(NSString *, double))onSave onTest:(void (^)(void))onTest {
+    [self hideConfigPanel];
+    CGFloat w = MIN(360.0, MAX(200.0, self.view.bounds.size.width - 16));
+    CGFloat h = MIN(330.0, MAX(240.0, self.view.bounds.size.height - 24));
+    CGRect f = CGRectMake((self.view.bounds.size.width - w) / 2.0, (self.view.bounds.size.height - h) / 2.0, w, h);
+    LCAutoClickConfigPanel *p = [[LCAutoClickConfigPanel alloc] initWithFrame:f steps:steps delay:delay];
+    __weak typeof(self) weakSelf = self;
+    p.onCancel = ^{ [weakSelf hideConfigPanel]; };
+    p.onTest = ^{ [weakSelf hideConfigPanel]; if (onTest) onTest(); };
+    p.onSave = ^(NSString *raw, double d) {
+        [weakSelf hideConfigPanel];
+        if (onSave) onSave(raw, d);
+    };
+    [self.view addSubview:p];
+    self.configPanel = p;
+}
+
+@end
+
+#pragma mark - Overlay
+
+@interface LCAutoClickWindow : UIWindow
+@end
+
+@interface LCAutoClickOverlay ()
+@property (nonatomic, strong) LCAutoClickWindow *window;
+@property (nonatomic, strong) LCAutoClickRootVC *rootVC;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, assign) BOOL busy;
+@property (nonatomic, assign) NSInteger hitCount;
+@property (nonatomic, copy) NSString *lastTarget;
+@property (nonatomic, assign) CFTimeInterval lastClickTime;
+@property (nonatomic, strong) UIImage *lastImage;
+@property (nonatomic, copy) NSString *lastOCR;
+@property (nonatomic, copy) NSString *lastSeen;
+@property (nonatomic, assign) NSInteger currentStepIndex;
+@property (nonatomic, assign) CFTimeInterval pendingAdvanceUntil;
+@property (nonatomic, assign) CFTimeInterval lastNoMatchPanelTime;
+- (void)startIfEnabled;
+- (void)installBall;
+- (void)tick;
+- (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window;
+- (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image;
+- (void)testRecognition;
+@end
+
+@implementation LCAutoClickOverlay
+
++ (instancetype)shared {
+    static LCAutoClickOverlay *instance = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        instance = [LCAutoClickOverlay new];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    _enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
+    _hitCount = 0;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onForeground) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self startIfEnabled];
+    });
+    return self;
+}
+
+- (void)startIfEnabled {
+    self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
+    if (self.enabled) {
+        [self installBall];
+        [self start];
+    } else {
+        LCAutoClickLog(@"AutoClick disabled");
+    }
+}
+
+- (void)installBall {
+    if (self.rootVC.view.superview) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *host = [self targetWindow];
+        if (!host) {
+            LCAutoClickLog(@"no host window yet");
+            return;
+        }
+        self.window = host;
+        self.rootVC = [LCAutoClickRootVC new];
+        self.rootVC.view.frame = host.bounds;
+        self.rootVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 41, 150);
+        [host addSubview:self.rootVC.view];
+        [self bringBallToFront];
+        LCAutoClickLog(@"ball installed in %@ level=%.0f scenes=%lu bounds=%@", NSStringFromClass(host.class), host.windowLevel, (unsigned long)[UIApplication sharedApplication].connectedScenes.count, NSStringFromCGRect(host.bounds));
+    });
+}
+
+- (void)bringBallToFront {
+    [self.rootVC.view.superview bringSubviewToFront:self.rootVC.view];
+}
+
+- (void)start {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.timer) return;
+        self.timer = [NSTimer scheduledTimerWithTimeInterval:0.4 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+        [self.rootVC.ball setRunning:YES];
+        LCAutoClickLog(@"engine started target=%@", [self target]);
+    });
+}
+
+- (void)stop {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.timer invalidate];
+        self.timer = nil;
+        [self.rootVC.ball setRunning:NO];
+        LCAutoClickLog(@"engine stopped");
+    });
+}
+
+- (void)showDebugPanel {
+    [self stop];
+    NSArray *steps = [self steps];
+    __weak typeof(self) weakSelf = self;
+    [self.rootVC showConfigPanelWithSteps:steps delay:[self stepDelay] onSave:^(NSString *raw, double d) {
+        NSArray *parsed = [weakSelf parseSteps:raw];
+        [weakSelf saveSteps:parsed delay:d];
+    } onTest:^{
+        [weakSelf testRecognition];
+    }];
+}
+
+- (void)toggleRunning {
+    if (self.timer) {
+        self.enabled = NO;
+        [self stop];
+        [self.rootVC showPanel:@"已暂停自动点击。\n再点一下悬浮球继续。"];
+    } else {
+        self.enabled = YES;
+        if (self.hitCount >= LCAutoClickMaxTimes) {
+            self.hitCount = 0;
+            self.lastTarget = nil;
+        }
+        self.lastOCR = nil;
+        self.lastSeen = nil;
+        self.pendingAdvanceUntil = 0;
+        self.currentStepIndex = 0;
+        [self start];
+        NSArray *st = [self steps];
+        [self.rootVC showPanel:[NSString stringWithFormat:@"开始：共 %lu 步。\n第 1 步：找「%@」", (unsigned long)st.count, [self target]]];
+    }
+}
+
+- (void)onForeground {
+    self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
+    if (self.enabled) {
+        [self installBall];
+        [self start];
+    }
+}
+
+- (void)onBackground {
+    [self stop];
+}
+
+- (UIWindow *)targetWindow {
+    UIWindow *key = [UIApplication sharedApplication].keyWindow;
+    if (key && !key.hidden && key.windowLevel <= UIWindowLevelNormal + 10) return key;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (!w.hidden && w.windowLevel <= UIWindowLevelNormal + 10) return w;
+    }
+    return key;
+}
+
+- (void)tick {
+    if (!self.enabled || self.busy) return;
+    if (!self.rootVC.view.superview) {
+        [self installBall];
+        return;
+    }
+    if (self.pendingAdvanceUntil > 0) {
+        if (CACurrentMediaTime() < self.pendingAdvanceUntil) return;
+        self.pendingAdvanceUntil = 0;
+        NSArray *st = [self steps];
+        if (st.count > 0) self.currentStepIndex = (self.currentStepIndex + 1) % (NSInteger)st.count;
+        self.lastOCR = nil;
+        self.lastSeen = nil;
+        self.lastTarget = nil;
+    }
+    self.busy = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *win = [self targetWindow];
+        if (!win) {
+            self.busy = NO;
+            return;
+        }
+        UIImage *image = [self captureWindow:win];
+        if (!image) {
+            self.busy = NO;
+            return;
+        }
+        self.lastImage = image;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            [self recognizeImage:image inWindow:win];
+        });
+    });
+}
+
+static BOOL LCImageMostlyBlack(UIImage *image) {
+    if (!image || !image.CGImage) return YES;
+    unsigned char pixels[32 * 32 * 4] = {0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pixels, 32, 32, 8, 32 * 4, cs, kCGImageAlphaPremultipliedLast);
+    if (!ctx) { CGColorSpaceRelease(cs); return NO; }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 32, 32), image.CGImage);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    double sum = 0;
+    for (int i = 0; i < 32 * 32; i++) sum += pixels[i*4] + pixels[i*4+1] + pixels[i*4+2];
+    return (sum / (32.0 * 32.0 * 3.0)) < 5.0;
+}
+
+- (UIImage *)snapshotWindow:(UIWindow *)window afterUpdates:(BOOL)afterUpdates {
+    CGSize size = window.bounds.size;
+    if (size.width < 10 || size.height < 10) return nil;
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = 1.0;
+    fmt.opaque = YES;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:afterUpdates];
+    }];
+    if (!image) {
+        UIGraphicsBeginImageContextWithOptions(size, YES, 1.0);
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:afterUpdates];
+        image = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    }
+    return image;
+}
+
+- (UIImage *)captureWindow:(UIWindow *)window {
+    UIImage *image = [self snapshotWindow:window afterUpdates:NO];
+    if (LCImageMostlyBlack(image)) {
+        LCAutoClickLog(@"capture black, retry afterScreenUpdates=YES");
+        image = [self snapshotWindow:window afterUpdates:YES];
+    }
+    if (image) [self saveDebugImage:image];
+    return image;
+}
+
+- (void)saveDebugImage:(UIImage *)image {
+    NSData *data = UIImageJPEGRepresentation(image, 0.8);
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"LCAutoClick-last.jpg"];
+    [data writeToFile:path atomically:YES];
+}
+
+- (NSArray<NSString *> *)steps {
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:@"LCAutoClickRuntimeSteps"];
+    if (arr.count == 0) {
+        NSString *t = [[NSUserDefaults standardUserDefaults] stringForKey:@"LCAutoClickRuntimeTarget"];
+        if (t.length == 0) t = LCAutoClickString(@"LCAutoClickTarget", LCAutoClickDefaultTarget);
+        if (t.length == 0) t = LCAutoClickDefaultTarget;
+        return @[t];
+    }
+    NSMutableArray *clean = [NSMutableArray array];
+    for (id v in arr) {
+        if ([v isKindOfClass:NSString.class] && [v length] > 0) [clean addObject:v];
+    }
+    return clean.count ? clean : @[LCAutoClickDefaultTarget];
+}
+
+- (CGFloat)stepDelay {
+    NSNumber *n = [[NSUserDefaults standardUserDefaults] objectForKey:@"LCAutoClickRuntimeStepDelay"];
+    if (!n) return 1.5;
+    return MAX(0.3, MIN(10.0, [n doubleValue]));
+}
+
+- (NSString *)target {
+    NSArray *s = [self steps];
+    if (s.count == 0) return LCAutoClickDefaultTarget;
+    NSInteger idx = self.currentStepIndex % (NSInteger)s.count;
+    return s[idx];
+}
+
+- (UIViewController *)topViewController {
+    UIWindow *win = [self targetWindow];
+    UIViewController *vc = win.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+- (NSArray<NSString *> *)parseSteps:(NSString *)raw {
+    if (raw.length == 0) return @[];
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"|,，\n\r"];
+    NSArray *parts = [raw componentsSeparatedByCharactersInSet:seps];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *p in parts) {
+        NSString *t = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length > 0) [out addObject:t];
+    }
+    return out;
+}
+
+- (void)saveSteps:(NSArray *)steps delay:(double)delay {
+    NSMutableArray *clean = [NSMutableArray array];
+    for (id v in steps) {
+        if ([v isKindOfClass:NSString.class]) {
+            NSString *t = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (t.length) [clean addObject:t];
+        }
+    }
+    if (clean.count == 0) [clean addObject:LCAutoClickDefaultTarget];
+    [[NSUserDefaults standardUserDefaults] setObject:clean forKey:@"LCAutoClickRuntimeSteps"];
+    [[NSUserDefaults standardUserDefaults] setObject:@(MAX(0.3, MIN(10.0, delay))) forKey:@"LCAutoClickRuntimeStepDelay"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    self.currentStepIndex = 0;
+    self.pendingAdvanceUntil = 0;
+    self.lastOCR = nil;
+    self.lastSeen = nil;
+    self.hitCount = 0;
+    self.lastTarget = nil;
+    self.enabled = YES;
+    [self start];
+    [self.rootVC showPanel:[NSString stringWithFormat:@"已设置 %lu 步，开始执行。\n第 1 步：找「%@」", (unsigned long)clean.count, clean.firstObject]];
+}
+
+- (void)saveRuntimeTarget:(NSString *)target {
+    if (target.length == 0) target = LCAutoClickDefaultTarget;
+    [self saveSteps:@[target] delay:[self stepDelay]];
+}
+
+- (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image {
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = NO;
+    request.regionOfInterest = CGRectMake(0, 0.04, 1.0, 0.92);
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
+    NSError *error = nil;
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
+    [handler performRequests:@[request] error:&error];
+    if (error) { LCAutoClickLog(@"test Vision error: %@", error); return @[]; }
+    NSMutableArray *out = [NSMutableArray array];
+    for (VNRecognizedTextObservation *obs in request.results) {
+        NSArray *tops = [obs topCandidates:1];
+        if (tops.count) [out addObject:((VNRecognizedText *)tops.firstObject).string];
+    }
+    return out;
+}
+
+- (void)testRecognition {
+    if (self.busy) return;
+    UIWindow *win = [self targetWindow];
+    if (!win) { [self.rootVC showPanel:@"没有找到 App 窗口"]; return; }
+    self.busy = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIImage *img = [self captureWindow:win];
+        if (!img) {
+            self.busy = NO;
+            [self.rootVC showPanel:@"截图失败"];
+            return;
+        }
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSArray *texts = [self recognizeAllTexts:img];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.busy = NO;
+                NSString *all = [texts componentsJoinedByString:@" | "];
+                if (all.length > 120) all = [[all substringToIndex:120] stringByAppendingString:@"…"];
+                if (all.length == 0) all = @"（什么也没看到）";
+                LCAutoClickLog(@"test capture %.0fx%.0f texts=%@", img.size.width, img.size.height, all);
+                [self.rootVC showPanel:[NSString stringWithFormat:@"测试截图 %.0f×%.0f\nOCR 看到：%@", img.size.width, img.size.height, all]];
+            });
+        });
+    });
+}
+
+- (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window {
+    NSString *target = [self target];
+    CGRect roi = CGRectMake(0, 0.04, 1.0, 0.92);
+
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = NO;
+    request.regionOfInterest = roi;
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
+    request.customWords = @[target];
+    if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
+
+    NSError *error = nil;
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
+    [handler performRequests:@[request] error:&error];
+    if (error) {
+        LCAutoClickLog(@"Vision error: %@", error.localizedDescription);
+        self.busy = NO;
+        return;
+    }
+
+    NSMutableArray *candidates = [NSMutableArray new];
+    CGFloat confThreshold = LCAutoClickFloat(@"LCAutoClickConfidence", 0.45);
+    CGFloat imgW = image.size.width;
+    CGFloat imgH = image.size.height;
+
+    for (VNRecognizedTextObservation *obs in request.results) {
+        NSArray<VNRecognizedText *> *tops = [obs topCandidates:1];
+        if (tops.count == 0) continue;
+        VNRecognizedText *cand = tops.firstObject;
+        NSString *trim = LCAutoClickTrim(cand.string);
+        if (trim.length == 0) continue;
+        NSString *nText = LCAutoClickNormalize(trim);
+        NSString *nTarget = LCAutoClickNormalize(target);
+        BOOL matches = [nText isEqualToString:nTarget];
+        if (!matches && nTarget.length >= 2) matches = [nText containsString:nTarget];
+        if (!matches && nText.length >= 2 && nText.length <= nTarget.length) matches = [nTarget containsString:nText];
+        if (!matches && [nTarget isEqualToString:@"2"]) {
+            matches = [nText isEqualToString:@"②"] || [nText isEqualToString:@"２"];
+        }
+        if (!matches) continue;
+        if (cand.confidence < confThreshold) continue;
+
+        CGRect box = obs.boundingBox;
+        CGFloat h = box.size.height * imgH;
+        CGFloat w = box.size.width * imgW;
+        if (h < imgH * 0.015 || w > imgW * 0.75) continue;
+
+        CGFloat cx = (box.origin.x + box.size.width / 2.0) * imgW;
+        CGFloat cy = (1.0 - box.origin.y - box.size.height / 2.0) * imgH;
+        [candidates addObject:@{
+            @"text": trim,
+            @"confidence": @(cand.confidence),
+            @"x": @(cx),
+            @"y": @(cy),
+            @"w": @(w),
+            @"h": @(h)
+        }];
+    }
+
+    if (candidates.count == 0) {
+        NSMutableArray *seen = [NSMutableArray array];
+        for (VNRecognizedTextObservation *o in request.results) {
+            NSArray *tc = [o topCandidates:1];
+            if (tc.count) [seen addObject:((VNRecognizedText *)tc.firstObject).string];
+        }
+        NSString *all = [seen componentsJoinedByString:@" | "];
+        self.lastSeen = all;
+        NSString *msg = [NSString stringWithFormat:@"OCR: no %@ (conf>=%.2f) saw=%@", target, confThreshold, all.length > 120 ? [all substringToIndex:120] : all];
+        LCAutoClickLog(@"%@", msg);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CFTimeInterval now = CACurrentMediaTime();
+            if (now - self.lastNoMatchPanelTime > 3.0) {
+                self.lastNoMatchPanelTime = now;
+                NSString *shortSeen = all.length > 44 ? [[all substringToIndex:44] stringByAppendingString:@"…"] : all;
+                if (shortSeen.length == 0) shortSeen = @"（什么也没看到）";
+                [self.rootVC showPanel:[NSString stringWithFormat:@"没找到「%@」\n画面看到：%@", target, shortSeen]];
+            }
+            self.busy = NO;
+        });
+        return;
+    }
+
+    NSArray *sorted = [candidates sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        double aa = [a[@"w"] doubleValue] * [a[@"h"] doubleValue];
+        double bb = [b[@"w"] doubleValue] * [b[@"h"] doubleValue];
+        if (aa == bb) return [b[@"confidence"] compare:a[@"confidence"]];
+        return (aa > bb) ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    NSDictionary *best = sorted.firstObject;
+    CGFloat x = [best[@"x"] doubleValue];
+    CGFloat y = [best[@"y"] doubleValue];
+    NSString *text = best[@"text"];
+    self.lastOCR = text;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CFTimeInterval now = CACurrentMediaTime();
+        CGFloat wait = [self stepDelay];
+        self.lastTarget = text;
+        self.lastClickTime = now;
+        self.hitCount += 1;
+        self.pendingAdvanceUntil = now + wait;
+        BOOL clickOK = LCClickAtPoint(window, CGPointMake(x, y));
+        NSArray *st = [self steps];
+        NSInteger nextIdx = (self.currentStepIndex + 1) % (NSInteger)st.count;
+        LCAutoClickLog(@"step %ld clicked %@ -> next %@", (long)(self.currentStepIndex+1), text, st[nextIdx]);
+        if (clickOK) {
+            [self.rootVC showPanel:[NSString stringWithFormat:@"已点「%@」\n%0.1f 秒后进入第 %ld/%lu 步：%@", text, wait, (long)(nextIdx+1), (unsigned long)st.count, st[nextIdx]]];
+        } else {
+            [self.rootVC showPanel:@"识别到了，但 HID 点击失败。\n请把 Documents/LCAutoClick.log 发我。"];
+        }
+        self.busy = NO;
+    });
+}
+
+@end
+
+#pragma mark - Window
+
+@implementation LCAutoClickWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self || hit == self.rootViewController.view) return nil;
+    return hit;
+}
+
+@end
+
+#pragma mark - Constructor
+
+__attribute__((constructor)) static void LCAutoClickConstructor(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LCAutoClickLog(@"constructor");
+        [LCAutoClickOverlay shared];
+    });
+}

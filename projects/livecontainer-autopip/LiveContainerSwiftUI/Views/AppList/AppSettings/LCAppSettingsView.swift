@@ -37,6 +37,8 @@ struct LCAppSettingsView: View {
     @State private var errorShow = false
     @State private var errorInfo = ""
     @State private var selectUnusedContainerSheetShow = false
+    @State private var autoClickLogShow = false
+    @State private var autoClickLogText = ""
     
     @EnvironmentObject private var sharedModel : SharedModel
     
@@ -325,6 +327,37 @@ struct LCAppSettingsView: View {
             }
             
             Section {
+                Toggle(isOn: $model.uiAutoClickEnabled) {
+                    Text("画面识别自动点击")
+                }
+                Button("查看 AutoClick 日志") {
+                    let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
+                    let folder = model.uiSelectedContainer?.folderName ?? appInfo.dataUUID ?? ""
+                    let url = base.appendingPathComponent(folder).appendingPathComponent("Documents/LCAutoClick.log")
+                    if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+                        autoClickLogText = text
+                    } else {
+                        autoClickLogText = "还没有日志：\n\(url.path)"
+                    }
+                    autoClickLogShow = true
+                }
+            } header: {
+                Text("自动点击")
+            } footer: {
+                Text("这个开关只决定本 App 是否启用自动点击。要识别什么数字/文字，进 App 后长按悬浮球设置。")
+                if model.uiTweakLoaderInjectFailed {
+                    Text("TweakLoader 注入失败：AutoClick 不会加载。")
+                        .foregroundColor(.red)
+                } else if model.uiDontInjectTweakLoader {
+                    Text("TweakLoader 注入已关闭：AutoClick 不会加载。")
+                        .foregroundColor(.red)
+                } else {
+                    Text("TweakLoader 注入正常。保存后重新启动该 App 生效。")
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Section {
                 NavigationLink {
                     if let supportedLanguage = model.supportedLanguages {
                         Form {
@@ -548,6 +581,24 @@ struct LCAppSettingsView: View {
         }
         .sheet(isPresented: $selectUnusedContainerSheetShow) {
             LCSelectContainerView(isPresent: $selectUnusedContainerSheetShow, delegate: self)
+        }
+        .sheet(isPresented: $autoClickLogShow) {
+            NavigationView {
+                ScrollView {
+                    Text(autoClickLogText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle("AutoClick 日志")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { autoClickLogShow = false }
+                    }
+                }
+            }
         }
         .fileImporter(isPresented: $choosingStorage, allowedContentTypes: [.folder]) { result in
             Task { await importDataStorage(result: result) }

@@ -203,6 +203,7 @@ class LCAppModel: ObservableObject, Hashable {
         self.uiSelected32BitEmulator = appInfo.selected32BitEmulator ?? ""
         self.uiSpoofSDKVersion = appInfo.spoofSDKVersion
         self.uiRemark = appInfo.remark ?? ""
+        self.uiAutoClickEnabled = appInfo.autoClickEnabled
         self.uiIs32bit = appInfo.is32bit
         self.uiIs32bitEmulator = appInfo.is32bitEmulator
         for container in uiContainers {

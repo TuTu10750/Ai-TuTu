@@ -153,6 +153,15 @@
     [self save];
 }
 
+- (bool)autoClickEnabled {
+    return [_info[@"LCAutoClickEnabled"] boolValue];
+}
+
+- (void)setAutoClickEnabled:(bool)enabled {
+    _info[@"LCAutoClickEnabled"] = @(enabled);
+    [self save];
+}
+
 - (NSString*)selectedLanguage {
     return _info[@"LCSelectedLanguage"];
 }
