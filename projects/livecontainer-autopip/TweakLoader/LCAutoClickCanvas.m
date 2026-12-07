@@ -834,7 +834,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     UIView *bottom = [[UIView alloc] initWithFrame:CGRectMake(0, frame.size.height - bottomH, frame.size.width, bottomH)];
     bottom.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
     [self addSubview:bottom];
-    NSArray *titles = @[@"＋ 节点", @"适应", @"测一测", @"开始"];
+    NSArray *titles = @[@"＋ 节点", @"适应", @"测一测", @"保存"];
     CGFloat w = frame.size.width / 4.0;
     for (NSInteger i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1116,6 +1116,10 @@ static NSString *LCNodeRegionText(NSString *r) {
     [self reloadCanvas];
 }
 
-- (void)closeTapped { if (self.onCancel) self.onCancel(); }
+- (void)closeTapped {
+    [self saveActivePlanTree];
+    if (self.onSave) self.onSave(self.tree);
+    else if (self.onCancel) self.onCancel();
+}
 
 @end

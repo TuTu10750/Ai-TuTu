@@ -231,7 +231,9 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, strong) CAShapeLayer *spark;
 @property (nonatomic, assign) NSInteger animTick;
 @property (nonatomic, assign) BOOL running;
+@property (nonatomic, assign) BOOL battle;
 @property (nonatomic, assign) BOOL animated;
+- (void)setBattle:(BOOL)battle;
 @end
 
 @implementation LCAutoClickBall
@@ -311,49 +313,40 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    _aura.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, -1, -1)].CGPath;
-    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 1, 1)].CGPath;
-    _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 3, 3)].CGPath;
+    CGFloat d = MIN(self.bounds.size.height, self.bounds.size.width - 14);
+    CGRect circle = CGRectMake(0, 0, d, d);
+    _aura.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, -1, -1)].CGPath;
+    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 1, 1)].CGPath;
+    _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 3, 3)].CGPath;
 
     UIBezierPath *hp = [UIBezierPath bezierPath];
-    [hp moveToPoint:CGPointMake(w*0.10, h*0.42)];
-    [hp addLineToPoint:CGPointMake(w*0.16, h*0.16)];
-    [hp addLineToPoint:CGPointMake(w*0.24, h*0.28)];
-    [hp addLineToPoint:CGPointMake(w*0.30, h*0.05)];
-    [hp addLineToPoint:CGPointMake(w*0.42, h*0.24)];
-    [hp addLineToPoint:CGPointMake(w*0.52, h*0.03)];
-    [hp addLineToPoint:CGPointMake(w*0.62, h*0.24)];
-    [hp addLineToPoint:CGPointMake(w*0.74, h*0.08)];
-    [hp addLineToPoint:CGPointMake(w*0.78, h*0.30)];
-    [hp addLineToPoint:CGPointMake(w*0.90, h*0.20)];
-    [hp addLineToPoint:CGPointMake(w*0.86, h*0.52)];
-    [hp addLineToPoint:CGPointMake(w*0.70, h*0.44)];
-    [hp addLineToPoint:CGPointMake(w*0.32, h*0.44)];
+    [hp moveToPoint:CGPointMake(d*0.18, d*0.40)];
+    [hp addLineToPoint:CGPointMake(d*0.21, d*0.16)];
+    [hp addLineToPoint:CGPointMake(d*0.30, d*0.29)];
+    [hp addLineToPoint:CGPointMake(d*0.36, d*0.08)];
+    [hp addLineToPoint:CGPointMake(d*0.44, d*0.26)];
+    [hp addLineToPoint:CGPointMake(d*0.50, d*0.04)];
+    [hp addLineToPoint:CGPointMake(d*0.56, d*0.26)];
+    [hp addLineToPoint:CGPointMake(d*0.64, d*0.08)];
+    [hp addLineToPoint:CGPointMake(d*0.70, d*0.29)];
+    [hp addLineToPoint:CGPointMake(d*0.79, d*0.16)];
+    [hp addLineToPoint:CGPointMake(d*0.82, d*0.40)];
+    [hp addLineToPoint:CGPointMake(d*0.68, d*0.44)];
+    [hp addLineToPoint:CGPointMake(d*0.32, d*0.44)];
     [hp closePath];
     _hair.path = hp.CGPath;
 
-    _face.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.20, h*0.32, w*0.60, h*0.58)].CGPath;
-    _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.35, h*0.52, w*0.10, h*0.12)].CGPath;
-    _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.57, h*0.52, w*0.10, h*0.12)].CGPath;
-    _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.49, h*0.62, w*0.05, h*0.045)].CGPath;
+    _face.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.24, d*0.35, d*0.52, d*0.50)].CGPath;
+    _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.36, d*0.52, d*0.08, d*0.10)].CGPath;
+    _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.52, d*0.08, d*0.10)].CGPath;
+    _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.485, d*0.63, d*0.03, d*0.028)].CGPath;
 
     UIBezierPath *sm = [UIBezierPath bezierPath];
-    [sm moveToPoint:CGPointMake(w*0.38, h*0.70)];
-    [sm addQuadCurveToPoint:CGPointMake(w*0.64, h*0.70) controlPoint:CGPointMake(w*0.51, h*0.82)];
+    [sm moveToPoint:CGPointMake(d*0.40, d*0.69)];
+    [sm addQuadCurveToPoint:CGPointMake(d*0.60, d*0.69) controlPoint:CGPointMake(d*0.50, d*0.78)];
     _smile.path = sm.CGPath;
-    UIBezierPath *sp = [UIBezierPath bezierPath];
-    [sp moveToPoint:CGPointMake(w*0.82, h*0.04)];
-    [sp addLineToPoint:CGPointMake(w*0.88, h*0.14)];
-    [sp addLineToPoint:CGPointMake(w*0.98, h*0.18)];
-    [sp addLineToPoint:CGPointMake(w*0.88, h*0.24)];
-    [sp addLineToPoint:CGPointMake(w*0.82, h*0.34)];
-    [sp addLineToPoint:CGPointMake(w*0.76, h*0.24)];
-    [sp addLineToPoint:CGPointMake(w*0.66, h*0.18)];
-    [sp addLineToPoint:CGPointMake(w*0.76, h*0.14)];
-    [sp closePath];
-    _spark.path = sp.CGPath;
-    _stateLabel.frame = CGRectMake((w-18)/2.0, h-11, 18, 10);
+    _spark.hidden = YES;
+    _stateLabel.frame = CGRectMake(d + 2, (self.bounds.size.height - 11) / 2.0, 12, 11);
 }
 
 - (void)didMoveToWindow {
@@ -434,10 +427,19 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)setRunning:(BOOL)running {
     _running = running;
+    if (self.battle) { [self setBattle:YES]; return; }
     UIColor *c = running ? [UIColor systemGreenColor] : [UIColor systemGrayColor];
     _ring.strokeColor = c.CGColor;
     _stateLabel.text = running ? @"开" : @"关";
     _stateLabel.backgroundColor = running ? [UIColor systemGreenColor] : [UIColor colorWithWhite:0.0 alpha:0.55];
+}
+
+- (void)setBattle:(BOOL)battle {
+    _battle = battle;
+    UIColor *c = battle ? [UIColor systemOrangeColor] : (self.running ? [UIColor systemGreenColor] : [UIColor systemGrayColor]);
+    _ring.strokeColor = c.CGColor;
+    _stateLabel.text = battle ? @"战" : (self.running ? @"开" : @"关");
+    _stateLabel.backgroundColor = c;
 }
 
 - (void)onTap:(id)sender { [[LCAutoClickOverlay shared] toggleRunning]; }
@@ -612,7 +614,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.view.backgroundColor = [UIColor clearColor];
     self.view.userInteractionEnabled = YES;
 
-    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 52, 150, 44, 44)];
+    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 72, 150, 58, 44)];
     _ball.running = NO;
     [self.view addSubview:_ball];
 
@@ -686,6 +688,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) CFTimeInterval lastNoMatchPanelTime;
 @property (nonatomic, copy) NSString *lastClickedNodeId;
 @property (nonatomic, assign) CFTimeInterval lastClickedTime;
+@property (nonatomic, assign) BOOL battleMode;
+@property (nonatomic, assign) CFTimeInterval lastBattleCheck;
 @property (nonatomic, strong) NSMutableDictionary *tree;
 @property (nonatomic, copy) NSString *currentNodeId;
 @property (nonatomic, assign) NSInteger nodeRetryCount;
@@ -707,6 +711,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)testNode:(NSString *)nodeId;
 - (void)hideCanvas;
+- (BOOL)isBattleText:(NSString *)text;
+- (void)checkBattleImage:(UIImage *)image window:(UIWindow *)win;
 @end
 
 @implementation LCAutoClickOverlay
@@ -756,7 +762,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.rootVC = [LCAutoClickRootVC new];
         self.rootVC.view.frame = host.bounds;
         self.rootVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 30, 150);
+        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 32, 150);
         [host addSubview:self.rootVC.view];
         [self bringBallToFront];
         LCAutoClickLog(@"ball installed in %@ level=%.0f scenes=%lu bounds=%@", NSStringFromClass(host.class), host.windowLevel, (unsigned long)[UIApplication sharedApplication].connectedScenes.count, NSStringFromCGRect(host.bounds));
@@ -777,6 +783,9 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.pendingNextId = nil;
         self.lastClickedNodeId = nil;
         self.lastClickedTime = 0;
+        self.battleMode = NO;
+        self.lastBattleCheck = 0;
+        [self.rootVC.ball setBattle:NO];
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
@@ -793,6 +802,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         [self.timer invalidate];
         self.timer = nil;
         [self.rootVC.ball setRunning:NO];
+        [self.rootVC.ball setBattle:NO];
+        self.battleMode = NO;
         LCAutoClickLog(@"engine stopped");
     });
 }
@@ -811,8 +822,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         onSave:^(NSMutableDictionary *t) {
             [weakSelf saveTree:t];
             [weakSelf hideCanvas];
-            [weakSelf start];
-            [weakSelf.rootVC showPanel:@"已开始"];
+            [weakSelf.rootVC showPanel:@"已保存，点球开始"];
         }
         onTest:^(NSString *nid) { [weakSelf testNode:nid]; }
         onCancel:^{ [weakSelf hideCanvas]; }];
@@ -890,6 +900,22 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         }
         self.lastOCR = nil;
         self.lastSeen = nil;
+    }
+    if (self.battleMode) {
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - self.lastBattleCheck < 2.0) return;
+        self.lastBattleCheck = now;
+        self.busy = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIWindow *win = [self targetWindow];
+            if (!win) { self.busy = NO; return; }
+            UIImage *image = [self captureWindow:win];
+            if (!image) { self.busy = NO; return; }
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                [self checkBattleImage:image window:win];
+            });
+        });
+        return;
     }
     if (!self.tree) self.tree = [self loadTree];
     NSMutableDictionary *node = [self nodeById:self.currentNodeId];
@@ -1153,6 +1179,36 @@ static CGRect LCRegionROI(NSString *region) {
     return CGRectMake(0, 0.03, 1, 0.94);
 }
 
+- (BOOL)isBattleText:(NSString *)text {
+    if (!text.length) return NO;
+    NSString *u = [text uppercaseString];
+    if ([u containsString:@"TURN"]) return YES;
+    if ([u containsString:@"NEXT CHARACTER"]) return YES;
+    if ([u containsString:@"HP"] && [u containsString:@"ATK"]) return YES;
+    if ([u containsString:@"MENU"] && [u containsString:@"DOKKAN"]) return YES;
+    return NO;
+}
+
+- (void)checkBattleImage:(UIImage *)image window:(UIWindow *)win {
+    NSArray *texts = [self recognizeAllTexts:image];
+    NSString *all = [texts componentsJoinedByString:@" | "];
+    BOOL battle = [self isBattleText:all];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.busy = NO;
+        if (battle) {
+            self.lastBattleCheck = CACurrentMediaTime();
+            [self.rootVC.ball setBattle:YES];
+            LCAutoClickLog(@"battle still active");
+        } else {
+            self.battleMode = NO;
+            self.lastBattleCheck = 0;
+            [self.rootVC.ball setBattle:NO];
+            [self.rootVC showPanel:@"战斗结束，继续"];
+            LCAutoClickLog(@"battle ended");
+        }
+    });
+}
+
 - (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win {
     NSInteger currentOrder = [node[@"order"] integerValue];
     NSArray *allNodes = self.tree[@"nodes"];
@@ -1183,6 +1239,23 @@ static CGRect LCRegionROI(NSString *region) {
         return;
     }
 
+    NSMutableArray *seenAll = [NSMutableArray array];
+    for (VNRecognizedTextObservation *o in request.results) {
+        NSArray *tc = [o topCandidates:1];
+        if (tc.count) [seenAll addObject:((VNRecognizedText *)tc.firstObject).string];
+    }
+    NSString *allText = [seenAll componentsJoinedByString:@" | "];
+    if ([self isBattleText:allText]) {
+        self.battleMode = YES;
+        self.lastBattleCheck = CACurrentMediaTime();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.busy = NO;
+            [self.rootVC.ball setBattle:YES];
+            [self.rootVC showPanel:@"检测到对战中，暂停点击"];
+            LCAutoClickLog(@"battle detected, pause clicking");
+        });
+        return;
+    }
     CGFloat imgW = image.size.width, imgH = image.size.height;
     CGFloat sx = imgW / MAX(1.0, win.bounds.size.width);
     CGFloat sy = imgH / MAX(1.0, win.bounds.size.height);
