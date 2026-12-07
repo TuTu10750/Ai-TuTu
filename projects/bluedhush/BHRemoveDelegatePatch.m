@@ -9,6 +9,8 @@
 //   ④ 首屏触发器滚动中不消耗：BHRemove.m 的 BHKickRelayoutIfNeeded 里，滚动中直接 return 且不更新计数。
 //
 #import "BHRemove.h"
+#import "BHSettings.h"
+#import "BHSettingsKeys.h"
 #import <objc/runtime.h>
 #import <UIKit/UIKit.h>
 extern void BHLog(NSString *fmt, ...);
@@ -69,9 +71,17 @@ static BOOL BHHostPageClass(NSString *name) {
 #pragma mark - UITableView delegate
 
 // §3.2 比 willDisplay 更早介入：cellForRowAtIndexPath 里先把目标行 hidden（不等 willDisplay）
-static id (*orig_table_cellForRow)(id, SEL, UITableView *, NSIndexPath *);
+// REV7 §1.1：与其它 5 个 handler 一致，取 orig 走 BHOrigIMPForInstance（按定义方类存、沿父类链查）。
+// 不再用文件级全局指针（那是 REV1 缺陷 #1 的翻版，恒为 NULL → 返回 nil cell → UIKit 抛异常）。
 static id bh_table_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
-    id cell = orig_table_cellForRow ? orig_table_cellForRow(self, _cmd, tv, ip) : nil;
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (!o) {
+        // 该类原本没实现 cellForRow：我们不该替宿主造 cell。退回“调 super 链 / 返回 nil”，
+        // 但更安全的是直接返回 nil 并让 UIKit 报错前先记日志——实践中走不到（见 BHPatchClass 的 addMissing 分支）
+        BHLog(@"[BHRemove] cellForRow: no orig on %@", NSStringFromClass([self class]));
+        return nil;
+    }
+    id cell = ((id (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
     if (cell) [BHRemove handleTableCell:cell indexPath:ip container:tv];
     return cell;
 }
@@ -122,7 +132,7 @@ static void BHPatchClass(Class cls) {
     struct { SEL sel; IMP imp; const char *types; } specs[] = {
         { @selector(tableView:willDisplayCell:forRowAtIndexPath:), (IMP)bh_table_willDisplay, "v@:@@@" },
         { @selector(tableView:heightForRowAtIndexPath:), (IMP)bh_table_heightRow, "d@:@@" },
-        { @selector(tableView:cellForRowAtIndexPath:), (IMP)bh_table_cellForRow, "@@:@@" },
+        { @selector(tableView:cellForRowAtIndexPath:), (IMP)bh_table_cellForRow, "@@:@@" },   // REV7：未实现时不补（见下）
         { @selector(collectionView:willDisplayCell:forItemAtIndexPath:), (IMP)bh_coll_willDisplay, "v@:@@@" },
         { @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:), (IMP)bh_coll_willDisplaySupp, "v@:@@@@" },
         { @selector(collectionView:layout:sizeForItemAtIndexPath:), (IMP)bh_coll_sizeItem, "{CGSize=dd}@:@@@" },
@@ -132,6 +142,12 @@ static void BHPatchClass(Class cls) {
         SEL sel = specs[i].sel;
         Method m = class_getInstanceMethod(cls, sel);
         if (!m) {
+            // REV7 §1.1：cellForRow 没实现时**不补**——给它补一个实现会把「宿主本来由 dataSource 提供的 cell」
+            // 换成我们的 nil，UIKit 直接抛 NSInternalInconsistencyException。只补纯通知型（willDisplay 类）。
+            if (sel == @selector(tableView:cellForRowAtIndexPath:)) {
+                BHLog(@"[BHRemove] skip addMissing cellForRow on %@", key);
+                continue;
+            }
             // REV4 1.3：没实现也补一个再 patch（BDSessionCallLiveItemCell 的 delegate 就属于这种），
             // 否则 willDisplay 永远不开火。补的时候没有原实现，orig 为 NULL，回退逻辑已内置。
             BHStoreOrig(cls, sel, NULL);
@@ -177,36 +193,81 @@ static void bh_setCollDelegate(id self, SEL _cmd, id delegate) {
     BHPatchClass([delegate class]);
 }
 
-// §2.3 聊天 header 高度归零：旧料里 BDSessionListHeader1 有 p_baseHeaderHeight / p_callListHeaderHeightWithTip: /
-// p_updateHeaderHeight。先用 class_getInstanceMethod 验存在性，存在才钩；不存在就跳过（delegate 高度路兜底）。
-static BOOL gBHChatHeaderProbed = NO;
-static void BHProbeChatHeader(void) {
-    if (gBHChatHeaderProbed) return;
-    gBHChatHeaderProbed = YES;
-    Class c = NSClassFromString(@"BDSessionListHeader1");
-    if (!c) { BHLog(@"[BHRemove] chat header: BDSessionListHeader1 absent"); return; }
-    NSArray *sels = @[@"p_baseHeaderHeight", @"p_callListHeaderHeightWithTip:", @"p_updateHeaderHeight"];
-    for (NSString *n in sels) {
-        SEL s = NSSelectorFromString(n);
-        Method m = class_getInstanceMethod(c, s);
-        BHLog(@"[BHRemove] chat header method %@: %@", n, m ? @"exists" : @"absent");
-        if (m) {
-            IMP o = method_getImplementation(m);
-            if ([n isEqualToString:@"p_baseHeaderHeight"] || [n hasPrefix:@"p_callListHeaderHeightWithTip"]) {
-                IMP ni = imp_implementationWithBlock(^CGFloat(id self_) {
-                    // 内容全清（目标卡全 hidden）时返回 0
-                    return 0.0;
-                });
-                method_setImplementation(m, ni);
-                (void)o;
-            }
-        }
+// §2.3 REV7：聊天 header 高度 —— 带开关、可恢复、按定义方类替换、不丢参数。
+//   - 开关全开时才可能归零；关掉 no_dating_banner 立即走原实现（不重启 App 即恢复）
+//   - orig 按「定义方类」存进 gBHOrigIMPs，可沿父类链查回
+//   - p_callListHeaderHeightWithTip: 的签名保留第一个参数（tip），不丢
+
+// 目标卡是否全清（聊天两卡都没显示 → header 内容为空 → 高度可归零）
+static BOOL BHChatHeaderContentEmpty(void) {
+    UIWindow *host = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]] ||
+            sc.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) { if (w.isKeyWindow) { host = w; break; } }
+        if (host) break;
     }
+    if (!host) return NO;
+    BOOL sawHeader = NO;
+    BOOL sawVisibleCard = NO;
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
+    while (stack.count) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        NSString *cls = NSStringFromClass([v class]);
+        if ([cls isEqualToString:@"BDSessionCallLiveHeader"]) sawHeader = YES;
+        if ([cls isEqualToString:@"BDSessionCallLiveCardView"] && !v.hidden && v.alpha > 0.01) sawVisibleCard = YES;
+        for (UIView *s in v.subviews) [stack addObject:s];
+    }
+    return sawHeader && !sawVisibleCard;
 }
 
+static CGFloat bh_chatHeaderHeight(id self, SEL _cmd) {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
+        return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+    }
+    if (BHChatHeaderContentEmpty()) return 0.0;
+    return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+}
+
+static CGFloat bh_chatHeaderHeightWithTip(id self, SEL _cmd, id tip) {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
+        return o ? ((CGFloat (*)(id, SEL, id))o)(self, _cmd, tip) : 0.0;
+    }
+    if (BHChatHeaderContentEmpty()) return 0.0;
+    return o ? ((CGFloat (*)(id, SEL, id))o)(self, _cmd, tip) : 0.0;
+}
+
+static void BHProbeChatHeader(void) {
+    Class c = NSClassFromString(@"BDSessionListHeader1");
+    if (!c) { BHLog(@"[BHRemove] chat header: BDSessionListHeader1 absent"); return; }
+    struct { NSString *name; IMP imp; const char *types; } specs[] = {
+        { @"p_baseHeaderHeight", (IMP)bh_chatHeaderHeight, "d@:" },
+        { @"p_callListHeaderHeightWithTip:", (IMP)bh_chatHeaderHeightWithTip, "d@:@" },
+    };
+    for (size_t i = 0; i < sizeof(specs)/sizeof(specs[0]); i++) {
+        SEL sel = NSSelectorFromString(specs[i].name);
+        Method m = class_getInstanceMethod(c, sel);
+        BHLog(@"[BHRemove] chat header method %@: %@", specs[i].name, m ? @"exists" : @"absent");
+        if (!m) continue;
+        IMP cur = method_getImplementation(m);
+        if (cur == specs[i].imp) { continue; }   // 已 patch
+        // 定义方类：不是自己就直接 patch 自己（class_addMethod 只影响该类），不碰父类方法表
+        const char *types = method_getTypeEncoding(m);
+        Class defCls = BHDefiningClass(c, sel);
+        if (defCls == c) {
+            method_setImplementation(m, specs[i].imp);
+        } else {
+            class_addMethod(c, sel, specs[i].imp, types ? types : specs[i].types);
+        }
+        BHLog(@"[BHRemove] chat header patched %@ (def=%@)", specs[i].name, NSStringFromClass(defCls));
+    }
+}
 __attribute__((constructor))
 static void BHRemoveDelegateInstall(void) {
-    BHProbeChatHeader();
+    BHProbeChatHeader();   // REV7：带开关与恢复
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SEL ts = @selector(setDelegate:);
