@@ -556,7 +556,8 @@ static NSString *LCNodeRegionText(NSString *r) {
                       onSelect:(void (^)(NSString *planId))onSelect
                         onNew:(void (^)(NSString *name))onNew
                      onRename:(void (^)(NSString *name))onRename
-                     onDelete:(void (^)(void))onDelete;
+                     onDelete:(void (^)(void))onDelete
+                       onLoop:(void (^)(NSInteger loop))onLoop;
 @end
 
 @interface LCAutoClickPlanPanel ()
@@ -564,13 +565,14 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, copy) void (^onNewBlock)(NSString *name);
 @property (nonatomic, copy) void (^onRenameBlock)(NSString *name);
 @property (nonatomic, copy) void (^onDeleteBlock)(void);
+@property (nonatomic, copy) void (^onLoopBlock)(NSInteger loop);
 @property (nonatomic, assign) BOOL deleteConfirm;
 @end
 
 @implementation LCAutoClickPlanPanel
 - (instancetype)initWithFrame:(CGRect)frame plans:(NSArray<NSMutableDictionary *> *)plans activeId:(NSString *)activeId
                       onSelect:(void (^)(NSString *))onSelect onNew:(void (^)(NSString *))onNew
-                     onRename:(void (^)(NSString *))onRename onDelete:(void (^)(void))onDelete {
+                     onRename:(void (^)(NSString *))onRename onDelete:(void (^)(void))onDelete onLoop:(void (^)(NSInteger))onLoop {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.98];
@@ -601,10 +603,29 @@ static NSString *LCNodeRegionText(NSString *r) {
     nameField.tag = 301;
     [self addSubview:nameField];
 
+    UITextField *loopField = [[UITextField alloc] initWithFrame:CGRectMake(12, 94, frame.size.width - 90, 30)];
+    loopField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    loopField.textColor = UIColor.whiteColor;
+    loopField.font = [UIFont systemFontOfSize:12];
+    loopField.layer.cornerRadius = 8;
+    loopField.placeholder = @"循环次数 0=无限";
+    loopField.keyboardType = UIKeyboardTypeNumberPad;
+    loopField.tag = 304;
+    [self addSubview:loopField];
+    UIButton *loopSave = [UIButton buttonWithType:UIButtonTypeSystem];
+    loopSave.frame = CGRectMake(frame.size.width - 74, 94, 62, 30);
+    [loopSave setTitle:@"存循环" forState:UIControlStateNormal];
+    [loopSave setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    loopSave.titleLabel.font = [UIFont boldSystemFontOfSize:10.5];
+    loopSave.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
+    loopSave.layer.cornerRadius = 8;
+    [loopSave addTarget:self action:@selector(loopTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:loopSave];
+
     NSArray *titles = @[@"新建方案", @"重命名当前", @"删除当前"];
     for (NSInteger i = 0; i < 3; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(12 + i * ((frame.size.width - 24) / 3.0), 96, (frame.size.width - 24) / 3.0 - 4, 34);
+        b.frame = CGRectMake(12 + i * ((frame.size.width - 24) / 3.0), 136, (frame.size.width - 24) / 3.0 - 4, 34);
         [b setTitle:titles[i] forState:UIControlStateNormal];
         [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont boldSystemFontOfSize:10.5];
@@ -615,7 +636,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         [self addSubview:b];
     }
 
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 138, frame.size.width, frame.size.height - 138)];
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 180, frame.size.width, frame.size.height - 180)];
     UIStackView *stack = [[UIStackView alloc] init];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 6;
@@ -629,7 +650,10 @@ static NSString *LCNodeRegionText(NSString *r) {
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-24]
     ]];
     [self addSubview:scroll];
-    for (NSMutableDictionary *plan in plans) if ([plan[@"id"] isEqualToString:activeId]) current.text = [NSString stringWithFormat:@"当前：%@", plan[@"name"]];
+    for (NSMutableDictionary *plan in plans) if ([plan[@"id"] isEqualToString:activeId]) {
+        current.text = [NSString stringWithFormat:@"当前：%@", plan[@"name"]];
+        loopField.text = [NSString stringWithFormat:@"%ld", (long)[plan[@"loop"] integerValue]];
+    }
     for (NSMutableDictionary *plan in plans) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         BOOL active = [plan[@"id"] isEqualToString:activeId];
@@ -651,10 +675,17 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.onNewBlock = onNew;
     self.onRenameBlock = onRename;
     self.onDeleteBlock = onDelete;
+    self.onLoopBlock = onLoop;
     (void)ws;
     return self;
 }
 - (NSString *)nameText { return [(UITextField *)[self viewWithTag:301] text] ?: @""; }
+- (void)loopTapped {
+    NSInteger loop = [[(UITextField *)[self viewWithTag:304] text] integerValue];
+    if (self.onLoopBlock) self.onLoopBlock(loop);
+    [self removeFromSuperview];
+}
+
 - (void)planTapped:(UIButton *)b { if (self.onPick) self.onPick(b.accessibilityIdentifier); [self removeFromSuperview]; }
 - (void)actionTapped:(UIButton *)b {
     NSInteger i = b.tag - 310;
@@ -718,7 +749,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     if (tdata) tree = [NSJSONSerialization JSONObjectWithData:tdata options:NSJSONReadingMutableContainers error:nil];
     if (![tree isKindOfClass:NSMutableDictionary.class]) tree = [self treeFromSteps:@[@"2"]];
     NSString *pid = [NSUUID UUID].UUIDString;
-    NSMutableDictionary *plan = [@{@"id": pid, @"name": @"默认方案", @"tree": tree} mutableCopy];
+    NSMutableDictionary *plan = [@{@"id": pid, @"name": @"默认方案", @"loop": @0, @"tree": tree} mutableCopy];
     store = [@{@"plans": [@[plan] mutableCopy], @"active": pid} mutableCopy];
     [self savePlanStore:store];
     return store;
@@ -1064,7 +1095,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         onNew:^(NSString *name) {
             [ws saveActivePlanTree];
             NSString *pid = [NSUUID UUID].UUIDString;
-            NSMutableDictionary *newPlan = [@{@"id": pid, @"name": name ?: @"新方案", @"tree": [ws.class treeFromSteps:@[@"新步骤"]]} mutableCopy];
+            NSMutableDictionary *newPlan = [@{@"id": pid, @"name": name ?: @"新方案", @"loop": @0, @"tree": [ws.class treeFromSteps:@[@"新步骤"]]} mutableCopy];
             [ws.plans addObject:newPlan];
             ws.activePlanId = pid;
             [ws loadPlanTree];
@@ -1072,6 +1103,10 @@ static NSString *LCNodeRegionText(NSString *r) {
         }
         onRename:^(NSString *name) {
             for (NSMutableDictionary *p in ws.plans) if ([p[@"id"] isEqualToString:ws.activePlanId]) { p[@"name"] = name ?: @"方案"; break; }
+            [ws.class savePlanStore:ws.planStore];
+        }
+        onLoop:^(NSInteger loop) {
+            for (NSMutableDictionary *p in ws.plans) if ([p[@"id"] isEqualToString:ws.activePlanId]) { p[@"loop"] = @(loop); break; }
             [ws.class savePlanStore:ws.planStore];
         }
         onDelete:^(void) {

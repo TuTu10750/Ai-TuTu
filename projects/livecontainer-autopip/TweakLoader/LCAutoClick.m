@@ -691,6 +691,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) BOOL battleMode;
 @property (nonatomic, assign) CFTimeInterval lastBattleCheck;
 @property (nonatomic, assign) NSInteger battleMissCount;
+@property (nonatomic, assign) NSInteger planLoop;
+@property (nonatomic, assign) NSInteger completedRounds;
 @property (nonatomic, strong) NSMutableDictionary *tree;
 @property (nonatomic, copy) NSString *currentNodeId;
 @property (nonatomic, assign) NSInteger nodeRetryCount;
@@ -713,6 +715,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (void)testNode:(NSString *)nodeId;
 - (void)hideCanvas;
 - (BOOL)isBattleText:(NSString *)text;
+- (BOOL)isNonBattleText:(NSString *)text;
 - (void)checkBattleImage:(UIImage *)image window:(UIWindow *)win;
 @end
 
@@ -780,6 +783,13 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.tree = [self loadTree];
         self.currentNodeId = self.tree[@"root"] ?: @"root";
         self.nodeRetryCount = 0;
+        self.planLoop = 0;
+        self.completedRounds = 0;
+        NSMutableDictionary *store = [LCAutoClickCanvasPanel planStore];
+        NSString *active = store[@"active"];
+        for (NSMutableDictionary *p in store[@"plans"]) {
+            if ([p[@"id"] isEqualToString:active]) { self.planLoop = [p[@"loop"] integerValue]; break; }
+        }
         self.pendingAdvanceUntil = 0;
         self.pendingNextId = nil;
         self.lastClickedNodeId = nil;
@@ -1150,6 +1160,14 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
 }
 
 - (void)scheduleNext:(NSString *)nextId after:(double)delay {
+    if (nextId.length && [nextId isEqualToString:self.tree[@"root"]]) {
+        self.completedRounds += 1;
+        if (self.planLoop > 0 && self.completedRounds >= self.planLoop) {
+            [self stop];
+            [self.rootVC showPanel:[NSString stringWithFormat:@"已完成 %ld 轮，停止", (long)self.completedRounds]];
+            return;
+        }
+    }
     if (!nextId.length) {
         [self stop];
         [self.rootVC showPanel:@"流程结束"];
@@ -1194,12 +1212,22 @@ static CGRect LCRegionROI(NSString *region) {
     return NO;
 }
 
+- (BOOL)isNonBattleText:(NSString *)text {
+    if (!text.length) return NO;
+    if ([text containsString:@"出發"] || [text containsString:@"故事"] || [text containsString:@"獎勵"] || [text containsString:@"培育"] || [text containsString:@"挑戰"]) return YES;
+    if ([text containsString:@"主頁"] || [text containsString:@"隊伍"] || [text containsString:@"召喚"] || [text containsString:@"商店"] || [text containsString:@"交換所"]) return YES;
+    if ([text containsString:@"ENEMY LV"] || [text containsString:@"ENEMY Lv"]) return YES;
+    if ([text containsString:@"GO TO"] && [text containsString:@"NEXT LEVEL"]) return YES;
+    return NO;
+}
+
 - (void)checkBattleImage:(UIImage *)image window:(UIWindow *)win {
     NSArray *texts = [self recognizeAllTexts:image];
     NSString *all = [texts componentsJoinedByString:@" | "];
     NSString *upper = [all uppercaseString];
     BOOL resultScreen = [upper containsString:@"CONGRATULATIONS"] || [all containsString:@"過關時間"] || [all containsString:@"过关时间"];
     BOOL battle = [self isBattleText:all] && !resultScreen;
+    BOOL nonBattle = [self isNonBattleText:all];
     dispatch_async(dispatch_get_main_queue(), ^{
         self.busy = NO;
         if (battle) {
@@ -1207,16 +1235,22 @@ static CGRect LCRegionROI(NSString *region) {
             self.lastBattleCheck = CACurrentMediaTime();
             [self.rootVC.ball setBattle:YES];
             LCAutoClickLog(@"battle still active");
+        } else if (resultScreen || nonBattle) {
+            self.battleMode = NO;
+            self.battleMissCount = 0;
+            [self.rootVC.ball setBattle:NO];
+            [self.rootVC showPanel:@"战斗结束，继续"];
+            LCAutoClickLog(@"battle ended by result/nonbattle");
         } else {
             self.battleMissCount += 1;
             self.lastBattleCheck = CACurrentMediaTime();
-            LCAutoClickLog(@"battle miss %ld", (long)self.battleMissCount);
-            if (self.battleMissCount >= 3) {
+            LCAutoClickLog(@"battle uncertain %ld", (long)self.battleMissCount);
+            if (self.battleMissCount >= 6) {
                 self.battleMode = NO;
                 self.battleMissCount = 0;
                 [self.rootVC.ball setBattle:NO];
                 [self.rootVC showPanel:@"战斗结束，继续"];
-                LCAutoClickLog(@"battle ended");
+                LCAutoClickLog(@"battle ended by timeout");
             }
         }
     });
