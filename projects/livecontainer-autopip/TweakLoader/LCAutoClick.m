@@ -29,7 +29,18 @@ void LCAutoClickLog(NSString *format, ...) {
         [LCAutoClickLogLines addObject:line];
         if (LCAutoClickLogLines.count > 500) [LCAutoClickLogLines removeObjectAtIndex:0];
     }
-    NSLog(@"[LCAutoClick] %@", line);
+    NSString *bid = NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName ?: @"?";
+    NSString *tagged = [NSString stringWithFormat:@"[%@] %@", bid, line];
+    NSLog(@"[LCAutoClick] %@", tagged);
+    NSUserDefaults *sharedDefaults = [NSUserDefaults lcSharedDefaults];
+    if (sharedDefaults) {
+        NSMutableArray *sharedLines = [[sharedDefaults arrayForKey:@"LCAutoClickSharedLog"] mutableCopy];
+        if (!sharedLines) sharedLines = [NSMutableArray array];
+        [sharedLines addObject:tagged];
+        if (sharedLines.count > 250) [sharedLines removeObjectsInRange:NSMakeRange(0, sharedLines.count - 250)];
+        [sharedDefaults setObject:sharedLines forKey:@"LCAutoClickSharedLog"];
+        [sharedDefaults synchronize];
+    }
     NSString *logPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/LCAutoClick.log"];
     NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
     @synchronized (LCAutoClickLogLines) {
@@ -594,7 +605,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         [self stop];
         LCAutoClickLog(@"AutoClick ready (manual start)");
     } else {
-        LCAutoClickLog(@"AutoClick disabled");
+        LCAutoClickLog(@"AutoClick disabled guestKeys=%lu", (unsigned long)NSUserDefaults.guestAppInfo.count);
     }
 }
 
@@ -632,7 +643,11 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
-        LCAutoClickLog(@"tree engine started node=%@", self.currentNodeId);
+        NSMutableArray *desc = [NSMutableArray array];
+        for (NSDictionary *n in self.tree[@"nodes"]) {
+            [desc addObject:[NSString stringWithFormat:@"%ld:%@", (long)[n[@"order"] integerValue], n[@"title"] ?: @""]];
+        }
+        LCAutoClickLog(@"engine start node=%@ enabled=%d nodes=%@", self.currentNodeId, self.enabled, [desc componentsJoinedByString:@", "]);
     });
 }
 
@@ -1125,8 +1140,7 @@ static CGRect LCRegionROI(NSString *region) {
     });
 }
 - (void)testNode:(NSString *)nodeId {
-    NSMutableDictionary *node = [self nodeById:nodeId];
-    if (!node) return;
+    NSMutableDictionary *node = nodeId.length ? [self nodeById:nodeId] : nil;
     UIWindow *win = [self targetWindow];
     if (!win) return;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1142,7 +1156,7 @@ static CGRect LCRegionROI(NSString *region) {
                 if (all.length > 120) all = [[all substringToIndex:120] stringByAppendingString:@"…"];
                 if (!all.length) all = @"什么也没看到";
                 [self.rootVC.view bringSubviewToFront:self.rootVC.panel];
-                [self.rootVC showPanel:[NSString stringWithFormat:@"%@ 看到：%@", node[@"title"] ?: @"节点", all]];
+                [self.rootVC showPanel:[NSString stringWithFormat:@"%@ 看到：%@", node ? (node[@"title"] ?: @"节点") : @"全屏", all]];
             });
         });
     });

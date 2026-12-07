@@ -583,13 +583,13 @@ struct LCAppSettingsView: View {
                 Text("画面识别自动点击")
             }
             Button("查看 AutoClick 日志") {
-                let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
-                let folder = model.uiSelectedContainer?.folderName ?? appInfo.dataUUID ?? ""
-                let url = base.appendingPathComponent(folder).appendingPathComponent("Documents/LCAutoClick.log")
-                if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
-                    autoClickLogText = text
+                if let arr = LCUtils.appGroupUserDefault.array(forKey: "LCAutoClickSharedLog") as? [String], !arr.isEmpty {
+                    autoClickLogText = arr.joined(separator: "\n")
                 } else {
-                    autoClickLogText = "还没有日志：\n\(url.path)"
+                    let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
+                    let folder = model.uiSelectedContainer?.folderName ?? appInfo.dataUUID ?? ""
+                    let url = base.appendingPathComponent(folder).appendingPathComponent("Documents/LCAutoClick.log")
+                    autoClickLogText = (try? String(contentsOf: url, encoding: .utf8)) ?? "还没有日志：\n\(url.path)"
                 }
                 autoClickLogShow = true
             }

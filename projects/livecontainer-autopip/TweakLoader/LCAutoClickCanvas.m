@@ -707,13 +707,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         self.scroll.contentOffset = CGPointMake(0, MAX(0, maxY));
     }
     else if (idx == 2) {
-        NSString *nid = self.selectedId;
-        if (!nid.length) {
-            for (NSMutableDictionary *n in self.nodes) {
-                if ([n[@"type"] isEqualToString:@"find"]) { nid = n[@"id"]; break; }
-            }
-        }
-        if (nid.length && self.onTest) self.onTest(nid);
+        if (self.onTest) self.onTest(self.selectedId.length ? self.selectedId : nil);
     } else if (idx == 3) {
         self.tree[@"nodes"] = self.nodes;
         if (self.onSave) self.onSave(self.tree);
