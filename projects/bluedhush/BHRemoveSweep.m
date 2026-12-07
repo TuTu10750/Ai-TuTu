@@ -14,6 +14,7 @@
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <UIKit/UIKit.h>
 
 extern void BHLog(NSString *fmt, ...);
@@ -21,6 +22,22 @@ extern void BHLog(NSString *fmt, ...);
 static CFTimeInterval gBHLastSweep = 0.0;
 static const CFTimeInterval kBHSweepInterval = 0.5;
 static NSMutableSet<NSString *> *gBHSweepLogged = nil;
+
+// REV6 §4.1：粉色心形所在 BDPagView —— 必须「父链里有聊天窗口根视图」+ 位置 (378,100)，不许全窗杀 BDPagView
+// （同窗口另有 BDPagView @382,2.5，位置不同，不会误杀）
+static BOOL BHSweepHeartView(UIView *v) {
+    if (![NSStringFromClass([v class]) isEqualToString:@"BDPagView"]) return NO;
+    CGRect f = v.frame;
+    if (!(fabs(f.origin.x - 378.0) < 6.0 && fabs(f.origin.y - 100.0) < 6.0)) return NO;
+    UIView *p = v.superview;
+    while (p) {
+        NSString *pc = NSStringFromClass([p class]);
+        if ([pc hasPrefix:@"BDChat"] || [pc isEqualToString:@"BDSecurityView"] ||
+            [pc isEqualToString:@"BDMessageTableView"]) return YES;
+        p = p.superview;
+    }
+    return NO;
+}
 
 static BOOL BHSweepClass(NSString *cls) {
     if (!cls.length) return NO;
@@ -30,7 +47,19 @@ static BOOL BHSweepClass(NSString *cls) {
            [cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"] ||
            [cls isEqualToString:@"BDSuperCallBannerView4"] ||
            [cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"] ||
-           [cls hasSuffix:@"BDSuperCallBannerPhotoCell"];
+           [cls hasSuffix:@"BDSuperCallBannerPhotoCell"] ||
+           [cls isEqualToString:@"NewKeyBoard"];
+}
+
+// 输入栏心形按钮：NewKeyBoard 内第 4 个 UIButton（x≈301.5,y≈59）——按位置兜底，不按类杀整个键盘
+static BOOL BHSweepKeyboardHeart(UIView *v) {
+    UIView *p = v.superview;
+    while (p && ![NSStringFromClass([p class]) isEqualToString:@"NewKeyBoard"]) p = p.superview;
+    if (!p) return NO;
+    if (![v isKindOfClass:[UIButton class]]) return NO;
+    CGRect f = v.frame;
+    return fabs(f.origin.x - 301.5) < 6.0 && fabs(f.origin.y - 59.0) < 6.0;
+    // 位置兜底：dump 203100 NewKeyBoard 内 301.5,59 是第 5 个按钮（橙红心形）
 }
 
 @implementation BHRemoveSweep
@@ -63,7 +92,27 @@ static BOOL BHSweepClass(NSString *cls) {
                                                       usingBlock:^(NSNotification *n) {
             [BHRemoveSweep sweepNow];
         }];
-        BHLog(@"[BHRemove] sweep installed (didAddSubview throttled 0.5s + activate)");
+        // §8 探查（只记日志，不拨开关）：BDVIPPrivilegeConfigModel is_filter_ads
+        Class cfgCls = NSClassFromString(@"BDVIPPrivilegeConfigModel");
+        if (cfgCls) {
+            id shared = nil;
+            if ([cfgCls respondsToSelector:@selector(sharedInstance)]) {
+                shared = ((id (*)(id, SEL))objc_msgSend)(cfgCls, @selector(sharedInstance));
+            }
+            if (shared && [shared respondsToSelector:@selector(is_filter_ads)]) {
+                BOOL v = ((BOOL (*)(id, SEL))objc_msgSend)(shared, @selector(is_filter_ads));
+                BHLog(@"[BHRemove] probe is_filter_ads = %d", v);
+            } else {
+                BHLog(@"[BHRemove] probe is_filter_ads: absent");
+            }
+        } else {
+            BHLog(@"[BHRemove] probe BDVIPPrivilegeConfigModel: absent");
+        }
+        BHLog(@"[BHRemove] sweep installed (074R6: didAddSubview throttled 0.5s + activate + install-now)");
+        // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [BHRemoveSweep sweepNow];
+        });
     });
 }
 
@@ -72,11 +121,14 @@ static BOOL BHSweepClass(NSString *cls) {
     if (!root || depth > 40) return;
     NSString *cls = NSStringFromClass([root class]);
     BOOL hit = BHSweepClass(cls);
-    if ([cls isEqualToString:@"BDNewNavigationTitleView"] &&
-        [self isNearbyNavTitle:root]) hit = YES;
+    if ([cls isEqualToString:@"BDNewNavigationTitleView"] && [self isNearbyNavTitle:root]) hit = YES;
+    if (BHSweepHeartView(root)) hit = YES;
+    if (BHSweepKeyboardHeart(root)) hit = YES;
+    // NewKeyBoard 自身不藏（会连输入栏一起消失），只藏它里面的心形按钮
+    if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
     if (hit) {
         if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
-            if (!root.hidden) root.hidden = YES;
+            root.hidden = YES;   // 同上：每次都设，不做动作去重
             if (![gBHSweepLogged containsObject:cls]) {
                 [gBHSweepLogged addObject:cls];
                 BHLog(@"[BHRemove] removed %@", cls);
@@ -126,18 +178,21 @@ static BOOL BHSweepClass(NSString *cls) {
         NSString *cls = NSStringFromClass([sub class]);
         BOOL hit = BHSweepClass(cls);
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
-            // 「深圳」在 x=69，「交友」在 x=9；REV5 1.4 加页面限定：必须挂在 BDNewNavigationView 下
             if ([self isNearbyNavTitle:sub]) hit = YES;
         }
+        if (BHSweepHeartView(sub)) hit = YES;
+        if (BHSweepKeyboardHeart(sub)) hit = YES;
+        if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
         if (hit) {
             if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
-                if (!sub.hidden) sub.hidden = YES;
+                // REV6 §2.1：每次遍历都要重新设 hidden=YES —— 宿主会复位 disabled，去重只去重日志
+                sub.hidden = YES;
                 if (![gBHSweepLogged containsObject:cls]) {
                     [gBHSweepLogged addObject:cls];
                     BHLog(@"[BHRemove] removed %@", cls);
                 }
             } else if (sub.hidden) {
-                sub.hidden = NO;   // 开关关了：恢复（重进页面即生效）
+                sub.hidden = NO;
             }
         }
         [self walk:sub depth:depth + 1];
