@@ -1,7 +1,7 @@
-// BHRemove.h — 073 去广三页（按真机 BHViewDump 类名）
-// 只做“隐藏 + 归零尺寸 + 让父容器重排”，全部挂在已有开关上，默认开，不新增 key。
+// BHRemove.h — 074 去广三页（路线 A：展示时机 hidden + reloadData 让行高塌陷）
 #import <UIKit/UIKit.h>
 
 @interface BHRemove : NSObject
 + (void)install;
++ (void)handleView:(UIView *)view;
 @end
