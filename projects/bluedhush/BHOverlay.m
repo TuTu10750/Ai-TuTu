@@ -2079,7 +2079,15 @@ static UIWindow *gBHTrailWindow = nil;
 
 - (UIView *)trailNewMarkContainer {
     UIView *root = gBHTrailWindow.rootViewController.view;
-    UIView *c = [[UIView alloc] initWithFrame:root.bounds];
+    // 069 §3.6：识别器给的是屏幕坐标（窗口原点），而 root view 原点是窗口原点——
+    // 068 直接把屏幕坐标塞进 root 坐标空间，导致 5 条点按坐标越界（x 差 349 等）。
+    // 容器原点平移到 root 在屏幕上的原点，标记坐标即可直接用屏幕坐标。
+    CGRect rootInScreen = [root convertRect:root.bounds toView:nil];
+    UIView *c = [[UIView alloc] initWithFrame:CGRectMake(rootInScreen.origin.x,
+                                                         rootInScreen.origin.y,
+                                                         root.bounds.size.width,
+                                                         root.bounds.size.height)];
+    c.clipsToBounds = NO;
     c.backgroundColor = [UIColor clearColor];
     c.userInteractionEnabled = NO;
     c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
