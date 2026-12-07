@@ -95,6 +95,8 @@ static void bh_table_willDisplay(id self, SEL _cmd, UITableView *tv, UITableView
 static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     if ([BHRemove isTargetIndexPath:ip container:tv]) return 0.0;
+    // REV9 §1.2：空 plain cell（身边 3 个空壳）高度归零
+    if ([BHRemove isEmptyPlainCellAtIndexPath:ip container:tv]) return 0.0;
     if (o) return ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
     return tv.rowHeight;   // 回退值：宿主没实现该方法时，等价于表默认行高
 }
@@ -198,7 +200,9 @@ static void bh_setCollDelegate(id self, SEL _cmd, id delegate) {
 //   - orig 按「定义方类」存进 gBHOrigIMPs，可沿父类链查回
 //   - p_callListHeaderHeightWithTip: 的签名保留第一个参数（tip），不丢
 
-// 目标卡是否全清（聊天两卡都没显示 → header 内容为空 → 高度可归零）
+// REV9 §1.3：判据改成“header 内除菜单/提示外只剩目标卡” —— 不依赖卡片瞬时 hidden（宿主会重建、hidden 会翻转）。
+// 只要 header 存在、且它的直接子视图里除 BDTipViewContainer / BDSessionListMenuView 之外，
+// 剩下的可见内容全部属于目标卡类（BDSessionCallLiveCardView / ItemCell），就算“内容为空”。
 static BOOL BHChatHeaderContentEmpty(void) {
     UIWindow *host = nil;
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
@@ -208,18 +212,39 @@ static BOOL BHChatHeaderContentEmpty(void) {
         if (host) break;
     }
     if (!host) return NO;
-    BOOL sawHeader = NO;
-    BOOL sawVisibleCard = NO;
+    UIView *header = nil;
     NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
     while (stack.count) {
         UIView *v = [stack lastObject];
         [stack removeLastObject];
-        NSString *cls = NSStringFromClass([v class]);
-        if ([cls isEqualToString:@"BDSessionCallLiveHeader"]) sawHeader = YES;
-        if ([cls isEqualToString:@"BDSessionCallLiveCardView"] && !v.hidden && v.alpha > 0.01) sawVisibleCard = YES;
+        if ([NSStringFromClass([v class]) isEqualToString:@"BDSessionCallLiveHeader"]) { header = v; break; }
         for (UIView *s in v.subviews) [stack addObject:s];
     }
-    return sawHeader && !sawVisibleCard;
+    if (!header) return NO;
+    // 遍历 header 全部后代，找“非菜单/非提示/非目标卡”的可见内容
+    BOOL hasOtherVisible = NO;
+    NSMutableArray *st2 = [NSMutableArray arrayWithObject:header];
+    while (st2.count) {
+        UIView *v = [st2 lastObject];
+        [st2 removeLastObject];
+        if (v.hidden || v.alpha < 0.01) continue;
+        NSString *cls = NSStringFromClass([v class]);
+        BOOL isMenu = [cls containsString:@"MenuView"] || [cls containsString:@"BDTipViewContainer"];
+        BOOL isTarget = [cls containsString:@"BDSessionCallLiveCardView"] ||
+                        [cls containsString:@"BDSessionCallLiveItemCell"] ||
+                        [cls isEqualToString:@"BDSessionCallLiveHeader"] ||
+                        [cls isEqualToString:@"UICollectionView"] ||
+                        [cls isEqualToString:@"UIView"] ||
+                        [cls isEqualToString:@"UIImageView"] ||
+                        [cls isEqualToString:@"UILabel"] ||
+                        [cls isEqualToString:@"UIButton"] ||
+                        [cls isEqualToString:@"UIButtonLabel"] ||
+                        [cls isEqualToString:@"BDPagView"] ||
+                        [cls isEqualToString:@"PAGView"];
+        if (!isMenu && !isTarget) hasOtherVisible = YES;
+        for (UIView *s in v.subviews) [st2 addObject:s];
+    }
+    return !hasOtherVisible;
 }
 
 static CGFloat bh_chatHeaderHeight(id self, SEL _cmd) {
@@ -229,6 +254,39 @@ static CGFloat bh_chatHeaderHeight(id self, SEL _cmd) {
     }
     if (BHChatHeaderContentEmpty()) return 0.0;
     return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+}
+
+// REV9 §1.3：藏卡后主动让外层表重算 header 高（重设 tableHeaderView —— 一次、非滚动、幂等）。
+// 高度一旦定下就粘住，所以藏完卡必须主动触发一次重查，否则表按原高预留 241pt。
+void BHChatKickHeaderRelayout(void) {
+    UIWindow *host = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]] ||
+            sc.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) { if (w.isKeyWindow) { host = w; break; } }
+        if (host) break;
+    }
+    if (!host) return;
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
+    while (stack.count) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        if ([v isKindOfClass:[UITableView class]]) {
+            UITableView *tv = (UITableView *)v;
+            UIView *h = tv.tableHeaderView;
+            if (h && [NSStringFromClass([h class]) isEqualToString:@"BDSessionCallLiveHeader"]) {
+                if (tv.isTracking || tv.isDragging || tv.isDecelerating) return;
+                CGRect f = h.frame;
+                if (f.size.height < 1.0) return;   // 已归零，不重复写
+                f.size.height = 0.0;
+                h.frame = f;
+                tv.tableHeaderView = h;
+                BHLog(@"[BHRemove] chat header relayout: headerH -> 0");
+                return;
+            }
+        }
+        for (UIView *s in v.subviews) [stack addObject:s];
+    }
 }
 
 static CGFloat bh_chatHeaderHeightWithTip(id self, SEL _cmd, id tip) {
