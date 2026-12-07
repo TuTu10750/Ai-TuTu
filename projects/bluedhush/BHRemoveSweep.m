@@ -44,6 +44,9 @@ static BOOL BHSweepClass(NSString *cls) {
             IMP orig = method_getImplementation(m);
             IMP newImp = imp_implementationWithBlock(^(UIView *self, UIView *sub) {
                 ((void (*)(id, SEL, UIView *))orig)(self, @selector(didAddSubview:), sub);
+                // REV5 1.2：全量遍历被节流挡住时，新加进来的子视图**本身立刻检查**（只看它自己的子树），
+                // 这样 BDSuperCallBannerView4 加入瞬间就被 catch，不等下一轮全量遍历。
+                [BHRemoveSweep inspectSubtree:sub depth:0];
                 [BHRemoveSweep sweepThrottled];
             });
             method_setImplementation(m, newImp);
@@ -62,6 +65,37 @@ static BOOL BHSweepClass(NSString *cls) {
         }];
         BHLog(@"[BHRemove] sweep installed (didAddSubview throttled 0.5s + activate)");
     });
+}
+
+// 只走一个新加入子视图的子树（深度上限 40），命中就藏；不碰布局
++ (void)inspectSubtree:(UIView *)root depth:(NSInteger)depth {
+    if (!root || depth > 40) return;
+    NSString *cls = NSStringFromClass([root class]);
+    BOOL hit = BHSweepClass(cls);
+    if ([cls isEqualToString:@"BDNewNavigationTitleView"] &&
+        [self isNearbyNavTitle:root]) hit = YES;
+    if (hit) {
+        if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
+            if (!root.hidden) root.hidden = YES;
+            if (![gBHSweepLogged containsObject:cls]) {
+                [gBHSweepLogged addObject:cls];
+                BHLog(@"[BHRemove] removed %@", cls);
+            }
+        }
+    }
+    for (UIView *sub in root.subviews) [self inspectSubtree:sub depth:depth + 1];
+}
+
+// REV5 1.4：深圳判定加页面限定——必须挂在 BDNewNavigationView 的祖先链里
++ (BOOL)isNearbyNavTitle:(UIView *)view {
+    CGFloat x = view.frame.origin.x;
+    if (!(x > 40.0 && x < 120.0)) return NO;
+    UIView *p = view.superview;
+    while (p) {
+        if ([NSStringFromClass([p class]) isEqualToString:@"BDNewNavigationView"]) return YES;
+        p = p.superview;
+    }
+    return NO;
 }
 
 + (void)sweepThrottled {
@@ -92,8 +126,8 @@ static BOOL BHSweepClass(NSString *cls) {
         NSString *cls = NSStringFromClass([sub class]);
         BOOL hit = BHSweepClass(cls);
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
-            CGFloat x = sub.frame.origin.x;
-            if (x > 40.0 && x < 120.0) hit = YES;   // 「深圳」在 x=69；「交友」在 x=9，绝不动
+            // 「深圳」在 x=69，「交友」在 x=9；REV5 1.4 加页面限定：必须挂在 BDNewNavigationView 下
+            if ([self isNearbyNavTitle:sub]) hit = YES;
         }
         if (hit) {
             if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
