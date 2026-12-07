@@ -1,29 +1,40 @@
-// BHRemoveDelegatePatch.m — 074 REV1
+// BHRemoveDelegatePatch.m — 074 REV2
 //
-// 074 的错误：把 willDisplayCell:forRowAtIndexPath: 钩在 UITableView / UICollectionView 自己身上。
-//   这对方法根本不存在于表/集合视图类上 —— UIKit 发的是
-//     -[<UITableViewDelegate> tableView:willDisplayCell:forRowAtIndexPath:]（3 参数，第一个是表本身）
-//   所以 074 的 handleView: 一次都不会被调用。
-//
-// REV1 改成：
-//   1. 拦截 -[UITableView setDelegate:] / -[UICollectionView setDelegate:]，对设进来的 delegate 对象
-//      做运行时方法替换（只对“本来实现了该方法”的 delegate 装，没实现的不碰）；
-//   2. 只对宿主三页的容器生效（收窄条件见方注释）：
-//        - UITableView：dataSource/delegate 类名包含 BDNearby / BDSession / BDMine，或它的 cell 里出现过目标类
-//        - UICollectionView：delegate/dataSource 类名包含 BDMine / BDSession / BDNearby
-//      收窄失败时不装（宁可不去，也不全 App 无差别 swizzle）；
-//   3. 同时换掉高度/size 的三个方法，让目标行高度真的塌成 0（074 的白洞死穴）：
-//        tableView:heightForRowAtIndexPath:            → 返回 0
-//        collectionView:layout:sizeForItemAtIndexPath: → 返回 CGSizeZero
+// REV1 的四个缺陷（父侧核查结论）逐条修：
+//   ① orig_* 是文件级全局，每 patch 一个 delegate 类就覆盖一次；子类继承已 patch 的父类时
+//      class_getInstanceMethod 拿到的是 bh_* 自己，再 setImplementation 一次 → bh_* 调 orig_* 等于调自己 → 栈溢出。
+//      改为：原实现按「类 + selector」存在 NSMapTable 里；patch 前先判当前 IMP 是不是 bh_* 自身（子类已继承），是就跳过。
+//   ② 高度/size 方法里不查开关、缓存不清 → 关掉开关也塌。改为：方法入口先查开关，关了直接走原实现。
+//   ③ 补充视图把整个容器标成目标 → 整页 cell 全变 0。改为：只缓存 (容器, elementKind, indexPath)，
+//      isTargetIndexPath 只认缓存的 indexPath，其余一律原实现。
+//   ④ 首屏第一帧塌不掉：首次缓存后对容器做一次有界重查（非滚动时一次 beginUpdates/endUpdates）。
 //
 #import "BHRemove.h"
 #import <objc/runtime.h>
 #import <UIKit/UIKit.h>
 
+// 原实现：key 为 "类名::selector"，value 为 IMP 的 NSValue
+static NSMapTable<NSString *, NSValue *> *gBHOrigIMPs = nil;
+static NSMutableSet<NSString *> *gBHPatchedClasses = nil;
 
-static NSMutableSet<NSString *> *gBHPatched = nil;   // 已 swizzle 的 delegate 类名
+static NSString *BHOrigKey(Class cls, SEL sel) {
+    return [NSString stringWithFormat:@"%@::%@", NSStringFromClass(cls), NSStringFromSelector(sel)];
+}
 
-// 收窄：只动宿主三页相关的容器/delegate
+static IMP BHOrigIMP(Class cls, SEL sel) {
+    if (!gBHOrigIMPs) return NULL;
+    NSValue *v = [gBHOrigIMPs objectForKey:BHOrigKey(cls, sel)];
+    return v ? [v pointerValue] : NULL;
+}
+
+static void BHStoreOrig(Class cls, SEL sel, IMP imp) {
+    if (!gBHOrigIMPs) gBHOrigIMPs = [NSMapTable strongToStrongObjectsMapTable];
+    [gBHOrigIMPs setObject:[NSValue valueWithPointer:imp] forKey:BHOrigKey(cls, sel)];
+}
+
+// 是否为“已 patch 过的同类实现”（子类继承了父类的 patch → 当前 IMP 就是我们的 bh_*）
+
+// 收窄：只动宿主三页相关的 delegate
 static BOOL BHHostPageClass(NSString *name) {
     if (!name.length) return NO;
     return [name containsString:@"BDNearby"] ||
@@ -32,82 +43,75 @@ static BOOL BHHostPageClass(NSString *name) {
            [name containsString:@"BDChat"];
 }
 
-static BOOL BHDidPatch(Class cls) {
-    if (!cls) return NO;
-    if (!gBHPatched) gBHPatched = [NSMutableSet set];
-    NSString *key = NSStringFromClass(cls);
-    if ([gBHPatched containsObject:key]) return YES;   // 同一方法只装一套钩子
-    [gBHPatched addObject:key];
-    return NO;
-}
+#pragma mark - UITableView delegate
 
-#pragma mark - 通用 swizzle 助手（只有原类实现了才装，否则补一个空实现后装）
-
-static void BHSwizzleOrAdd(Class cls, SEL sel, IMP newIMP, const char *types, void **outOrig) {
-    Method m = class_getInstanceMethod(cls, sel);
-    if (m) {
-        if (outOrig) *outOrig = method_getImplementation(m);
-        method_setImplementation(m, newIMP);
-    } else {
-        if (outOrig) *outOrig = NULL;
-        class_addMethod(cls, sel, newIMP, types);
-    }
-}
-
-#pragma mark - UITableView delegate 方法
-
-static void (*orig_table_willDisplay)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *);
 static void bh_table_willDisplay(id self, SEL _cmd, UITableView *tv, UITableViewCell *cell, NSIndexPath *ip) {
-    if (orig_table_willDisplay) orig_table_willDisplay(self, _cmd, tv, cell, ip);
+    IMP o = BHOrigIMP([self class], _cmd);
+    if (o) ((void (*)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *))o)(self, _cmd, tv, cell, ip);
     [BHRemove handleTableCell:cell indexPath:ip container:tv];
 }
 
-static CGFloat (*orig_table_heightRow)(id, SEL, UITableView *, NSIndexPath *);
 static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
-    if ([BHRemove isTargetIndexPath:ip container:tv]) return 0.0;   // 行高塌成 0，不留白
-    if (orig_table_heightRow) return orig_table_heightRow(self, _cmd, tv, ip);
+    IMP o = BHOrigIMP([self class], _cmd);
+    if ([BHRemove isTargetIndexPath:ip container:tv]) return 0.0;
+    if (o) return ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
     return tv.rowHeight;
 }
 
-#pragma mark - UICollectionView delegate 方法
+#pragma mark - UICollectionView delegate
 
-static void (*orig_coll_willDisplay)(id, SEL, UICollectionView *, UICollectionViewCell *, NSIndexPath *);
 static void bh_coll_willDisplay(id self, SEL _cmd, UICollectionView *cv, UICollectionViewCell *cell, NSIndexPath *ip) {
-    if (orig_coll_willDisplay) orig_coll_willDisplay(self, _cmd, cv, cell, ip);
+    IMP o = BHOrigIMP([self class], _cmd);
+    if (o) ((void (*)(id, SEL, UICollectionView *, UICollectionViewCell *, NSIndexPath *))o)(self, _cmd, cv, cell, ip);
     [BHRemove handleCollectionCell:cell indexPath:ip container:cv];
 }
 
-static void (*orig_coll_willDisplaySupp)(id, SEL, UICollectionView *, UICollectionReusableView *, NSString *, NSIndexPath *);
 static void bh_coll_willDisplaySupp(id self, SEL _cmd, UICollectionView *cv, UICollectionReusableView *view, NSString *kind, NSIndexPath *ip) {
-    if (orig_coll_willDisplaySupp) orig_coll_willDisplaySupp(self, _cmd, cv, view, kind, ip);
-    [BHRemove handleView:view];
+    IMP o = BHOrigIMP([self class], _cmd);
+    if (o) ((void (*)(id, SEL, UICollectionView *, UICollectionReusableView *, NSString *, NSIndexPath *))o)(self, _cmd, cv, view, kind, ip);
+    [BHRemove handleSupplementary:view kind:kind indexPath:ip container:cv];
 }
 
-static CGSize (*orig_coll_sizeItem)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *);
 static CGSize bh_coll_sizeItem(id self, SEL _cmd, UICollectionView *cv, UICollectionViewLayout *layout, NSIndexPath *ip) {
-    if ([BHRemove isTargetIndexPath:ip container:cv]) return CGSizeZero;   // 尺寸 0，白洞塌掉
-    if (orig_coll_sizeItem) return orig_coll_sizeItem(self, _cmd, cv, layout, ip);
+    IMP o = BHOrigIMP([self class], _cmd);
+    if ([BHRemove isTargetIndexPath:ip container:cv]) return CGSizeZero;
+    if (o) return ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))o)(self, _cmd, cv, layout, ip);
     return CGSizeMake(1, 1);
 }
 
-#pragma mark - 给 delegate 对象装钩子
+#pragma mark - 单个类的 patch（每类只装一次，绝不与已 patch 的实现叠加）
 
- static void BHPatchDelegateObject(id delegate) {
-    if (!delegate) return;
-    Class cls = [delegate class];
-    if (BHDidPatch(cls)) return;
+static void BHPatchClass(Class cls) {
+    if (!cls) return;
+    if (!gBHPatchedClasses) gBHPatchedClasses = [NSMutableSet set];
+    NSString *key = NSStringFromClass(cls);
+    if ([gBHPatchedClasses containsObject:key]) return;   // 同一类只装一套
+    [gBHPatchedClasses addObject:key];
 
-    BHSwizzleOrAdd(cls, @selector(tableView:willDisplayCell:forRowAtIndexPath:),
-                   (IMP)bh_table_willDisplay, "v@:@@@", (void **)&orig_table_willDisplay);
-    BHSwizzleOrAdd(cls, @selector(tableView:heightForRowAtIndexPath:),
-                   (IMP)bh_table_heightRow, "d@:@@", (void **)&orig_table_heightRow);
-    BHSwizzleOrAdd(cls, @selector(collectionView:willDisplayCell:forItemAtIndexPath:),
-                   (IMP)bh_coll_willDisplay, "v@:@@@", (void **)&orig_coll_willDisplay);
-    BHSwizzleOrAdd(cls, @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:),
-                   (IMP)bh_coll_willDisplaySupp, "v@:@@@@", (void **)&orig_coll_willDisplaySupp);
-    BHSwizzleOrAdd(cls, @selector(collectionView:layout:sizeForItemAtIndexPath:),
-                   (IMP)bh_coll_sizeItem, "{CGSize=dd}@:@@@", (void **)&orig_coll_sizeItem);
+    struct { SEL sel; IMP imp; const char *types; IMP ours; } specs[] = {
+        { @selector(tableView:willDisplayCell:forRowAtIndexPath:), (IMP)bh_table_willDisplay, "v@:@@@", (IMP)bh_table_willDisplay },
+        { @selector(tableView:heightForRowAtIndexPath:), (IMP)bh_table_heightRow, "d@:@@", (IMP)bh_table_heightRow },
+        { @selector(collectionView:willDisplayCell:forItemAtIndexPath:), (IMP)bh_coll_willDisplay, "v@:@@@", (IMP)bh_coll_willDisplay },
+        { @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:), (IMP)bh_coll_willDisplaySupp, "v@:@@@@", (IMP)bh_coll_willDisplaySupp },
+        { @selector(collectionView:layout:sizeForItemAtIndexPath:), (IMP)bh_coll_sizeItem, "{CGSize=dd}@:@@@", (IMP)bh_coll_sizeItem },
+    };
 
+    for (size_t i = 0; i < sizeof(specs) / sizeof(specs[0]); i++) {
+        SEL sel = specs[i].sel;
+        Method m = class_getInstanceMethod(cls, sel);
+        if (!m) {
+            // 类上没实现这个方法（继承或没写）：不补空实现，保持“没实现就不碰”
+            continue;
+        }
+        IMP cur = method_getImplementation(m);
+        if (cur == specs[i].ours) {
+            // 子类继承的是父类已 patch 的实现 → 跳过，避免 orig 指向自己
+            [BHRemove noteSkipped:key sel:NSStringFromSelector(sel)];
+            continue;
+        }
+        BHStoreOrig(cls, sel, cur);
+        method_setImplementation(m, specs[i].imp);
+    }
     [BHRemove noteDelegatePatched:cls];
 }
 
@@ -115,16 +119,16 @@ static CGSize bh_coll_sizeItem(id self, SEL _cmd, UICollectionView *cv, UICollec
 
 static void (*orig_setTableDelegate)(id, SEL, id);
 static void bh_setTableDelegate(id self, SEL _cmd, id delegate) {
-    orig_setTableDelegate(self, _cmd, delegate);
+    if (orig_setTableDelegate) orig_setTableDelegate(self, _cmd, delegate);
     if (!BHHostPageClass(NSStringFromClass([delegate class]))) return;
-    BHPatchDelegateObject(delegate);
+    BHPatchClass([delegate class]);
 }
 
 static void (*orig_setCollDelegate)(id, SEL, id);
 static void bh_setCollDelegate(id self, SEL _cmd, id delegate) {
-    orig_setCollDelegate(self, _cmd, delegate);
+    if (orig_setCollDelegate) orig_setCollDelegate(self, _cmd, delegate);
     if (!BHHostPageClass(NSStringFromClass([delegate class]))) return;
-    BHPatchDelegateObject(delegate);
+    BHPatchClass([delegate class]);
 }
 
 __attribute__((constructor))
@@ -142,6 +146,6 @@ static void BHRemoveDelegateInstall(void) {
             orig_setCollDelegate = (void (*)(id, SEL, id))method_getImplementation(mc);
             method_setImplementation(mc, (IMP)bh_setCollDelegate);
         }
-        NSLog(@"[BHRemove] delegate patch installed (setDelegate hook)");
+        NSLog(@"[BHRemove] delegate patch installed (074R2)");
     });
 }
