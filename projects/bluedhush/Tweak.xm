@@ -811,11 +811,17 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 //  逐项用 class_getInstanceMethod / class_getClassMethod 校验后才装钩；结果由 BHLog 打到 BHOverlay.log
 // ==========================================================================
 
+#ifdef __cplusplus
+extern "C" void BHLog(NSString *fmt, ...);   // REV7 §1.3：写进 Documents/BHOverlay.log，不只用 NSLog
+#else
+extern void BHLog(NSString *fmt, ...);
+#endif
+
 static void BHDataLog(NSString *fmt, ...) {
     va_list a; va_start(a, fmt);
     NSString *m = [[NSString alloc] initWithFormat:fmt arguments:a];
     va_end(a);
-    NSLog(@"[BHRemove] %@", m);
+    BHLog(@"[BHRemove] %@", m);
 }
 
 %ctor {
@@ -847,10 +853,60 @@ static void BHDataLog(NSString *fmt, ...) {
         } else {
             BHDataLog(@"class BDNearbyMakeFriendsSubPageManager absent");
         }
-        // ---- 3) 我的页结构诊断：collection 的 section/supplementary ----
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+        // ---- 3) 我的页结构诊断（REV7 真实现，延迟 6s：等用户真的切到我的页）----
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            BHDataLog(@"mine page structure probe: (collection sections will be logged by BHRemove on view)");
+            UIWindow *host = nil;
+            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+                if (![sc isKindOfClass:[UIWindowScene class]] ||
+                    sc.activationState != UISceneActivationStateForegroundActive) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) { if (w.isKeyWindow) { host = w; break; } }
+                if (host) break;
+            }
+            if (!host) { BHDataLog(@"mine probe: no host window"); return; }
+            NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
+            while (stack.count) {
+                UIView *v = [stack lastObject];
+                [stack removeLastObject];
+                NSString *cls = NSStringFromClass([v class]);
+                // REV7：我的页 collection 用「容器里出现过 BDMine* 目标 cell」来认，避免第三方类名干扰
+                BOOL isMine = [v isKindOfClass:[UICollectionView class]];
+                if (isMine) {
+                    BOOL hasTarget = NO;
+                    for (UIView *cvcell in v.subviews) {
+                        if ([NSStringFromClass([cvcell class]) hasPrefix:@"BDMine"] ||
+                            [NSStringFromClass([cvcell class]) hasPrefix:@"BDOtherService"] ||
+                            [NSStringFromClass([cvcell class]) hasPrefix:@"BDLiveService"] ||
+                            [NSStringFromClass([cvcell class]) hasPrefix:@"BDHealthService"] ||
+                            [NSStringFromClass([cvcell class]) hasPrefix:@"BDMenHealthCare"]) { hasTarget = YES; break; }
+                    }
+                    isMine = hasTarget;
+                }
+                if (isMine) {
+                    UICollectionView *cv = (UICollectionView *)v;
+                    NSInteger nSec = (NSInteger)[cv numberOfSections];
+                    BHDataLog(@"mine probe: collection=%@ sections=%ld size=%@",
+                              cls, (long)nSec, NSStringFromCGRect(cv.frame));
+                    for (NSInteger s = 0; s < nSec; s++) {
+                        NSInteger items = (NSInteger)[cv numberOfItemsInSection:s];
+                        BHDataLog(@"mine probe: section %ld items=%ld", (long)s, (long)items);
+                    }
+                    // supplementary：头部/尾部视图（对我有效：用 layout 的 attributes 探）
+                    UICollectionViewLayout *lay = cv.collectionViewLayout;
+                    for (NSInteger s = 0; s < nSec; s++) {
+                        for (NSString *kind in @[UICollectionElementKindSectionHeader, UICollectionElementKindSectionFooter]) {
+                            UICollectionViewLayoutAttributes *a =
+                                [lay layoutAttributesForSupplementaryViewOfKind:kind
+                                                                    atIndexPath:[NSIndexPath indexPathForItem:0 inSection:s]];
+                            if (a) BHDataLog(@"mine probe: supp %@ sec=%ld size=%@", kind, (long)s,
+                                             NSStringFromCGSize(a.size));
+                        }
+                    }
+                    return;
+                }
+                for (UIView *sv in v.subviews) [stack addObject:sv];
+            }
+            BHDataLog(@"mine probe: no mine collection found");
         });
     });
 }
