@@ -65,6 +65,9 @@ static BHGroupMask BHGroupForClass(NSString *cls) {
     if ([cls isEqualToString:@"BDMineVipCarouselCardView"] || [cls isEqualToString:@"BDCarouselView"]) {
         return BHGroupCarousel;
     }
+    if ([cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"]) {
+        return BHGroupDatingBanner;
+    }
     return BHGroupNone;
 }
 
@@ -132,6 +135,79 @@ static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger count) {
     }
 }
 
+// 1.1 身边 header 收缩：BDNearbyHeaderView 是高表格的 tableHeaderView（内部嵌套 UITableView 的行已塌 0），
+// 行塌 0 后 header 自身高度不会自动缩，白块还在。这里把 header 高度改到内部 TopFixView 的实际底边（一次、非滚动）。
+// 从内层容器往上找外层 UITableView（BDNearbyHeaderView 是其 tableHeaderView）
+static UITableView *BHOuterTableForContainer(UIView *container) {
+    if ([container isKindOfClass:[UITableView class]]) return (UITableView *)container;
+    UIView *p = container.superview;
+    while (p) {
+        if ([p isKindOfClass:[UITableView class]]) return (UITableView *)p;
+        p = p.superview;
+    }
+    return nil;
+}
+
+static void BHShrinkNearbyHeader(UIView *container) {
+    if (!container) return;
+    UITableView *outer = BHOuterTableForContainer(container);
+    if (outer) {
+        if (outer.isTracking || outer.isDragging || outer.isDecelerating) return;
+        UIView *header = outer.tableHeaderView;
+        if (header && [NSStringFromClass([header class]) isEqualToString:@"BDNearbyHeaderView"]) {
+            CGFloat bottom = 0.0;
+            for (UIView *v in header.subviews) {
+                if (![NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) continue;
+                for (UIView *sub in v.subviews) {
+                    if (sub.hidden || sub.alpha < 0.01) continue;
+                    CGFloat b = CGRectGetMaxY(sub.frame);
+                    if (b > bottom) bottom = b;
+                }
+                CGRect vf = v.frame;
+                vf.size.height = bottom;
+                v.frame = vf;
+            }
+            CGRect hf = header.frame;
+            if (fabs(hf.size.height - bottom) < 1.0) return;   // 已相等：不重复写（防循环）
+            hf.size.height = bottom;
+            header.frame = hf;
+            outer.tableHeaderView = header;   // 重新赋值才会让外层表重排（一次，非滚动）
+            BHLog(@"[BHRemove] header shrunk to %.1f", bottom);
+            return;
+        }
+    }
+
+    if ([container isKindOfClass:[UITableView class]]) {
+        UITableView *tv = (UITableView *)container;
+        if (tv.isTracking || tv.isDragging || tv.isDecelerating) return;
+        UIView *header = tv.tableHeaderView;
+        if (!header) return;
+        if (![NSStringFromClass([header class]) isEqualToString:@"BDNearbyHeaderView"]) return;
+
+        // 找内部 BDNearbyTopFixView，用它的内容高度算目标高度
+        CGFloat bottom = 0.0;
+        for (UIView *v in header.subviews) {
+            if ([NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) {
+                for (UIView *sub in v.subviews) {
+                    if ((sub.hidden || sub.alpha < 0.01)) continue;
+                    CGFloat b = CGRectGetMaxY(sub.frame);
+                    if (b > bottom) bottom = b;
+                }
+                CGRect vf = v.frame;
+                vf.size.height = bottom;
+                v.frame = vf;
+            }
+        }
+        CGFloat newH = bottom > 0.0 ? bottom : 0.0;
+        CGRect hf = header.frame;
+        if (fabs(hf.size.height - newH) < 1.0) return;   // 已相等，不重复写（防循环）
+        hf.size.height = newH;
+        header.frame = hf;
+        tv.tableHeaderView = header;   // 重新赋值才会重排（一次，非滚动）
+        BHLog(@"[BHRemove] header shrunk to %.1f", newH);
+    }
+}
+
 + (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip {
     if (!cell || !container || !ip) return;
     NSMutableDictionary<NSString *, NSNumber *> *map = [gBHTargetRows objectForKey:container];
@@ -148,7 +224,10 @@ static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger count) {
     }
     if (!cell.hidden) cell.hidden = YES;
 
-    if (isNew) BHKickRelayoutIfNeeded(container, map.count);
+    if (isNew) {
+        BHKickRelayoutIfNeeded(container, map.count);
+        BHShrinkNearbyHeader(container);
+    }
 }
 
 // 脏条目自我清理：该 indexPath 在缓存里但当前 cell 不是目标 → 剔除 + 有界重查
