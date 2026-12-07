@@ -7,7 +7,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`eef4bacdfbc97227d40f2f4ecc9690dab527574cdbe7b8185a5d4c6a4ae57c70`
+- SHA256：`24caee1ec1275f81d825dfb6ea1afccc4de0587a6505115cc06198cfc3e4afa1`
 
 ## 说明
 - 之前误基于 `5dbe1ed`，缺少后面 44 个缩放/PiP 提交；本次已改基到 `2dd50e5`。
@@ -119,3 +119,9 @@
 - 方案新增循环次数：0=无限，>0=轮次；回到根节点算一轮，达到轮次自动停。
 - 面板/球继续缩小、渐变标题、圆角；球 40px 圆+右侧徽章。
 - 最新包 SHA256 `eef4bacdfbc97227d40f2f4ecc9690dab527574cdbe7b8185a5d4c6a4ae57c70`，run `47802036345`。
+
+## 2026-12-07 19:10 Enemy Skill 作为战斗入口
+- 新增 `ENEMY` + `SKILL` 作为战斗入口标记（战前 Enemy Skill 动画即可判定进入战斗）。
+- 战斗检查间隔 2.5s → 4s，减少掉帧；战斗粘滞，最多4次不确定后退出。
+- 结算/非战斗关键词立即恢复；战前 ENEMY 页不误判。
+- 最新包 SHA256 `24caee1ec1275f81d825dfb6ea1afccc4de0587a6505115cc06198cfc3e4afa1`，run `47807597695`。
