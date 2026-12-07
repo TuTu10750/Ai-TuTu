@@ -1129,11 +1129,19 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
 }
 
 - (UIImage *)captureWindow:(UIWindow *)window {
+    // 截屏时整层隐藏我们自己的浮窗：球/面板/画布/关键词卡片上的短语
+    // （关、找、中、战、战斗中、寻找中、命中、词、关键词分支…）绝不能进入 OCR，
+    // 否则节点匹配会把它们当成游戏文字点掉，战斗检测也会把它们误判成战斗信号。
+    // 主识别、战斗检测、测试识别三条路径都调用本方法，一处隐藏全覆盖。
+    UIView *overlay = self.rootVC.view;
+    BOOL wasHidden = overlay.hidden;
+    overlay.hidden = YES;
     UIImage *image = [self snapshotWindow:window afterUpdates:NO];
     if (LCImageMostlyBlack(image)) {
         LCAutoClickLog(@"capture black, retry afterScreenUpdates=YES");
         image = [self snapshotWindow:window afterUpdates:YES];
     }
+    overlay.hidden = wasHidden;
     if (image) [self saveDebugImage:image];
     return image;
 }
