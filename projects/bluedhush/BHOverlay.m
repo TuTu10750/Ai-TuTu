@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"066-20261206";
+static NSString *const kBHBuildTag = @"067-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -486,6 +486,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     UIView *_bar;
     UILabel *_barLabel;
     UIButton *_allBtn;
+    UIButton *_trailBtn;
     UIButton *_closeBtn;
     NSUInteger _ringGen;
     BOOL _closingSub;
@@ -993,6 +994,18 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     [_allBtn addTarget:self action:@selector(allTapped) forControlEvents:UIControlEventTouchUpInside];
     [_bar addSubview:_allBtn];
 
+    // 轨迹开关 pill（067）：只管 overlay 绘制 + 日志，不计入 n/m，不进全开/全关
+    _trailBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    _trailBtn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
+    [_trailBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+    _trailBtn.backgroundColor = BHYellow();
+    _trailBtn.layer.cornerRadius = 11.0;
+    _trailBtn.layer.borderWidth = 2.0;
+    _trailBtn.layer.borderColor = BHInk().CGColor;
+    [_trailBtn addTarget:self action:@selector(trailTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_bar addSubview:_trailBtn];
+    [self refreshTrailPill];
+
     _closeBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     _closeBtn.frame = CGRectMake(0, 0, 24, 24);
     _closeBtn.backgroundColor = BHYellow();
@@ -1021,11 +1034,29 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 
 - (void)layoutBar {
     CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(220, 20)];
-    CGFloat width = 12 + labelSize.width + 8 + 46 + 8 + 24 + 12;
+    CGFloat width = 12 + labelSize.width + 8 + 46 + 8 + 52 + 8 + 24 + 12;
     _bar.frame = CGRectMake(0, 0, width, 34);
     _barLabel.frame = CGRectMake(12, 7, labelSize.width, 20);
     _allBtn.frame = CGRectMake(CGRectGetMaxX(_barLabel.frame) + 8, 5, 46, 24);
-    _closeBtn.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 24, 24);
+    if (_trailBtn) {
+        _trailBtn.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 52, 24);
+        _closeBtn.frame = CGRectMake(CGRectGetMaxX(_trailBtn.frame) + 8, 5, 24, 24);
+    } else {
+        _closeBtn.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 24, 24);
+    }
+}
+
+- (void)refreshTrailPill {
+    if (!_trailBtn) return;
+    BOOL on = BHSwitchEnabled(BHKeyTouchTrail);
+    [_trailBtn setTitle:(on ? @"轨迹开" : @"轨迹关") forState:UIControlStateNormal];
+}
+
+- (void)trailTapped {
+    BOOL now = !BHSwitchEnabled(BHKeyTouchTrail);
+    BHSetSwitch(BHKeyTouchTrail, now);
+    BHLog(@"trail: switch=%@", now ? @"on" : @"off");
+    [self refreshTrailPill];
 }
 
 - (void)funcTapped:(BHFuncButton *)btn {
@@ -1067,6 +1098,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
     [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
     [self layoutBar];
+    [self refreshTrailPill];
 
     CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
     BHCategoryBall *ball = _balls[_openGroup];
@@ -1186,6 +1218,10 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 
 static BHOverlay *gBHOverlay = nil;
 static UIWindow *gBHWindow = nil;
+static UIWindow *gBHTrailWindow = nil;
+
+@interface BHOverlay () <UIGestureRecognizerDelegate>
+@end
 
 @implementation BHOverlay {
     BHBallView *_ball;
@@ -1195,6 +1231,32 @@ static UIWindow *gBHWindow = nil;
     BOOL _panelFallback;
     __weak UIWindow *_panelHostWindow;
     BOOL _entryHidden;
+    BOOL _ballPressed;
+    BOOL _ballSpringing;
+    // 操作轨迹（BHTouchTrail）
+    UIWindow *_trailHostWindow;
+    UITapGestureRecognizer *_trailHostTap;
+    UIPanGestureRecognizer *_trailHostPan;
+    UILongPressGestureRecognizer *_trailHostLP0;
+    UILongPressGestureRecognizer *_trailHostLP05;
+    UITapGestureRecognizer *_trailBallTap;
+    UIPanGestureRecognizer *_trailBallPan;
+    UILongPressGestureRecognizer *_trailBallLP0;
+    UILongPressGestureRecognizer *_trailBallLP05;
+    CGPoint _trailStartPoint;
+    NSTimeInterval _trailStartTime;
+    CGFloat _trailPeakSpeed;
+    CGPoint _trailLastPoint;
+    NSTimeInterval _trailLastTime;
+    BOOL _trailTracking;
+    BOOL _trailClassified;
+    NSString *_trailClassifiedType;
+    NSMutableArray<NSValue *> *_trailPoints;
+    CAShapeLayer *_trailLiveLine;
+    UIView *_trailLiveContainer;
+    UIView *_trailPressMark;
+    NSMutableArray<UIView *> *_trailMarks;
+    NSTimeInterval _trailLastClassifiedTime;
 }
 
 + (void)install {
@@ -1263,8 +1325,26 @@ static UIWindow *gBHWindow = nil;
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     [_ball addGestureRecognizer:pan];
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
-    [_ball addGestureRecognizer:tap];
+    // 067：入口球按压 → 回弹 → 爆开，UIControl 四事件驱动，唯一打开路径
+    [_ball addTarget:self action:@selector(ballTouchDown:) forControlEvents:UIControlEventTouchDown];
+    [_ball addTarget:self action:@selector(ballTouchUpInside:) forControlEvents:UIControlEventTouchUpInside];
+    [_ball addTarget:self action:@selector(ballTouchUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
+    [_ball addTarget:self action:@selector(ballTouchUpOutside:) forControlEvents:UIControlEventTouchCancel];
+
+    // 067：操作轨迹——独立轨迹窗 + 球视图观测器 + 宿主窗口观测器
+    [self installTrailWindow];
+    [self installTrailBallObservers];
+    [self refreshTrailHostObservers:[self bhHostWindow]];
+    if (!_trailHostWindow) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            BHOverlay *ss = weakSelf;
+            if (ss && !ss->_trailHostWindow) {
+                [ss refreshTrailHostObservers:[ss bhHostWindow]];
+            }
+        });
+    }
 
     BHLog(@"build=%@", kBHBuildTag);
     BHLog(@"log=%@", BHLogFilePath());
@@ -1282,6 +1362,9 @@ static UIWindow *gBHWindow = nil;
 
 - (void)handlePan:(UIPanGestureRecognizer *)pan {
     if (_panel) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        [self ballCancelPress]; // 拖走即取消按压态，抬起后不爆开
+    }
     UIView *ref = _usingWindow ? gBHWindow : _ball.superview;
     if (!ref) return;
 
@@ -1307,10 +1390,65 @@ static UIWindow *gBHWindow = nil;
     }
 }
 
-- (void)handleTap:(UITapGestureRecognizer *)tap {
-    BHLog(@"tap: ballCenter=%@ panel=%@", NSStringFromCGPoint(_ballCenter), _panel ? @"yes" : @"no");
-    if (_panel) return;
-    [self openPanel];
+#pragma mark 入口球按压 → 回弹 → 爆开（067）
+
+- (void)ballTouchDown:(BHBallView *)ball {
+    if (_panel || _closingAll || _ballSpringing) return;
+    _ballPressed = YES;
+    [_ball stopBreathing]; // 呼吸是 layer 循环缩放，与按压 transform 打架，必须先停
+    BHLog(@"press: down center=%@", NSStringFromCGPoint(_ballCenter));
+    [UIView animateWithDuration:0.08 animations:^{
+        self->_ball.transform = CGAffineTransformMakeScale(0.85, 0.85);
+        self->_ball.alpha = 0.75;
+    }];
+}
+
+- (void)ballTouchUpInside:(BHBallView *)ball {
+    if (!_ballPressed) return;
+    _ballPressed = NO;
+    if (_panel || _closingAll) {
+        [self ballCancelPress];
+        return;
+    }
+    // 弹簧回 1.0 带超调（0.85→1.08→0.96→1.0，0.45s），回弹结束后再爆开，三段串行
+    _ballSpringing = YES;
+    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    a.values = @[@0.85, @1.08, @0.96, @1.0];
+    a.keyTimes = @[@0.0, @0.55, @0.8, @1.0];
+    a.duration = 0.45;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [_ball.layer addAnimation:a forKey:@"pressSpring"];
+    _ball.transform = CGAffineTransformIdentity;
+    [UIView animateWithDuration:0.45 animations:^{
+        self->_ball.alpha = 1.0;
+    }];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BHOverlay *ss = weakSelf;
+        if (!ss || !ss->_ballSpringing) return;
+        ss->_ballSpringing = NO;
+        [ss->_ball startBreathing];
+        [ss openPanel];
+    });
+}
+
+- (void)ballTouchUpOutside:(BHBallView *)ball {
+    if (!_ballPressed) return;
+    [self ballCancelPress];
+}
+
+- (void)ballCancelPress {
+    if (!_ballPressed && !_ballSpringing) return;
+    _ballPressed = NO;
+    _ballSpringing = NO;
+    [_ball.layer removeAnimationForKey:@"pressSpring"];
+    [UIView animateWithDuration:0.15 animations:^{
+        self->_ball.transform = CGAffineTransformIdentity;
+        self->_ball.alpha = 1.0;
+    } completion:^(BOOL finished) {
+        [self->_ball startBreathing];
+    }];
 }
 
 - (void)hideEntry {
@@ -1330,10 +1468,9 @@ static UIWindow *gBHWindow = nil;
 - (void)restoreEntry {
     _entryHidden = NO;
     if (_usingWindow) {
-        if (_panelFallback) {
-            gBHWindow.frame = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
-            _ball.center = CGPointMake(28.0, 28.0);
-        }
+        // 067：防御性无条件重置——不分退路/host，凡进 restoreEntry 都把窗口收回 56×56
+        gBHWindow.frame = CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0);
+        _ball.center = CGPointMake(28.0, 28.0);
         gBHWindow.hidden = NO;
     }
     _ball.hidden = NO;
@@ -1442,8 +1579,10 @@ static UIWindow *gBHWindow = nil;
 }
 
 - (void)openPanel {
+    if (_panel) return; // 067：单一打开路径守卫，一次点按只执行一次
     [self logCandidates];
     UIWindow *host = [self bhHostWindow];
+    [self refreshTrailHostObservers:host];
     if (host) {
         [self showPanelInHost:host fallback:NO];
     } else {
@@ -1552,10 +1691,443 @@ static UIWindow *gBHWindow = nil;
     [_panel removeFromSuperview];
     _panel = nil;
     _panelHostWindow = nil;
+    // 067：先恢复窗口帧（restoreEntry 内无条件重置 56×56），再清退路标志——定序 bug 修法
+    [self restoreEntry];
     _panelFallback = NO;
     gBHGlassPlainFallback = NO;
-    [self restoreEntry];
-    BHLog(@"panel closed, entry restored");
+    // 收回后宿主窗口重新变 key，触摸完整还给宿主
+    UIWindow *host = [self bhHostWindow];
+    if (host) {
+        [host makeKeyWindow];
+        [self refreshTrailHostObservers:host];
+        BHLog(@"closed: gBHWindow frame=%@ hidden=%d key=%d host key=%d",
+              NSStringFromCGRect(gBHWindow.frame), gBHWindow.hidden, gBHWindow.isKeyWindow, host.isKeyWindow);
+    } else {
+        BHLog(@"closed: host=nil");
+    }
+    BOOL frameOK = !_usingWindow || CGRectEqualToRect(gBHWindow.frame,
+        CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0));
+    if (_panel == nil && _panel.superview == nil && frameOK) {
+        BHLog(@"closed: ok");
+    } else {
+        BHLog(@"closed: INCOMPLETE panel=%@ superview=%@ frame=%@",
+              _panel ? @"yes" : @"nil",
+              _panel.superview ? NSStringFromClass(_panel.superview.class) : @"nil",
+              NSStringFromCGRect(gBHWindow.frame));
+    }
+}
+
+#pragma mark - 操作轨迹 BHTouchTrail（067）
+//
+// 观测只读、不拦截的证明：全部识别器 cancelsTouchesInView=NO、delaysTouchesBegan=NO，
+// delegate 只返回 shouldRecognizeSimultaneously=YES（允许共存，不拦截）；
+// 轨迹窗 rootView 与全部子视图 userInteractionEnabled=NO，命中测试永远返回 nil。
+// 分类阈值（任务书 §1.4③写死）：点按 <0.25s 且位移 <10pt；按压 0.5s 未抬起且位移 <10pt；
+// 滑动峰值速度 >500pt/s；拖动持续 >0.25s 且峰值 ≤500pt/s；一次手势只判一种。
+// 补充说明：裸 tap+pan 观测不到静止 0.5s 的按压（pan 要位移才触发，tap 只在抬起时触发），
+// 也拿不到准确的按下时刻，所以另加两个 UILongPress：LP0（0s）作会话跟踪器，
+// LP05（0.5s）作按压触发器——这是 §1.4③2 的必要补全，不是改阈值。
+
+- (void)installTrailWindow {
+    if (gBHTrailWindow) return;
+    UIWindowScene *scene = nil;
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+        if ([s isKindOfClass:[UIWindowScene class]] &&
+            s.activationState == UISceneActivationStateForegroundActive) {
+            scene = (UIWindowScene *)s;
+            break;
+        }
+    }
+    BHOverlayWindow *w = nil;
+    if (scene) {
+        w = [[BHOverlayWindow alloc] initWithWindowScene:scene];
+    } else {
+        w = [[BHOverlayWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    }
+    w.frame = [UIScreen mainScreen].bounds;
+    w.windowLevel = UIWindowLevelAlert + 1.0; // 2001，与 gBHWindow 同层
+    w.backgroundColor = [UIColor clearColor];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.rootViewController.view.backgroundColor = [UIColor clearColor];
+    w.rootViewController.view.userInteractionEnabled = NO;
+    w.hidden = NO; // 只 install 时设一次，之后永不改 hidden，永不 makeKeyWindow
+    gBHTrailWindow = w;
+    if (!_trailMarks) _trailMarks = [NSMutableArray array];
+    BHLog(@"trail: window installed level=2001 interaction=NO");
+}
+
+- (NSArray<UIGestureRecognizer *> *)trailMakeRecognizers {
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(trailTap:)];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(trailPan:)];
+    UILongPressGestureRecognizer *lp0 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(trailLongPress0:)];
+    lp0.minimumPressDuration = 0.0; // 会话跟踪器：按下瞬间即识别，拿准确按下时刻 + 路径
+    lp0.allowableMovement = 100000.0; // 绝不因位移失败，否则拖动/滑动中途会断会话
+    UILongPressGestureRecognizer *lp05 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(trailLongPress05:)];
+    lp05.minimumPressDuration = 0.5; // 按压触发器：0.5s 未抬起即画环
+    lp05.allowableMovement = 10.0;
+    for (UIGestureRecognizer *gr in @[tap, pan, lp0, lp05]) {
+        gr.cancelsTouchesInView = NO;
+        gr.delaysTouchesBegan = NO;
+        gr.delegate = self;
+    }
+    return @[tap, pan, lp0, lp05];
+}
+
+- (void)installTrailBallObservers {
+    UIView *view = _ball.superview;
+    if (!view) return;
+    NSArray<UIGestureRecognizer *> *grs = [self trailMakeRecognizers];
+    _trailBallTap = (UITapGestureRecognizer *)grs[0];
+    _trailBallPan = (UIPanGestureRecognizer *)grs[1];
+    _trailBallLP0 = (UILongPressGestureRecognizer *)grs[2];
+    _trailBallLP05 = (UILongPressGestureRecognizer *)grs[3];
+    for (UIGestureRecognizer *gr in grs) [view addGestureRecognizer:gr];
+}
+
+- (void)refreshTrailHostObservers:(UIWindow *)host {
+    if (!host) return;
+    if (host == _trailHostWindow) return;
+    if (_trailHostWindow) {
+        for (UIGestureRecognizer *gr in @[_trailHostTap, _trailHostPan, _trailHostLP0, _trailHostLP05]) {
+            if (gr) [_trailHostWindow removeGestureRecognizer:gr];
+        }
+        _trailHostTap = nil; _trailHostPan = nil; _trailHostLP0 = nil; _trailHostLP05 = nil;
+    }
+    _trailHostWindow = host;
+    if ((UIView *)host == _ball.superview) return; // 球视图观测器已覆盖同一窗口，不重复挂
+    NSArray<UIGestureRecognizer *> *grs = [self trailMakeRecognizers];
+    _trailHostTap = (UITapGestureRecognizer *)grs[0];
+    _trailHostPan = (UIPanGestureRecognizer *)grs[1];
+    _trailHostLP0 = (UILongPressGestureRecognizer *)grs[2];
+    _trailHostLP05 = (UILongPressGestureRecognizer *)grs[3];
+    for (UIGestureRecognizer *gr in grs) [host addGestureRecognizer:gr];
+}
+
+- (BOOL)trailEnabled {
+    return BHSwitchEnabled(BHKeyTouchTrail);
+}
+
+// delegate：只允许共存，不拦截触摸
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return YES;
+}
+
+- (CGPoint)trailPointFromRecognizer:(UIGestureRecognizer *)gr {
+    CGPoint p = [gr locationInView:nil]; // 所在窗口坐标
+    if (gr.view == gBHWindow.rootViewController.view) {
+        p.x += gBHWindow.frame.origin.x; // gBHWindow 坐标转屏幕坐标
+        p.y += gBHWindow.frame.origin.y;
+    }
+    return p;
+}
+
+#pragma mark 轨迹会话
+
+- (void)trailLongPress0:(UILongPressGestureRecognizer *)gr {
+    switch (gr.state) {
+        case UIGestureRecognizerStateBegan:
+            [self trailTouchBegan:gr];
+            break;
+        case UIGestureRecognizerStateChanged:
+            [self trailTouchMoved:gr];
+            break;
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled:
+            [self trailTouchEnded:gr];
+            break;
+        default:
+            break;
+    }
+}
+
+- (void)trailLongPress05:(UILongPressGestureRecognizer *)gr {
+    if (gr.state != UIGestureRecognizerStateBegan) return;
+    [self trailPressFired:gr];
+}
+
+- (void)trailPan:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        [self trailTouchMoved:pan]; // 冗余路径源：LP0 万一丢点，pan 补上
+    }
+}
+
+- (void)trailTap:(UITapGestureRecognizer *)tap {
+    // 分类由 LP0 会话驱动；tap 只按任务书 §1.4①要求挂载，不另行分类，避免一次手势记两行
+    (void)tap;
+}
+
+- (void)trailTouchBegan:(UIGestureRecognizer *)gr {
+    if (![self trailEnabled]) return;
+    if (_trailTracking) return; // 单会话：第二根手指忽略
+    _trailTracking = YES;
+    _trailClassified = NO;
+    _trailClassifiedType = nil;
+    _trailStartPoint = [self trailPointFromRecognizer:gr];
+    _trailStartTime = CACurrentMediaTime();
+    _trailPeakSpeed = 0.0;
+    _trailLastPoint = _trailStartPoint;
+    _trailLastTime = _trailStartTime;
+    _trailPoints = [NSMutableArray arrayWithObject:[NSValue valueWithCGPoint:_trailStartPoint]];
+    _trailLiveLine = nil;
+    _trailLiveContainer = nil;
+    _trailPressMark = nil;
+}
+
+- (void)trailTouchMoved:(UIGestureRecognizer *)gr {
+    if (!_trailTracking || _trailClassified) return;
+    if (![self trailEnabled]) { [self trailAbortSession]; return; }
+    CGPoint p = [self trailPointFromRecognizer:gr];
+    NSTimeInterval now = CACurrentMediaTime();
+    CGFloat dt = now - _trailLastTime;
+    if (dt > 0.001) {
+        CGFloat d = hypot(p.x - _trailLastPoint.x, p.y - _trailLastPoint.y);
+        CGFloat v = d / dt;
+        if (v > _trailPeakSpeed) _trailPeakSpeed = v;
+    }
+    _trailLastPoint = p;
+    _trailLastTime = now;
+    // 路径点按 ≥2pt 过滤，避免同一点重复堆积
+    NSValue *lastStored = _trailPoints.lastObject;
+    if (!lastStored || hypot(p.x - lastStored.CGPointValue.x, p.y - lastStored.CGPointValue.y) >= 2.0) {
+        [_trailPoints addObject:[NSValue valueWithCGPoint:p]];
+    }
+    if (!_trailLiveLine && (now - _trailStartTime) > 0.25 && _trailPeakSpeed <= 500.0 && _trailPoints.count >= 2) {
+        [self trailStartLiveLine];
+    }
+    if (_trailLiveLine) {
+        [self trailUpdateLiveLine];
+    }
+}
+
+- (void)trailPressFired:(UIGestureRecognizer *)gr {
+    if (!_trailTracking || _trailClassified) return;
+    if (![self trailEnabled]) { [self trailAbortSession]; return; }
+    CGPoint p = [self trailPointFromRecognizer:gr];
+    if (hypot(p.x - _trailStartPoint.x, p.y - _trailStartPoint.y) >= 10.0) return;
+    _trailClassified = YES;
+    _trailClassifiedType = @"按压";
+    if (_trailLiveContainer) { // 按压胜出：清掉之前画的拖动实线
+        [_trailLiveContainer removeFromSuperview];
+        [_trailMarks removeObject:_trailLiveContainer];
+        _trailLiveContainer = nil;
+        _trailLiveLine = nil;
+    }
+    _trailPressMark = [self trailAddPressRingAt:_trailStartPoint];
+}
+
+- (void)trailTouchEnded:(UIGestureRecognizer *)gr {
+    if (!_trailTracking) return;
+    if (![self trailEnabled]) { [self trailAbortSession]; return; }
+    CGPoint p = [self trailPointFromRecognizer:gr];
+    NSTimeInterval now = CACurrentMediaTime();
+    NSTimeInterval dur = now - _trailStartTime;
+    CGFloat disp = hypot(p.x - _trailStartPoint.x, p.y - _trailStartPoint.y);
+    CGFloat dt = now - _trailLastTime;
+    if (dt > 0.001) {
+        CGFloat d = hypot(p.x - _trailLastPoint.x, p.y - _trailLastPoint.y);
+        CGFloat v = d / dt;
+        if (v > _trailPeakSpeed) _trailPeakSpeed = v;
+    }
+    _trailLastClassifiedTime = now;
+
+    if (_trailClassified) {
+        // 按压：0.5s 时已画环；抬起后按 1.0s 淡出
+        BHLog(@"trail: type=%@ from=%@ to=%@ dur=%.2f vpeak=%.0f",
+              _trailClassifiedType, NSStringFromCGPoint(_trailStartPoint),
+              NSStringFromCGPoint(p), dur, _trailPeakSpeed);
+        [self trailScheduleFade:_trailPressMark];
+        _trailPressMark = nil;
+    } else if (disp < 10.0) {
+        [self trailAddTapMarkAt:_trailStartPoint];
+        BHLog(@"trail: type=点按 from=%@ to=%@ dur=%.2f vpeak=%.0f",
+              NSStringFromCGPoint(_trailStartPoint), NSStringFromCGPoint(p), dur, _trailPeakSpeed);
+    } else if (_trailPeakSpeed > 500.0) {
+        if (_trailLiveContainer) { // 滑动：白线换成黄线 + 箭头
+            [_trailLiveContainer removeFromSuperview];
+            [_trailMarks removeObject:_trailLiveContainer];
+            _trailLiveContainer = nil;
+            _trailLiveLine = nil;
+        }
+        [self trailAddSwipeMarkWithPoints:_trailPoints];
+        BHLog(@"trail: type=滑动 from=%@ to=%@ dur=%.2f vpeak=%.0f",
+              NSStringFromCGPoint(_trailStartPoint), NSStringFromCGPoint(p), dur, _trailPeakSpeed);
+    } else {
+        if (!_trailLiveContainer) [self trailStartLiveLine]; // 短程慢移也算拖动
+        UILabel *l = [self trailLabelPill:@"拖动" at:CGPointMake(p.x, p.y + 24)];
+        [_trailLiveContainer addSubview:l];
+        [self trailScheduleFade:_trailLiveContainer];
+        _trailLiveContainer = nil;
+        _trailLiveLine = nil;
+        BHLog(@"trail: type=拖动 from=%@ to=%@ dur=%.2f vpeak=%.0f",
+              NSStringFromCGPoint(_trailStartPoint), NSStringFromCGPoint(p), dur, _trailPeakSpeed);
+    }
+    _trailTracking = NO;
+    _trailClassified = NO;
+    _trailClassifiedType = nil;
+    _trailPoints = nil;
+}
+
+- (void)trailAbortSession {
+    // 开关中途被关：静默结束会话，不画标记、不写日志
+    if (_trailLiveContainer) {
+        [_trailLiveContainer removeFromSuperview];
+        [_trailMarks removeObject:_trailLiveContainer];
+        _trailLiveContainer = nil;
+        _trailLiveLine = nil;
+    }
+    if (_trailPressMark) {
+        [_trailPressMark removeFromSuperview];
+        [_trailMarks removeObject:_trailPressMark];
+        _trailPressMark = nil;
+    }
+    _trailTracking = NO;
+    _trailClassified = NO;
+    _trailClassifiedType = nil;
+    _trailPoints = nil;
+}
+
+#pragma mark 轨迹绘制
+
+- (UILabel *)trailLabelPill:(NSString *)text at:(CGPoint)center {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+    l.textColor = [UIColor blackColor];
+    l.backgroundColor = BHYellow();
+    l.textAlignment = NSTextAlignmentCenter;
+    l.layer.cornerRadius = 9.0;
+    l.layer.masksToBounds = YES;
+    l.layer.borderWidth = 1.5;
+    l.layer.borderColor = BHInk().CGColor;
+    CGSize s = [text sizeWithAttributes:@{NSFontAttributeName: l.font}];
+    CGFloat w = s.width + 14.0;
+    CGRect screen = [UIScreen mainScreen].bounds;
+    CGFloat cx = MIN(MAX(center.x, w / 2.0 + 4.0), CGRectGetWidth(screen) - w / 2.0 - 4.0);
+    CGFloat cy = MIN(MAX(center.y, 14.0), CGRectGetHeight(screen) - 14.0);
+    l.frame = CGRectMake(0, 0, w, 18);
+    l.center = CGPointMake(cx, cy);
+    l.userInteractionEnabled = NO;
+    return l;
+}
+
+- (UIView *)trailNewMarkContainer {
+    UIView *root = gBHTrailWindow.rootViewController.view;
+    UIView *c = [[UIView alloc] initWithFrame:root.bounds];
+    c.backgroundColor = [UIColor clearColor];
+    c.userInteractionEnabled = NO;
+    c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:c];
+    if (!_trailMarks) _trailMarks = [NSMutableArray array];
+    if (_trailMarks.count >= 8) {
+        UIView *oldest = _trailMarks.firstObject;
+        [oldest removeFromSuperview];
+        [_trailMarks removeObjectAtIndex:0];
+    }
+    [_trailMarks addObject:c];
+    return c;
+}
+
+- (void)trailScheduleFade:(UIView *)mark {
+    if (!mark) return;
+    __weak UIView *weakMark = mark;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIView *m = weakMark;
+        if (!m) return;
+        [UIView animateWithDuration:0.3 animations:^{
+            m.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            [m removeFromSuperview];
+            [self->_trailMarks removeObject:m];
+        }];
+    });
+}
+
+- (void)trailAddTapMarkAt:(CGPoint)p {
+    UIView *c = [self trailNewMarkContainer];
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
+    dot.center = p;
+    dot.backgroundColor = BHYellow();
+    dot.layer.cornerRadius = 14.0;
+    dot.layer.borderWidth = 2.0;
+    dot.layer.borderColor = BHInk().CGColor;
+    dot.userInteractionEnabled = NO;
+    [c addSubview:dot];
+    [c addSubview:[self trailLabelPill:@"点按" at:CGPointMake(p.x, p.y + 28)]];
+    [self trailScheduleFade:c];
+}
+
+- (UIView *)trailAddPressRingAt:(CGPoint)p {
+    UIView *c = [self trailNewMarkContainer];
+    UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
+    ring.center = p;
+    ring.backgroundColor = [UIColor clearColor];
+    ring.layer.cornerRadius = 14.0;
+    ring.layer.borderWidth = 2.5;
+    ring.layer.borderColor = BHYellow().CGColor;
+    ring.userInteractionEnabled = NO;
+    [c addSubview:ring];
+    [c addSubview:[self trailLabelPill:@"按压" at:CGPointMake(p.x, p.y + 34)]];
+    [UIView animateWithDuration:0.35 animations:^{
+        ring.transform = CGAffineTransformMakeScale(44.0 / 14.0, 44.0 / 14.0);
+    }];
+    return c;
+}
+
+- (void)trailAddSwipeMarkWithPoints:(NSArray<NSValue *> *)points {
+    if (points.count < 2) return;
+    UIView *c = [self trailNewMarkContainer];
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path moveToPoint:[points[0] CGPointValue]];
+    for (NSUInteger i = 1; i < points.count; i++) [path addLineToPoint:[points[i] CGPointValue]];
+    CAShapeLayer *line = [CAShapeLayer layer];
+    line.path = path.CGPath;
+    line.strokeColor = BHYellow().CGColor;
+    line.fillColor = [UIColor clearColor].CGColor;
+    line.lineWidth = 2.5;
+    line.lineCap = kCALineCapRound;
+    line.lineJoin = kCALineJoinRound;
+    [c.layer addSublayer:line];
+    CGPoint last = [points.lastObject CGPointValue];
+    CGPoint prev = [points[points.count - 2] CGPointValue];
+    CGFloat ang = atan2(last.y - prev.y, last.x - prev.x);
+    CGFloat ah = 12.0;
+    UIBezierPath *arrow = [UIBezierPath bezierPath];
+    [arrow moveToPoint:last];
+    [arrow addLineToPoint:CGPointMake(last.x - ah * cos(ang - 0.45), last.y - ah * sin(ang - 0.45))];
+    [arrow moveToPoint:last];
+    [arrow addLineToPoint:CGPointMake(last.x - ah * cos(ang + 0.45), last.y - ah * sin(ang + 0.45))];
+    CAShapeLayer *al = [CAShapeLayer layer];
+    al.path = arrow.CGPath;
+    al.strokeColor = BHYellow().CGColor;
+    al.fillColor = [UIColor clearColor].CGColor;
+    al.lineWidth = 2.5;
+    al.lineCap = kCALineCapRound;
+    [c.layer addSublayer:al];
+    [c addSubview:[self trailLabelPill:@"滑动" at:CGPointMake(last.x, last.y + 24)]];
+    [self trailScheduleFade:c];
+}
+
+- (void)trailStartLiveLine {
+    UIView *c = [self trailNewMarkContainer];
+    _trailLiveContainer = c;
+    _trailLiveLine = [CAShapeLayer layer];
+    _trailLiveLine.strokeColor = [UIColor whiteColor].CGColor;
+    _trailLiveLine.fillColor = [UIColor clearColor].CGColor;
+    _trailLiveLine.lineWidth = 2.5;
+    _trailLiveLine.lineCap = kCALineCapRound;
+    _trailLiveLine.lineJoin = kCALineJoinRound;
+    [c.layer addSublayer:_trailLiveLine];
+    [self trailUpdateLiveLine];
+}
+
+- (void)trailUpdateLiveLine {
+    if (!_trailLiveLine || _trailPoints.count < 2) return;
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path moveToPoint:[_trailPoints[0] CGPointValue]];
+    for (NSUInteger i = 1; i < _trailPoints.count; i++) [path addLineToPoint:[_trailPoints[i] CGPointValue]];
+    _trailLiveLine.path = path.CGPath;
 }
 
 @end
