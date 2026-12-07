@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"069-20261207";
+static NSString *const kBHBuildTag = @"069R2-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -192,6 +192,11 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     return [UIImage systemImageNamed:name withConfiguration:cfg];
 }
 
+static CGFloat BHBreatScaleForPhase(CGFloat phase) {
+    CGFloat tri = phase < 0.5 ? phase * 2.0 : (2.0 - phase * 2.0);
+    return 1.0 + 0.06 * (tri * tri * (3.0 - 2.0 * tri));
+}
+
 #pragma mark - 入口球
 
 @interface BHBallView : UIControl
@@ -268,14 +273,45 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
 
 - (void)startBreathing {
     [self.layer removeAnimationForKey:@"breathe"];
-    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    a.fromValue = @1.0;
-    a.toValue = @1.06;
-    a.duration = 1.7;
-    a.autoreverses = YES;
+    CALayer *pres = [self.layer presentationLayer];
+    CGFloat cur = [self breatScaleNow];
+    if (pres) {
+        CGFloat pv = [[pres valueForKeyPath:@"transform.scale"] doubleValue];
+        if (pv >= 0.99 && pv <= 1.07) cur = pv;
+    }
+
+    CFTimeInterval now = CACurrentMediaTime();
+    CGFloat phase = (CGFloat)fmod(now, 3.4) / 3.4;
+    CFTimeInterval remain = (phase < 0.5 ? 0.5 - phase : 1.5 - phase) * 3.4;
+    if (remain < 0.05) remain = 0.05;
+
+    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    a.calculationMode = kCAAnimationLinear;
+    NSMutableArray *vals = [NSMutableArray array];
+    NSMutableArray *keys = [NSMutableArray array];
+    [vals addObject:@(cur)];
+    [keys addObject:@0.0];
+    CGFloat t = 0.0;
+    CGFloat ph = phase;
+    while (t < 3.4 - remain) {
+        ph = fmod(ph + 0.05, 1.0);
+        t += 0.05;
+        [vals addObject:@(BHBreatScaleForPhase(ph))];
+        [keys addObject:@(t / 3.4)];
+    }
+    [vals addObject:@(BHBreatScaleForPhase(phase))];
+    [keys addObject:@1.0];
+    a.values = vals;
+    a.keyTimes = keys;
+    a.duration = 3.4;
     a.repeatCount = HUGE_VALF;
-    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    a.removedOnCompletion = NO;
     [self.layer addAnimation:a forKey:@"breathe"];
+}
+
+- (CGFloat)breatScaleNow {
+    CFTimeInterval now = CACurrentMediaTime();
+    return BHBreatScaleForPhase((CGFloat)fmod(now, 3.4) / 3.4);
 }
 
 - (void)stopBreathing {
@@ -483,11 +519,6 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     NSMutableArray<BHFuncButton *> *_funcButtons;
     NSMutableArray<NSValue *> *_funcOffsets;
     NSMutableArray<BHFuncButton *> *_closingButtons;
-    UIView *_bar;
-    UILabel *_barLabel;
-    UIButton *_allBtn;
-    UIButton *_trailBtn;
-    UIButton *_closeBtn;
     NSUInteger _ringGen;
     BOOL _closingSub;
     BOOL _closingAll;
@@ -683,11 +714,26 @@ static CGFloat BHEaseOutBack(CGFloat t) {
                 ball.transform = CGAffineTransformMakeScale(sc, sc);
                 continue;
             }
+            // 069R2 b：把飞出末速度交给漂移状态（用落点方向的曲率速度，不从随机 24pt/s 冷启动）
             ball.center = to;
             ball.transform = CGAffineTransformIdentity;
             [_flyActive replaceObjectAtIndex:i withObject:@0.0];
-            [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:CGPointMake(cos(arc4random_uniform(360) * M_PI / 180.0) * 24.0,
-                                                                                                sin(arc4random_uniform(360) * M_PI / 180.0) * 24.0)]];
+            {
+                CGFloat total = 0.55;
+                CGFloat prevT = 0.94;
+                CGFloat e0 = BHEaseOutBack(prevT);
+                CGFloat e1 = BHEaseOutBack(1.0);
+                CGFloat vx = (to.x - from.x) * (e1 - e0) / (0.06 * total);
+                CGFloat vy = (to.y - from.y) * (e1 - e0) / (0.06 * total);
+                CGFloat vsp = hypot(vx, vy);
+                CGFloat cap = 240.0;
+                if (vsp > cap) { vx *= cap / vsp; vy *= cap / vsp; }
+                if (vsp < 24.0) {
+                    CGFloat a = ((CGFloat)arc4random_uniform(360)) * M_PI / 180.0;
+                    vx = cos(a) * 24.0; vy = sin(a) * 24.0;
+                }
+                [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:CGPointMake(vx, vy)]];
+            }
         }
 
         if (_openGroup == i) {
@@ -806,12 +852,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
             CGPoint off = [_funcOffsets[i] CGPointValue];
             btn.center = CGPointMake(ob.center.x + off.x, ob.center.y + off.y);
         }
-        if (_bar) {
-            CGFloat bx = MIN(MAX(ob.center.x, 8.0 + CGRectGetWidth(_bar.bounds) / 2.0),
-                             W - 8.0 - CGRectGetWidth(_bar.bounds) / 2.0);
-            CGFloat by = MIN(ob.center.y + 78.0, H - 44.0);
-            _bar.center = CGPointMake(bx, by);
-        }
     }
 
     // 收子面板：功能球追实时球心
@@ -854,10 +894,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
             openStr = [NSString stringWithFormat:@"%ld", (long)_openGroup];
             ringStr = NSStringFromCGPoint(ob.center);
             offStr = NSStringFromCGPoint(CGPointMake(0, 0));
-            if (_bar) {
-                subOffStr = NSStringFromCGPoint(CGPointMake(_bar.center.x - ob.center.x,
-                                                            _bar.center.y - ob.center.y));
-            }
+            subOffStr = @"none"; // 069R2：横条已删除，subOff 恒为 none
         }
         BHLog(@"tick#%lu ball=%@ balls={%@} open=%@ ring=%@ off=%@ subOff=%@",
               (unsigned long)_tickCount, NSStringFromCGPoint(_entryCenter), bs,
@@ -903,7 +940,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
         CGFloat sp = 20.0 + (CGFloat)arc4random_uniform(800) / 100.0;
         [_velocities replaceObjectAtIndex:_openGroup withObject:[NSValue valueWithCGPoint:CGPointMake(cos(a) * sp, sin(a) * sp)]];
     }
-    if (_bar) { [_bar removeFromSuperview]; _bar = nil; }
     for (BHFuncButton *b in _funcButtons) [b removeFromSuperview];
     [_funcButtons removeAllObjects];
     [_funcOffsets removeAllObjects];
@@ -971,7 +1007,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
         }];
     }
 
-    [self buildBarForGroup:idx];
 }
 
 - (void)showRippleAt:(CGPoint)center {
@@ -991,124 +1026,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     }];
 }
 
-- (void)buildBarForGroup:(NSInteger)idx {
-    if (_bar) { [_bar removeFromSuperview]; _bar = nil; }
-    NSDictionary *g = _groups[idx];
-    NSArray *items = g[@"items"];
-    NSInteger onCount = 0;
-    for (NSDictionary *item in items) {
-        if (BHSwitchEnabled(item[@"key"])) onCount++;
-    }
-
-    _bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 34)];
-    _bar.backgroundColor = [UIColor clearColor];
-    _bar.layer.cornerRadius = 17.0;
-    BHBorder(_bar, 2.0);
-    BHHardShadow(_bar, 3.0, 3.0, 0.22);
-    BHAddGlass(_bar, 17.0);
-    [self addSubview:_bar];
-
-    _barLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _barLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
-    _barLabel.textColor = BHMuted();
-    BOOL single = ((NSInteger)items.count == 1 && [items[0][@"key"] isEqualToString:BHKeyTouchTrail]);
-    if (single) {
-        _barLabel.text = [NSString stringWithFormat:@"操作轨迹 %@", BHSwitchEnabled(BHKeyTouchTrail) ? @"已开" : @"已关"];
-    } else {
-        _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
-    }
-    [_bar addSubview:_barLabel];
-
-    _allBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _allBtn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
-    [_allBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-    _allBtn.backgroundColor = BHYellow();
-    _allBtn.layer.cornerRadius = 11.0;
-    _allBtn.layer.borderWidth = 2.0;
-    _allBtn.layer.borderColor = BHInk().CGColor;
-    if (!single) {
-        [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
-        [_allBtn addTarget:self action:@selector(allTapped) forControlEvents:UIControlEventTouchUpInside];
-        [_bar addSubview:_allBtn];
-    } else {
-        _allBtn = nil; // 069：增强组单项，不显示全开/全关
-    }
-
-    // 069：轨迹 pill 只在增强组（idx 4）出现；其余四组不再显示
-    if (idx == 4) {
-        _trailBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-        _trailBtn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
-        [_trailBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-        _trailBtn.backgroundColor = BHYellow();
-        _trailBtn.layer.cornerRadius = 11.0;
-        _trailBtn.layer.borderWidth = 2.0;
-        _trailBtn.layer.borderColor = BHInk().CGColor;
-        [_trailBtn addTarget:self action:@selector(trailTapped) forControlEvents:UIControlEventTouchUpInside];
-        [_bar addSubview:_trailBtn];
-        [self refreshTrailPill];
-    } else if (_trailBtn) {
-        _trailBtn = nil;
-    }
-
-    _closeBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _closeBtn.frame = CGRectMake(0, 0, 24, 24);
-    _closeBtn.backgroundColor = BHYellow();
-    _closeBtn.layer.cornerRadius = 12.0;
-    _closeBtn.layer.borderWidth = 2.0;
-    _closeBtn.layer.borderColor = BHInk().CGColor;
-    [_closeBtn setTitle:@"✕" forState:UIControlStateNormal];
-    [_closeBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-    _closeBtn.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightHeavy];
-    [_closeBtn addTarget:self action:@selector(closeSubPanel) forControlEvents:UIControlEventTouchUpInside];
-    [_bar addSubview:_closeBtn];
-
-    [self layoutBar];
-    BHCategoryBall *ball = _balls[_openGroup];
-    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
-    _bar.center = CGPointMake(MIN(MAX(ball.center.x, 8.0 + CGRectGetWidth(_bar.bounds) / 2.0),
-                                  W - 8.0 - CGRectGetWidth(_bar.bounds) / 2.0),
-                              MIN(ball.center.y + 78.0, H - 44.0));
-    _bar.alpha = 0.0;
-    _bar.transform = CGAffineTransformMakeTranslation(0, 8);
-    [UIView animateWithDuration:0.28 animations:^{
-        self->_bar.alpha = 1.0;
-        self->_bar.transform = CGAffineTransformIdentity;
-    }];
-}
-
-- (void)layoutBar {
-    CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(240, 20)];
-    CGFloat width = 12 + labelSize.width + 8 + 24 + 12;   // 069：基线 = 文字 + ✕
-    if (_allBtn) width += 46 + 8;
-    if (_trailBtn) width += 52 + 8;
-    _bar.frame = CGRectMake(0, 0, width, 34);
-    _barLabel.frame = CGRectMake(12, 7, labelSize.width, 20);
-    CGFloat x = CGRectGetMaxX(_barLabel.frame) + 8;
-    if (_allBtn) {
-        _allBtn.frame = CGRectMake(x, 5, 46, 24);
-        x = CGRectGetMaxX(_allBtn.frame) + 8;
-    }
-    if (_trailBtn) {
-        _trailBtn.frame = CGRectMake(x, 5, 52, 24);
-        x = CGRectGetMaxX(_trailBtn.frame) + 8;
-    }
-    _closeBtn.frame = CGRectMake(x, 5, 24, 24);
-}
-
-- (void)refreshTrailPill {
-    if (!_trailBtn) return;
-    BOOL on = BHSwitchEnabled(BHKeyTouchTrail);
-    [_trailBtn setTitle:(on ? @"轨迹开" : @"轨迹关") forState:UIControlStateNormal];
-}
-
-- (void)trailTapped {
-    BOOL now = !BHSwitchEnabled(BHKeyTouchTrail);
-    BHSetSwitch(BHKeyTouchTrail, now);
-    BHLog(@"trail: switch=%@", now ? @"on" : @"off");
-    [self refreshTrailPill];
-    [self refreshBar];
-}
-
 - (void)funcTapped:(BHFuncButton *)btn {
     if (_closingSub || _closingAll) return;
     BOOL now = !BHSwitchEnabled(btn.key);
@@ -1117,63 +1034,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     [btn bump];
     if ([btn.key isEqualToString:BHKeyTouchTrail]) {
         BHLog(@"trail: switch=%@", now ? @"on" : @"off");
-        [self refreshTrailPill];
     }
-    [self refreshBar];
-}
-
-- (void)allTapped {
-    if (_openGroup < 0 || _closingSub || _closingAll) return;
-    if (!_allBtn) return; // 069：增强组单开关，没有全开/全关
-    NSDictionary *g = _groups[_openGroup];
-    NSArray *items = g[@"items"];
-    NSInteger onCount = 0;
-    for (NSDictionary *item in items) {
-        if (BHSwitchEnabled(item[@"key"])) onCount++;
-    }
-    BOOL target = (onCount != (NSInteger)items.count);
-    for (NSInteger i = 0; i < (NSInteger)items.count; i++) {
-        BHSetSwitch(items[i][@"key"], target);
-        if (i < (NSInteger)_funcButtons.count) {
-            _funcButtons[i].on = target;
-            [_funcButtons[i] bump];
-        }
-    }
-    [self refreshBar];
-}
-
-- (void)refreshBar {
-    if (_openGroup < 0 || !_bar) return;
-    NSDictionary *g = _groups[_openGroup];
-    NSArray *items = g[@"items"];
-    NSInteger onCount = 0;
-    for (NSDictionary *item in items) {
-        if (BHSwitchEnabled(item[@"key"])) onCount++;
-    }
-    BOOL single = ((NSInteger)items.count == 1 && [items[0][@"key"] isEqualToString:BHKeyTouchTrail]);
-    if (single) {
-        _barLabel.text = [NSString stringWithFormat:@"操作轨迹 %@", BHSwitchEnabled(BHKeyTouchTrail) ? @"已开" : @"已关"];
-    } else {
-        _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
-    }
-    if (_allBtn) {
-        [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
-    }
-    [self layoutBar];
-    [self refreshTrailPill];
-
-    CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
-    BHCategoryBall *ball = _balls[_openGroup];
-    _bar.center = CGPointMake(MIN(MAX(ball.center.x, 8.0 + CGRectGetWidth(_bar.bounds) / 2.0),
-                                  W - 8.0 - CGRectGetWidth(_bar.bounds) / 2.0),
-                              MIN(ball.center.y + 78.0, H - 44.0));
-    [UIView animateWithDuration:0.22 animations:^{
-        self->_barLabel.transform = CGAffineTransformMakeScale(1.3, 1.3);
-    } completion:^(BOOL finished) {
-        [UIView animateWithDuration:0.22 animations:^{
-            self->_barLabel.transform = CGAffineTransformIdentity;
-        }];
-    }];
 }
 
 - (void)closeSubPanel {
@@ -1200,16 +1061,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     [_funcButtons removeAllObjects];
     [_funcOffsets removeAllObjects];
 
-    if (_bar) {
-        UIView *bar = _bar;
-        _bar = nil;
-        bar.userInteractionEnabled = NO;
-        [UIView animateWithDuration:0.28 animations:^{
-            bar.alpha = 0.0;
-        } completion:^(BOOL finished) {
-            [bar removeFromSuperview];
-        }];
-    }
     _ringGen++;
 }
 
@@ -1225,8 +1076,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     for (BHCategoryBall *b in _balls) {
         b.userInteractionEnabled = NO;
     }
-    if (_bar) { [_bar removeFromSuperview]; _bar = nil; }
-
     CGPoint entry = _entryCenter;
     NSInteger total = (NSInteger)_balls.count;
     __weak typeof(self) weakSelf = self;
@@ -1319,6 +1168,12 @@ static UIWindow *gBHTrailWindow = nil;
     UIView *_trailPressMark;
     NSMutableArray<UIView *> *_trailMarks;
     NSTimeInterval _trailLastClassifiedTime;
+    BOOL _panActive;
+    id _panLink;
+    CGPoint _panTarget;
+    CFTimeInterval _panLastTime;
+    CGFloat _panVelX;
+    CGFloat _panVelY;
 }
 
 + (void)install {
@@ -1436,37 +1291,89 @@ static UIWindow *gBHTrailWindow = nil;
     return center;
 }
 
-- (void)handlePan:(UIPanGestureRecognizer *)pan {
-    if (_panel) return;
-    if (pan.state == UIGestureRecognizerStateBegan) {
-        [self ballCancelPress]; // 拖走即取消按压态，抬起后不爆开
+- (void)panTick:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (_panLastTime <= 0.0) {
+        _panLastTime = now;
+        return;
     }
-    UIView *ref = _usingWindow ? gBHWindow : _ball.superview;
-    if (!ref) return;
+    CGFloat dt = (CGFloat)(now - _panLastTime);
+    _panLastTime = now;
+    if (dt > 0.05) dt = 0.05;
 
-    CGPoint translation = [pan translationInView:ref];
-    CGPoint base = _usingWindow ? gBHWindow.center : _ball.center;
-    CGPoint newCenter = CGPointMake(base.x + translation.x, base.y + translation.y);
-    [pan setTranslation:CGPointZero inView:ref];
+    CGFloat stiff = _dragging ? 2600.0 : 0.0;
+    CGFloat damping = _dragging ? 46.0 : 8.0;
 
-    newCenter = [self clampCenter:newCenter inBounds:[UIScreen mainScreen].bounds];
-    _ballCenter = newCenter;
+    CGPoint pos = _usingWindow ? gBHWindow.center : _ball.center;
+    CGFloat ax = (_panTarget.x - pos.x) * stiff - _panVelX * damping;
+    CGFloat ay = (_panTarget.y - pos.y) * stiff - _panVelY * damping;
+    _panVelX += ax * dt;
+    _panVelY += ay * dt;
+    pos.x += _panVelX * dt;
+    pos.y += _panVelY * dt;
+
+    CGPoint clamped = [self clampCenter:pos inBounds:[UIScreen mainScreen].bounds];
+    if (clamped.x != pos.x) _panVelX = 0;
+    if (clamped.y != pos.y) _panVelY = 0;
+    pos = clamped;
     if (_usingWindow) {
-        gBHWindow.center = newCenter;
+        gBHWindow.center = pos;
     } else {
-        _ball.center = newCenter;
+        _ball.center = pos;
     }
+    _ballCenter = pos;
 
-    if (pan.state == UIGestureRecognizerStateEnded ||
-        pan.state == UIGestureRecognizerStateCancelled) {
-        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        [defaults setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
-        [defaults setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
-        [defaults synchronize];
+    if (!_dragging && hypot(_panVelX, _panVelY) < 5.0) {
+        _panActive = NO;
+        [_panLink invalidate];
+        _panLink = nil;
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        [d setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
+        [d setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
+        [d synchronize];
     }
 }
 
-#pragma mark 入口球按压 → 回弹 → 爆开（067）
+- (void)handlePan:(UIPanGestureRecognizer *)pan {
+    if (_panel) return;
+    UIView *ref = _usingWindow ? gBHWindow : _ball.superview;
+    if (!ref) return;
+
+    if (_pressing && pan.state == UIGestureRecognizerStateBegan) {
+        [self cancelPressRestoringBreathing];
+    }
+
+    CGPoint loc = [pan locationInView:[UIScreen mainScreen].bounds];
+    CGPoint speed = [pan velocityInView:[UIScreen mainScreen].bounds];
+
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _dragging = YES;
+        _panTarget = loc;
+        _panVelX = speed.x;
+        _panVelY = speed.y;
+        if (!_panLink) {
+            _panLastTime = 0.0;
+            Class displayLinkCls = NSClassFromString(@"CADisplayLink");
+            _panLink = [displayLinkCls displayLinkWithTarget:self selector:@selector(panTick:)];
+            [_panLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        }
+    } else if (pan.state == UIGestureRecognizerStateChanged) {
+        _panTarget = loc;
+        _panVelX = speed.x * 0.35 + _panVelX * 0.65;
+        _panVelY = speed.y * 0.35 + _panVelY * 0.65;
+    } else {
+        _dragging = NO;
+        _panTarget = loc;
+        _panVelX = speed.x;
+        _panVelY = speed.y;
+        if (!_panLink) {
+            _panLastTime = 0.0;
+            Class displayLinkCls = NSClassFromString(@"CADisplayLink");
+            _panLink = [displayLinkCls displayLinkWithTarget:self selector:@selector(panTick:)];
+            [_panLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        }
+    }
+}
 
 - (void)ballTouchDown:(BHBallView *)ball {
     // 068：日志放到守卫之前，下次卡住时一眼能看 panel / springing 的取值
@@ -2109,7 +2016,7 @@ static UIWindow *gBHTrailWindow = nil;
                    dispatch_get_main_queue(), ^{
         UIView *m = weakMark;
         if (!m) return;
-        [UIView animateWithDuration:0.3 animations:^{
+        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             m.alpha = 0.0;
         } completion:^(BOOL finished) {
             [m removeFromSuperview];
