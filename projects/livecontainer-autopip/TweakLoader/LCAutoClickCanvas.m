@@ -560,6 +560,10 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     [self reloadCanvas];
     _scroll.zoomScale = 0.82;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CGFloat maxY = self.scroll.contentSize.height * self.scroll.zoomScale - self.scroll.bounds.size.height;
+        self.scroll.contentOffset = CGPointMake(0, MAX(0, maxY));
+    });
     return self;
 }
 
