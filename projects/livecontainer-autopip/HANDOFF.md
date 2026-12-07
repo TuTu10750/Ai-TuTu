@@ -7,9 +7,9 @@
 - 源码分支：`autoclick2`
 - 基于：`2dd50e5`（含缩放/PiP/虚拟屏幕/重启适配）
 - AutoClick 提交：`b668a0c`
-- 构建 run：`47850721540`
+- 构建 run：`47860811835`
 - 产物：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`f89b25542567a895baf2d68affc608ed002c8de6256d99508134927407a11764`
+- SHA256：`177f7ee88e6bda1d07a718159e39532c859951b40d6bf8eefc14861e3dde1176`
 
 ## 1. 构建
 - Workflow：`.github/workflows/livecontainer-autopip.yml`
