@@ -995,6 +995,9 @@ static PiPManager* sharedInstance = nil;
         [self applyAutoContainerScale];
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
+        // 恢复 AutoPiP v10 删掉的镜像标志写入：guest 侧 LivePlugIn 靠它全速推流，
+        // AutoClick 的画中画保活也靠它识别镜像态。不写则 LCMirrorActive 恒 NO。
+        [self broadcastMirrorActive:YES];
         LCPiPLog(@"PiP did start (auto), windows=%lu", (unsigned long)self.autoItems.count);
         [self notifyAutoPiPState];
     }
