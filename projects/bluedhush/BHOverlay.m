@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"069R2-20261207";
+static NSString *const kBHBuildTag = @"070-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -1167,12 +1167,10 @@ static UIWindow *gBHTrailWindow = nil;
     UIView *_trailPressMark;
     NSMutableArray<UIView *> *_trailMarks;
     NSTimeInterval _trailLastClassifiedTime;
-    BOOL _panActive;
-    id _panLink;
-    CGPoint _panTarget;
     CFTimeInterval _panLastTime;
-    CGFloat _panVelX;
-    CGFloat _panVelY;
+    CGPoint _slidingVel;
+    CADisplayLink *_slideLink;
+    CFTimeInterval _slideLastTime;
 }
 
 + (void)install {
@@ -1246,6 +1244,10 @@ static UIWindow *gBHTrailWindow = nil;
     pan.delegate = self;
     [_ball addGestureRecognizer:pan];
     // 067：入口球按压 → 回弹 → 爆开，UIControl 四事件驱动，唯一打开路径
+    // 070：三击入口球 → 视图层级 dump（面板关闭时），与点按/按压/拖动不冲突
+    UITapGestureRecognizer *triple = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dumpViewHierarchy)];
+    triple.numberOfTapsRequired = 3;
+    [_ball addGestureRecognizer:triple];
     [_ball addTarget:self action:@selector(ballTouchDown:) forControlEvents:UIControlEventTouchDown];
     [_ball addTarget:self action:@selector(ballTouchUpInside:) forControlEvents:UIControlEventTouchUpInside];
     [_ball addTarget:self action:@selector(ballTouchUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
@@ -1290,89 +1292,136 @@ static UIWindow *gBHTrailWindow = nil;
     return center;
 }
 
-- (void)panTick:(CADisplayLink *)link {
-    CFTimeInterval now = CACurrentMediaTime();
-    if (_panLastTime <= 0.0) {
-        _panLastTime = now;
-        return;
-    }
-    CGFloat dt = (CGFloat)(now - _panLastTime);
-    _panLastTime = now;
-    if (dt > 0.05) dt = 0.05;
-
-    CGFloat stiff = _dragging ? 2600.0 : 0.0;
-    CGFloat damping = _dragging ? 46.0 : 8.0;
-
-    CGPoint pos = _usingWindow ? gBHWindow.center : _ball.center;
-    CGFloat ax = (_panTarget.x - pos.x) * stiff - _panVelX * damping;
-    CGFloat ay = (_panTarget.y - pos.y) * stiff - _panVelY * damping;
-    _panVelX += ax * dt;
-    _panVelY += ay * dt;
-    pos.x += _panVelX * dt;
-    pos.y += _panVelY * dt;
-
-    CGPoint clamped = [self clampCenter:pos inBounds:[UIScreen mainScreen].bounds];
-    if (clamped.x != pos.x) _panVelX = 0;
-    if (clamped.y != pos.y) _panVelY = 0;
-    pos = clamped;
-    if (_usingWindow) {
-        gBHWindow.center = pos;
-    } else {
-        _ball.center = pos;
-    }
-    _ballCenter = pos;
-
-    if (!_dragging && hypot(_panVelX, _panVelY) < 5.0) {
-        _panActive = NO;
-        [_panLink invalidate];
-        _panLink = nil;
-        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-        [d setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
-        [d setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
-        [d synchronize];
-    }
-}
-
 - (void)handlePan:(UIPanGestureRecognizer *)pan {
     if (_panel) return;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        // 拖走即取消按压态，抬起后不爆开
+        [self ballCancelPress];
+        _dragging = YES;
+        _panLastTime = CACurrentMediaTime();
+        _slidingVel = CGPointZero;
+    }
     UIView *ref = _usingWindow ? gBHWindow : _ball.superview;
     if (!ref) return;
 
-    if (_pressing && pan.state == UIGestureRecognizerStateBegan) {
-        [self ballCancelPress];
+    CGPoint translation = [pan translationInView:ref];
+    CGPoint base = _usingWindow ? gBHWindow.center : _ball.center;
+    CGPoint newCenter = CGPointMake(base.x + translation.x, base.y + translation.y);
+    [pan setTranslation:CGPointZero inView:ref];
+
+    newCenter = [self clampCenter:newCenter inBounds:[UIScreen mainScreen].bounds];
+    _ballCenter = newCenter;
+    if (_usingWindow) {
+        gBHWindow.center = newCenter;
+    } else {
+        _ball.center = newCenter;
     }
 
-    UIWindow *panWin = [UIApplication sharedApplication].keyWindow;
-    UIView *panSpace = panWin ? panWin : ref;
-    CGPoint loc = [pan locationInView:panSpace];
-    CGPoint speed = [pan velocityInView:panSpace];
-
-    if (pan.state == UIGestureRecognizerStateBegan) {
-        _dragging = YES;
-        _panTarget = loc;
-        _panVelX = speed.x;
-        _panVelY = speed.y;
-        if (!_panLink) {
-            _panLastTime = 0.0;
-            Class displayLinkCls = NSClassFromString(@"CADisplayLink");
-            _panLink = [displayLinkCls displayLinkWithTarget:self selector:@selector(panTick:)];
-            [_panLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-        }
-    } else if (pan.state == UIGestureRecognizerStateChanged) {
-        _panTarget = loc;
-        _panVelX = speed.x * 0.35 + _panVelX * 0.65;
-        _panVelY = speed.y * 0.35 + _panVelY * 0.65;
-    } else {
+    if (pan.state == UIGestureRecognizerStateEnded ||
+        pan.state == UIGestureRecognizerStateCancelled) {
         _dragging = NO;
-        _panTarget = loc;
-        _panVelX = speed.x;
-        _panVelY = speed.y;
-        if (!_panLink) {
-            _panLastTime = 0.0;
-            Class displayLinkCls = NSClassFromString(@"CADisplayLink");
-            _panLink = [displayLinkCls displayLinkWithTarget:self selector:@selector(panTick:)];
-            [_panLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        // 松手滑行：取松手速度，交给 slideTick: 做摩擦衰减
+        CGPoint v = [pan velocityInView:ref];
+        _slidingVel = v;
+        if (hypot(v.x, v.y) > 5.0) {
+            [self startSlide];
+        } else {
+            _slidingVel = CGPointZero;
+            NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+            [defaults setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
+            [defaults setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
+            [defaults synchronize];
         }
+    }
+}
+
+- (void)startSlide {
+    if (_slideLink) return;
+    _slideLastTime = CACurrentMediaTime();
+    _slideLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(slideTick:)];
+    [_slideLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)slideTick:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    CGFloat dt = (CGFloat)(now - _slideLastTime);
+    _slideLastTime = now;
+    if (dt > 0.05) dt = 0.05;
+
+    // 摩擦衰减 exp(-dt*3)
+    CGFloat decay = expf(-3.0f * (float)dt);
+    _slidingVel.x *= decay;
+    _slidingVel.y *= decay;
+
+    CGPoint pos = _usingWindow ? gBHWindow.center : _ball.center;
+    pos.x += _slidingVel.x * dt;
+    pos.y += _slidingVel.y * dt;
+
+    CGPoint clamped = [self clampCenter:pos inBounds:[UIScreen mainScreen].bounds];
+    if (clamped.x != pos.x) _slidingVel.x = 0;
+    if (clamped.y != pos.y) _slidingVel.y = 0;
+
+    _ballCenter = clamped;
+    if (_usingWindow) {
+        gBHWindow.center = clamped;
+    } else {
+        _ball.center = clamped;
+    }
+
+    if (hypot(_slidingVel.x, _slidingVel.y) < 5.0) {
+        [_slideLink invalidate];
+        _slideLink = nil;
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        [defaults setDouble:_ballCenter.x forKey:@"BHBallCenterX"];
+        [defaults setDouble:_ballCenter.y forKey:@"BHBallCenterY"];
+        [defaults synchronize];
+    }
+}
+
+// ============================================================
+// 070：视图层级 dump（三击入口球，面板关闭时）——只为去广拿类名证据
+// ============================================================
+- (NSString *)viewDumpPath {
+    NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *dir = docs.firstObject;
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *stamp = [df stringFromDate:[NSDate date]];
+    return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"BHViewDump-%@.txt", stamp]];
+}
+
+- (NSString *)dumpRecursive:(UIView *)view depth:(NSInteger)depth {
+    NSMutableString *out = [NSMutableString string];
+    NSString *prefix = [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0];
+    [out appendFormat:@"%@%@ frame=%@@%.1f,%.1f alpha=%.2f hidden=%d interaction=%d\n",
+     prefix, NSStringFromClass(view.class), @"",
+     view.frame.origin.x, view.frame.origin.y, view.alpha, view.hidden, view.userInteractionEnabled];
+    for (UIView *sub in view.subviews) {
+        [out appendString:[self dumpRecursive:sub depth:depth + 1]];
+    }
+    return out;
+}
+
+- (void)dumpViewHierarchy {
+    if (_panel) return; // 只 dump 宿主页面，面板开着不 dump
+    UIWindow *kw = [self bhHostWindow];
+    if (!kw) { BHLog(@"dump: no host window"); return; }
+
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"# BHViewDump %@\n", kBHBuildTag];
+    [out appendFormat:@"# window=%@ bounds=%@\n", NSStringFromClass(kw.class), NSStringFromCGRect(kw.bounds)];
+    for (UIView *v in kw.subviews) {
+        [out appendString:[self dumpRecursive:v depth:0]];
+    }
+
+    NSString *path = [self viewDumpPath];
+    NSError *err = nil;
+    [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err];
+    NSInteger lines = (NSInteger)[out componentsSeparatedByString:@"\n"].count;
+    if (err) {
+        BHLog(@"dump: write failed %@", err);
+    } else {
+        BHLog(@"dump: wrote %@ %ld行", path.lastPathComponent, (long)lines);
     }
 }
 
