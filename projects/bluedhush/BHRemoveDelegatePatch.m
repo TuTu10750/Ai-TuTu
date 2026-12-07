@@ -243,6 +243,12 @@ static CGFloat bh_chatHeaderHeightWithTip(id self, SEL _cmd, id tip) {
 static void BHProbeChatHeader(void) {
     Class c = NSClassFromString(@"BDSessionListHeader1");
     if (!c) { BHLog(@"[BHRemove] chat header: BDSessionListHeader1 absent"); return; }
+    // §1.4 REV8：p_updateHeaderHeight 不 patch，只记存在性（旧料里有，7.50.3 未必还在）
+    {
+        SEL s3 = NSSelectorFromString(@"p_updateHeaderHeight");
+        Method m3 = class_getInstanceMethod(c, s3);
+        BHLog(@"[BHRemove] chat header method p_updateHeaderHeight: %@ (probe only)", m3 ? @"exists" : @"absent");
+    }
     struct { NSString *name; IMP imp; const char *types; } specs[] = {
         { @"p_baseHeaderHeight", (IMP)bh_chatHeaderHeight, "d@:" },
         { @"p_callListHeaderHeightWithTip:", (IMP)bh_chatHeaderHeightWithTip, "d@:@" },
@@ -257,6 +263,9 @@ static void BHProbeChatHeader(void) {
         // 定义方类：不是自己就直接 patch 自己（class_addMethod 只影响该类），不碰父类方法表
         const char *types = method_getTypeEncoding(m);
         Class defCls = BHDefiningClass(c, sel);
+        // REV8 §1.1：算出定义方类后立刻把原实现存进 gBHOrigIMPs ——
+        // 否则 BHOrigIMPForInstance 恒返 NULL，两个高度 handler 的“开关直通 / 内容未清直通”全成死代码。
+        BHStoreOrig(defCls, sel, cur);
         if (defCls == c) {
             method_setImplementation(m, specs[i].imp);
         } else {
@@ -281,6 +290,6 @@ static void BHRemoveDelegateInstall(void) {
             orig_setCollDelegate = (void (*)(id, SEL, id))method_getImplementation(mc);
             method_setImplementation(mc, (IMP)bh_setCollDelegate);
         }
-        NSLog(@"[BHRemove] delegate patch installed (074R6)");
+        BHLog(@"[BHRemove] delegate patch installed (%@)", BHCurrentBuildTag());
     });
 }
