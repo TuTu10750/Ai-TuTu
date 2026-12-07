@@ -140,6 +140,88 @@ static NSString *LCNodeRegionText(NSString *r) {
 }
 
 @end
+#pragma mark - Node picker
+
+@interface LCAutoClickNodePickerView : UIView
+@property (nonatomic, copy) void (^onPick)(NSString *nodeId);
+@property (nonatomic, strong) NSMutableDictionary *orderToId;
+@end
+
+@implementation LCAutoClickNodePickerView
+
+- (instancetype)initWithFrame:(CGRect)frame nodes:(NSArray<NSMutableDictionary *> *)nodes currentId:(NSString *)currentId selectedId:(NSString *)selectedId {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.98];
+    _orderToId = [NSMutableDictionary dictionary];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, frame.size.width - 60, 26)];
+    title.text = @"选跳到哪一步";
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = UIColor.whiteColor;
+    [self addSubview:title];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(frame.size.width - 52, 6, 44, 34);
+    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:close];
+
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 44, frame.size.width, frame.size.height - 44)];
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 7;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:10],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-10],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:8],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-10],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-20]
+    ]];
+    [scroll addSubview:stack];
+    [self addSubview:scroll];
+
+    UIButton *stop = [UIButton buttonWithType:UIButtonTypeSystem];
+    [stop setTitle:@"停住 · 不跳到其他节点" forState:UIControlStateNormal];
+    [stop setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    stop.titleLabel.font = [UIFont systemFontOfSize:12.5];
+    stop.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    stop.layer.cornerRadius = 9;
+    [stop.heightAnchor constraintEqualToConstant:40].active = YES;
+    [stop addTarget:self action:@selector(stopTapped) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:stop];
+
+    for (NSMutableDictionary *n in nodes) {
+        if ([n[@"id"] isEqualToString:currentId]) continue;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        NSString *t = [NSString stringWithFormat:@"第 %ld 步 · %@", (long)[n[@"order"] integerValue], n[@"title"] ?: @"新步骤"];
+        [b setTitle:t forState:UIControlStateNormal];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+        BOOL on = [n[@"id"] isEqualToString:selectedId];
+        b.backgroundColor = on ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.12];
+        b.layer.cornerRadius = 9;
+        [b.heightAnchor constraintEqualToConstant:42].active = YES;
+        b.tag = [[n[@"order"] integerValue];
+        self.orderToId[@(b.tag)] = n[@"id"];
+        [b addTarget:self action:@selector(nodeTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:b];
+    }
+    return self;
+}
+
+- (void)nodeTapped:(UIButton *)b {
+    NSString *nid = self.orderToId[@(b.tag)];
+    if (self.onPick) self.onPick(nid);
+    [self removeFromSuperview];
+}
+
+- (void)closeTapped { [self removeFromSuperview]; }
+- (void)stopTapped { if (self.onPick) self.onPick(nil); [self removeFromSuperview]; }
+@end
+
 #pragma mark - Node settings
 
 @interface LCAutoClickNodeSettings : UIView
@@ -158,6 +240,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, strong) UITextField *yField;
 @property (nonatomic, strong) UITextField *waitField;
 @property (nonatomic, strong) UITextField *retryField;
+@property (nonatomic, strong) UITextField *orderField;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UIButton *failButton;
 @property (nonatomic, copy) NSArray *nextOptions;
@@ -241,6 +324,9 @@ static NSString *LCNodeRegionText(NSString *r) {
     [_actionSeg addTarget:self action:@selector(actionChanged) forControlEvents:UIControlEventValueChanged];
     [_stack addArrangedSubview:_actionSeg];
 
+    _orderField = [[UITextField alloc] init];
+    [_stack addArrangedSubview:[self fieldStack:@"这是第几步" field:_orderField value:[NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 1)]]];
+
     UIStackView *xy = [[UIStackView alloc] init];
     xy.axis = UILayoutConstraintAxisHorizontal;
     xy.spacing = 8;
@@ -281,10 +367,10 @@ static NSString *LCNodeRegionText(NSString *r) {
     _failIndex = [self indexOfId:node[@"failNext"] inOptions:failOptions];
 
     [_stack addArrangedSubview:[self label:@"成功 → 下一步"]];
-    _nextButton = [self smallButton:[self optionTitle:_nextIndex options:nextOptions] action:@selector(nextCycle)];
+    _nextButton = [self smallButton:[self optionTitle:_nextIndex options:nextOptions] action:@selector(pickNext)];
     [_stack addArrangedSubview:_nextButton];
     [_stack addArrangedSubview:[self label:@"找不到 → 备用"]];
-    _failButton = [self smallButton:[self optionTitle:_failIndex options:failOptions] action:@selector(failCycle)];
+    _failButton = [self smallButton:[self optionTitle:_failIndex options:failOptions] action:@selector(pickFail)];
     [_stack addArrangedSubview:_failButton];
 
     UIStackView *buttons = [[UIStackView alloc] init];
@@ -377,6 +463,33 @@ static NSString *LCNodeRegionText(NSString *r) {
     return @"停住";
 }
 
+- (void)pickNext { [self showPickerForNext:YES]; }
+- (void)pickFail { [self showPickerForNext:NO]; }
+
+- (void)showPickerForNext:(BOOL)next {
+    NSArray *options = next ? self.nextOptions : self.failOptions;
+    NSInteger idx = next ? self.nextIndex : self.failIndex;
+    NSString *selected = (idx > 0 && idx < options.count) ? options[idx] : nil;
+    LCAutoClickNodePickerView *p = [[LCAutoClickNodePickerView alloc] initWithFrame:self.bounds
+        nodes:self.allNodes currentId:self.node[@"id"] selectedId:selected];
+    __weak typeof(self) ws = self;
+    p.onPick = ^(NSString *nid) {
+        NSInteger i = 0;
+        if (nid.length) {
+            NSUInteger found = [options indexOfObject:nid];
+            if (found != NSNotFound) i = (NSInteger)found;
+        }
+        if (next) {
+            ws.nextIndex = i;
+            [ws.nextButton setTitle:[ws optionTitle:i options:ws.nextOptions] forState:UIControlStateNormal];
+        } else {
+            ws.failIndex = i;
+            [ws.failButton setTitle:[ws optionTitle:i options:ws.failOptions] forState:UIControlStateNormal];
+        }
+    };
+    [self addSubview:p];
+}
+
 - (void)nextCycle {
     self.nextIndex = (self.nextIndex + 1) % (NSInteger)self.nextOptions.count;
     [self.nextButton setTitle:[self optionTitle:self.nextIndex options:self.nextOptions] forState:UIControlStateNormal];
@@ -419,6 +532,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     NSInteger act = self.actionSeg.selectedSegmentIndex;
     self.node[@"type"] = (act == 1) ? @"tap" : ((act == 2) ? @"wait" : @"find");
     self.node[@"action"] = (act == 1) ? @"fixed" : ((act == 2) ? @"wait" : @"text");
+    self.node[@"order"] = @(MAX(1, [self.orderField.text integerValue]));
     self.node[@"xpct"] = @(MAX(0.0, MIN(1.0, [self.xField.text doubleValue] / 100.0)));
     self.node[@"ypct"] = @(MAX(0.0, MIN(1.0, [self.yField.text doubleValue] / 100.0)));
     self.node[@"wait"] = @(MAX(0.1, MIN(30.0, [self.waitField.text doubleValue])));
@@ -435,6 +549,113 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (void)deleteTapped { if ([self.node[@"type"] isEqualToString:@"start"]) return; if (self.onDelete) self.onDelete(self.node[@"id"]); }
 
 @end
+#pragma mark - Plan panel
+
+@interface LCAutoClickPlanPanel : UIView
+- (instancetype)initWithFrame:(CGRect)frame plans:(NSArray<NSMutableDictionary *> *)plans activeId:(NSString *)activeId
+                      onSelect:(void (^)(NSString *planId))onSelect
+                        onNew:(void (^)(NSString *name))onNew
+                     onRename:(void (^)(NSString *name))onRename
+                     onDelete:(void (^)(void))onDelete;
+@end
+
+@interface LCAutoClickPlanPanel ()
+@property (nonatomic, copy) void (^onPick)(NSString *planId);
+@property (nonatomic, copy) void (^onNewBlock)(NSString *name);
+@property (nonatomic, copy) void (^onRenameBlock)(NSString *name);
+@property (nonatomic, copy) void (^onDeleteBlock)(void);
+@end
+
+@implementation LCAutoClickPlanPanel
+- (instancetype)initWithFrame:(CGRect)frame plans:(NSArray<NSMutableDictionary *> *)plans activeId:(NSString *)activeId
+                      onSelect:(void (^)(NSString *))onSelect onNew:(void (^)(NSString *))onNew
+                     onRename:(void (^)(NSString *))onRename onDelete:(void (^)(void))onDelete {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.98];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, frame.size.width - 60, 26)];
+    title.text = @"方案";
+    title.font = [UIFont boldSystemFontOfSize:16];
+    title.textColor = UIColor.whiteColor;
+    [self addSubview:title];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(frame.size.width - 54, 6, 44, 34);
+    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:close];
+
+    UITextField *nameField = [[UITextField alloc] initWithFrame:CGRectMake(12, 44, frame.size.width - 24, 34)];
+    nameField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    nameField.textColor = UIColor.whiteColor;
+    nameField.font = [UIFont systemFontOfSize:13];
+    nameField.layer.cornerRadius = 8;
+    nameField.placeholder = @"方案名称";
+    nameField.tag = 301;
+    [self addSubview:nameField];
+
+    NSArray *titles = @[@"新建", @"重命名", @"删除"];
+    for (NSInteger i = 0; i < 3; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(12 + i * ((frame.size.width - 24) / 3.0), 84, (frame.size.width - 24) / 3.0 - 4, 32);
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+        b.backgroundColor = i == 2 ? [UIColor systemRedColor] : [UIColor colorWithWhite:1.0 alpha:0.18];
+        b.layer.cornerRadius = 8;
+        b.tag = 310 + i;
+        [b addTarget:self action:@selector(actionTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:b];
+    }
+
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 124, frame.size.width, frame.size.height - 124)];
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 6;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:12],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-12],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:6],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-8],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-24]
+    ]];
+    [self addSubview:scroll];
+    for (NSMutableDictionary *plan in plans) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        NSString *t = [NSString stringWithFormat:@"%@   ·   %lu 步", plan[@"name"], (unsigned long)[(NSArray *)plan[@"tree"][@"nodes"] count]];
+        [b setTitle:t forState:UIControlStateNormal];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+        b.backgroundColor = [plan[@"id"] isEqualToString:activeId] ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.12];
+        b.layer.cornerRadius = 9;
+        [b.heightAnchor constraintEqualToConstant:42].active = YES;
+        b.accessibilityIdentifier = plan[@"id"];
+        [b addTarget:self action:@selector(planTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:b];
+    }
+    __weak typeof(self) ws = self;
+    self.onPick = onSelect;
+    self.onNewBlock = onNew;
+    self.onRenameBlock = onRename;
+    self.onDeleteBlock = onDelete;
+    (void)ws;
+    return self;
+}
+- (NSString *)nameText { return [(UITextField *)[self viewWithTag:301] text] ?: @""; }
+- (void)planTapped:(UIButton *)b { if (self.onPick) self.onPick(b.accessibilityIdentifier); [self removeFromSuperview]; }
+- (void)actionTapped:(UIButton *)b {
+    NSInteger i = b.tag - 310;
+    if (i == 0 && self.onNewBlock) self.onNewBlock([self nameText].length ? [self nameText] : @"新方案");
+    if (i == 1 && self.onRenameBlock) self.onRenameBlock([self nameText].length ? [self nameText] : @"方案");
+    if (i == 2 && self.onDeleteBlock) self.onDeleteBlock();
+    [self removeFromSuperview];
+}
+- (void)closeTapped { [self removeFromSuperview]; }
+@end
+
 #pragma mark - Canvas
 
 @interface LCAutoClickCanvasPanel () <UIScrollViewDelegate>
@@ -450,9 +671,36 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, copy) void (^onTest)(NSString *nodeId);
 @property (nonatomic, copy) void (^onCancel)(void);
 @property (nonatomic, strong) LCAutoClickNodeSettings *settings;
+@property (nonatomic, strong) NSMutableDictionary *planStore;
+@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plans;
+@property (nonatomic, copy) NSString *activePlanId;
 @end
 
 @implementation LCAutoClickCanvasPanel
+
++ (NSMutableDictionary *)planStore {
+    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickPlanStore"];
+    NSMutableDictionary *store = nil;
+    if (data) store = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    if ([store isKindOfClass:NSMutableDictionary.class] && [(NSArray *)store[@"plans"] count]) return store;
+    NSMutableDictionary *tree = nil;
+    NSData *tdata = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickTree"];
+    if (tdata) tree = [NSJSONSerialization JSONObjectWithData:tdata options:NSJSONReadingMutableContainers error:nil];
+    if (![tree isKindOfClass:NSMutableDictionary.class]) tree = [self treeFromSteps:@[@"2"]];
+    NSString *pid = [NSUUID UUID].UUIDString;
+    NSMutableDictionary *plan = [@{@"id": pid, @"name": @"默认方案", @"tree": tree} mutableCopy];
+    store = [@{@"plans": [@[plan] mutableCopy], @"active": pid} mutableCopy];
+    [self savePlanStore:store];
+    return store;
+}
+
++ (void)savePlanStore:(NSDictionary *)store {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:store options:0 error:nil];
+    if (data) {
+        [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"LCAutoClickPlanStore"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+    }
+}
 
 + (NSMutableDictionary *)treeFromSteps:(NSArray<NSString *> *)steps {
     NSMutableArray *arr = [NSMutableArray array];
@@ -484,7 +732,12 @@ static NSString *LCNodeRegionText(NSString *r) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = [UIColor colorWithWhite:0.14 alpha:0.98];
-    self.tree = tree ?: [[self.class treeFromSteps:@[@"2"]] mutableCopy];
+    self.planStore = [self.class planStore];
+    self.plans = self.planStore[@"plans"];
+    self.activePlanId = self.planStore[@"active"];
+    NSMutableDictionary *activePlan = nil;
+    for (NSMutableDictionary *p in self.plans) if ([p[@"id"] isEqualToString:self.activePlanId]) { activePlan = p; break; }
+    self.tree = activePlan[@"tree"] ?: (tree ?: [[self.class treeFromSteps:@[@"2"]] mutableCopy]);
     self.onSave = onSave;
     self.onTest = onTest;
     self.onCancel = onCancel;
@@ -506,11 +759,18 @@ static NSString *LCNodeRegionText(NSString *r) {
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
     bar.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
     [self addSubview:bar];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 70, 28)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 124, 28)];
     title.text = @"自动点击画布";
     title.font = [UIFont boldSystemFontOfSize:16];
     title.textColor = UIColor.whiteColor;
     [bar addSubview:title];
+    UIButton *planBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    planBtn.frame = CGRectMake(frame.size.width - 110, 5, 50, 34);
+    [planBtn setTitle:@"方案" forState:UIControlStateNormal];
+    planBtn.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    [planBtn addTarget:self action:@selector(planTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:planBtn];
+
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(frame.size.width - 58, 5, 52, 34);
     [close setTitle:@"关闭" forState:UIControlStateNormal];
@@ -521,7 +781,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     CGFloat bottomH = 52;
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 44, frame.size.width, frame.size.height - 44 - bottomH)];
     _scroll.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
-    _scroll.minimumZoomScale = 0.55;
+    _scroll.minimumZoomScale = 0.34;
     _scroll.maximumZoomScale = 1.5;
     _scroll.delegate = self;
     _scroll.showsHorizontalScrollIndicator = NO;
@@ -560,10 +820,14 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     [self layoutTree];
     [self reloadCanvas];
-    _scroll.zoomScale = 0.82;
     dispatch_async(dispatch_get_main_queue(), ^{
-        CGFloat maxY = self.scroll.contentSize.height * self.scroll.zoomScale - self.scroll.bounds.size.height;
-        self.scroll.contentOffset = CGPointMake(0, MAX(0, maxY));
+        CGFloat fitW = (self.scroll.bounds.size.width - 8) / 700.0;
+        CGFloat fitH = (self.scroll.bounds.size.height - 8) / 700.0;
+        CGFloat fit = MAX(self.scroll.minimumZoomScale, MIN(1.0, MIN(fitW, fitH)));
+        self.scroll.zoomScale = fit;
+        CGFloat ox = MAX(0, (700 * fit - self.scroll.bounds.size.width) / 2.0);
+        CGFloat oy = MAX(0, (700 * fit - self.scroll.bounds.size.height) / 2.0);
+        self.scroll.contentOffset = CGPointMake(ox, oy);
     });
     return self;
 }
@@ -678,7 +942,11 @@ static NSString *LCNodeRegionText(NSString *r) {
     LCAutoClickNodeSettings *s = [[LCAutoClickNodeSettings alloc] initWithFrame:self.bounds node:n allNodes:self.nodes];
     __weak typeof(self) weakSelf = self;
     s.onCancel = ^{ [weakSelf closeSettings]; };
-    s.onSave = ^(NSMutableDictionary *node) { [weakSelf closeSettings]; [weakSelf reloadCanvas]; };
+    s.onSave = ^(NSMutableDictionary *node) {
+        [weakSelf closeSettings];
+        [weakSelf renumberNode:node];
+        [weakSelf reloadCanvas];
+    };
     s.onDelete = ^(NSString *delId) {
         [weakSelf.nodes removeObject:n];
         for (NSMutableDictionary *other in weakSelf.nodes) {
@@ -692,9 +960,82 @@ static NSString *LCNodeRegionText(NSString *r) {
     [self addSubview:s];
 }
 
+- (void)renumberNode:(NSMutableDictionary *)node {
+    NSInteger want = MAX(1, [node[@"order"] integerValue]);
+    NSMutableArray *sorted = [[self.nodes sortedArrayUsingComparator:^NSComparisonResult(NSMutableDictionary *a, NSMutableDictionary *b) {
+        return [a[@"order"] compare:b[@"order"]];
+    }] mutableCopy];
+    [sorted removeObject:node];
+    NSInteger idx = MIN((NSInteger)sorted.count, want - 1);
+    [sorted insertObject:node atIndex:idx];
+    for (NSInteger i = 0; i < (NSInteger)sorted.count; i++) sorted[i][@"order"] = @(i + 1);
+    self.nodes = sorted;
+}
+
 - (void)closeSettings {
     [self.settings removeFromSuperview];
     self.settings = nil;
+}
+
+- (void)saveActivePlanTree {
+    NSDictionary *treeDict = @{@"root": self.tree[@"root"] ?: @"", @"nodes": self.nodes};
+    for (NSMutableDictionary *p in self.plans) {
+        if ([p[@"id"] isEqualToString:self.activePlanId]) {
+            p[@"tree"] = treeDict;
+            break;
+        }
+    }
+    self.tree[@"nodes"] = self.nodes;
+    [self.class savePlanStore:self.planStore];
+}
+
+- (void)loadPlanTree {
+    NSMutableDictionary *activePlan = nil;
+    for (NSMutableDictionary *p in self.plans) if ([p[@"id"] isEqualToString:self.activePlanId]) { activePlan = p; break; }
+    if (!activePlan) return;
+    NSMutableDictionary *t = activePlan[@"tree"];
+    if (!t) return;
+    self.tree = [t mutableCopy];
+    NSMutableArray *nodes = [NSMutableArray array];
+    for (NSDictionary *n in t[@"nodes"]) if ([n isKindOfClass:NSDictionary.class]) [nodes addObject:[n mutableCopy]];
+    self.nodes = nodes;
+    self.selectedId = nil;
+    [self layoutTree];
+    [self reloadCanvas];
+}
+
+- (void)planTapped {
+    __weak typeof(self) ws = self;
+    LCAutoClickPlanPanel *p = [[LCAutoClickPlanPanel alloc] initWithFrame:self.bounds plans:self.plans activeId:self.activePlanId
+        onSelect:^(NSString *pid) {
+            [ws saveActivePlanTree];
+            ws.activePlanId = pid;
+            [ws loadPlanTree];
+            [ws.class savePlanStore:ws.planStore];
+        }
+        onNew:^(NSString *name) {
+            [ws saveActivePlanTree];
+            NSString *pid = [NSUUID UUID].UUIDString;
+            NSMutableDictionary *newPlan = [@{@"id": pid, @"name": name ?: @"新方案", @"tree": [ws.class treeFromSteps:@[@"新步骤"]]} mutableCopy];
+            [ws.plans addObject:newPlan];
+            ws.activePlanId = pid;
+            [ws loadPlanTree];
+            [ws.class savePlanStore:ws.planStore];
+        }
+        onRename:^(NSString *name) {
+            for (NSMutableDictionary *p in ws.plans) if ([p[@"id"] isEqualToString:ws.activePlanId]) { p[@"name"] = name ?: @"方案"; break; }
+            [ws.class savePlanStore:ws.planStore];
+        }
+        onDelete:^(void) {
+            NSMutableArray *rest = [NSMutableArray array];
+            for (NSMutableDictionary *p in ws.plans) if (![p[@"id"] isEqualToString:ws.activePlanId]) [rest addObject:p];
+            if (rest.count == 0) return;
+            ws.plans = rest;
+            ws.activePlanId = rest.firstObject[@"id"];
+            [ws loadPlanTree];
+            [ws.class savePlanStore:ws.planStore];
+        }];
+    [self addSubview:p];
 }
 
 - (void)toolTapped:(UIButton *)b {
@@ -709,7 +1050,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     else if (idx == 2) {
         if (self.onTest) self.onTest(self.selectedId.length ? self.selectedId : nil);
     } else if (idx == 3) {
-        self.tree[@"nodes"] = self.nodes;
+        [self saveActivePlanTree];
         if (self.onSave) self.onSave(self.tree);
     }
 }

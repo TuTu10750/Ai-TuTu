@@ -219,11 +219,16 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 @interface LCAutoClickBall : UIView
 @property (nonatomic, strong) CAShapeLayer *ring;
-@property (nonatomic, strong) CAShapeLayer *inner;
-@property (nonatomic, strong) CAShapeLayer *core;
-@property (nonatomic, strong) UILabel *icon;
+@property (nonatomic, strong) CAShapeLayer *bg;
+@property (nonatomic, strong) CAShapeLayer *hair;
+@property (nonatomic, strong) CAShapeLayer *face;
+@property (nonatomic, strong) CAShapeLayer *eyeL;
+@property (nonatomic, strong) CAShapeLayer *eyeR;
+@property (nonatomic, strong) CAShapeLayer *smile;
+@property (nonatomic, strong) CAShapeLayer *nose;
 @property (nonatomic, strong) UILabel *stateLabel;
 @property (nonatomic, assign) BOOL running;
+@property (nonatomic, assign) BOOL animated;
 @end
 
 @implementation LCAutoClickBall
@@ -231,45 +236,55 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor clearColor];
-    self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowRadius = 6;
+    self.backgroundColor = UIColor.clearColor;
+    self.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.layer.shadowRadius = 4;
     self.layer.shadowOpacity = 0.35;
     self.layer.shadowOffset = CGSizeMake(0, 2);
 
     _ring = [CAShapeLayer layer];
-    _ring.fillColor = [UIColor colorWithWhite:0.1 alpha:0.16].CGColor;
-    _ring.strokeColor = [UIColor colorWithRed:0.28 green:0.62 blue:1.0 alpha:0.95].CGColor;
-    _ring.lineWidth = 3.0;
-    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 5, 5)].CGPath;
+    _ring.fillColor = UIColor.clearColor.CGColor;
+    _ring.strokeColor = [UIColor systemGrayColor].CGColor;
+    _ring.lineWidth = 2.0;
     [self.layer addSublayer:_ring];
 
-    _inner = [CAShapeLayer layer];
-    _inner.fillColor = [UIColor clearColor].CGColor;
-    _inner.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
-    _inner.lineWidth = 1.2;
-    _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
-    [self.layer addSublayer:_inner];
+    _bg = [CAShapeLayer layer];
+    _bg.fillColor = [UIColor colorWithRed:1.0 green:0.55 blue:0.08 alpha:1.0].CGColor;
+    [self.layer addSublayer:_bg];
 
-    _core = [CAShapeLayer layer];
-    _core.fillColor = [UIColor colorWithRed:0.28 green:0.62 blue:1.0 alpha:0.9].CGColor;
-    _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
-    [self.layer addSublayer:_core];
+    _hair = [CAShapeLayer layer];
+    _hair.fillColor = [UIColor colorWithRed:1.0 green:0.82 blue:0.15 alpha:1.0].CGColor;
+    [self.layer addSublayer:_hair];
 
-    _icon = [[UILabel alloc] initWithFrame:self.bounds];
-    _icon.text = @"↗";
-    _icon.textAlignment = NSTextAlignmentCenter;
-    _icon.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
-    _icon.textColor = [UIColor whiteColor];
-    [self addSubview:_icon];
+    _face = [CAShapeLayer layer];
+    _face.fillColor = [UIColor colorWithRed:0.98 green:0.78 blue:0.57 alpha:1.0].CGColor;
+    [self.layer addSublayer:_face];
+
+    _eyeL = [CAShapeLayer layer];
+    _eyeL.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+    [self.layer addSublayer:_eyeL];
+    _eyeR = [CAShapeLayer layer];
+    _eyeR.fillColor = [UIColor colorWithWhite:0.10 alpha:1.0].CGColor;
+    [self.layer addSublayer:_eyeR];
+
+    _smile = [CAShapeLayer layer];
+    _smile.fillColor = UIColor.clearColor.CGColor;
+    _smile.strokeColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
+    _smile.lineWidth = 1.3;
+    _smile.lineCap = kCALineCapRound;
+    [self.layer addSublayer:_smile];
+
+    _nose = [CAShapeLayer layer];
+    _nose.fillColor = [UIColor colorWithRed:0.85 green:0.55 blue:0.35 alpha:1.0].CGColor;
+    [self.layer addSublayer:_nose];
 
     _stateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _stateLabel.text = @"关";
     _stateLabel.textAlignment = NSTextAlignmentCenter;
-    _stateLabel.font = [UIFont boldSystemFontOfSize:9];
-    _stateLabel.textColor = [UIColor whiteColor];
+    _stateLabel.font = [UIFont boldSystemFontOfSize:7.5];
+    _stateLabel.textColor = UIColor.whiteColor;
     _stateLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
-    _stateLabel.layer.cornerRadius = 7;
+    _stateLabel.layer.cornerRadius = 5;
     _stateLabel.layer.masksToBounds = YES;
     [self addSubview:_stateLabel];
 
@@ -285,39 +300,92 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 5, 5)].CGPath;
-    _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
-    _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
-    _icon.frame = self.bounds;
-    _stateLabel.frame = CGRectMake((self.bounds.size.width - 22) / 2.0, self.bounds.size.height - 17, 22, 13);
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 1, 1)].CGPath;
+    _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 3, 3)].CGPath;
+
+    UIBezierPath *hp = [UIBezierPath bezierPath];
+    [hp moveToPoint:CGPointMake(w*0.10, h*0.42)];
+    [hp addLineToPoint:CGPointMake(w*0.16, h*0.16)];
+    [hp addLineToPoint:CGPointMake(w*0.24, h*0.28)];
+    [hp addLineToPoint:CGPointMake(w*0.30, h*0.05)];
+    [hp addLineToPoint:CGPointMake(w*0.42, h*0.24)];
+    [hp addLineToPoint:CGPointMake(w*0.52, h*0.03)];
+    [hp addLineToPoint:CGPointMake(w*0.62, h*0.24)];
+    [hp addLineToPoint:CGPointMake(w*0.74, h*0.08)];
+    [hp addLineToPoint:CGPointMake(w*0.78, h*0.30)];
+    [hp addLineToPoint:CGPointMake(w*0.90, h*0.20)];
+    [hp addLineToPoint:CGPointMake(w*0.86, h*0.52)];
+    [hp addLineToPoint:CGPointMake(w*0.70, h*0.44)];
+    [hp addLineToPoint:CGPointMake(w*0.32, h*0.44)];
+    [hp closePath];
+    _hair.path = hp.CGPath;
+
+    _face.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.20, h*0.32, w*0.60, h*0.58)].CGPath;
+    _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.35, h*0.52, w*0.10, h*0.12)].CGPath;
+    _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.57, h*0.52, w*0.10, h*0.12)].CGPath;
+    _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(w*0.49, h*0.62, w*0.05, h*0.045)].CGPath;
+
+    UIBezierPath *sm = [UIBezierPath bezierPath];
+    [sm moveToPoint:CGPointMake(w*0.38, h*0.70)];
+    [sm addQuadCurveToPoint:CGPointMake(w*0.64, h*0.70) controlPoint:CGPointMake(w*0.51, h*0.82)];
+    _smile.path = sm.CGPath;
+    _stateLabel.frame = CGRectMake((w-18)/2.0, h-11, 18, 10);
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.animated && self.window) {
+        self.animated = YES;
+        [self startAnimations];
+    }
+}
+
+- (void)startAnimations {
+    CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
+    blink.values = @[@1, @1, @0.12, @1, @1];
+    blink.keyTimes = @[@0, @0.92, @0.955, @0.98, @1];
+    blink.duration = 4.2;
+    blink.repeatCount = HUGE_VALF;
+    [_eyeL addAnimation:blink forKey:@"blink"];
+    [_eyeR addAnimation:blink forKey:@"blink"];
+
+    CABasicAnimation *smilePulse = [CABasicAnimation animationWithKeyPath:@"transform.scale.x"];
+    smilePulse.fromValue = @0.96;
+    smilePulse.toValue = @1.08;
+    smilePulse.duration = 2.1;
+    smilePulse.autoreverses = YES;
+    smilePulse.repeatCount = HUGE_VALF;
+    [_smile addAnimation:smilePulse forKey:@"smile"];
+
+    CABasicAnimation *bob = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+    bob.fromValue = @0;
+    bob.toValue = @-2.0;
+    bob.duration = 1.8;
+    bob.autoreverses = YES;
+    bob.repeatCount = HUGE_VALF;
+    [self.layer addAnimation:bob forKey:@"bob"];
 }
 
 - (void)setRunning:(BOOL)running {
     _running = running;
     UIColor *c = running ? [UIColor systemGreenColor] : [UIColor systemGrayColor];
     _ring.strokeColor = c.CGColor;
-    _core.fillColor = c.CGColor;
     _stateLabel.text = running ? @"开" : @"关";
-    _stateLabel.backgroundColor = (running ? [UIColor systemGreenColor] : [UIColor colorWithWhite:0.0 alpha:0.55]);
+    _stateLabel.backgroundColor = running ? [UIColor systemGreenColor] : [UIColor colorWithWhite:0.0 alpha:0.55];
 }
 
-- (void)onTap:(id)sender {
-    [[LCAutoClickOverlay shared] toggleRunning];
-}
-
+- (void)onTap:(id)sender { [[LCAutoClickOverlay shared] toggleRunning]; }
 - (void)onLongPress:(UILongPressGestureRecognizer *)lp {
-    if (lp.state == UIGestureRecognizerStateBegan) {
-        [[LCAutoClickOverlay shared] showDebugPanel];
-    }
+    if (lp.state == UIGestureRecognizerStateBegan) [[LCAutoClickOverlay shared] showDebugPanel];
 }
-
 - (void)onPan:(UIPanGestureRecognizer *)pan {
     CGPoint d = [pan translationInView:self.superview];
     self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
     [pan setTranslation:CGPointZero inView:self.superview];
     CGRect bounds = self.superview.bounds;
-    self.center = CGPointMake(MIN(MAX(self.center.x, self.bounds.size.width / 2 + 6), bounds.size.width - self.bounds.size.width / 2 - 6),
-                              MIN(MAX(self.center.y, self.bounds.size.height / 2 + 30), bounds.size.height - self.bounds.size.height / 2 - 6));
+    self.center = CGPointMake(MIN(MAX(self.center.x, self.bounds.size.width / 2 + 5), bounds.size.width - self.bounds.size.width / 2 - 5),
+                              MIN(MAX(self.center.y, self.bounds.size.height / 2 + 26), bounds.size.height - self.bounds.size.height / 2 - 5));
 }
 
 @end
@@ -479,7 +547,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.view.backgroundColor = [UIColor clearColor];
     self.view.userInteractionEnabled = YES;
 
-    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 70, 150, 58, 58)];
+    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 52, 150, 44, 44)];
     _ball.running = NO;
     [self.view addSubview:_ball];
 
@@ -621,7 +689,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.rootVC = [LCAutoClickRootVC new];
         self.rootVC.view.frame = host.bounds;
         self.rootVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 41, 150);
+        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 30, 150);
         [host addSubview:self.rootVC.view];
         [self bringBallToFront];
         LCAutoClickLog(@"ball installed in %@ level=%.0f scenes=%lu bounds=%@", NSStringFromClass(host.class), host.windowLevel, (unsigned long)[UIApplication sharedApplication].connectedScenes.count, NSStringFromCGRect(host.bounds));
@@ -666,8 +734,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     NSMutableDictionary *tree = [self loadTree];
     __weak typeof(self) weakSelf = self;
     CGRect pb = self.rootVC.view.bounds;
-    CGFloat pw = MIN(300.0, MAX(200.0, pb.size.width - 18.0));
-    CGFloat ph = MIN(460.0, MAX(260.0, pb.size.height - 28.0));
+    CGFloat pw = MIN(280.0, MAX(200.0, pb.size.width - 18.0));
+    CGFloat ph = MIN(400.0, MAX(240.0, pb.size.height - 28.0));
     CGRect pf = CGRectMake((pb.size.width - pw)/2.0, (pb.size.height - ph)/2.0, pw, ph);
     LCAutoClickCanvasPanel *p = [[LCAutoClickCanvasPanel alloc] initWithFrame:pf
         tree:tree
@@ -902,10 +970,15 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
 }
 
 - (NSMutableDictionary *)loadTree {
-    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickTree"];
+    NSMutableDictionary *store = [LCAutoClickCanvasPanel planStore];
     NSMutableDictionary *tree = nil;
-    if (data) {
-        tree = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    NSString *active = store[@"active"];
+    for (NSMutableDictionary *p in store[@"plans"]) {
+        if ([p[@"id"] isEqualToString:active]) { tree = [p[@"tree"] mutableCopy]; break; }
+    }
+    if (![tree isKindOfClass:NSMutableDictionary.class] || ![(NSArray *)tree[@"nodes"] count]) {
+        NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickTree"];
+        if (data) tree = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
     }
     if (![tree isKindOfClass:NSMutableDictionary.class] || ![(NSArray *)tree[@"nodes"] count]) {
         tree = [LCAutoClickCanvasPanel treeFromSteps:[self steps]];
@@ -939,6 +1012,12 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"LCAutoClickTree"];
         [[NSUserDefaults standardUserDefaults] synchronize];
     }
+    NSMutableDictionary *store = [LCAutoClickCanvasPanel planStore];
+    NSString *active = store[@"active"];
+    for (NSMutableDictionary *p in store[@"plans"]) {
+        if ([p[@"id"] isEqualToString:active]) { p[@"tree"] = tree; break; }
+    }
+    [LCAutoClickCanvasPanel savePlanStore:store];
 }
 
 - (NSMutableDictionary *)nodeById:(NSString *)nid {
