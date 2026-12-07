@@ -85,12 +85,9 @@ static UIColor *BHYellow(void) {
     return [UIColor colorWithRed:1.0 green:0.835 blue:0.0 alpha:1.0];
 }
 
+// 069R2：横条删除后 BHMuted 已无调用点，一并删除避免 -Werror
 static UIColor *BHInk(void) {
     return [UIColor labelColor];
-}
-
-static UIColor *BHMuted(void) {
-    return [UIColor secondaryLabelColor];
 }
 
 static UIBlurEffectStyle BHBlurStyle(UIView *host) {
