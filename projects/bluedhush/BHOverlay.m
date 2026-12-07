@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"071-20261207";
+static NSString *const kBHBuildTag = @"072-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -520,11 +520,6 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
     BOOL _closingSub;
     BOOL _closingAll;
     NSInteger _closingAllDone;
-    BOOL _panelClosedByUser;   // 071：用户主动关掉面板 → watchdog 必须跳过
-    NSUInteger _ballTapCount;  // 071：三击计数（1.0s 窗口）
-    NSTimeInterval _ballTapLastTime;
-    NSTimeInterval _ballTapWindow;
-    BOOL _ballOpenPending;
     NSUInteger _panelGen;      // 071：面板世代号，旧定时器见到增代直接退出
     BOOL _closeAllNotified;
     BHCategoryBall *_closingBall;
@@ -1183,6 +1178,7 @@ static UIWindow *gBHTrailWindow = nil;
     NSUInteger _ballTapCount;
     NSTimeInterval _ballTapLastTime;
     NSTimeInterval _ballTapWindow;
+    NSTimeInterval _ballOpenDelay;
     BOOL _ballOpenPending;
 }
 
@@ -1258,10 +1254,12 @@ static UIWindow *gBHTrailWindow = nil;
     [_ball addGestureRecognizer:pan];
     // 067：入口球按压 → 回弹 → 爆开，UIControl 四事件驱动，唯一打开路径
     // 070：三击入口球 → 视图层级 dump（面板关闭时），与点按/按压/拖动不冲突
-    // 071：三击必须在点按之前判定——tap 计数自己算，UIControl 的抬起事件延迟到判定结束再决定是否开面板
+    // 072：三击改“延迟开面板”仲裁——第 1 下不立刻开面板，等 0.35s 窗口；
+    // 窗口内累计 ≥3 下 → 直接 dump（面板一次都不开）；只 1 下 → 窗口结束再开面板。
     _ballTapCount = 0;
     _ballTapLastTime = 0.0;
-    _ballTapWindow = 1.0; // 三击容限：1.0 秒内累计 3 次即触发 dump
+    _ballTapWindow = 1.5;      // 三击容限：1.5 秒内累计 3 下都算
+    _ballOpenDelay = 0.35;     // 单下点球：延迟 0.35s 才开面板（手感基本无感）
     [_ball addTarget:self action:@selector(ballTouchDown:) forControlEvents:UIControlEventTouchDown];
     [_ball addTarget:self action:@selector(ballTouchUpInside:) forControlEvents:UIControlEventTouchUpInside];
     [_ball addTarget:self action:@selector(ballTouchUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
@@ -1417,7 +1415,7 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)dumpViewHierarchy {
-    // 071：三击若把面板炸开了，先把面板收起再 dump，dump 一定产出文件
+    _ballOpenPending = NO; // 072：三击已命中，取消任何排队的开面板
     if (_panel) {
         BHLog(@"dump: panel open, closing before dump");
         [_panel closeAll];
@@ -1463,22 +1461,71 @@ static UIWindow *gBHTrailWindow = nil;
     _ballPressed = NO;
     _pressing = NO;
 
-    // 071：三击仲裁——先记账，再决定是“开面板”还是“三击 dump”
+    // 072：tap 仲裁——回弹照旧，但“开面板”延后到窗口落定后再决定
     NSTimeInterval now = CACurrentMediaTime();
     if (now - _ballTapLastTime > _ballTapWindow) _ballTapCount = 0;
     _ballTapLastTime = now;
     _ballTapCount += 1;
-    BHLog(@"ball tap count=%lu panel=%@", (unsigned long)_ballTapCount, _panel ? @"yes" : @"no");
-    if (_ballTapCount >= 3) {
-        // 第三下：取消前两下排队的开面板，只 dump
+    NSUInteger count = _ballTapCount;
+    BHLog(@"ball tap count=%lu panel=%@", (unsigned long)count, _panel ? @"yes" : @"no");
+
+    // 回弹动画立即播（手感不变）
+    [self ballPlayBounce:NO];
+
+    if (count >= 3) {
         _ballTapCount = 0;
-        BHLog(@"ball triple tap -> dump");
         _ballOpenPending = NO;
+        BHLog(@"ball triple tap -> dump");
         [self dumpViewHierarchy];
         return;
     }
-    // 单下：照常回弹开面板；连击 2–3 下时第一下已经开了面板，第三下只 dump
-    [self ballDoBounceAndOpen];
+    if (_ballOpenPending) return; // 已排队，等窗口结束
+    _ballOpenPending = YES;
+    NSUInteger token = _panelGen; // 用世代号兼作 token（不参与面板创建，仅用于识别过期排队）
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_ballOpenDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BHOverlay *ss = weakSelf;
+        if (!ss) return;
+        if (!ss->_ballOpenPending) return;
+        if (ss->_ballTapCount >= 3) return;
+        // 窗口内又来了第 2/3 下：等 tap 窗口（1.5s）结束后再判定
+        NSTimeInterval left = ss->_ballTapWindow - (CACurrentMediaTime() - ss->_ballTapLastTime);
+        if (left > 0.02) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(left * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                BHOverlay *s2 = weakSelf;
+                if (!s2 || !s2->_ballOpenPending) return;
+                s2->_ballOpenPending = NO;
+                if (s2->_ballTapCount >= 3) return;
+                s2->_ballTapCount = 0;
+                [s2 ballDoBounceAndOpen];
+            });
+            return;
+        }
+        ss->_ballOpenPending = NO;
+        ss->_ballTapCount = 0;
+        [ss ballDoBounceAndOpen];
+        (void)token;
+    });
+}
+
+// 072：只播回弹（不开面板），供 tap 仲裁复用
+- (void)ballPlayBounce:(BOOL)cancelOnly {
+    if (cancelOnly) return;
+    CALayer *presented = [_ball.layer presentationLayer];
+    CGFloat fromScale = presented ? [[presented valueForKeyPath:@"transform.scale"] doubleValue] : 0.85;
+    if (fromScale < 0.99) {
+        CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"transform.scale"];
+        a.fromValue = @(fromScale);
+        a.toValue = @1.0;
+        a.damping = 9.0;
+        a.stiffness = 130.0;
+        a.mass = 1.0;
+        a.duration = a.settlingDuration;
+        [_ball.layer addAnimation:a forKey:@"pressSpring"];
+        _ball.transform = CGAffineTransformIdentity;
+    }
 }
 
 - (void)ballDoBounceAndOpen {
@@ -1645,8 +1692,22 @@ static UIWindow *gBHTrailWindow = nil;
           [_panel bhIsRenderable]);
 }
 
+// 072：verify 只在“面板真的不在屏上”时才算丢。
+// 071 的写法把 bhIsRenderable（含 _balls[0] 的 alpha/hidden）也当成硬条件 —— 收起子面板、
+// 分类球飞出/收回动画的中间帧都会让 _balls[0] alpha=0 或 hidden=1，于是面板明明开着也被
+// 判成 not renderable，watchdog 又 present 一遍（肉眼就是“面板自己又打开”）。
+- (BOOL)panelOnScreen {
+    if (!_panel) return NO;
+    if (!_panel.superview) return NO;
+    if (!_panel.window) return NO;
+    if (_panel.hidden || _panel.alpha < 0.01) return NO;
+    if (_panel.frame.size.width < 100.0 || _panel.frame.size.height < 100.0) return NO;
+    return YES;
+}
+
 - (BOOL)verifyPanelInHost:(UIWindow *)host {
     if (!_panel) { BHLog(@"verify: panel=nil"); return NO; }
+    if ([self panelOnScreen]) { BHLog(@"verify: ok"); return YES; } // 072：在屏上即视为正常
     if (!_panel.superview) { BHLog(@"verify: no superview"); return NO; }
     if (_panel.window != host) { BHLog(@"verify: window mismatch"); return NO; }
     if (_panel.hidden || _panel.alpha < 0.01) { BHLog(@"verify: hidden/alpha"); return NO; }
@@ -1654,9 +1715,8 @@ static UIWindow *gBHTrailWindow = nil;
         BHLog(@"verify: frame too small");
         return NO;
     }
-    if (![_panel bhIsRenderable]) { BHLog(@"verify: not renderable"); return NO; }
-    BHLog(@"verify: ok");
-    return YES;
+    BHLog(@"verify: not renderable");
+    return NO;
 }
 
 - (void)openPanel {
@@ -1745,14 +1805,34 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)watchdogPanel:(NSUInteger)gen {
-    // 071：用户主动关闭 / 面板世代已变 / 面板已不在，一律不复活
+    // 072：用户主动关闭 / 世代已变 / 面板不在，一律不复活
     if (_panelClosedByUser) { BHLog(@"watchdog: skipped (closed by user)"); return; }
     if (gen != _panelGen) { BHLog(@"watchdog: skipped (stale gen)"); return; }
-    if (!_panel) return;
-    if (![self verifyPanelInHost:_panelHostWindow]) {
-        BHLog(@"watchdog: panel lost, recovering");
-        [self abortPanelAndMaybeFallback];
+    if (!_panel) { BHLog(@"watchdog: skipped (no panel)"); return; }
+
+    // 072：铁律——开着的面板绝不当“丢了”。先在屏上判一次，再 0.6s 后复核一次，
+    // 两次都确认不在屏上才允许恢复；期间任何一次说在，就放弃恢复。
+    if ([self panelOnScreen]) {
+        BHLog(@"watchdog: ok (panel on screen)");
+        return;
     }
+    BHLog(@"watchdog: first miss, will re-check in 0.6s");
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BHOverlay *ss = weakSelf;
+        if (!ss) return;
+        if (ss->_panelClosedByUser || gen != ss->_panelGen || !ss->_panel) {
+            BHLog(@"watchdog: recheck skipped (state changed)");
+            return;
+        }
+        if ([ss panelOnScreen]) {
+            BHLog(@"watchdog: ok on recheck (panel on screen)");
+            return;
+        }
+        BHLog(@"watchdog: panel really gone, recovering");
+        [ss abortPanelAndMaybeFallback];
+    });
 }
 
 - (void)abortPanelAndMaybeFallback {
