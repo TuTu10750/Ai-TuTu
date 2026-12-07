@@ -1393,7 +1393,7 @@ static UIWindow *gBHTrailWindow = nil;
 #pragma mark 入口球按压 → 回弹 → 爆开（067）
 
 - (void)ballTouchDown:(BHBallView *)ball {
-    if (_panel || _closingAll || _ballSpringing) return;
+    if (_panel || _ballSpringing) return; // _panel 非 nil 即含收回动画进行中（closeAll 未调 onCloseAll 前 _panel 仍在），球已隐藏，压不到
     _ballPressed = YES;
     [_ball stopBreathing]; // 呼吸是 layer 循环缩放，与按压 transform 打架，必须先停
     BHLog(@"press: down center=%@", NSStringFromCGPoint(_ballCenter));
@@ -1406,7 +1406,7 @@ static UIWindow *gBHTrailWindow = nil;
 - (void)ballTouchUpInside:(BHBallView *)ball {
     if (!_ballPressed) return;
     _ballPressed = NO;
-    if (_panel || _closingAll) {
+    if (_panel) {
         [self ballCancelPress];
         return;
     }
@@ -1788,8 +1788,10 @@ static UIWindow *gBHTrailWindow = nil;
     if (!host) return;
     if (host == _trailHostWindow) return;
     if (_trailHostWindow) {
-        for (UIGestureRecognizer *gr in @[_trailHostTap, _trailHostPan, _trailHostLP0, _trailHostLP05]) {
-            if (gr) [_trailHostWindow removeGestureRecognizer:gr];
+        // C 数组逐个判 nil：@[...] 字面量含 nil 会抛异常（旧 host 走过 _ball.superview 早退分支时 4 个识别器就是 nil）
+        UIGestureRecognizer *oldGRs[4] = {_trailHostTap, _trailHostPan, _trailHostLP0, _trailHostLP05};
+        for (int i = 0; i < 4; i++) {
+            if (oldGRs[i]) [_trailHostWindow removeGestureRecognizer:oldGRs[i]];
         }
         _trailHostTap = nil; _trailHostPan = nil; _trailHostLP0 = nil; _trailHostLP05 = nil;
     }
