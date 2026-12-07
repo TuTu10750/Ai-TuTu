@@ -1144,6 +1144,8 @@ static UIWindow *gBHTrailWindow = nil;
     BOOL _entryHidden;
     BOOL _ballPressed;
     BOOL _ballSpringing;
+    BOOL _pressing;
+    BOOL _dragging;
     // 操作轨迹（BHTouchTrail）
     UIWindow *_trailHostWindow;
     UITapGestureRecognizer *_trailHostTap;
@@ -1340,11 +1342,12 @@ static UIWindow *gBHTrailWindow = nil;
     if (!ref) return;
 
     if (_pressing && pan.state == UIGestureRecognizerStateBegan) {
-        [self cancelPressRestoringBreathing];
+        [self ballCancelPress];
     }
 
-    CGPoint loc = [pan locationInView:[UIScreen mainScreen].bounds];
-    CGPoint speed = [pan velocityInView:[UIScreen mainScreen].bounds];
+    UIView *panSpace = ([UIScreen mainScreen].windows.count ? [UIScreen mainScreen].windows.firstObject : ref);
+    CGPoint loc = [pan locationInView:panSpace];
+    CGPoint speed = [pan velocityInView:panSpace];
 
     if (pan.state == UIGestureRecognizerStateBegan) {
         _dragging = YES;
@@ -1380,6 +1383,7 @@ static UIWindow *gBHTrailWindow = nil;
     BHLog(@"press: down? panel=%@ springing=%@", _panel ? @"yes" : @"no", _ballSpringing ? @"yes" : @"no");
     if (_panel || _ballSpringing) return; // _panel 非 nil 即含收回动画进行中（closeAll 未调 onCloseAll 前 _panel 仍在），球已隐藏，压不到
     _ballPressed = YES;
+    _pressing = YES;
     [_ball stopBreathing]; // 呼吸是 layer 循环缩放，与按压 transform 打架，必须先停
     BHLog(@"press: down center=%@", NSStringFromCGPoint(_ballCenter));
     [UIView animateWithDuration:0.08 animations:^{
@@ -1391,6 +1395,7 @@ static UIWindow *gBHTrailWindow = nil;
 - (void)ballTouchUpInside:(BHBallView *)ball {
     if (!_ballPressed) return;
     _ballPressed = NO;
+    _pressing = NO;
     if (_panel) {
         [self ballCancelPress];
         return;
