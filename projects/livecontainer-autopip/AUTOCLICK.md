@@ -25,8 +25,16 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`d1b8c03fa673548a2b3b958c81a02c5504daea51828dd67e0fb2a8ecbf3b07d7`
+- SHA256：`ccbed780331ab558280c8c0e484cc325f1eab3975b4c6488e4a258f824a6543f`
 
 ## 真机反馈
 - 2026-12-07 00:49：悬浮球已在 LiveContainer 浮窗里出现；OCR 能读 CLEARED/SUPER/2,194,977；用户当时在关卡页，不是组队页，所以找不到独立 2。
 - 面板改为中文短提示；长按改为配置弹窗。
+
+## 2026-12-07 真机视频排查
+- 闪：每 0.4s 把 overlay view 隐藏再截屏，且 `afterScreenUpdates:YES`；已改为不隐藏 overlay，截图先 `afterScreenUpdates:NO`，只有纯黑才降级 YES。
+- 点不动 / 配不了：
+  - 视频 2 键盘挡住保存按钮，步骤没保存；已加键盘工具栏「保存并开始 / 收起键盘」。
+  - HID 事件参数与 FingerTap 对齐：hand event mask=touchMask，hand 坐标=0，finger isRange=isTouch=down，递增 touchID。
+  - OCR 文字做 Hant-Hans 归一 + 去标点 + 长度>=2 包含匹配，修「出發/出发」。
+  - 点击失败时面板直接提示，日志 `Documents/LCAutoClick.log` 含 HID click ctx。
