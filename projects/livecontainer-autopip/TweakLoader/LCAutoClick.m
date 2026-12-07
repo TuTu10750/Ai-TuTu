@@ -210,6 +210,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, strong) CAShapeLayer *inner;
 @property (nonatomic, strong) CAShapeLayer *core;
 @property (nonatomic, strong) UILabel *icon;
+@property (nonatomic, strong) UILabel *stateLabel;
 @property (nonatomic, assign) BOOL running;
 @end
 
@@ -250,6 +251,16 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _icon.textColor = [UIColor whiteColor];
     [self addSubview:_icon];
 
+    _stateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _stateLabel.text = @"关";
+    _stateLabel.textAlignment = NSTextAlignmentCenter;
+    _stateLabel.font = [UIFont boldSystemFontOfSize:9];
+    _stateLabel.textColor = [UIColor whiteColor];
+    _stateLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    _stateLabel.layer.cornerRadius = 7;
+    _stateLabel.layer.masksToBounds = YES;
+    [self addSubview:_stateLabel];
+
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
     [self addGestureRecognizer:tap];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
@@ -266,12 +277,16 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _inner.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 13, 13)].CGPath;
     _core.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 23, 23)].CGPath;
     _icon.frame = self.bounds;
+    _stateLabel.frame = CGRectMake((self.bounds.size.width - 22) / 2.0, self.bounds.size.height - 17, 22, 13);
 }
 
 - (void)setRunning:(BOOL)running {
     _running = running;
-    _ring.strokeColor = (running ? [UIColor systemGreenColor] : [UIColor systemBlueColor]).CGColor;
-    _core.fillColor = (running ? [UIColor systemGreenColor] : [UIColor systemBlueColor]).CGColor;
+    UIColor *c = running ? [UIColor systemGreenColor] : [UIColor systemGrayColor];
+    _ring.strokeColor = c.CGColor;
+    _core.fillColor = c.CGColor;
+    _stateLabel.text = running ? @"开" : @"关";
+    _stateLabel.backgroundColor = (running ? [UIColor systemGreenColor] : [UIColor colorWithWhite:0.0 alpha:0.55]);
 }
 
 - (void)onTap:(id)sender {
@@ -329,14 +344,14 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
 
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectZero];
-    title.text = @"自动点击步骤";
+    title.text = @"自动点击设置";
     title.font = [UIFont boldSystemFontOfSize:15];
     title.textColor = [UIColor whiteColor];
     title.tag = 1001;
     [self addSubview:title];
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectZero];
-    hint.text = @"一行一个步骤，按顺序执行。\n例如：再次挑戰 / 开始战斗 / OK";
+    hint.text = @"一行一个要点的字，按顺序执行";
     hint.font = [UIFont systemFontOfSize:10.5];
     hint.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
     hint.numberOfLines = 0;
@@ -375,7 +390,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     UIToolbar *kbBar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 40)];
     UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"收起键盘" style:UIBarButtonItemStylePlain target:self action:@selector(dismissKeyboard)];
-    UIBarButtonItem *saveBar = [[UIBarButtonItem alloc] initWithTitle:@"保存并开始" style:UIBarButtonItemStyleDone target:self action:@selector(saveTapped)];
+    UIBarButtonItem *saveBar = [[UIBarButtonItem alloc] initWithTitle:@"开始" style:UIBarButtonItemStyleDone target:self action:@selector(saveTapped)];
     kbBar.items = @[flex, done, saveBar];
     _textView.inputAccessoryView = kbBar;
     _delayField.inputAccessoryView = kbBar;
@@ -400,7 +415,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self addSubview:cancel];
 
     UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
-    [save setTitle:@"保存并开始" forState:UIControlStateNormal];
+    [save setTitle:@"开始" forState:UIControlStateNormal];
     [save setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     save.titleLabel.font = [UIFont boldSystemFontOfSize:13];
     save.backgroundColor = [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0];
@@ -560,7 +575,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
     if (self.enabled) {
         [self installBall];
-        [self start];
+        [self stop];
+        LCAutoClickLog(@"AutoClick ready (manual start)");
     } else {
         LCAutoClickLog(@"AutoClick disabled");
     }
@@ -624,7 +640,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     if (self.timer) {
         self.enabled = NO;
         [self stop];
-        [self.rootVC showPanel:@"已暂停自动点击。\n再点一下悬浮球继续。"];
+        [self.rootVC showPanel:@"已停止"];
     } else {
         self.enabled = YES;
         if (self.hitCount >= LCAutoClickMaxTimes) {
@@ -637,7 +653,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.currentStepIndex = 0;
         [self start];
         NSArray *st = [self steps];
-        [self.rootVC showPanel:[NSString stringWithFormat:@"开始：共 %lu 步。\n第 1 步：找「%@」", (unsigned long)st.count, [self target]]];
+        [self.rootVC showPanel:[NSString stringWithFormat:@"已开始\n正在找：%@", [self target]]];
     }
 }
 
@@ -645,7 +661,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
     if (self.enabled) {
         [self installBall];
-        [self start];
+    } else {
+        [self stop];
     }
 }
 
@@ -812,7 +829,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     self.lastTarget = nil;
     self.enabled = YES;
     [self start];
-    [self.rootVC showPanel:[NSString stringWithFormat:@"已设置 %lu 步，开始执行。\n第 1 步：找「%@」", (unsigned long)clean.count, clean.firstObject]];
+    [self.rootVC showPanel:[NSString stringWithFormat:@"已开始\n正在找：%@", clean.firstObject]];
 }
 
 - (void)saveRuntimeTarget:(NSString *)target {
@@ -858,7 +875,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
                 if (all.length > 120) all = [[all substringToIndex:120] stringByAppendingString:@"…"];
                 if (all.length == 0) all = @"（什么也没看到）";
                 LCAutoClickLog(@"test capture %.0fx%.0f texts=%@", img.size.width, img.size.height, all);
-                [self.rootVC showPanel:[NSString stringWithFormat:@"测试截图 %.0f×%.0f\nOCR 看到：%@", img.size.width, img.size.height, all]];
+                [self.rootVC showPanel:[NSString stringWithFormat:@"看到：%@", all]];
             });
         });
     });
@@ -886,7 +903,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     }
 
     NSMutableArray *candidates = [NSMutableArray new];
-    CGFloat confThreshold = LCAutoClickFloat(@"LCAutoClickConfidence", 0.45);
+    CGFloat confThreshold = LCAutoClickFloat(@"LCAutoClickConfidence", 0.50);
     CGFloat imgW = image.size.width;
     CGFloat imgH = image.size.height;
 
@@ -899,8 +916,8 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         NSString *nText = LCAutoClickNormalize(trim);
         NSString *nTarget = LCAutoClickNormalize(target);
         BOOL matches = [nText isEqualToString:nTarget];
-        if (!matches && nTarget.length >= 2) matches = [nText containsString:nTarget];
-        if (!matches && nText.length >= 2 && nText.length <= nTarget.length) matches = [nTarget containsString:nText];
+        if (!matches && nTarget.length >= 3 && nText.length <= nTarget.length + 3) matches = [nText containsString:nTarget];
+        if (!matches && nTarget.length >= 3 && nText.length >= 3 && nTarget.length <= nText.length + 3) matches = [nTarget containsString:nText];
         if (!matches && [nTarget isEqualToString:@"2"]) {
             matches = [nText isEqualToString:@"②"] || [nText isEqualToString:@"２"];
         }
@@ -910,10 +927,28 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         CGRect box = obs.boundingBox;
         CGFloat h = box.size.height * imgH;
         CGFloat w = box.size.width * imgW;
-        if (h < imgH * 0.015 || w > imgW * 0.75) continue;
+        if (h < imgH * 0.03 || w > imgW * 0.60) continue;
 
         CGFloat cx = (box.origin.x + box.size.width / 2.0) * imgW;
         CGFloat cy = (1.0 - box.origin.y - box.size.height / 2.0) * imgH;
+        CGRect boxImg = CGRectMake(cx - w/2, cy - h/2, w, h);
+        CGFloat sx = imgW / MAX(1.0, window.bounds.size.width);
+        CGFloat sy = imgH / MAX(1.0, window.bounds.size.height);
+        if (self.rootVC.ball) {
+            CGRect br = self.rootVC.ball.frame;
+            CGRect brImg = CGRectMake(br.origin.x*sx, br.origin.y*sy, br.size.width*sx, br.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(boxImg, -2, -2), brImg)) continue;
+        }
+        if (self.rootVC.panel.alpha > 0.05) {
+            CGRect pr = self.rootVC.panel.frame;
+            CGRect prImg = CGRectMake(pr.origin.x*sx, pr.origin.y*sy, pr.size.width*sx, pr.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(boxImg, -2, -2), prImg)) continue;
+        }
+        if (self.rootVC.configPanel) {
+            CGRect cr = self.rootVC.configPanel.frame;
+            CGRect crImg = CGRectMake(cr.origin.x*sx, cr.origin.y*sy, cr.size.width*sx, cr.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(boxImg, -2, -2), crImg)) continue;
+        }
         [candidates addObject:@{
             @"text": trim,
             @"confidence": @(cand.confidence),
@@ -938,9 +973,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
             CFTimeInterval now = CACurrentMediaTime();
             if (now - self.lastNoMatchPanelTime > 3.0) {
                 self.lastNoMatchPanelTime = now;
-                NSString *shortSeen = all.length > 44 ? [[all substringToIndex:44] stringByAppendingString:@"…"] : all;
-                if (shortSeen.length == 0) shortSeen = @"（什么也没看到）";
-                [self.rootVC showPanel:[NSString stringWithFormat:@"没找到「%@」\n画面看到：%@", target, shortSeen]];
+                [self.rootVC showPanel:[NSString stringWithFormat:@"还没找到：%@", target]];
             }
             self.busy = NO;
         });
@@ -971,9 +1004,9 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         NSInteger nextIdx = (self.currentStepIndex + 1) % (NSInteger)st.count;
         LCAutoClickLog(@"step %ld clicked %@ -> next %@", (long)(self.currentStepIndex+1), text, st[nextIdx]);
         if (clickOK) {
-            [self.rootVC showPanel:[NSString stringWithFormat:@"已点「%@」\n%0.1f 秒后进入第 %ld/%lu 步：%@", text, wait, (long)(nextIdx+1), (unsigned long)st.count, st[nextIdx]]];
+            [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", text]];
         } else {
-            [self.rootVC showPanel:@"识别到了，但 HID 点击失败。\n请把 Documents/LCAutoClick.log 发我。"];
+            [self.rootVC showPanel:@"找到了，但点不动"];
         }
         self.busy = NO;
     });
