@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"068-20261207";
+static NSString *const kBHBuildTag = @"069-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -550,6 +550,11 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         @{ @"name": @"相册", @"full": @"相册", @"icon": @"photo",
            @"items": @[
                @{ @"key": BHKeyAlbumSave, @"short": @"保存" }
+           ] },
+        // 069：第 5 个分类球「增强」，只放操作轨迹开关
+        @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
+           @"items": @[
+               @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" }
            ] }
     ];
 }
@@ -561,7 +566,8 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
         case 0: p = CGPointMake(0.18 * W, 0.22 * H); break;
         case 1: p = CGPointMake(0.55 * W, 0.16 * H); break;
         case 2: p = CGPointMake(0.30 * W, 0.55 * H); break;
-        default: p = CGPointMake(0.62 * W, 0.62 * H); break;
+        case 3: p = CGPointMake(0.62 * W, 0.62 * H); break;
+        default: p = CGPointMake(0.78 * W, 0.86 * H); break;   // 069：第 5 个锚点，与其余 4 点分离
     }
     p.x = MIN(MAX(p.x, 28.0), W - 28.0);
     p.y = MIN(MAX(p.y, 28.0), H - 28.0);
@@ -626,7 +632,7 @@ static UIImage *BHIcon(NSString *name, CGFloat size) {
     if (!self.superview || !self.window) return NO;
     if (self.hidden || self.alpha < 0.01) return NO;
     if (self.frame.size.width < 100.0 || self.frame.size.height < 100.0) return NO;
-    if (_balls.count < 4) return NO;
+    if (_balls.count < 5) return NO;   // 069：5 个分类球
     BHCategoryBall *b = _balls[0];
     if (b.hidden || b.alpha < 0.01) return NO;
     return YES;
@@ -694,27 +700,33 @@ static CGFloat BHEaseOutBack(CGFloat t) {
             continue;
         }
 
+        // 069 a/b：漂移改弹簧——速度向目标速度指数收敛，转向连续（角速度缓变），边界软回弹
         CGPoint v = [_velocities[i] CGPointValue];
         CGFloat sp = hypot(v.x, v.y);
-        if (sp > base * 1.5) {
-            CGFloat ns = base + (sp - base) * expf(-(float)dt * 1.8f);
-            v.x *= ns / sp;
-            v.y *= ns / sp;
-        }
-        if ((CGFloat)arc4random_uniform(1000) < 10.0) {
-            CGFloat a = ((CGFloat)arc4random_uniform(90) - 45.0) * M_PI / 180.0;
-            CGFloat co = cos(a), si = sin(a);
-            CGFloat vx = v.x * co - v.y * si;
-            CGFloat vy = v.x * si + v.y * co;
-            v.x = vx; v.y = vy;
-        }
-        ball.center = CGPointMake(ball.center.x + v.x * dt, ball.center.y + v.y * dt);
+        if (sp < 0.001) { v = CGPointMake(base, 0); sp = base; }
+        CGFloat targetAngle = atan2(v.y, v.x);
+        targetAngle += sin(now * 0.37 + (CGFloat)i * 1.7) * 0.9 * dt; // 连续转向，不做随机跳变
+        CGFloat want = base + sin(now * 0.21 + (CGFloat)i) * 4.0;      // 24 ± 4 pt/s 缓慢起伏
+        CGFloat kc = 1.0 - expf(-(float)dt * 2.2f);
+        CGFloat nvx = cos(targetAngle) * want;
+        CGFloat nvy = sin(targetAngle) * want;
+        v.x += (nvx - v.x) * kc;
+        v.y += (nvy - v.y) * kc;
 
+        // 软边界：侵入带（36pt）内施加正比回复力，不归零、不取反，保留切向速度
+        CGFloat band = 36.0;
         CGFloat minX = 28.0, maxX = W - 28.0, minY = 28.0, maxY = H - 28.0;
-        if (ball.center.x < minX) { ball.center = CGPointMake(minX, ball.center.y); v.x = fabs(v.x); }
-        if (ball.center.x > maxX) { ball.center = CGPointMake(maxX, ball.center.y); v.x = -fabs(v.x); }
-        if (ball.center.y < minY) { ball.center = CGPointMake(ball.center.x, minY); v.y = fabs(v.y); }
-        if (ball.center.y > maxY) { ball.center = CGPointMake(ball.center.x, maxY); v.y = -fabs(v.y); }
+        CGFloat push = 900.0;
+        if (ball.center.x < minX - band) { ball.center = CGPointMake(minX - band, ball.center.y); }
+        if (ball.center.x > maxX + band) { ball.center = CGPointMake(maxX + band, ball.center.y); }
+        if (ball.center.y < minY - band) { ball.center = CGPointMake(ball.center.x, minY - band); }
+        if (ball.center.y > maxY + band) { ball.center = CGPointMake(ball.center.x, maxY + band); }
+        if (ball.center.x < minX) v.x += (minX - ball.center.x) * push * dt;
+        if (ball.center.x > maxX) v.x -= (ball.center.x - maxX) * push * dt;
+        if (ball.center.y < minY) v.y += (minY - ball.center.y) * push * dt;
+        if (ball.center.y > maxY) v.y -= (ball.center.y - maxY) * push * dt;
+
+        ball.center = CGPointMake(ball.center.x + v.x * dt, ball.center.y + v.y * dt);
         [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:v]];
 
         CGFloat sp2 = hypot(v.x, v.y);
@@ -745,11 +757,20 @@ static CGFloat BHEaseOutBack(CGFloat t) {
             CGFloat dy = b.center.y - a.center.y;
             CGFloat d2 = dx * dx + dy * dy;
             if (d2 > 0.01 && d2 < 62.0 * 62.0) {
+                // 069 a：弹簧斥力，按重叠量施力，平滑分开（不硬推）
                 CGFloat d = sqrt(d2);
-                CGFloat push = (62.0 - d) / 2.0 * 0.5;
+                CGFloat overlap = 62.0 - d;
                 CGFloat nx = dx / d, ny = dy / d;
-                a.center = CGPointMake(a.center.x - nx * push, a.center.y - ny * push);
-                b.center = CGPointMake(b.center.x + nx * push, b.center.y + ny * push);
+                CGPoint va = [_velocities[i] CGPointValue];
+                CGPoint vb = [_velocities[j] CGPointValue];
+                CGFloat f = overlap * 12.0 * dt;
+                va.x -= nx * f; va.y -= ny * f;
+                vb.x += nx * f; vb.y += ny * f;
+                [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:va]];
+                [_velocities replaceObjectAtIndex:j withObject:[NSValue valueWithCGPoint:vb]];
+                CGFloat corr = overlap * 0.25;
+                a.center = CGPointMake(a.center.x - nx * corr, a.center.y - ny * corr);
+                b.center = CGPointMake(b.center.x + nx * corr, b.center.y + ny * corr);
             }
         }
     }
@@ -764,8 +785,15 @@ static CGFloat BHEaseOutBack(CGFloat t) {
             CGFloat dy = b.center.y - ob.center.y;
             CGFloat d = hypot(dx, dy);
             if (d < 170.0 && d > 0.01) {
+                // 069 a：软排斥——按侵入量逐步推开，不直接写死位置
                 CGFloat nx = dx / d, ny = dy / d;
-                b.center = CGPointMake(ob.center.x + nx * 170.0, ob.center.y + ny * 170.0);
+                CGFloat over = 170.0 - d;
+                CGFloat step = MIN(over, over * 6.0 * dt + 1.2);
+                b.center = CGPointMake(b.center.x + nx * step, b.center.y + ny * step);
+                CGPoint vb = [_velocities[i] CGPointValue];
+                vb.x += nx * over * 6.0 * dt;
+                vb.y += ny * over * 6.0 * dt;
+                [_velocities replaceObjectAtIndex:i withObject:[NSValue valueWithCGPoint:vb]];
             }
         }
     }
@@ -920,15 +948,18 @@ static CGFloat BHEaseOutBack(CGFloat t) {
         CGPoint overshoot = CGPointMake(target.x - (target.x - ball.center.x) * 0.14,
                                         target.y - (target.y - ball.center.y) * 0.14);
         CGFloat finalScale = btn.on ? 1.06 : 1.0;
-        [UIView animateKeyframesWithDuration:0.52 delay:(0.045 * i)
+        // 069 c：去掉 0.70 死区，关键帧从 0 开始；duration 按距离（0.45s ± 0.1s）
+        CGFloat dist = hypot(target.x - ball.center.x, target.y - ball.center.y);
+        CGFloat dur = MIN(0.55, MAX(0.35, 0.35 + dist / 800.0));
+        [UIView animateKeyframesWithDuration:dur delay:(0.045 * i)
                                      options:UIViewKeyframeAnimationOptionCalculationModeCubic
                                   animations:^{
-            [UIView addKeyframeWithRelativeStartTime:0.70 relativeDuration:0.02 animations:^{
+            [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.62 animations:^{
                 btn.center = overshoot;
                 btn.transform = CGAffineTransformMakeScale(1.14, 1.14);
                 btn.alpha = 1.0;
             }];
-            [UIView addKeyframeWithRelativeStartTime:0.72 relativeDuration:0.28 animations:^{
+            [UIView addKeyframeWithRelativeStartTime:0.62 relativeDuration:0.38 animations:^{
                 btn.center = target;
                 btn.transform = CGAffineTransformMakeScale(finalScale, finalScale);
                 btn.alpha = 1.0;
@@ -980,7 +1011,12 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     _barLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _barLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
     _barLabel.textColor = BHMuted();
-    _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
+    BOOL single = ((NSInteger)items.count == 1 && [items[0][@"key"] isEqualToString:BHKeyTouchTrail]);
+    if (single) {
+        _barLabel.text = [NSString stringWithFormat:@"操作轨迹 %@", BHSwitchEnabled(BHKeyTouchTrail) ? @"已开" : @"已关"];
+    } else {
+        _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
+    }
     [_bar addSubview:_barLabel];
 
     _allBtn = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -990,21 +1026,29 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     _allBtn.layer.cornerRadius = 11.0;
     _allBtn.layer.borderWidth = 2.0;
     _allBtn.layer.borderColor = BHInk().CGColor;
-    [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
-    [_allBtn addTarget:self action:@selector(allTapped) forControlEvents:UIControlEventTouchUpInside];
-    [_bar addSubview:_allBtn];
+    if (!single) {
+        [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
+        [_allBtn addTarget:self action:@selector(allTapped) forControlEvents:UIControlEventTouchUpInside];
+        [_bar addSubview:_allBtn];
+    } else {
+        _allBtn = nil; // 069：增强组单项，不显示全开/全关
+    }
 
-    // 轨迹开关 pill（067）：只管 overlay 绘制 + 日志，不计入 n/m，不进全开/全关
-    _trailBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    _trailBtn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
-    [_trailBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
-    _trailBtn.backgroundColor = BHYellow();
-    _trailBtn.layer.cornerRadius = 11.0;
-    _trailBtn.layer.borderWidth = 2.0;
-    _trailBtn.layer.borderColor = BHInk().CGColor;
-    [_trailBtn addTarget:self action:@selector(trailTapped) forControlEvents:UIControlEventTouchUpInside];
-    [_bar addSubview:_trailBtn];
-    [self refreshTrailPill];
+    // 069：轨迹 pill 只在增强组（idx 4）出现；其余四组不再显示
+    if (idx == 4) {
+        _trailBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        _trailBtn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightHeavy];
+        [_trailBtn setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+        _trailBtn.backgroundColor = BHYellow();
+        _trailBtn.layer.cornerRadius = 11.0;
+        _trailBtn.layer.borderWidth = 2.0;
+        _trailBtn.layer.borderColor = BHInk().CGColor;
+        [_trailBtn addTarget:self action:@selector(trailTapped) forControlEvents:UIControlEventTouchUpInside];
+        [_bar addSubview:_trailBtn];
+        [self refreshTrailPill];
+    } else if (_trailBtn) {
+        _trailBtn = nil;
+    }
 
     _closeBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     _closeBtn.frame = CGRectMake(0, 0, 24, 24);
@@ -1033,17 +1077,22 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 }
 
 - (void)layoutBar {
-    CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(220, 20)];
-    CGFloat width = 12 + labelSize.width + 8 + 46 + 8 + 52 + 8 + 24 + 12;
+    CGSize labelSize = [_barLabel sizeThatFits:CGSizeMake(240, 20)];
+    CGFloat width = 12 + labelSize.width + 8 + 24 + 12;   // 069：基线 = 文字 + ✕
+    if (_allBtn) width += 46 + 8;
+    if (_trailBtn) width += 52 + 8;
     _bar.frame = CGRectMake(0, 0, width, 34);
     _barLabel.frame = CGRectMake(12, 7, labelSize.width, 20);
-    _allBtn.frame = CGRectMake(CGRectGetMaxX(_barLabel.frame) + 8, 5, 46, 24);
-    if (_trailBtn) {
-        _trailBtn.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 52, 24);
-        _closeBtn.frame = CGRectMake(CGRectGetMaxX(_trailBtn.frame) + 8, 5, 24, 24);
-    } else {
-        _closeBtn.frame = CGRectMake(CGRectGetMaxX(_allBtn.frame) + 8, 5, 24, 24);
+    CGFloat x = CGRectGetMaxX(_barLabel.frame) + 8;
+    if (_allBtn) {
+        _allBtn.frame = CGRectMake(x, 5, 46, 24);
+        x = CGRectGetMaxX(_allBtn.frame) + 8;
     }
+    if (_trailBtn) {
+        _trailBtn.frame = CGRectMake(x, 5, 52, 24);
+        x = CGRectGetMaxX(_trailBtn.frame) + 8;
+    }
+    _closeBtn.frame = CGRectMake(x, 5, 24, 24);
 }
 
 - (void)refreshTrailPill {
@@ -1057,6 +1106,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     BHSetSwitch(BHKeyTouchTrail, now);
     BHLog(@"trail: switch=%@", now ? @"on" : @"off");
     [self refreshTrailPill];
+    [self refreshBar];
 }
 
 - (void)funcTapped:(BHFuncButton *)btn {
@@ -1065,11 +1115,16 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     BHSetSwitch(btn.key, now);
     btn.on = now;
     [btn bump];
+    if ([btn.key isEqualToString:BHKeyTouchTrail]) {
+        BHLog(@"trail: switch=%@", now ? @"on" : @"off");
+        [self refreshTrailPill];
+    }
     [self refreshBar];
 }
 
 - (void)allTapped {
     if (_openGroup < 0 || _closingSub || _closingAll) return;
+    if (!_allBtn) return; // 069：增强组单开关，没有全开/全关
     NSDictionary *g = _groups[_openGroup];
     NSArray *items = g[@"items"];
     NSInteger onCount = 0;
@@ -1095,8 +1150,15 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     for (NSDictionary *item in items) {
         if (BHSwitchEnabled(item[@"key"])) onCount++;
     }
-    _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
-    [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
+    BOOL single = ((NSInteger)items.count == 1 && [items[0][@"key"] isEqualToString:BHKeyTouchTrail]);
+    if (single) {
+        _barLabel.text = [NSString stringWithFormat:@"操作轨迹 %@", BHSwitchEnabled(BHKeyTouchTrail) ? @"已开" : @"已关"];
+    } else {
+        _barLabel.text = [NSString stringWithFormat:@"%@ %ld/%ld 已开", g[@"full"], (long)onCount, (long)items.count];
+    }
+    if (_allBtn) {
+        [_allBtn setTitle:(onCount == (NSInteger)items.count ? @"全关" : @"全开") forState:UIControlStateNormal];
+    }
     [self layoutBar];
     [self refreshTrailPill];
 
@@ -1171,7 +1233,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     for (NSInteger i = 0; i < total; i++) {
         BHCategoryBall *ball = _balls[i];
         [UIView animateWithDuration:0.45 delay:(0.05 * i)
-                            options:UIViewAnimationOptionCurveEaseIn
+                            options:UIViewAnimationOptionCurveEaseInOut // 069 g：起步不发滞、收尾不发冲
                          animations:^{
             ball.center = entry;
             ball.transform = CGAffineTransformMakeScale(0.35, 0.35);
@@ -1428,11 +1490,16 @@ static UIWindow *gBHTrailWindow = nil;
     }
     // 弹簧回 1.0 带超调（0.85→1.08→0.96→1.0，0.45s），回弹结束后再爆开，三段串行
     _ballSpringing = YES;
-    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-    a.values = @[@0.85, @1.08, @0.96, @1.0];
-    a.keyTimes = @[@0.0, @0.55, @0.8, @1.0];
-    a.duration = 0.45;
-    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    // 069 f：固定关键帧表换成真弹簧（damping 0.6），从当前 presentation 值续接
+    CALayer *presented = [_ball.layer presentationLayer];
+    CGFloat fromScale = presented ? [[presented valueForKeyPath:@"transform.scale"] doubleValue] : 0.85;
+    CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"transform.scale"];
+    a.fromValue = @(fromScale);
+    a.toValue = @1.0;
+    a.damping = 9.0;
+    a.stiffness = 130.0;
+    a.mass = 1.0;
+    a.duration = a.settlingDuration;
     [_ball.layer addAnimation:a forKey:@"pressSpring"];
     _ball.transform = CGAffineTransformIdentity;
     [UIView animateWithDuration:0.45 animations:^{
@@ -1976,8 +2043,7 @@ static UIWindow *gBHTrailWindow = nil;
               NSStringFromCGPoint(_trailStartPoint), NSStringFromCGPoint(p), dur, _trailPeakSpeed);
     } else {
         if (!_trailLiveContainer) [self trailStartLiveLine]; // 短程慢移也算拖动
-        UILabel *l = [self trailLabelPill:@"拖动" at:CGPointMake(p.x, p.y + 24)];
-        [_trailLiveContainer addSubview:l];
+        _trailLiveLine.strokeColor = BHYellow().CGColor; // 069：拖动结束，白线转黄线
         [self trailScheduleFade:_trailLiveContainer];
         _trailLiveContainer = nil;
         _trailLiveLine = nil;
@@ -2011,61 +2077,7 @@ static UIWindow *gBHTrailWindow = nil;
 
 #pragma mark 轨迹绘制
 
-- (UILabel *)trailLabelPill:(NSString *)text at:(CGPoint)center {
-    UILabel *l = [[UILabel alloc] init];
-    l.text = text;
-    l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
-    l.textColor = [UIColor blackColor];
-    l.backgroundColor = BHYellow();
-    l.textAlignment = NSTextAlignmentCenter;
-    l.layer.cornerRadius = 9.0;
-    l.layer.masksToBounds = YES;
-    l.layer.borderWidth = 1.5;
-    l.layer.borderColor = BHInk().CGColor;
-    CGSize s = [text sizeWithAttributes:@{NSFontAttributeName: l.font}];
-    CGFloat w = s.width + 14.0;
-    CGRect screen = [UIScreen mainScreen].bounds;
-    CGFloat cx = MIN(MAX(center.x, w / 2.0 + 4.0), CGRectGetWidth(screen) - w / 2.0 - 4.0);
-    CGFloat cy = MIN(MAX(center.y, 14.0), CGRectGetHeight(screen) - 14.0);
-    l.frame = CGRectMake(0, 0, w, 18);
-    l.center = CGPointMake(cx, cy);
-    l.userInteractionEnabled = NO;
-    return l;
-}
-
-- (UIView *)trailNewMarkContainer {
-    UIView *root = gBHTrailWindow.rootViewController.view;
-    UIView *c = [[UIView alloc] initWithFrame:root.bounds];
-    c.backgroundColor = [UIColor clearColor];
-    c.userInteractionEnabled = NO;
-    c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:c];
-    if (!_trailMarks) _trailMarks = [NSMutableArray array];
-    if (_trailMarks.count >= 8) {
-        UIView *oldest = _trailMarks.firstObject;
-        [oldest removeFromSuperview];
-        [_trailMarks removeObjectAtIndex:0];
-    }
-    [_trailMarks addObject:c];
-    return c;
-}
-
-- (void)trailScheduleFade:(UIView *)mark {
-    if (!mark) return;
-    __weak UIView *weakMark = mark;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        UIView *m = weakMark;
-        if (!m) return;
-        [UIView animateWithDuration:0.3 animations:^{
-            m.alpha = 0.0;
-        } completion:^(BOOL finished) {
-            [m removeFromSuperview];
-            [self->_trailMarks removeObject:m];
-        }];
-    });
-}
-
+// 069：轨迹标记只留图形，文字 pill 已删除（trailLabelPill 不再使用）
 - (void)trailAddTapMarkAt:(CGPoint)p {
     UIView *c = [self trailNewMarkContainer];
     UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
@@ -2076,7 +2088,6 @@ static UIWindow *gBHTrailWindow = nil;
     dot.layer.borderColor = BHInk().CGColor;
     dot.userInteractionEnabled = NO;
     [c addSubview:dot];
-    [c addSubview:[self trailLabelPill:@"点按" at:CGPointMake(p.x, p.y + 28)]];
     [self trailScheduleFade:c];
 }
 
@@ -2090,7 +2101,6 @@ static UIWindow *gBHTrailWindow = nil;
     ring.layer.borderColor = BHYellow().CGColor;
     ring.userInteractionEnabled = NO;
     [c addSubview:ring];
-    [c addSubview:[self trailLabelPill:@"按压" at:CGPointMake(p.x, p.y + 34)]];
     [UIView animateWithDuration:0.35 animations:^{
         ring.transform = CGAffineTransformMakeScale(44.0 / 14.0, 44.0 / 14.0);
     }];
@@ -2127,7 +2137,6 @@ static UIWindow *gBHTrailWindow = nil;
     al.lineWidth = 2.5;
     al.lineCap = kCALineCapRound;
     [c.layer addSublayer:al];
-    [c addSubview:[self trailLabelPill:@"滑动" at:CGPointMake(last.x, last.y + 24)]];
     [self trailScheduleFade:c];
 }
 
@@ -2135,7 +2144,7 @@ static UIWindow *gBHTrailWindow = nil;
     UIView *c = [self trailNewMarkContainer];
     _trailLiveContainer = c;
     _trailLiveLine = [CAShapeLayer layer];
-    _trailLiveLine.strokeColor = [UIColor whiteColor].CGColor;
+    _trailLiveLine.strokeColor = [UIColor whiteColor].CGColor; // 拖动进行中：白线
     _trailLiveLine.fillColor = [UIColor clearColor].CGColor;
     _trailLiveLine.lineWidth = 2.5;
     _trailLiveLine.lineCap = kCALineCapRound;
