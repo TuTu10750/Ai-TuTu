@@ -98,7 +98,7 @@ static BOOL BHShouldRemoveClass(NSString *cls, BHGroupMask *outGroup) {
     if (!gBHLastCount) gBHLastCount = [NSMapTable weakToStrongObjectsMapTable];
     if (!gBHLogged) gBHLogged = [NSMutableSet set];
     if (!gBHPatchedDelegateNames) gBHPatchedDelegateNames = [NSMutableSet set];
-    BHRemoveLog(@"installed (074R3: per-row switch mask + dirty purge + non-consuming scroll)");
+    BHRemoveLog(@"installed (074R6: per-row switch mask + dirty purge + non-consuming scroll)");
 }
 
 + (void)noteDelegatePatched:(Class)cls {
@@ -199,7 +199,9 @@ static void BHShrinkNearbyHeader(UIView *container) {
         if (nt.isTracking || nt.isDragging || nt.isDecelerating) continue;
         CGFloat ch = BHNestedTableContentHeight(nt);
         if (ch < 1.0) ch = 1.0;
-        CGFloat sy = CGRectGetMinY(v.frame);
+        // REV6 §1.1：把 0–109pt 空顶带折掉 —— 嵌套表 y 从 109 改到 0（只改一次、非滚动、幂等）
+        CGFloat sy = 0.0;
+        if (fabs(CGRectGetMinY(v.frame) - sy) < 1.0 && fabs(CGRectGetHeight(v.frame) - ch) < 1.0) continue;
         v.frame = CGRectMake(CGRectGetMinX(v.frame), sy, CGRectGetWidth(v.frame), ch);
     }
 
