@@ -74,6 +74,29 @@ static NSString *LCAutoClickTrim(NSString *text) {
     return t;
 }
 
+static NSString *LCAutoClickNormalize(NSString *text) {
+    if (![text isKindOfClass:NSString.class]) return @"";
+    NSMutableString *m = [text mutableCopy];
+    CFStringTransform((__bridge CFMutableStringRef)m, NULL, CFSTR("Hant-Hans"), NO);
+    NSString *lower = [m lowercaseString];
+    NSCharacterSet *junk = [NSCharacterSet characterSetWithCharactersInString:@" \t\r\n　.,，。!！?？:：;；·•|/\\-—_()（）[]【】<>《》\"'“”‘’"];
+    NSArray *parts = [lower componentsSeparatedByCharactersInSet:junk];
+    NSMutableString *out = [[parts componentsJoinedByString:@""] mutableCopy];
+    NSArray *map = @[
+        @[@"戰",@"战"], @[@"擊",@"击"], @[@"開",@"开"], @[@"發",@"发"], @[@"発",@"发"],
+        @[@"鬥",@"斗"], @[@"隊",@"队"], @[@"選",@"选"], @[@"擇",@"择"], @[@"確",@"确"],
+        @[@"認",@"认"], @[@"頁",@"页"], @[@"購",@"购"], @[@"買",@"买"], @[@"賣",@"卖"],
+        @[@"這",@"这"], @[@"裡",@"里"], @[@"來",@"来"], @[@"時",@"时"], @[@"間",@"间"],
+        @[@"後",@"后"], @[@"進",@"进"], @[@"動",@"动"], @[@"點",@"点"], @[@"畫",@"画"],
+        @[@"關",@"关"], @[@"們",@"们"], @[@"勝",@"胜"], @[@"敗",@"败"], @[@"獎",@"奖"],
+        @[@"勵",@"励"], @[@"體",@"体"], @[@"力",@"力"], @[@"練",@"练"], @[@"習",@"习"]
+    ];
+    for (NSArray *pair in map) {
+        [out replaceOccurrencesOfString:pair[0] withString:pair[1] options:0 range:NSMakeRange(0, out.length)];
+    }
+    return out;
+}
+
 #pragma mark - HID bridge
 
 typedef CFTypeRef (*LCCreateDigitizerEvent)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, bool, bool, uint32_t);
@@ -128,23 +151,26 @@ static uint32_t LCContextIdForWindow(UIWindow *window) {
     return fn(window, sel);
 }
 
-static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down) {
+static uint32_t LCLastTouchID = 1;
+
+static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t touchID) {
     LCHIDLoad();
-    if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend) return;
+    if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend || !LCSetDigitizer) {
+        LCAutoClickLog(@"HID unavailable create=%p finger=%p append=%p digitizer=%p", LCCreateDigitizer, LCCreateFinger, LCAppend, LCSetDigitizer);
+        return;
+    }
 
     uint64_t t = mach_absolute_time();
     uint32_t rangeMask = 1 << 0;
     uint32_t touchMask = 1 << 1;
-    uint32_t positionMask = 1 << 2;
-    uint32_t changed = down ? (rangeMask | touchMask) : (rangeMask | touchMask);
+    uint32_t changed = rangeMask | touchMask;
 
-    CFTypeRef hand = LCCreateDigitizer(NULL, t, 3, 0, 0, changed, 0, point.x, point.y, 0, 0, 0, false, true, 0);
+    CFTypeRef hand = LCCreateDigitizer(NULL, t, 3, 0, 0, changed, 0, 0, 0, 0, 0, 0, false, down, 0);
     if (!hand) return;
     if (LCSetInt) LCSetInt(hand, 0xB0019, 1);
     if (LCSetSender) LCSetSender(hand, 0x123456789);
 
-    uint32_t fingerMask = down ? (rangeMask | touchMask) : (rangeMask | touchMask);
-    CFTypeRef finger = LCCreateFinger(NULL, t, 1, 2, fingerMask, point.x, point.y, 0, 0, 0, false, down, 0);
+    CFTypeRef finger = LCCreateFinger(NULL, t, touchID, 2, rangeMask | touchMask, point.x, point.y, 0, 0, 0, down, down, 0);
     if (finger) {
         if (LCSetFloatValue) {
             LCSetFloatValue(finger, 0xB0014, 5.0);
@@ -153,10 +179,8 @@ static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down) {
         LCAppend(hand, finger, 0);
     }
 
-    if (LCSetDigitizer) {
-        uint32_t cid = LCContextIdForWindow(window);
-        LCSetDigitizer(hand, cid, false, false, NULL, 0, 0);
-    }
+    uint32_t cid = LCContextIdForWindow(window);
+    LCSetDigitizer(hand, cid, false, false, NULL, 0, 0);
 
     UIApplication *app = [UIApplication sharedApplication];
     SEL enqueue = NSSelectorFromString(@"_enqueueHIDEvent:");
@@ -169,9 +193,11 @@ static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down) {
 }
 
 static void LCClickAtPoint(UIWindow *window, CGPoint point) {
-    LCSendTouch(window, point, YES);
+    uint32_t touchID = ++LCLastTouchID;
+    LCAutoClickLog(@"HID click id=%u point=%.1f,%.1f ctx=%u", touchID, point.x, point.y, LCContextIdForWindow(window));
+    LCSendTouch(window, point, YES, touchID);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        LCSendTouch(window, point, NO);
+        LCSendTouch(window, point, NO, touchID);
     });
 }
 
@@ -343,6 +369,14 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     _delayField.text = [NSString stringWithFormat:@"%.1f", delay];
     [self addSubview:_delayField];
 
+    UIToolbar *kbBar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 40)];
+    UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"收起键盘" style:UIBarButtonItemStylePlain target:self action:@selector(dismissKeyboard)];
+    UIBarButtonItem *saveBar = [[UIBarButtonItem alloc] initWithTitle:@"保存并开始" style:UIBarButtonItemStyleDone target:self action:@selector(saveTapped)];
+    kbBar.items = @[flex, done, saveBar];
+    _textView.inputAccessoryView = kbBar;
+    _delayField.inputAccessoryView = kbBar;
+
     UIButton *preset = [UIButton buttonWithType:UIButtonTypeSystem];
     [preset setTitle:@"填入 2" forState:UIControlStateNormal];
     [preset setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -393,6 +427,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (void)presetTapped { _textView.text = @"2"; }
+- (void)dismissKeyboard { [self endEditing:YES]; }
 - (void)cancelTapped { if (self.onCancel) self.onCancel(); }
 - (void)saveTapped { if (self.onSave) self.onSave(_textView.text ?: @"", [_delayField.text doubleValue]); }
 
@@ -566,6 +601,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (void)showDebugPanel {
+    [self stop];
     NSArray *steps = [self steps];
     __weak typeof(self) weakSelf = self;
     [self.rootVC showConfigPanelWithSteps:steps delay:[self stepDelay] onSave:^(NSString *raw, double d) {
@@ -638,10 +674,7 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
             self.busy = NO;
             return;
         }
-        BOOL overlayHidden = self.rootVC.view.hidden;
-        self.rootVC.view.hidden = YES;
         UIImage *image = [self captureWindow:win];
-        self.rootVC.view.hidden = overlayHidden;
         if (!image) {
             self.busy = NO;
             return;
@@ -653,7 +686,21 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     });
 }
 
-- (UIImage *)captureWindow:(UIWindow *)window {
+static BOOL LCImageMostlyBlack(UIImage *image) {
+    if (!image || !image.CGImage) return YES;
+    unsigned char pixels[32 * 32 * 4] = {0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pixels, 32, 32, 8, 32 * 4, cs, kCGImageAlphaPremultipliedLast);
+    if (!ctx) { CGColorSpaceRelease(cs); return NO; }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 32, 32), image.CGImage);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    double sum = 0;
+    for (int i = 0; i < 32 * 32; i++) sum += pixels[i*4] + pixels[i*4+1] + pixels[i*4+2];
+    return (sum / (32.0 * 32.0 * 3.0)) < 5.0;
+}
+
+- (UIImage *)snapshotWindow:(UIWindow *)window afterUpdates:(BOOL)afterUpdates {
     CGSize size = window.bounds.size;
     if (size.width < 10 || size.height < 10) return nil;
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
@@ -661,15 +708,24 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
     fmt.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:afterUpdates];
     }];
     if (!image) {
         UIGraphicsBeginImageContextWithOptions(size, YES, 1.0);
-        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:afterUpdates];
         image = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();
     }
-    [self saveDebugImage:image];
+    return image;
+}
+
+- (UIImage *)captureWindow:(UIWindow *)window {
+    UIImage *image = [self snapshotWindow:window afterUpdates:NO];
+    if (LCImageMostlyBlack(image)) {
+        LCAutoClickLog(@"capture black, retry afterScreenUpdates=YES");
+        image = [self snapshotWindow:window afterUpdates:YES];
+    }
+    if (image) [self saveDebugImage:image];
     return image;
 }
 
@@ -784,9 +840,13 @@ static void LCClickAtPoint(UIWindow *window, CGPoint point) {
         VNRecognizedText *cand = tops.firstObject;
         NSString *trim = LCAutoClickTrim(cand.string);
         if (trim.length == 0) continue;
-        BOOL matches = [trim isEqualToString:target];
-        if (!matches && [target isEqualToString:@"2"]) {
-            matches = [trim isEqualToString:@"②"] || [trim isEqualToString:@"２"];
+        NSString *nText = LCAutoClickNormalize(trim);
+        NSString *nTarget = LCAutoClickNormalize(target);
+        BOOL matches = [nText isEqualToString:nTarget];
+        if (!matches && nTarget.length >= 2) matches = [nText containsString:nTarget];
+        if (!matches && nText.length >= 2 && nText.length <= nTarget.length) matches = [nTarget containsString:nText];
+        if (!matches && [nTarget isEqualToString:@"2"]) {
+            matches = [nText isEqualToString:@"②"] || [nText isEqualToString:@"２"];
         }
         if (!matches) continue;
         if (cand.confidence < confThreshold) continue;
