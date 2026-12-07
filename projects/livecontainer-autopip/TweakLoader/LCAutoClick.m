@@ -1064,7 +1064,10 @@ static CGRect LCRegionROI(NSString *region) {
     UIWindow *win = [self targetWindow];
     if (!win) return;
     dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL canvasHidden = self.canvasPanel.hidden;
+        self.canvasPanel.hidden = YES;
         UIImage *image = [self captureWindow:win];
+        self.canvasPanel.hidden = canvasHidden;
         if (!image) return;
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             NSArray *texts = [self recognizeAllTexts:image];
