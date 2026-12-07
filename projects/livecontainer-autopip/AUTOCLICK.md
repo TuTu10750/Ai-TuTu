@@ -7,7 +7,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`c898fe65588b4871a905be7c9c8468451b9c1c1c1b5ba39e946ffdf82a405542`
+- SHA256：`545706fbf1e79eb3c185f2a168a96d6a7f77ffa03a5a3a1da01d8eb6d9033fb4`
 
 ## 说明
 - 之前误基于 `5dbe1ed`，缺少后面 44 个缩放/PiP 提交；本次已改基到 `2dd50e5`。
@@ -106,3 +106,9 @@
 - 画布主按钮「保存」，关闭自动保存，保存后不自动开始；面板 270×390、圆角+渐变标题。
 - 后台被杀：LiveProcess 是 App Extension；只有 PiP 镜像时 `LCRenewGuestBackgroundTask` 会 beginBackgroundTask 保活，普通后台没有。Dead10ccFix 只处理数据保护终止，不延长后台。`increased-memory-limit` entitlement 存在但重签可能不保留；Dokkan 内存大，易被 jetsam。建议开「切后台自动画中画」+「修复后台任务标识符」。
 - 最新包 SHA256 `c898fe65588b4871a905be7c9c8468451b9c1c1c1b5ba39e946ffdf82a405542`，run `47788555080`。
+
+## 2026-12-07 17:46 战斗误判修正
+- 战前 ENEMY 页有 FRIEND/ITEM/超必殺/戦門，旧规则会误判战斗。
+- 战斗判定改为强特征：TURN / NEXT CHARACTER / DAMAGES / K.O. / MENU+DOKKAN / MENU+HP；战前页不再触发。
+- 退出战斗需连续 3 次未检测到（每 2.5s）；CONGRATULATIONS/過關時間 立即结束。
+- 最新包 SHA256 `545706fbf1e79eb3c185f2a168a96d6a7f77ffa03a5a3a1da01d8eb6d9033fb4`，run `47793835662`。
