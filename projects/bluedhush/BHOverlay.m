@@ -2077,6 +2077,39 @@ static UIWindow *gBHTrailWindow = nil;
 
 #pragma mark 轨迹绘制
 
+- (UIView *)trailNewMarkContainer {
+    UIView *root = gBHTrailWindow.rootViewController.view;
+    UIView *c = [[UIView alloc] initWithFrame:root.bounds];
+    c.backgroundColor = [UIColor clearColor];
+    c.userInteractionEnabled = NO;
+    c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:c];
+    if (!_trailMarks) _trailMarks = [NSMutableArray array];
+    if (_trailMarks.count >= 8) {
+        UIView *oldest = _trailMarks.firstObject;
+        [oldest removeFromSuperview];
+        [_trailMarks removeObjectAtIndex:0];
+    }
+    [_trailMarks addObject:c];
+    return c;
+}
+
+- (void)trailScheduleFade:(UIView *)mark {
+    if (!mark) return;
+    __weak UIView *weakMark = mark;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIView *m = weakMark;
+        if (!m) return;
+        [UIView animateWithDuration:0.3 animations:^{
+            m.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            [m removeFromSuperview];
+            [self->_trailMarks removeObject:m];
+        }];
+    });
+}
+
 // 069：轨迹标记只留图形，文字 pill 已删除（trailLabelPill 不再使用）
 - (void)trailAddTapMarkAt:(CGPoint)p {
     UIView *c = [self trailNewMarkContainer];
