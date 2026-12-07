@@ -564,6 +564,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, copy) void (^onNewBlock)(NSString *name);
 @property (nonatomic, copy) void (^onRenameBlock)(NSString *name);
 @property (nonatomic, copy) void (^onDeleteBlock)(void);
+@property (nonatomic, assign) BOOL deleteConfirm;
 @end
 
 @implementation LCAutoClickPlanPanel
@@ -584,7 +585,14 @@ static NSString *LCNodeRegionText(NSString *r) {
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:close];
 
-    UITextField *nameField = [[UITextField alloc] initWithFrame:CGRectMake(12, 44, frame.size.width - 24, 34)];
+    UILabel *current = [[UILabel alloc] initWithFrame:CGRectMake(12, 38, frame.size.width - 24, 18)];
+    current.text = [NSString stringWithFormat:@"当前：%@", @"方案"];
+    current.tag = 302;
+    current.font = [UIFont systemFontOfSize:11];
+    current.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    [self addSubview:current];
+
+    UITextField *nameField = [[UITextField alloc] initWithFrame:CGRectMake(12, 58, frame.size.width - 24, 32)];
     nameField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
     nameField.textColor = UIColor.whiteColor;
     nameField.font = [UIFont systemFontOfSize:13];
@@ -593,13 +601,13 @@ static NSString *LCNodeRegionText(NSString *r) {
     nameField.tag = 301;
     [self addSubview:nameField];
 
-    NSArray *titles = @[@"新建", @"重命名", @"删除"];
+    NSArray *titles = @[@"新建方案", @"重命名当前", @"删除当前"];
     for (NSInteger i = 0; i < 3; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(12 + i * ((frame.size.width - 24) / 3.0), 84, (frame.size.width - 24) / 3.0 - 4, 32);
+        b.frame = CGRectMake(12 + i * ((frame.size.width - 24) / 3.0), 96, (frame.size.width - 24) / 3.0 - 4, 34);
         [b setTitle:titles[i] forState:UIControlStateNormal];
         [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:10.5];
         b.backgroundColor = i == 2 ? [UIColor systemRedColor] : [UIColor colorWithWhite:1.0 alpha:0.18];
         b.layer.cornerRadius = 8;
         b.tag = 310 + i;
@@ -607,7 +615,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         [self addSubview:b];
     }
 
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 124, frame.size.width, frame.size.height - 124)];
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 138, frame.size.width, frame.size.height - 138)];
     UIStackView *stack = [[UIStackView alloc] init];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 6;
@@ -621,15 +629,17 @@ static NSString *LCNodeRegionText(NSString *r) {
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-24]
     ]];
     [self addSubview:scroll];
+    for (NSMutableDictionary *plan in plans) if ([plan[@"id"] isEqualToString:activeId]) current.text = [NSString stringWithFormat:@"当前：%@", plan[@"name"]];
     for (NSMutableDictionary *plan in plans) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        NSString *t = [NSString stringWithFormat:@"%@   ·   %lu 步", plan[@"name"], (unsigned long)[(NSArray *)plan[@"tree"][@"nodes"] count]];
+        BOOL active = [plan[@"id"] isEqualToString:activeId];
+        NSString *t = [NSString stringWithFormat:@"%@  %@   ·   %lu 步", active ? @"✓" : @"", plan[@"name"], (unsigned long)[(NSArray *)plan[@"tree"][@"nodes"] count]];
         [b setTitle:t forState:UIControlStateNormal];
         [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         b.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
-        b.backgroundColor = [plan[@"id"] isEqualToString:activeId] ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.12];
+        b.backgroundColor = active ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.12];
         b.layer.cornerRadius = 9;
         [b.heightAnchor constraintEqualToConstant:42].active = YES;
         b.accessibilityIdentifier = plan[@"id"];
@@ -648,10 +658,21 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (void)planTapped:(UIButton *)b { if (self.onPick) self.onPick(b.accessibilityIdentifier); [self removeFromSuperview]; }
 - (void)actionTapped:(UIButton *)b {
     NSInteger i = b.tag - 310;
-    if (i == 0 && self.onNewBlock) self.onNewBlock([self nameText].length ? [self nameText] : @"新方案");
-    if (i == 1 && self.onRenameBlock) self.onRenameBlock([self nameText].length ? [self nameText] : @"方案");
-    if (i == 2 && self.onDeleteBlock) self.onDeleteBlock();
-    [self removeFromSuperview];
+    if (i == 0) {
+        [self removeFromSuperview];
+        if (self.onNewBlock) self.onNewBlock([self nameText].length ? [self nameText] : @"新方案");
+    } else if (i == 1) {
+        [self removeFromSuperview];
+        if (self.onRenameBlock) self.onRenameBlock([self nameText].length ? [self nameText] : @"方案");
+    } else if (i == 2) {
+        if (!self.deleteConfirm) {
+            self.deleteConfirm = YES;
+            [b setTitle:@"再点确认" forState:UIControlStateNormal];
+        } else {
+            [self removeFromSuperview];
+            if (self.onDeleteBlock) self.onDeleteBlock();
+        }
+    }
 }
 - (void)closeTapped { [self removeFromSuperview]; }
 @end
@@ -682,7 +703,16 @@ static NSString *LCNodeRegionText(NSString *r) {
     NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickPlanStore"];
     NSMutableDictionary *store = nil;
     if (data) store = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
-    if ([store isKindOfClass:NSMutableDictionary.class] && [(NSArray *)store[@"plans"] count]) return store;
+    if ([store isKindOfClass:NSMutableDictionary.class] && [(NSArray *)store[@"plans"] count]) {
+        NSMutableArray *mutablePlans = [NSMutableArray array];
+        for (NSDictionary *pl in store[@"plans"]) {
+            NSMutableDictionary *mp = [pl mutableCopy];
+            if ([mp[@"tree"] isKindOfClass:NSDictionary.class]) mp[@"tree"] = [mp[@"tree"] mutableCopy];
+            [mutablePlans addObject:mp];
+        }
+        store[@"plans"] = mutablePlans;
+        return store;
+    }
     NSMutableDictionary *tree = nil;
     NSData *tdata = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickTree"];
     if (tdata) tree = [NSJSONSerialization JSONObjectWithData:tdata options:NSJSONReadingMutableContainers error:nil];
@@ -733,7 +763,8 @@ static NSString *LCNodeRegionText(NSString *r) {
     if (!self) return nil;
     self.backgroundColor = [UIColor colorWithWhite:0.14 alpha:0.98];
     self.planStore = [self.class planStore];
-    self.plans = self.planStore[@"plans"];
+    self.plans = [self.planStore[@"plans"] mutableCopy];
+    self.planStore[@"plans"] = self.plans;
     self.activePlanId = self.planStore[@"active"];
     NSMutableDictionary *activePlan = nil;
     for (NSMutableDictionary *p in self.plans) if ([p[@"id"] isEqualToString:self.activePlanId]) { activePlan = p; break; }
@@ -958,6 +989,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     };
     self.settings = s;
     [self addSubview:s];
+    [self popIn:s];
 }
 
 - (void)renumberNode:(NSMutableDictionary *)node {
@@ -970,6 +1002,15 @@ static NSString *LCNodeRegionText(NSString *r) {
     [sorted insertObject:node atIndex:idx];
     for (NSInteger i = 0; i < (NSInteger)sorted.count; i++) sorted[i][@"order"] = @(i + 1);
     self.nodes = sorted;
+}
+
+- (void)popIn:(UIView *)v {
+    v.alpha = 0;
+    v.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        v.alpha = 1;
+        v.transform = CGAffineTransformIdentity;
+    } completion:nil];
 }
 
 - (void)closeSettings {

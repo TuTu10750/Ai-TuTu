@@ -227,6 +227,9 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, strong) CAShapeLayer *smile;
 @property (nonatomic, strong) CAShapeLayer *nose;
 @property (nonatomic, strong) UILabel *stateLabel;
+@property (nonatomic, strong) CAShapeLayer *aura;
+@property (nonatomic, strong) CAShapeLayer *spark;
+@property (nonatomic, assign) NSInteger animTick;
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, assign) BOOL animated;
 @end
@@ -241,6 +244,10 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.layer.shadowRadius = 4;
     self.layer.shadowOpacity = 0.35;
     self.layer.shadowOffset = CGSizeMake(0, 2);
+
+    _aura = [CAShapeLayer layer];
+    _aura.fillColor = [UIColor colorWithRed:0.2 green:0.65 blue:1.0 alpha:0.28].CGColor;
+    [self.layer addSublayer:_aura];
 
     _ring = [CAShapeLayer layer];
     _ring.fillColor = UIColor.clearColor.CGColor;
@@ -278,6 +285,10 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _nose.fillColor = [UIColor colorWithRed:0.85 green:0.55 blue:0.35 alpha:1.0].CGColor;
     [self.layer addSublayer:_nose];
 
+    _spark = [CAShapeLayer layer];
+    _spark.fillColor = [UIColor colorWithRed:1.0 green:0.92 blue:0.35 alpha:0.95].CGColor;
+    [self.layer addSublayer:_spark];
+
     _stateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _stateLabel.text = @"关";
     _stateLabel.textAlignment = NSTextAlignmentCenter;
@@ -301,6 +312,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    _aura.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, -1, -1)].CGPath;
     _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 1, 1)].CGPath;
     _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(self.bounds, 3, 3)].CGPath;
 
@@ -330,6 +342,17 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     [sm moveToPoint:CGPointMake(w*0.38, h*0.70)];
     [sm addQuadCurveToPoint:CGPointMake(w*0.64, h*0.70) controlPoint:CGPointMake(w*0.51, h*0.82)];
     _smile.path = sm.CGPath;
+    UIBezierPath *sp = [UIBezierPath bezierPath];
+    [sp moveToPoint:CGPointMake(w*0.82, h*0.04)];
+    [sp addLineToPoint:CGPointMake(w*0.88, h*0.14)];
+    [sp addLineToPoint:CGPointMake(w*0.98, h*0.18)];
+    [sp addLineToPoint:CGPointMake(w*0.88, h*0.24)];
+    [sp addLineToPoint:CGPointMake(w*0.82, h*0.34)];
+    [sp addLineToPoint:CGPointMake(w*0.76, h*0.24)];
+    [sp addLineToPoint:CGPointMake(w*0.66, h*0.18)];
+    [sp addLineToPoint:CGPointMake(w*0.76, h*0.14)];
+    [sp closePath];
+    _spark.path = sp.CGPath;
     _stateLabel.frame = CGRectMake((w-18)/2.0, h-11, 18, 10);
 }
 
@@ -341,7 +364,44 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     }
 }
 
+- (void)animationTick {
+    self.animTick += 1;
+    if (self.animTick % 7 == 0) {
+        [CATransaction begin];
+        [CATransaction setAnimationDuration:0.10];
+        _eyeL.transform = CATransform3DMakeScale(1, 0.12, 1);
+        _eyeR.transform = CATransform3DMakeScale(1, 0.12, 1);
+        [CATransaction commit];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.13 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [CATransaction begin];
+            [CATransaction setAnimationDuration:0.10];
+            _eyeL.transform = CATransform3DIdentity;
+            _eyeR.transform = CATransform3DIdentity;
+            [CATransaction commit];
+        });
+    }
+    if (self.animTick % 11 == 0) {
+        [CATransaction begin];
+        [CATransaction setAnimationDuration:0.18];
+        _smile.transform = CATransform3DMakeScale(1.18, 1.15, 1);
+        [CATransaction commit];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [CATransaction begin];
+            [CATransaction setAnimationDuration:0.18];
+            _smile.transform = CATransform3DIdentity;
+            [CATransaction commit];
+        });
+    }
+    _spark.transform = CATransform3DRotate(_spark.transform, M_PI / 14.0, 0, 0, 1);
+    _aura.opacity = (self.animTick % 6 < 3) ? 0.65 : 1.0;
+    __weak typeof(self) ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (ws.window) [ws animationTick];
+    });
+}
+
 - (void)startAnimations {
+    if (self.animTick == 0) self.animTick = 1;
     CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
     blink.values = @[@1, @1, @0.12, @1, @1];
     blink.keyTimes = @[@0, @0.92, @0.955, @0.98, @1];
@@ -365,6 +425,11 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     bob.autoreverses = YES;
     bob.repeatCount = HUGE_VALF;
     [self.layer addAnimation:bob forKey:@"bob"];
+
+    __weak typeof(self) ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (ws.window) [ws animationTick];
+    });
 }
 
 - (void)setRunning:(BOOL)running {
@@ -619,6 +684,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) NSInteger currentStepIndex;
 @property (nonatomic, assign) CFTimeInterval pendingAdvanceUntil;
 @property (nonatomic, assign) CFTimeInterval lastNoMatchPanelTime;
+@property (nonatomic, copy) NSString *lastClickedNodeId;
+@property (nonatomic, assign) CFTimeInterval lastClickedTime;
 @property (nonatomic, strong) NSMutableDictionary *tree;
 @property (nonatomic, copy) NSString *currentNodeId;
 @property (nonatomic, assign) NSInteger nodeRetryCount;
@@ -708,6 +775,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.nodeRetryCount = 0;
         self.pendingAdvanceUntil = 0;
         self.pendingNextId = nil;
+        self.lastClickedNodeId = nil;
+        self.lastClickedTime = 0;
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
@@ -748,7 +817,13 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         onTest:^(NSString *nid) { [weakSelf testNode:nid]; }
         onCancel:^{ [weakSelf hideCanvas]; }];
     self.canvasPanel = p;
+    p.alpha = 0;
+    p.transform = CGAffineTransformMakeScale(0.94, 0.94);
     [self.rootVC.view addSubview:p];
+    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        p.alpha = 1;
+        p.transform = CGAffineTransformIdentity;
+    } completion:nil];
 }
 
 - (void)hideCanvas {
@@ -1031,7 +1106,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
 
 - (NSString *)nextIdForNode:(NSMutableDictionary *)node {
     NSString *next = node[@"next"];
-    if (next.length) return next;
+    if (next.length && ![next isEqualToString:node[@"id"]]) return next;
     NSArray *nodes = self.tree[@"nodes"];
     if (![nodes isKindOfClass:NSArray.class] || nodes.count == 0) return nil;
     NSUInteger idx = [nodes indexOfObject:node];
@@ -1085,7 +1160,6 @@ static CGRect LCRegionROI(NSString *region) {
     NSMutableArray *words = [NSMutableArray array];
     for (NSMutableDictionary *n in allNodes) {
         if (![n[@"type"] isEqualToString:@"find"]) continue;
-        if ([n[@"order"] integerValue] < currentOrder) continue;
         [cands addObject:n];
         NSArray *al = n[@"aliases"];
         if ([al isKindOfClass:NSArray.class]) [words addObjectsFromArray:al];
@@ -1122,7 +1196,7 @@ static CGRect LCRegionROI(NSString *region) {
         if (tops.count == 0) continue;
         CGRect box = obs.boundingBox;
         CGFloat w = box.size.width * imgW, h = box.size.height * imgH;
-        if (h < imgH * 0.02 || w > imgW * 0.70) continue;
+        if (h < imgH * 0.012 || w > imgW * 0.80) continue;
         CGFloat cx = (box.origin.x + box.size.width / 2.0) * imgW;
         CGFloat cy = (1.0 - box.origin.y - box.size.height / 2.0) * imgH;
         CGRect r = CGRectMake(cx - w/2, cy - h/2, w, h);
@@ -1137,7 +1211,7 @@ static CGRect LCRegionROI(NSString *region) {
             if (CGRectIntersectsRect(CGRectInset(r,-2,-2), pi)) continue;
         }
         for (VNRecognizedText *candText in tops) {
-            if (candText.confidence < 0.30) continue;
+            if (candText.confidence < 0.15) continue;
             NSString *nText = LCAutoClickNormalize(candText.string);
             if (!nText.length) continue;
             for (NSMutableDictionary *candNode in cands) {
@@ -1185,7 +1259,12 @@ static CGRect LCRegionROI(NSString *region) {
                 p = CGPointMake([best[@"x"] doubleValue] / sx, [best[@"y"] doubleValue] / sy);
             }
             BOOL clicked = YES;
-            if (![bestNode[@"action"] isEqualToString:@"wait"]) clicked = LCClickAtPoint(win, p);
+            BOOL sameNode = [self.lastClickedNodeId isEqualToString:bestNode[@"id"]] && (CACurrentMediaTime() - self.lastClickedTime < 2.0);
+            if (![bestNode[@"action"] isEqualToString:@"wait"] && !sameNode) {
+                clicked = LCClickAtPoint(win, p);
+                self.lastClickedNodeId = bestNode[@"id"];
+                self.lastClickedTime = CACurrentMediaTime();
+            }
             if (clicked) {
                 if ([bestNode[@"order"] integerValue] > currentOrder) {
                     [self.rootVC showPanel:[NSString stringWithFormat:@"跳过前面，点到第 %ld 步", (long)[bestNode[@"order"] integerValue]]];
