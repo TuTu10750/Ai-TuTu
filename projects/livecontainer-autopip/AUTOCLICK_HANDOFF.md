@@ -6,7 +6,7 @@
 - 分支：`autoclick2`
 - 基于最后一份含完整源码的提交：`2dd50e5`（已包含前面 44 个缩放 / PiP / 虚拟屏幕 / 重启适配提交）
 - AutoClick 代码提交：`b668a0c`
-- 交接文档提交：`a84b2d8`
+- 交接文档提交：`36932b7`
 - 最新构建 run：`47807597695`
 - 产物：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
 - SHA256：`24caee1ec1275f81d825dfb6ea1afccc4de0587a6505115cc06198cfc3e4afa1`
