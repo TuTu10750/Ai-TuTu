@@ -1086,16 +1086,27 @@ static CGRect LCRegionROI(NSString *region) {
             } else if ([bestNode[@"action"] isEqualToString:@"wait"]) {
                 p = CGPointMake(win.bounds.size.width / 2, win.bounds.size.height / 2);
             } else {
-                p = CGPointMake([best[@"x"] doubleValue], [best[@"y"] doubleValue]);
+                p = CGPointMake([best[@"x"] doubleValue] / sx, [best[@"y"] doubleValue] / sy);
             }
             BOOL clicked = YES;
             if (![bestNode[@"action"] isEqualToString:@"wait"]) clicked = LCClickAtPoint(win, p);
-            if (clicked) [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", bestNode[@"title"] ?: @""]];
-            else [self.rootVC showPanel:@"找到了，但点不动"];
+            if (clicked) {
+                if ([bestNode[@"order"] integerValue] > currentOrder) {
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"跳过前面，点到：%@", bestNode[@"title"] ?: @""]];
+                } else {
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", bestNode[@"title"] ?: @""]];
+                }
+            } else [self.rootVC showPanel:@"找到了，但点不动"];
             double wait = [bestNode[@"wait"] doubleValue] ?: 1.5;
             [self scheduleNext:[self nextIdForNode:bestNode] after:wait];
             LCAutoClickLog(@"tree skip->step%ld %@ hit %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"], best[@"text"]);
         } else {
+            NSMutableArray *seen = [NSMutableArray array];
+            for (VNRecognizedTextObservation *o in request.results) {
+                NSArray *tc = [o topCandidates:1];
+                if (tc.count) [seen addObject:((VNRecognizedText *)tc.firstObject).string];
+            }
+            LCAutoClickLog(@"tree no match order=%ld need=%@ seen=%@", (long)currentOrder, node[@"title"], [seen componentsJoinedByString:@" | "]);
             NSInteger retryMax = [node[@"retry"] integerValue];
             self.nodeRetryCount += 1;
             NSString *fail = node[@"failNext"];

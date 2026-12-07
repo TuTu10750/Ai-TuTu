@@ -558,6 +558,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         [bottom addSubview:b];
     }
 
+    [self layoutTree];
     [self reloadCanvas];
     _scroll.zoomScale = 0.82;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -568,6 +569,42 @@ static NSString *LCNodeRegionText(NSString *r) {
 }
 
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return self.content; }
+
+- (void)layoutTree {
+    if (self.nodes.count == 0) return;
+    NSString *rootId = self.tree[@"root"];
+    NSMutableDictionary *root = [self nodeById:rootId] ?: self.nodes.firstObject;
+    if (!root) return;
+    NSMutableSet *visited = [NSMutableSet set];
+    [self layoutNode:root centerX:350 y:620 visited:visited];
+    // nodes not reachable from root: place in a spare column, still bottom-up
+    CGFloat y = 620;
+    for (NSMutableDictionary *n in self.nodes) {
+        if ([visited containsObject:n[@"id"]]) continue;
+        [self layoutNode:n centerX:520 y:y visited:visited];
+        y -= 88;
+    }
+}
+
+- (void)layoutNode:(NSMutableDictionary *)node centerX:(CGFloat)x y:(CGFloat)y visited:(NSMutableSet *)visited {
+    NSString *nid = node[@"id"];
+    if (!nid.length || [visited containsObject:nid]) return;
+    [visited addObject:nid];
+    x = MAX(60, MIN(640, x));
+    y = MAX(30, MIN(620, y));
+    node[@"x"] = @(x - 55);
+    node[@"y"] = @(y);
+    NSMutableDictionary *nextNode = [self nodeById:node[@"next"]];
+    NSMutableDictionary *failNode = [self nodeById:node[@"failNext"]];
+    if (nextNode && failNode && nextNode != failNode) {
+        [self layoutNode:nextNode centerX:x - 75 y:y - 88 visited:visited];
+        [self layoutNode:failNode centerX:x + 75 y:y - 88 visited:visited];
+    } else if (nextNode) {
+        [self layoutNode:nextNode centerX:x y:y - 88 visited:visited];
+    } else if (failNode) {
+        [self layoutNode:failNode centerX:x y:y - 88 visited:visited];
+    }
+}
 
 - (void)reloadCanvas {
     for (LCAutoClickNodeCard *c in self.cards) [c removeFromSuperview];
@@ -664,15 +701,10 @@ static NSString *LCNodeRegionText(NSString *r) {
     NSInteger idx = b.tag - 200;
     if (idx == 0) [self addNode];
     else if (idx == 1) {
-        [self.nodes sortUsingComparator:^NSComparisonResult(NSMutableDictionary *a, NSMutableDictionary *b) {
-            return [a[@"order"] compare:b[@"order"]];
-        }];
-        for (NSInteger i = 0; i < (NSInteger)self.nodes.count; i++) {
-            NSMutableDictionary *n = self.nodes[i];
-            n[@"x"] = @(40 + (i / 6) * 150);
-            n[@"y"] = @(620 - (i % 6) * 85);
-        }
+        [self layoutTree];
         [self reloadCanvas];
+        CGFloat maxY = self.scroll.contentSize.height * self.scroll.zoomScale - self.scroll.bounds.size.height;
+        self.scroll.contentOffset = CGPointMake(0, MAX(0, maxY));
     }
     else if (idx == 2) {
         NSString *nid = self.selectedId;
