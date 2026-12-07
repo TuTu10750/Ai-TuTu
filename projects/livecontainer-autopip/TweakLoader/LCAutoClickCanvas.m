@@ -204,7 +204,7 @@ static NSString *LCNodeRegionText(NSString *r) {
         b.backgroundColor = on ? [UIColor colorWithRed:0.18 green:0.52 blue:1.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.12];
         b.layer.cornerRadius = 9;
         [b.heightAnchor constraintEqualToConstant:42].active = YES;
-        b.tag = [[n[@"order"] integerValue];
+        b.tag = [n[@"order"] integerValue];
         self.orderToId[@(b.tag)] = n[@"id"];
         [b addTarget:self action:@selector(nodeTapped:) forControlEvents:UIControlEventTouchUpInside];
         [stack addArrangedSubview:b];
