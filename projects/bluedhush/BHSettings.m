@@ -1,4 +1,4 @@
-// BHSettings.m — 12 个开关的存储实现
+// BHSettings.m — 12 个功能开关 + 1 个轨迹开关的存储实现
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 
@@ -9,7 +9,8 @@ static NSArray<NSString *> *BHAllKeys(void) {
         BHKeyMsgRecall, BHKeyMsgLabel,
         BHKeyNoSplash, BHKeyNoNearbyAd, BHKeyNoDatingBanner, BHKeyNoCarousel,
         BHKeyNoNearbyListAd, BHKeyNoVisitorAd, BHKeyCleanTabbar,
-        BHKeyLocalSVIP, BHKeyPrivilegeAll, BHKeyAlbumSave
+        BHKeyLocalSVIP, BHKeyPrivilegeAll, BHKeyAlbumSave,
+        BHKeyTouchTrail
     ];
 }
 
