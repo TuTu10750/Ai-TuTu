@@ -9,7 +9,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"070-20261207";
+static NSString *const kBHBuildTag = @"071-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -520,6 +520,12 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
     BOOL _closingSub;
     BOOL _closingAll;
     NSInteger _closingAllDone;
+    BOOL _panelClosedByUser;   // 071：用户主动关掉面板 → watchdog 必须跳过
+    NSUInteger _ballTapCount;  // 071：三击计数（1.0s 窗口）
+    NSTimeInterval _ballTapLastTime;
+    NSTimeInterval _ballTapWindow;
+    BOOL _ballOpenPending;
+    NSUInteger _panelGen;      // 071：面板世代号，旧定时器见到增代直接退出
     BOOL _closeAllNotified;
     BHCategoryBall *_closingBall;
 
@@ -1171,6 +1177,13 @@ static UIWindow *gBHTrailWindow = nil;
     CGPoint _slidingVel;
     CADisplayLink *_slideLink;
     CFTimeInterval _slideLastTime;
+    // 071：关面板后 watchdog 不许复活 + 三击计数
+    BOOL _panelClosedByUser;
+    NSUInteger _panelGen;
+    NSUInteger _ballTapCount;
+    NSTimeInterval _ballTapLastTime;
+    NSTimeInterval _ballTapWindow;
+    BOOL _ballOpenPending;
 }
 
 + (void)install {
@@ -1245,9 +1258,10 @@ static UIWindow *gBHTrailWindow = nil;
     [_ball addGestureRecognizer:pan];
     // 067：入口球按压 → 回弹 → 爆开，UIControl 四事件驱动，唯一打开路径
     // 070：三击入口球 → 视图层级 dump（面板关闭时），与点按/按压/拖动不冲突
-    UITapGestureRecognizer *triple = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dumpViewHierarchy)];
-    triple.numberOfTapsRequired = 3;
-    [_ball addGestureRecognizer:triple];
+    // 071：三击必须在点按之前判定——tap 计数自己算，UIControl 的抬起事件延迟到判定结束再决定是否开面板
+    _ballTapCount = 0;
+    _ballTapLastTime = 0.0;
+    _ballTapWindow = 1.0; // 三击容限：1.0 秒内累计 3 次即触发 dump
     [_ball addTarget:self action:@selector(ballTouchDown:) forControlEvents:UIControlEventTouchDown];
     [_ball addTarget:self action:@selector(ballTouchUpInside:) forControlEvents:UIControlEventTouchUpInside];
     [_ball addTarget:self action:@selector(ballTouchUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
@@ -1403,7 +1417,12 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)dumpViewHierarchy {
-    if (_panel) return; // 只 dump 宿主页面，面板开着不 dump
+    // 071：三击若把面板炸开了，先把面板收起再 dump，dump 一定产出文件
+    if (_panel) {
+        BHLog(@"dump: panel open, closing before dump");
+        [_panel closeAll];
+        [self panelDidCloseAll];
+    }
     UIWindow *kw = [self bhHostWindow];
     if (!kw) { BHLog(@"dump: no host window"); return; }
 
@@ -1443,6 +1462,26 @@ static UIWindow *gBHTrailWindow = nil;
     if (!_ballPressed) return;
     _ballPressed = NO;
     _pressing = NO;
+
+    // 071：三击仲裁——先记账，再决定是“开面板”还是“三击 dump”
+    NSTimeInterval now = CACurrentMediaTime();
+    if (now - _ballTapLastTime > _ballTapWindow) _ballTapCount = 0;
+    _ballTapLastTime = now;
+    _ballTapCount += 1;
+    BHLog(@"ball tap count=%lu panel=%@", (unsigned long)_ballTapCount, _panel ? @"yes" : @"no");
+    if (_ballTapCount >= 3) {
+        // 第三下：取消前两下排队的开面板，只 dump
+        _ballTapCount = 0;
+        BHLog(@"ball triple tap -> dump");
+        _ballOpenPending = NO;
+        [self dumpViewHierarchy];
+        return;
+    }
+    // 单下：照常回弹开面板；连击 2–3 下时第一下已经开了面板，第三下只 dump
+    [self ballDoBounceAndOpen];
+}
+
+- (void)ballDoBounceAndOpen {
     if (_panel) {
         [self ballCancelPress];
         return;
@@ -1648,6 +1687,9 @@ static UIWindow *gBHTrailWindow = nil;
         _ball.center = _ballCenter; // 扩成全屏后球仍停在原屏幕位置
     }
 
+    _panelClosedByUser = NO;
+    _panelGen += 1;
+    NSUInteger gen = _panelGen;
     _panel = [[BHPanel alloc] initWithFrame:host.bounds entryCenter:_ballCenter fallback:fallback];
     __weak typeof(self) weakSelf = self;
     _panel.onCloseAll = ^{
@@ -1676,7 +1718,7 @@ static UIWindow *gBHTrailWindow = nil;
     __weak typeof(self) weakSelf2 = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [weakSelf2 recheckPanelAfterDelay];
+        [weakSelf2 recheckPanelAfterDelay:gen];
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -1684,8 +1726,8 @@ static UIWindow *gBHTrailWindow = nil;
     });
 }
 
-- (void)recheckPanelAfterDelay {
-    if (!_panel) return;
+- (void)recheckPanelAfterDelay:(NSUInteger)gen {
+    if (_panelClosedByUser || gen != _panelGen || !_panel) return;
     if (![self verifyPanelInHost:_panelHostWindow]) {
         BHLog(@"panel verify failed at +0.3s");
         [self abortPanelAndMaybeFallback];
@@ -1698,11 +1740,14 @@ static UIWindow *gBHTrailWindow = nil;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [weakSelf watchdogPanel];
+        [weakSelf watchdogPanel:gen];
     });
 }
 
-- (void)watchdogPanel {
+- (void)watchdogPanel:(NSUInteger)gen {
+    // 071：用户主动关闭 / 面板世代已变 / 面板已不在，一律不复活
+    if (_panelClosedByUser) { BHLog(@"watchdog: skipped (closed by user)"); return; }
+    if (gen != _panelGen) { BHLog(@"watchdog: skipped (stale gen)"); return; }
     if (!_panel) return;
     if (![self verifyPanelInHost:_panelHostWindow]) {
         BHLog(@"watchdog: panel lost, recovering");
@@ -1711,6 +1756,7 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)abortPanelAndMaybeFallback {
+    _panelGen += 1;
     BOOL wasFallback = _panelFallback;
     [_panel stopAnimation];
     [_panel removeFromSuperview];
@@ -1729,6 +1775,9 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)panelDidCloseAll {
+    // 071：用户主动关闭 → 关掉标志 + 增代，所有在途 watchdog/verify 定时器立即失效
+    _panelClosedByUser = YES;
+    _panelGen += 1;
     [_panel stopAnimation];
     [_panel removeFromSuperview];
     _panel = nil;
@@ -1862,11 +1911,18 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (CGPoint)trailPointFromRecognizer:(UIGestureRecognizer *)gr {
-    CGPoint p = [gr locationInView:nil]; // 所在窗口坐标
-    if (gr.view == gBHWindow.rootViewController.view) {
-        p.x += gBHWindow.frame.origin.x; // gBHWindow 坐标转屏幕坐标
-        p.y += gBHWindow.frame.origin.y;
+    // 071 根因修复：locationInView:nil 给的是“识别器视图所在窗口”的坐标，
+    // 宿主窗口整个铺在屏幕 (0,0)，窗口坐标 = 屏幕坐标；但球窗口只有 56×56 且中心在屏幕别处，
+    // 不补 origin 时球上的触摸点会被当成接近 (0,0) 的屏幕点（069R2/070 里 from 偏小一半，
+    // 换成 locationInView:keyWindow 又偏大 2 倍，都是这个原因）。
+    // 统一改走转换：以识别器所在视图为基准 convertPoint 到 keyWindow。
+    UIWindow *win = gr.view ? gr.view.window : nil;
+    if (!win) {
+        CGPoint p0 = [gr locationInView:nil];
+        return p0;
     }
+    CGPoint inView = [gr locationInView:gr.view];
+    CGPoint p = [gr.view convertPoint:inView toView:win];
     return p;
 }
 
@@ -1940,10 +1996,11 @@ static UIWindow *gBHTrailWindow = nil;
     if (!lastStored || hypot(p.x - lastStored.CGPointValue.x, p.y - lastStored.CGPointValue.y) >= 2.0) {
         [_trailPoints addObject:[NSValue valueWithCGPoint:p]];
     }
+    // 071：拖动全程只保留一条活线——有活线就只更新路径，绝不新建第二个容器
     if (!_trailLiveLine && (now - _trailStartTime) > 0.25 && _trailPeakSpeed <= 500.0 && _trailPoints.count >= 2) {
         [self trailStartLiveLine];
     }
-    if (_trailLiveLine) {
+    if (_trailLiveLine && _trailLiveContainer) {
         [self trailUpdateLiveLine];
     }
 }
@@ -2002,7 +2059,8 @@ static UIWindow *gBHTrailWindow = nil;
               NSStringFromCGPoint(_trailStartPoint), NSStringFromCGPoint(p), dur, _trailPeakSpeed);
     } else {
         if (!_trailLiveContainer) [self trailStartLiveLine]; // 短程慢移也算拖动
-        _trailLiveLine.strokeColor = BHYellow().CGColor; // 069：拖动结束，白线转黄线
+        if (_trailLiveLine) _trailLiveLine.strokeColor = BHYellow().CGColor; // 071：整条线转黄
+
         [self trailScheduleFade:_trailLiveContainer];
         _trailLiveContainer = nil;
         _trailLiveLine = nil;
@@ -2141,6 +2199,10 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)trailStartLiveLine {
+    if (_trailLiveLine && _trailLiveContainer) { // 071：同一会话里绝不重复建容器
+        [self trailUpdateLiveLine];
+        return;
+    }
     UIView *c = [self trailNewMarkContainer];
     _trailLiveContainer = c;
     _trailLiveLine = [CAShapeLayer layer];
