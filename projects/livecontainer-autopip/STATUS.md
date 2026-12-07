@@ -1,38 +1,35 @@
+# STATUS — LiveContainer AutoClick
 
-> AutoClick 新需求与源码调研见 [AUTOCLICK_HANDOFF.md](AUTOCLICK_HANDOFF.md)。
-# STATUS — LiveContainer AutoPiP
+更新时间：2026-12-07 21:23 (+08:00)
+分支：`autoclick2`（源码）
+基于：`2dd50e5`
+AutoClick 代码：`b668a0c`
+最新构建：run `47807597695` success
 
-更新时间：2026-12-05 14:10 (+08:00)
-分支：`main`
-HEAD：`5dbe1ed add snapshot views array property`
-
-## 当前产物
+## 最新产物
 - 名称：`livecontainer-autopip-sidestore-ipa`
-- 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoPiP.ipa`
-- SHA256：`39ea20d4557c0459ba70f018489588732ffcaf89635fa2563ab96d274ffb9405`
-- 大小：约 23.7 MB
-- 内容：LiveContainer + SideStore + AutoPiP + 窗口/缩放记忆
+- 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
+- SHA256：`24caee1ec1275f81d825dfb6ea1afccc4de0587a6505115cc06198cfc3e4afa1`
+- 大小：约 23.8 MB
 
-## 当前实现
-- PiP：`snapshotViewAfterScreenUpdates:` 镜像每个 Decorated 窗口，0.2s 刷新，放进 `AVPictureInPictureVideoCallViewController`。
-- 触发：`willResignActive` 立即 + `didEnterBackground` 兜底 + 0.6/1.2s 补启动 + 3s watchdog。
-- 记忆：`LCWindowState.<dataUUID>`，开关 `LCWindowStateMemory`。
-- 设置：多任务页有「切后台自动画中画」「记忆窗口位置与大小」「测试自动画中画」。
+## 已实现
+- 单 App 总开关 + 查看日志
+- 手动启动悬浮球：40px 卡通脸、开/关/战徽章、眨眼/微笑/浮动
+- 节点画布：底部第 1 步向上延展、默认最小居中
+- 节点设置：别名、exact/contains、区域、文字中心/固定坐标/只等待、X/Y 取点、重试、order、成功/备用小卡片
+- 方案：命名/新建/切换/重命名/删除（二次确认）/循环次数
+- 引擎：跳过扫描所有节点、允许回退、2s 同节点冷却、防 self-next
+- 战斗模式：Enemy Skill / TURN / DAMAGES 入口，4s 轻量检测，结算/非战斗立即退出
+- 共享日志 `LCAutoClickSharedLog`
 
 ## 已知问题
-1. PiP 不是连续实时，5fps 镜像；某些远程 scene 可能白/黑。
-2. `2722DAB0-B4C0-478F-979C-F5F5178E1915` 裁切/缩放后点击偏移未单独修。
-3. 直接滑桌面触发时序仍可能不稳定。
-4. 缩放/裁切时可能闪一下。
-
-## 构建
-- Workflow：`.github/workflows/livecontainer-autopip.yml`
-- Runner：`macos-26`（实际 Xcode 26.6 / iOS 26.5 SDK）
-- 触发：push 到 `projects/livecontainer-autopip/**`，或 `workflow_dispatch`
-- 手动触发：
-  `POST /repos/TuTu10750/Ai-TuTu/actions/workflows/livecontainer-autopip.yml/dispatches {"ref":"main"}`
+1. 后台被杀：LiveProcess App Extension 普通后台无保活；建议开 PiP + 修复后台任务标识符。
+2. OCR 偶发漏识艺术字。
+3. 画布/方案 UI 待真机继续细调。
+4. `main` 只有文档，源码在 `autoclick2`。
 
 ## 禁止
-- 不搬 `contentView` / `windowHostingView` / `rootViewController.view` 进 PiP（已证明白屏）。
-- 不用 ReplayKit（与用户录屏冲突）。
-- 不依赖 iOS 27 `sampleBufferReceiver`（当前 SDK 编译不了）。
+- 不搬宿主/跨进程点击
+- 不用 ReplayKit
+- 不用定时点击
+- 不用 UIControl sendActions 点 Unity

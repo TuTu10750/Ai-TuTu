@@ -1,126 +1,92 @@
-# AutoClick 交接（悬浮球 + 画面识别自动点击）
+# AutoClick 交接（2026-12-07 21:23）
 
-本文件是新会话继续做 AutoClick 的唯一入口。请先读本文件，再读 `HANDOFF.md` 和 `STATUS.md`。
+> 重要：`main` 分支只保留文档；**完整源码在 `autoclick2` 分支**。新会话先 `git switch autoclick2`，不要从 `main` 编译。
 
-## 1. 用户真实需求（不要偏离）
-- 范围：**LiveContainer 内单一 App 窗口内**，不是整个容器，不是系统全局。
-- 目标：根据**画面内容**自动点击：数字、文字按钮、物品/图标、颜色区域。
-- 明确不要：定时点击、录制手势回放。
-- 交互形态：**悬浮球策略**，但图标要有设计感，不是系统圆点。
-- 开关位置：加到**单 App 的设置页**（像窗口拖动/缩放设置那样），不是只放在多任务全局页。
-- 目标 App：容器 `2722DAB0-B4C0-478F-979C-F5F5178E1915`，即 Dokkan Battle / BNGI0221。用户发了 6 张截图，显示典型 Unity/Metal 游戏 UI。
+## 0. 一眼状态
+- 分支：`autoclick2`
+- 基于最后一份含完整源码的提交：`2dd50e5`（已包含前面 44 个缩放 / PiP / 虚拟屏幕 / 重启适配提交）
+- AutoClick 代码提交：`b668a0c`
+- 交接文档提交：`a84b2d8`
+- 最新构建 run：`47807597695`
+- 产物：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
+- SHA256：`24caee1ec1275f81d825dfb6ea1afccc4de0587a6505115cc06198cfc3e4afa1`
+- 构建 workflow：`.github/workflows/livecontainer-autopip.yml`（macos-26）
 
-## 2. 已经 GitHub 查证的实现依据（不是凭记忆）
-### 2.1 合成触摸
-- `lyft/Hammer` → `Sources/Hammer/AppleInternal/AppleInternal+IOHID.swift`
-  - 用 `dlsym` 从 IOKit 取 `IOHIDEventCreateDigitizerEvent` / `IOHIDEventCreateDigitizerFingerEvent`。
-  - 定义了 `DigitizerEventMask`：`range/touch/position/identity/attribute/start`。
-- `tigerduck-app/tigerduck-app` → `swift/TigerDuckTests/FingerTap.swift`
-  - 完整触摸管线：`IOHIDEventCreateDigitizerEvent` → `BKSHIDEventSetDigitizerInfo` → `UIApplication _enqueueHIDEvent:`。
-  - 这是本项目的点击实现参考，不要再用 `UIControl sendActionsForControlEvents:` 去点 Unity 按钮。
-- 结论：在 guest App 进程内合成真实 HID 触摸，能点 Unity/Metal 渲染的游戏按钮。
+## 1. 用户需求（不要偏离）
+- 单 App（Dokkan Battle，`jp.co.bandainamcogames.BNGI0221`）内的 AutoClick。
+- 基于画面识别数字/文字/图标；不要定时点击、不要录制回放、不要宿主跨进程、不要 ReplayKit、不要 UIControl sendActions 去点 Unity。
+- 悬浮球交互；设置加到单 App 设置页；节点画布支持多步、分支、方案、循环。
+- 后台保活只是调查项，未做保活改造。
 
-### 2.2 OCR / 文字与数字识别
-- Apple Vision：`VNRecognizeTextRequest`，`recognitionLevel = .accurate`，observation 有 `boundingBox` 和 `confidence`。
-- `saagar210/AssistSupport` → `src-tauri/helpers/vision_ocr.swift`
-  - 实际使用 `VNRecognizeTextRequest` + `boundingBox` + `confidence` + `topCandidates`。
-- `arif12islam/snapper` → `Snapper/OCR.swift`
-  - 说明 `accurate` 模型在某些环境会慢/失败，必须做 fast 回退和 warm-up。
-- 结论：数字/文字用 Vision accurate + ROI + 置信度阈值；不要直接全局 OCR，性能和误识别都差。
+## 2. 架构与文件
+- `TweakLoader/LCAutoClick.h/.m`：悬浮球、画面截图、Vision OCR、树状引擎、HID 点击、battleMode、共享日志。
+- `TweakLoader/LCAutoClickCanvas.h/.m`：节点画布、节点设置、节点跳转卡片、方案面板、计划循环。
+- `LiveContainerSwiftUI/Models/LCAppInfo.h/.m`：`LCAutoClickEnabled` 总开关。
+- `LiveContainerSwiftUI/Models/LCAppModel.swift`：`uiAutoClickEnabled`。
+- `LiveContainerSwiftUI/Views/AppList/AppSettings/LCAppSettingsView.swift`：单 App「画面识别自动点击」开关 + 查看日志。
+- `LiveContainer.xcodeproj/project.pbxproj`：TweakLoader membership 加入 `LCAutoClick.m`、`LCAutoClickCanvas.m`；链接 Vision、QuartzCore。
 
-### 2.3 模板匹配 / 固定图标
-- `wendylabsinc/grayskull-swift` → `Sources/Grayskull/Core/GrayskullImage.swift` 有 `matchTemplate` 实现参考。
-- 对 Dokkan 这种固定游戏 UI，模板匹配比通用 OCR 稳：数字按钮 1/2/3/4/5、灰蓝按钮、OK/再次挑戰 按钮、3/3 徽章。
+## 3. 数据键
+- `LCAutoClickEnabled`（LCAppInfo.plist）：单 App 总开关。
+- `LCAutoClickPlanStore`（NSUserDefaults JSON）：
+  ```
+  {"plans":[{"id":"...","name":"方案名","loop":0,"tree":{"root":"s0","nodes":[...]}}],"active":"..."}
+  ```
+- 节点字段：`id/type/title/aliases/match/region/action/wait/retry/order/x/y/xpct/ypct/next/failNext`。
+- `type`: `find`（OCR）/`tap`（固定坐标直接点）/`wait`（只等待）。
+- `match`: `exact` / `contains`。
+- `region`: `full/top/middle/bottom`。
+- 旧 `LCAutoClickRuntimeSteps` / `LCAutoClickTree` 会迁移成直线树。
+- 共享日志键：`LCAutoClickSharedLog`（app group，带 bundle id）。
 
-### 2.4 颜色识别
-- 自己做像素阈值：把截图缩到固定尺寸，在 ROI 内按 RGB/HSV 阈值找目标区域。
-- 颜色用于：绿色返回/菜单按钮、橙红按钮、红色 CLEARED/挑战标签、蓝色道具图标等。
+## 4. 引擎关键行为
+- 默认**手动启动**：设置页只出球，球默认「关」，单击才启动。
+- 截图：`drawViewHierarchyInRect`，`afterScreenUpdates:NO`；纯黑才降级 `YES`；2x scale 提升小字 OCR。
+- OCR：Vision accurate，`zh-Hant/zh-Hans/ja-JP/en-US`，`topCandidates`，置信度 0.15，最小字高 1.2%。
+- 匹配：繁简/日文归一（戰/戦→战、乙→z 等），短目标只完全相等，长目标允许前缀/包含。
+- 跳过：每次 OCR 扫描所有 find 节点，按 `order` 加权（高 order 优先，区域内加分），选当前画面最靠后的可见节点；支持回退到早步骤。
+- 点击：FingerTap 同参 HID 事件（`IOHIDEventCreateDigitizerEvent` / `FingerEvent` / `BKSHIDEventSetDigitizerInfo` / `_enqueueHIDEvent:`），文字中心坐标需除以 2x 截图比例。
+- 连续同节点点击有 2 秒冷却；`next` 指向自己会跳过。
+- 循环：plan `loop`，0 无限，>0 轮次；回到 root 算一轮，达到次数自动停。
+- 战斗模式：
+  - 入口：`ENEMY`+`SKILL`、`TURN`、`NEXT CHARACTER`、`DAMAGES`、`K.O.`、`MENU`+`DOKKAN`、`MENU`+`HP`。
+  - 暂停找下一步；每 **4 秒**才轻量检查一次。
+  - 结算 `CONGRATULATIONS/過關時間` 或明确非战斗页（出发/故事/队伍/商店/ENEMY LV/GO TO NEXT LEVEL）立即退出；不确定最多 4 次后退出。
 
-## 3. 目标 App 画面结论
-用户截图显示 Dokkan Battle：
-- 是 Unity/Metal 游戏渲染，UI 元素不是 `UILabel/UIButton`。
-- 典型可识别目标：
-  - 结算页：OK、再次挑戰、3/3、CLEARED、数字按钮 1/2/3/4/5。
-  - 关卡页：HARD / Z-HARD / SUPER 卡片、绿色 CLEARED 标签、STA 数字。
-  - 组队页：灰底/蓝底数字按钮 1、2、3。
-  - 颜色目标：绿色按钮、红色标签、橙色按钮、蓝色/绿色道具图标。
-- 用户特别提到“2”，在截图中对应灰底数字按钮 2。
+## 5. 画布 / 方案 UI
+- 默认最小缩放居中；双指放大；面板最大 270×390，圆角+渐变标题。
+- 节点 110×50，右上角 order；从底部第 1 步向上延展。
+- 节点设置：别名、完全/包含、区域、识别后点/直接点坐标/只等待、X/Y%、从当前画面取点、等待、重试、第几步、成功下一节点、备用节点。
+- 成功/备用改为节点小卡片选择，不再轮换。
+- 方案面板：新建方案 / 重命名当前 / 删除当前（二次确认）/ 存循环；当前方案 ✓。
+- 画布主按钮「保存」；关闭也自动保存；保存后不自动开始。
+- 球：40px 圆 + 右侧开/关/战徽章；卡通金发脸、眨眼、微笑、浮动、光环。
 
-## 4. 架构设计
-### 4.1 设置位置
-- 加到 `LCAppSettingsView.swift` 的单 App 设置页，不是全局多任务页。
-- 每个 App 独立规则：按 bundleId/dataUUID 存。
-- 规则建议键：`LCAutoClickRules.<dataUUID>`，数组 JSON：
-  - `type`: text / template / color
-  - `value`: "2" / 模板文件名 / RGB 范围
-  - `roi`: 归一化区域 x,y,w,h
-  - `confidence`: 0.7~0.95
-  - `cooldown`: 秒
-  - `times`: 最大次数，0 无限
-  - `enabled`: Bool
-- 单 App 总开关：`LCAutoClickEnabled.<dataUUID>`。
-
-### 4.2 注入方式
-- 生成 `Tweaks/AutoClick/LCAutoClick.dylib`。
-- 在单 App 设置里提供“自动点击”开关；打开时自动把该 App 的 `LCTweakFolder` 指向 `AutoClick`（或合并已有 tweak 目录，避免覆盖用户已有模块）。
-- 对 LiveProcess guest，必须注入到 guest 进程；宿主不能跨进程点。
-
-### 4.3 悬浮球
-- guest 进程内创建一个 overlay `UIView`，加到 keyWindow。
-- 图标要有设计感：自定义 `CAShapeLayer`，建议“双环靶心 + 点击箭头”，渐变色、毛玻璃底、轻微阴影。
-- 交互：
-  - 单击：开/停
-  - 长按：显示规则状态小面板
-  - 拖动：移动到不挡目标的位置
-- 状态颜色：绿=运行，黄=命中，红=暂停，蓝=单次。
-- 识别时必须排除悬浮球自身 frame，避免自点。
-
-### 4.4 抓帧
-- Unity/Metal 截图：
-  1. 优先在 guest 进程内用 `UIGraphicsImageRenderer` + `drawViewHierarchyInRect`；
-  2. 若游戏画面黑，hook `CAMetalLayer nextDrawable` / `MTLTexture getBytes` 读帧；
-  3. 不要用 ReplayKit（与用户录屏冲突，已验证不行）。
-- 前台/后台都只在 guest 内运行，不走宿主。
-
-### 4.5 识别
-- OCR：Vision accurate，ROI 内，confidence 阈值。
-- 固定按钮/图标：模板匹配，模板从用户截图裁剪。
-- 颜色：HSV/RGB 阈值。
-- 多次识别要节流：每 0.2~0.5 秒一次，命中后进入 cooldown。
-
-### 4.6 点击
-- 用第 2.1 节验证过的 IOHID 管线：
-  - `IOHIDEventCreateDigitizerEvent`
-  - `BKSHIDEventSetDigitizerInfo`
-  - `UIApplication _enqueueHIDEvent:`
-- 坐标换算：识别图坐标 → guest window 坐标 → 当前窗口 scale/frame → HID 屏幕坐标。
-- 这一步同时解决该 App 之前“裁切缩放后点击偏移”的问题。
-
-## 5. 验收标准
-1. Dokkan 组队页识别灰底数字按钮 2，点击后确实切到 2 队。
-2. 结算页识别 OK / 再次挑戰，点击后进入下一页。
-3. 关卡页识别 CLEARED/3/3/STA 数字，不误点状态栏数字。
-4. 悬浮球可拖动、可暂停，不会挡识别，不会被自己点到。
-5. 单 App 设置里开关和规则生效；关闭后无悬浮球、无点击。
-6. 不闪退、不白屏、不影响 SideStore、不影响 PiP 当前状态。
-
-## 6. 禁止事项
-- 不要用 LC 宿主跨进程识别/点击 guest。
-- 不要用 ReplayKit。
-- 不要再用 `sendActionsForControlEvents:` 去点 Unity 游戏按钮。
-- 不要全局 OCR 全屏；必须 ROI + 置信度 + cooldown。
-- 不要改用户容器数据；只读截图和规则。
-
-## 7. 新会话启动指令
+## 6. 构建/交付
 ```
-先读 AUTOCLICK_HANDOFF.md、HANDOFF.md、STATUS.md。
-仓库 TuTu10750/Ai-TuTu，项目 projects/livecontainer-autopip。
-目标：实现单 App 内基于画面识别的 AutoClick，悬浮球交互，设置加到单 App 设置页。
-参考已验证源码：lyft/Hammer IOHID、tigerduck FingerTap、Apple Vision OCR、grayskull matchTemplate。
-不要重复已排除方案：ReplayKit、宿主跨进程、定时点击、录制手势、UIControl sendActions 点 Unity。
-先做静态设计 + 最小 Demo：识别 Dokkan 组队页数字 2 并用 IOHID 点击；通过后再扩展 OK/再次挑戰/颜色/模板。
+git fetch
+git switch autoclick2
+# GitHub Actions: push 到 projects/livecontainer-autopip/** 触发
+# 本地无 Xcode，必须走 Actions
 ```
+- 构建脚本：`projects/livecontainer-autopip/scripts/build-full.sh`。
+- 产物名固定：`livecontainer-autopip-sidestore-ipa`。
+- 最新成功 run：`47807597695`。
+- 覆盖安装必须用与 LiveContainer 相同证书重签。
 
-## 8. 当前状态
-- AutoClick **尚未实现代码**，本文件是需求、调研、架构和验收标准。
-- PiP 当前进度见 `HANDOFF.md` / `STATUS.md`；新会话不要混淆两条线。
+## 7. 已知问题 / 下一步
+1. OCR 对发光/艺术字仍偶发漏识；已用 2x、语言纠正、繁简归一、多候选。下一步可加模板匹配/固定坐标兜底。
+2. 战斗识别：Enemy Skill 入口已加；仍可能出现极端帧漏识，可继续加视觉条（HP/ATK 区域颜色）判定。
+3. 后台被杀：`LiveProcess` 是 App Extension；只有 PiP 镜像时 `LCRenewGuestBackgroundTask` 有 backgroundTask。`Dead10ccFix` 只修数据保护终止。`increased-memory-limit` 可能重签丢失。建议开「切后台自动画中画」+「修复后台任务标识符」，不能保证 100%。
+4. `autoclick2` 与 `main` 分支结构不同；main 只有 docs，源码必须从 autoclick2 取。
+5. 计划方案/节点画布第一次真机验证中，若布局挤压可调 `layoutTree` 和面板尺寸。
+
+## 8. 测试清单
+1. 安装、重签。
+2. 单 App 设置页开总开关，重启 App；球显示「关」。
+3. 长按球开画布：最小居中、第 1 步在底部。
+4. 节点设置别名/区域/固定坐标；每节点「测一测」。
+5. 保存/关闭不自动跑；点球启动。
+6. 战前 Enemy Skill/战斗：球变「战」，不找下一步；结算自动恢复。
+7. 方案循环 0/1/2 验证。
+8. 异常时看「查看 AutoClick 日志」，重点 `engine start nodes=...`、`tree no match ... seen=...`、`battle ...`。
