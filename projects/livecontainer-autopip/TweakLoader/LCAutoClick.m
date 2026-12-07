@@ -1184,15 +1184,13 @@ static CGRect LCRegionROI(NSString *region) {
 - (BOOL)isBattleText:(NSString *)text {
     if (!text.length) return NO;
     NSString *u = [text uppercaseString];
+    // only strong in-battle markers; pre-battle ENEMY page has FRIEND/ITEM/超必殺 but no TURN
     if ([u containsString:@"TURN"]) return YES;
     if ([u containsString:@"NEXT CHARACTER"]) return YES;
     if ([u containsString:@"DAMAGES"]) return YES;
     if ([u containsString:@"K.O."]) return YES;
-    if ([u containsString:@"超必殺"] || [u containsString:@"超必杀"]) return YES;
-    if ([u containsString:@"HP"] && [u containsString:@"ATK"]) return YES;
-    if ([u containsString:@"FRIEND"] && [u containsString:@"ITEM"]) return YES;
     if ([u containsString:@"MENU"] && [u containsString:@"DOKKAN"]) return YES;
-    if ([u containsString:@"戦門"] || [u containsString:@"戦闘"]) return YES;
+    if ([u containsString:@"MENU"] && [u containsString:@"HP"]) return YES;
     return NO;
 }
 
@@ -1213,7 +1211,7 @@ static CGRect LCRegionROI(NSString *region) {
             self.battleMissCount += 1;
             self.lastBattleCheck = CACurrentMediaTime();
             LCAutoClickLog(@"battle miss %ld", (long)self.battleMissCount);
-            if (self.battleMissCount >= 2) {
+            if (self.battleMissCount >= 3) {
                 self.battleMode = NO;
                 self.battleMissCount = 0;
                 [self.rootVC.ball setBattle:NO];
