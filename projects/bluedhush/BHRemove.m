@@ -308,6 +308,24 @@ static void BHShrinkNearbyHeader(UIView *container) {
 }
 
 // ② 高度/size 判定：先查该行自己的开关（逐行带 mask，单开关关闭也能恢复）
+// REV9 §1.2：空 plain UITableViewCell（无子视图 / 无文本）高度归零。
+// 判据只看“这一行当前的 cell 是否空壳”，不看类名——普通用户 cell 也是 UITableViewCell，按类名会误伤。
++ (BOOL)isEmptyPlainCellAtIndexPath:(NSIndexPath *)ip container:(UITableView *)tv {
+    if (!ip || !tv) return NO;
+    UITableViewCell *cell = [tv cellForRowAtIndexPath:ip];
+    if (!cell) return NO;
+    if (![NSStringFromClass([cell class]) isEqualToString:@"UITableViewCell"]) return NO;  // 只认系统 plain cell
+    // 内容判空：contentView 里除分隔线/背景外没有任何可见子视图，且 textLabel/detailTextLabel 无文本
+    if (cell.textLabel.text.length > 0 || cell.detailTextLabel.text.length > 0) return NO;
+    for (UIView *v in cell.contentView.subviews) {
+        if (v.hidden || v.alpha < 0.01) continue;
+        NSString *vc = NSStringFromClass([v class]);
+        if ([vc containsString:@"Separator"] || [vc containsString:@"Background"]) continue;
+        return NO;   // 有可见子视图 → 不是空壳
+    }
+    return YES;
+}
+
 + (BOOL)isTargetIndexPath:(NSIndexPath *)ip container:(UIView *)container {
     if (!container || !ip) return NO;
     NSMutableDictionary<NSString *, NSNumber *> *map = [gBHTargetRows objectForKey:container];
