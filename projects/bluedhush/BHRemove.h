@@ -4,6 +4,12 @@
 typedef NS_ENUM(NSUInteger, BHGroupMask);
 typedef NSUInteger BHGroupType;
 
+@interface BHRemoveSweep : NSObject
++ (void)install;
++ (void)sweepNow;
++ (void)sweepThrottled;
+@end
+
 @interface BHRemove : NSObject
 + (void)install;
 
