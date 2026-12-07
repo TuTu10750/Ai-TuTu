@@ -18,6 +18,9 @@
 #import <UIKit/UIKit.h>
 
 extern void BHLog(NSString *fmt, ...);
+void BHRemoveSweepRunMineProbe(void);
+static void BHRemoveSweepStartMineProbe(void);
+NSString *BHCurrentBuildTag(void);
 
 static CFTimeInterval gBHLastSweep = 0.0;
 static const CFTimeInterval kBHSweepInterval = 0.5;
@@ -108,7 +111,8 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         } else {
             BHLog(@"[BHRemove] probe BDVIPPrivilegeConfigModel: absent");
         }
-        BHLog(@"[BHRemove] sweep installed (074R6: didAddSubview throttled 0.5s + activate + install-now)");
+        BHRemoveSweepStartMineProbe();   // REV8 §1.2：每 2s 重试，命中即停
+        BHLog(@"[BHRemove] sweep installed (%@: didAddSubview throttled 0.5s + activate + install-now)", BHCurrentBuildTag());
         // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
         dispatch_async(dispatch_get_main_queue(), ^{
             [BHRemoveSweep sweepNow];
@@ -170,6 +174,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
     if (!host) host = [UIApplication sharedApplication].keyWindow;
     if (!host) return;
     [self walk:host depth:0];
+    BHRemoveSweepRunMineProbe();   // REV8 §1.2：命中即停，未命中由重试定时器兜
 }
 
 + (void)walk:(UIView *)view depth:(NSInteger)depth {
@@ -200,3 +205,77 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 }
 
 @end
+
+
+// ======================= REV8 §1.2 我的页结构诊断 =======================
+// REV7 死因：诊断嵌在 %ctor 的 1.0s + 再套 6.0s 定时器里，只在 dylib 加载后 ~7 秒跑一次；
+// App 启动落在身边页，那时几乎不可能已在“我的”页，于是只记一行 no mine collection 就永远停。
+// 本轮：判定放宽（容器类名或祖先链含 BDMine 即可，不要求已有 cell 子视图）+ 每 2 秒重试、命中即停、30 秒放弃。
+static BOOL gBHMineProbeDone = NO;
+static NSTimer *gBHMineProbeTimer = nil;
+
+static BOOL BHRemoveSweepIsMineContainer(UIView *v) {
+    if ([NSStringFromClass([v class]) containsString:@"BDMine"]) return YES;
+    UIView *p = v.superview;
+    int depth = 0;
+    while (p && depth++ < 20) {
+        if ([NSStringFromClass([p class]) containsString:@"BDMine"]) return YES;
+        p = p.superview;
+    }
+    return NO;
+}
+
+void BHRemoveSweepRunMineProbe(void) {
+    if (gBHMineProbeDone) return;
+    UIWindow *host = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]] ||
+            sc.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) { if (w.isKeyWindow) { host = w; break; } }
+        if (host) break;
+    }
+    if (!host) return;
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
+    while (stack.count) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        if ([v isKindOfClass:[UICollectionView class]] && BHRemoveSweepIsMineContainer(v)) {
+            UICollectionView *cv = (UICollectionView *)v;
+            NSInteger nSec = (NSInteger)[cv numberOfSections];
+            BHLog(@"[BHRemove] mine probe: collection=%@ sections=%ld frame=%@",
+                  NSStringFromClass([cv class]), (long)nSec, NSStringFromCGRect(cv.frame));
+            for (NSInteger s = 0; s < nSec; s++) {
+                NSInteger items = (NSInteger)[cv numberOfItemsInSection:s];
+                BHLog(@"[BHRemove] mine probe: section=%ld items=%ld", (long)s, (long)items);
+            }
+            UICollectionViewLayout *lay = cv.collectionViewLayout;
+            for (NSInteger s = 0; s < nSec; s++) {
+                for (NSString *kind in @[UICollectionElementKindSectionHeader, UICollectionElementKindSectionFooter]) {
+                    UICollectionViewLayoutAttributes *a =
+                        [lay layoutAttributesForSupplementaryViewOfKind:kind
+                                                           atIndexPath:[NSIndexPath indexPathForItem:0 inSection:s]];
+                    if (a) BHLog(@"[BHRemove] mine probe: supp=%@ sec=%ld size=%.1fx%.1f",
+                                 kind, (long)s, a.size.width, a.size.height);
+                }
+            }
+            gBHMineProbeDone = YES;
+            [gBHMineProbeTimer invalidate];
+            gBHMineProbeTimer = nil;
+            return;
+        }
+        for (UIView *sv in v.subviews) [stack addObject:sv];
+    }
+}
+
+static void BHRemoveSweepStartMineProbe(void) {
+    if (gBHMineProbeTimer || gBHMineProbeDone) return;
+    __block NSInteger ticks = 0;
+    gBHMineProbeTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+        BHRemoveSweepRunMineProbe();
+        if (++ticks >= 15) {
+            [t invalidate];
+            gBHMineProbeTimer = nil;
+            if (!gBHMineProbeDone) BHLog(@"[BHRemove] mine probe: gave up after 30s");
+        }
+    }];
+}
