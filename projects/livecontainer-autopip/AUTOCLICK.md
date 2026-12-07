@@ -7,7 +7,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`56996d809bcdd498473064b77539279901cbe1b733c890d033de556f61bea817`
+- SHA256：`c30fd22b18de47d6e0b054b4150d63915cd44f00a725fb88a0a10c5c81abdbc1`
 
 ## 说明
 - 之前误基于 `5dbe1ed`，缺少后面 44 个缩放/PiP 提交；本次已改基到 `2dd50e5`。
@@ -56,3 +56,11 @@
 - 画布：改为延展式自动布局，从底部第 1 步向上递归，成功/备用分支向左右展开；节点 110×50，序号右上角。
 - 日志：未命中时写 `tree no match order=... need=... seen=...`，可在设置页「查看 AutoClick 日志」查 OCR 实际看到什么。
 - 最新包 SHA256 `56996d809bcdd498473064b77539279901cbe1b733c890d033de556f61bea817`，run `47752992850`。
+
+## 2026-12-07 13:11 日志与精确度
+- 用户给的 LCAutoClick.log 全是 AutoClick disabled，没有 engine start/tree no match，判断是读到了宿主日志，不是 guest 日志。
+- 日志改为写 `NSUserDefaults.lcSharedDefaults` 的 `LCAutoClickSharedLog`，带 bundle id；设置页优先读共享日志。
+- engine start 会打印节点 order/title；未命中打印 `tree no match order=... need=... seen=...`。
+- 画布「测一测」不选节点时扫描全屏并显示 OCR 文本。
+- 点击 2x 坐标已除回窗口坐标；画布延展布局。
+- 最新包 SHA256 `c30fd22b18de47d6e0b054b4150d63915cd44f00a725fb88a0a10c5c81abdbc1`，run `47755165374`。
