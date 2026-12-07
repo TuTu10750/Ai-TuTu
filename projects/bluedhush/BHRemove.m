@@ -1,32 +1,31 @@
-// BHRemove.m — 074 去广三页（路线 A：展示时机 hidden + 高度补偿）
+// BHRemove.m — 074 REV1 去广三页（delegate 层 willDisplay 藏 + 行高/size 塌零）
 //
-// 073 事故复盘（真机证据）：路线 B（0.6s 全树扫描 + hidden + frame 归零 + beginUpdates/performBatchUpdates）
-//   ① 藏 cell 塌不了行高 —— 行高由表/集合视图按数据源算，藏视图只会留白洞；
-//   ② 宿主一刷新就重建 —— 扫描器与宿主拉锯，肉眼“闪回”；
-//   ③ 我的页（UICollectionView）滚动中每 0.6s performBatchUpdates + 归零 frame，
-//      把 contentSize/contentOffset 弄不一致 → UIKit 钳制 offset → didScroll → 宿主设回 → 无限重入 → 栈溢出闪退
-//      （Blued-2026-12-07-171708.ips：__NSFireTimer 栈底，setContentOffset 重入 6 次，BluedHush 帧 0 个）。
-// 本轮全部拆掉，改走：
-//   ① 展示时机（willDisplayCell）只 hidden，绝不碰 frame、绝不调重排、滚动中不碰布局；
-//   ② 采集统计：每次展示命中目标就累计；并在 CATransaction 结束后把父表/集合一次性 reloadData
-//      （reloadData 由 UIKit 自己重新计算行高，cell 高度按内容塌陷 —— 这是“数据源说了算”的正确用法）；
-//   ③ 目标类从 dump 抓取（不硬编码），未在 dump 出现的类自然不会被处理。
+// 074 翻车原因（父侧核查已证）：
+//   ① 钩子挂错类：willDisplayCell:forRowAtIndexPath: 不存在于 UITableView 上（UIKit 发给 delegate，
+//      方法名是 tableView:willDisplayCell:forRowAtIndexPath:），074 的 handleView: 一次都不会被调用；
+//   ② 只 hidden 不塌行高 —— 白洞照旧；
+//   ③ reloadData 由 willDisplay 触发、无终止条件 —— 无界循环；
+//   ④ 被藏的 cell 复用到正常行时没有恢复 hidden=NO —— 正常内容消失。
+// REV1：
+//   - 钩子全部挪到 delegate 对象上（见 BHRemoveDelegatePatch.m，setDelegate: 拦截 + 运行时方法替换）；
+//   - 高度锚定式决定“是否目标行”：willDisplay 命中目标 cell 时记下该 (容器 + indexPath)，
+//     delegate 的 heightForRow / sizeForItem 先查缓存（首屏第一帧会比 willDisplay 早，那时查不到，
+//     保持原高度，第二帧起塌零 —— 结果文件如实写明这一点）；
+//   - 删除 reloadData / CATransaction 排队；
+//   - 非目标 cell 一律 hidden=NO（只恢复我们藏过的类，不乱动其它属性）。
 #import "BHRemove.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import <objc/runtime.h>
-#import <QuartzCore/QuartzCore.h>
-#import <stdarg.h>
 
-// ---- 日志：统一走 BHOverlay 的 BHLog（写 Documents/BHOverlay.log），073 只走 NSLog 导致日志 0 行 ----
-#ifdef __cplusplus
-extern "C" void BHLog(NSString *fmt, ...);
-#else
 extern void BHLog(NSString *fmt, ...);
-#endif
 
-static NSMutableSet<NSString *> *gBHHiddenClasses = nil;   // 本次已处理过的类
-static NSMutableSet<UIView *> *gBHScheduledReload = nil;   // 待 reload 的父视图
+// 容器 → 已判定为目标行的 indexPath 集合
+static NSMapTable<UIView *, NSMutableSet<NSString *> *> *gBHTargetRows = nil;
+// 容器 → 已判定为目标（整块）的标记
+static NSMapTable<UIView *, NSNumber *> *gBHTargetContainers = nil;
+static NSMutableSet<NSString *> *gBHLogged = nil;
+static NSMutableSet<NSString *> *gBHPatchedDelegates = nil;
 
 static void BHRemoveLog(NSString *fmt, ...) {
     va_list args;
@@ -36,13 +35,18 @@ static void BHRemoveLog(NSString *fmt, ...) {
     BHLog(@"[BHRemove] %@", msg);
 }
 
-// ---------- 目标类判定（全部来自真机 BHViewDump，前缀/全名匹配）----------
+static NSString *BHIndexKey(NSIndexPath *ip) {
+    if (!ip) return @"-1/-1";
+    return [NSString stringWithFormat:@"%ld/%ld", (long)ip.section, (long)ip.row];
+}
+
+// ---------- 目标类（18 类，来自真机 BHViewDump）----------
 
 static BOOL BHIsNearbyTarget(NSString *cls) {
-    if ([cls containsString:@"BDNearbySceneMatching"]) return YES;   // L1939/L1942/L1952/L1962
-    if ([cls isEqualToString:@"BDNearbyTopFixNowView"]) return YES;  // L1992 等你聊天
-    if ([cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"]) return YES; // L1838
-    if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return YES; // L2016
+    if ([cls containsString:@"BDNearbySceneMatching"]) return YES;
+    if ([cls isEqualToString:@"BDNearbyTopFixNowView"]) return YES;
+    if ([cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"]) return YES;
+    if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return YES;
     return NO;
 }
 
@@ -71,7 +75,6 @@ static BOOL BHIsCarouselTarget(NSString *cls) {
     return NO;
 }
 
-// 按当前开关判断这个类该不该去
 static BOOL BHShouldRemoveClass(NSString *cls) {
     if (!cls.length) return NO;
     if (BHIsNearbyTarget(cls) || BHIsChatTarget(cls) || BHIsMineTarget(cls)) {
@@ -83,60 +86,98 @@ static BOOL BHShouldRemoveClass(NSString *cls) {
     return NO;
 }
 
-// 在 CATransaction 结束后统一 reload（不在滚动/布局过程中直接动布局）
-static void BHScheduleReload(UIView *container) {
-    if (!container) return;
-    if (!gBHScheduledReload) gBHScheduledReload = [NSMutableSet set];
-    if ([gBHScheduledReload containsObject:container]) return;
-    [gBHScheduledReload addObject:container];
-    __weak UIView *weakContainer = container;
-    void (^commit)(void) = ^{
-        UIView *c = weakContainer;
-        if (!c) return;
-        [gBHScheduledReload removeObject:c];
-        if ([c isKindOfClass:[UITableView class]]) {
-            [(UITableView *)c reloadData];
-        } else if ([c isKindOfClass:[UICollectionView class]]) {
-            [(UICollectionView *)c reloadData];
-        }
-    };
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:commit];
-    [CATransaction commit];
-}
-
 @implementation BHRemove
 
 + (void)install {
-    static BHRemove *shared = nil;
-    if (shared) return;
-    shared = [[BHRemove alloc] init];
-    if (!gBHHiddenClasses) gBHHiddenClasses = [NSMutableSet set];
-    BHRemoveLog(@"installed (74: willDisplay hidden + reloadData, no frame touching)");
+    if (!gBHTargetRows) gBHTargetRows = [NSMapTable weakToStrongObjectsMapTable];
+    if (!gBHTargetContainers) gBHTargetContainers = [NSMapTable weakToStrongObjectsMapTable];
+    if (!gBHLogged) gBHLogged = [NSMutableSet set];
+    if (!gBHPatchedDelegates) gBHPatchedDelegates = [NSMutableSet set];
+    BHRemoveLog(@"installed (074R1: delegate-level willDisplay + height 0; no reloadData)");
+    // delegate patch 的安装由 BHRemoveDelegatePatch.m 的 constructor 完成（先于这里）
 }
 
-// 单个视图或 cell 进来时统一走这里
-+ (void)handleView:(UIView *)view {
-    if (!view) return;
-    NSString *cls = NSStringFromClass([view class]);
-    if (!BHShouldRemoveClass(cls)) return;
++ (void)noteDelegatePatched:(Class)cls {
+    if (!cls) return;
+    NSString *name = NSStringFromClass(cls);
+    if ([gBHPatchedDelegates containsObject:name]) return;
+    [gBHPatchedDelegates addObject:name];
+    BHRemoveLog(@"delegate patched: %@", name);
+}
 
-    if ([gBHHiddenClasses containsObject:cls]) {
-        // 同一类已记过日志，只做隐藏
-    } else {
-        [gBHHiddenClasses addObject:cls];
-        BHRemoveLog(@"removed %@", cls);
-    }
-
-    // 铁律：只 hidden，不碰 frame、不调重排、不动 contentOffset
-    if (!view.hidden) view.hidden = YES;
-
-    // 让父容器在本次 runloop 结束后重新走一遍数据源（cell 高度会被重新计算）
+// 找最近的表/集合容器
+static UIView *BHFindContainer(UIView *view) {
     UIView *p = view.superview;
     while (p && ![p isKindOfClass:[UITableView class]] && ![p isKindOfClass:[UICollectionView class]]) {
         p = p.superview;
     }
-    if (p) BHScheduleReload(p);
+    return p;
+}
+
+// willDisplay 命中目标：记 indexPath，并 hidden（只 hidden）
++ (void)markTarget:(UIView *)cell container:(UIView *)container indexPath:(NSIndexPath *)ip {
+    if (!cell || !container || !ip) return;
+    NSMutableSet<NSString *> *set = [gBHTargetRows objectForKey:container];
+    if (!set) { set = [NSMutableSet set]; [gBHTargetRows setObject:set forKey:container]; }
+    [set addObject:BHIndexKey(ip)];
+
+    NSString *cls = NSStringFromClass([cell class]);
+    if (cls.length && ![gBHLogged containsObject:cls]) {
+        [gBHLogged addObject:cls];
+        BHRemoveLog(@"removed %@", cls);
+    }
+    if (!cell.hidden) cell.hidden = YES;
+}
+
++ (void)convertToZero {
+    // no-op：高度塌零由 delegate 的 heightForRow/sizeForItem 覆盖方法完成
+}
+
++ (void)handleView:(UIView *)view {
+    if (!view) return;
+    NSString *cls = NSStringFromClass([view class]);
+    if (!BHShouldRemoveClass(cls)) {
+        // 复用泄漏修正：非目标 cell 必须恢复可见（只恢复我们自己藏过的类）
+        if ([gBHLogged containsObject:cls] && view.hidden) view.hidden = NO;
+        return;
+    }
+    UIView *container = BHFindContainer(view);
+    if (!container) { if (!view.hidden) view.hidden = YES; return; }
+    // supplementary view 之类没有 indexPath 的场景：整块容器标记为目标
+    [gBHTargetContainers setObject:@YES forKey:container];
+    if (!view.hidden) view.hidden = YES;
+    if (![gBHLogged containsObject:cls]) {
+        [gBHLogged addObject:cls];
+        BHRemoveLog(@"removed %@", cls);
+    }
+}
+
++ (void)handleTableCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)ip container:(UITableView *)tv {
+    if (!cell) return;
+    NSString *cls = NSStringFromClass([cell class]);
+    if (BHShouldRemoveClass(cls)) {
+        [self markTarget:cell container:tv indexPath:ip];
+    } else if ([gBHLogged containsObject:cls] && cell.hidden) {
+        cell.hidden = NO;   // 复用泄漏修正
+    }
+}
+
++ (void)handleCollectionCell:(UICollectionViewCell *)cell indexPath:(NSIndexPath *)ip container:(UICollectionView *)cv {
+    if (!cell) return;
+    NSString *cls = NSStringFromClass([cell class]);
+    if (BHShouldRemoveClass(cls)) {
+        [self markTarget:cell container:cv indexPath:ip];
+    } else if ([gBHLogged containsObject:cls] && cell.hidden) {
+        cell.hidden = NO;
+    }
+}
+
++ (BOOL)isTargetIndexPath:(NSIndexPath *)ip container:(UIView *)container {
+    if (!container || !ip) return NO;
+    if ([gBHTargetContainers objectForKey:container]) return YES;
+    NSMutableSet<NSString *> *set = [gBHTargetRows objectForKey:container];
+    if (!set) return NO;
+    return [set containsObject:BHIndexKey(ip)];
 }
 
 @end
