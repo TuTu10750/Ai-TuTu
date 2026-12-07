@@ -557,7 +557,136 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (NSString *)nextIdForNode:(NSMutableDictionary *)node;
 - (void)scheduleNext:(NSString *)nextId after:(double)delay;
 - (void)handleSimpleNode:(NSMutableDictionary *)node inWindow:(UIWindow *)win;
-- (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win;
+- (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win {
+    NSInteger currentOrder = [node[@"order"] integerValue];
+    NSArray *allNodes = self.tree[@"nodes"];
+    NSMutableArray *cands = [NSMutableArray array];
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSMutableDictionary *n in allNodes) {
+        if (![n[@"type"] isEqualToString:@"find"]) continue;
+        if ([n[@"order"] integerValue] < currentOrder) continue;
+        [cands addObject:n];
+        NSArray *al = n[@"aliases"];
+        if ([al isKindOfClass:NSArray.class]) [words addObjectsFromArray:al];
+    }
+    if (cands.count == 0) { dispatch_async(dispatch_get_main_queue(), ^{ self.busy = NO; }); return; }
+
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = YES;
+    request.regionOfInterest = CGRectMake(0, 0.02, 1, 0.96);
+    request.minimumTextHeight = 0.004;
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
+    request.customWords = words;
+    if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
+    NSError *err = nil;
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
+    [handler performRequests:@[request] error:&err];
+    if (err) {
+        LCAutoClickLog(@"tree Vision error: %@", err.localizedDescription);
+        dispatch_async(dispatch_get_main_queue(), ^{ self.busy = NO; });
+        return;
+    }
+
+    CGFloat imgW = image.size.width, imgH = image.size.height;
+    CGFloat sx = imgW / MAX(1.0, win.bounds.size.width);
+    CGFloat sy = imgH / MAX(1.0, win.bounds.size.height);
+    NSMutableDictionary *bestNode = nil;
+    NSMutableDictionary *best = nil;
+    NSInteger bestOrder = -1;
+    double bestArea = 0;
+
+    for (VNRecognizedTextObservation *obs in request.results) {
+        NSArray<VNRecognizedText *> *tops = [obs topCandidates:3];
+        if (tops.count == 0) continue;
+        CGRect box = obs.boundingBox;
+        CGFloat w = box.size.width * imgW, h = box.size.height * imgH;
+        if (h < imgH * 0.02 || w > imgW * 0.70) continue;
+        CGFloat cx = (box.origin.x + box.size.width / 2.0) * imgW;
+        CGFloat cy = (1.0 - box.origin.y - box.size.height / 2.0) * imgH;
+        CGRect r = CGRectMake(cx - w/2, cy - h/2, w, h);
+        if (self.rootVC.ball) {
+            CGRect br = self.rootVC.ball.frame;
+            CGRect bi = CGRectMake(br.origin.x*sx, br.origin.y*sy, br.size.width*sx, br.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(r,-2,-2), bi)) continue;
+        }
+        if (self.rootVC.panel.alpha > 0.05) {
+            CGRect pr = self.rootVC.panel.frame;
+            CGRect pi = CGRectMake(pr.origin.x*sx, pr.origin.y*sy, pr.size.width*sx, pr.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(r,-2,-2), pi)) continue;
+        }
+        for (VNRecognizedText *candText in tops) {
+            if (candText.confidence < 0.30) continue;
+            NSString *nText = LCAutoClickNormalize(candText.string);
+            if (!nText.length) continue;
+            for (NSMutableDictionary *candNode in cands) {
+                NSString *region = candNode[@"region"] ?: @"full";
+                CGRect rr = LCRegionROI(region);
+                CGPoint center = CGPointMake(box.origin.x + box.size.width/2.0, box.origin.y + box.size.height/2.0);
+                if (!CGRectContainsPoint(rr, center)) continue;
+                NSArray *aliases = candNode[@"aliases"];
+                if (![aliases isKindOfClass:NSArray.class] || aliases.count == 0) aliases = @[candNode[@"title"] ?: @""];
+                BOOL contains = [candNode[@"match"] isEqualToString:@"contains"];
+                BOOL hit = NO;
+                for (NSString *a in aliases) {
+                    NSString *nA = LCAutoClickNormalize(a);
+                    if (!nA.length) continue;
+                    if ([nText isEqualToString:nA]) { hit = YES; break; }
+                    if (contains && nA.length >= 3 && nText.length <= nA.length + 3 && [nText containsString:nA]) { hit = YES; break; }
+                }
+                if (!hit) continue;
+                NSInteger order = [candNode[@"order"] integerValue];
+                double area = w * h;
+                if (order > bestOrder || (order == bestOrder && area > bestArea)) {
+                    bestOrder = order;
+                    bestArea = area;
+                    bestNode = candNode;
+                    best = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @""} mutableCopy];
+                }
+            }
+        }
+    }
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.busy = NO;
+        if (bestNode && best) {
+            self.currentNodeId = bestNode[@"id"];
+            self.nodeRetryCount = 0;
+            CGPoint p;
+            if ([bestNode[@"action"] isEqualToString:@"fixed"] || [bestNode[@"type"] isEqualToString:@"tap"]) {
+                p = CGPointMake([bestNode[@"xpct"] doubleValue] * win.bounds.size.width,
+                                [bestNode[@"ypct"] doubleValue] * win.bounds.size.height);
+            } else if ([bestNode[@"action"] isEqualToString:@"wait"]) {
+                p = CGPointMake(win.bounds.size.width / 2, win.bounds.size.height / 2);
+            } else {
+                p = CGPointMake([best[@"x"] doubleValue], [best[@"y"] doubleValue]);
+            }
+            BOOL clicked = YES;
+            if (![bestNode[@"action"] isEqualToString:@"wait"]) clicked = LCClickAtPoint(win, p);
+            if (clicked) [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", bestNode[@"title"] ?: @""]];
+            else [self.rootVC showPanel:@"找到了，但点不动"];
+            double wait = [bestNode[@"wait"] doubleValue] ?: 1.5;
+            [self scheduleNext:[self nextIdForNode:bestNode] after:wait];
+            LCAutoClickLog(@"tree skip->step%ld %@ hit %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"], best[@"text"]);
+        } else {
+            NSInteger retryMax = [node[@"retry"] integerValue];
+            self.nodeRetryCount += 1;
+            NSString *fail = node[@"failNext"];
+            if (fail.length && retryMax > 0 && self.nodeRetryCount > retryMax) {
+                self.nodeRetryCount = 0;
+                self.currentNodeId = fail;
+                [self.rootVC showPanel:[NSString stringWithFormat:@"走备用：%@", node[@"title"] ?: @""]];
+            } else {
+                CFTimeInterval now = CACurrentMediaTime();
+                if (now - self.lastNoMatchPanelTime > 3.0) {
+                    self.lastNoMatchPanelTime = now;
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"还在等：%@", node[@"title"] ?: @""]];
+                }
+            }
+        }
+    });
+}
+
 - (void)testNode:(NSString *)nodeId;
 - (void)hideCanvas;
 @end
@@ -650,8 +779,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     NSMutableDictionary *tree = [self loadTree];
     __weak typeof(self) weakSelf = self;
     CGRect pb = self.rootVC.view.bounds;
-    CGFloat pw = MIN(360.0, MAX(210.0, pb.size.width - 18.0));
-    CGFloat ph = MIN(560.0, MAX(280.0, pb.size.height - 28.0));
+    CGFloat pw = MIN(300.0, MAX(200.0, pb.size.width - 18.0));
+    CGFloat ph = MIN(460.0, MAX(260.0, pb.size.height - 28.0));
     CGRect pf = CGRectMake((pb.size.width - pw)/2.0, (pb.size.height - ph)/2.0, pw, ph);
     LCAutoClickCanvasPanel *p = [[LCAutoClickCanvasPanel alloc] initWithFrame:pf
         tree:tree
@@ -894,7 +1023,25 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     if (![tree isKindOfClass:NSMutableDictionary.class] || ![(NSArray *)tree[@"nodes"] count]) {
         tree = [LCAutoClickCanvasPanel treeFromSteps:[self steps]];
     }
-    if (!tree[@"root"]) tree[@"root"] = @"root";
+    NSMutableArray *clean = [NSMutableArray array];
+    NSString *startNext = nil;
+    for (NSMutableDictionary *n in tree[@"nodes"]) {
+        if (![n isKindOfClass:NSDictionary.class]) continue;
+        if ([n[@"type"] isEqualToString:@"start"]) {
+            startNext = n[@"next"];
+        } else {
+            [clean addObject:[n mutableCopy]];
+        }
+    }
+    if (clean.count == 0) return [LCAutoClickCanvasPanel treeFromSteps:[self steps]];
+    NSString *root = tree[@"root"];
+    if (!root.length || [root isEqualToString:@"root"]) root = startNext.length ? startNext : clean.firstObject[@"id"];
+    NSInteger idx = 1;
+    BOOL needsOrder = NO;
+    for (NSMutableDictionary *n in clean) if (!n[@"order"]) needsOrder = YES;
+    if (needsOrder) for (NSMutableDictionary *n in clean) n[@"order"] = @(idx++);
+    tree[@"nodes"] = clean;
+    tree[@"root"] = root;
     return tree;
 }
 

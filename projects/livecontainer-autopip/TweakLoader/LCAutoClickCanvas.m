@@ -39,7 +39,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @implementation LCAutoClickNodeCard
 
 - (instancetype)initWithNode:(NSMutableDictionary *)node {
-    self = [super initWithFrame:CGRectMake([node[@"x"] doubleValue], [node[@"y"] doubleValue], 142, 68)];
+    self = [super initWithFrame:CGRectMake([node[@"x"] doubleValue], [node[@"y"] doubleValue], 110, 50)];
     if (!self) return nil;
     _nodeId = node[@"id"];
     NSString *type = node[@"type"] ?: @"find";
@@ -52,21 +52,31 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.layer.shadowRadius = 6;
     self.layer.shadowOffset = CGSizeMake(0, 3);
 
-    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 7, 122, 21)];
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 5, 78, 18)];
     _titleLabel.text = node[@"title"] ?: @"新步骤";
-    _titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    _titleLabel.font = [UIFont boldSystemFontOfSize:11.5];
     _titleLabel.textColor = UIColor.whiteColor;
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_titleLabel];
 
-    _subLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 29, 122, 32)];
+    _subLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 22, 94, 25)];
     _subLabel.numberOfLines = 2;
-    _subLabel.font = [UIFont systemFontOfSize:9.5];
+    _subLabel.font = [UIFont systemFontOfSize:8.5];
     _subLabel.textColor = [UIColor colorWithWhite:0.92 alpha:1];
     NSString *region = LCNodeRegionText(node[@"region"] ?: @"full");
     _subLabel.text = [NSString stringWithFormat:@"%@ · %@\n等 %.1fs · 重试 %@", LCNodeActionText(node), region,
                       [node[@"wait"] doubleValue] ?: 1.5, node[@"retry"] ?: @3];
     [self addSubview:_subLabel];
+
+    UILabel *orderLabel = [[UILabel alloc] initWithFrame:CGRectMake(88, 4, 18, 15)];
+    orderLabel.text = [NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 0)];
+    orderLabel.textAlignment = NSTextAlignmentCenter;
+    orderLabel.font = [UIFont boldSystemFontOfSize:9];
+    orderLabel.textColor = [UIColor colorWithWhite:0.95 alpha:1];
+    orderLabel.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1];
+    orderLabel.layer.cornerRadius = 5;
+    orderLabel.layer.masksToBounds = YES;
+    [self addSubview:orderLabel];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
     [self addGestureRecognizer:tap];
@@ -83,7 +93,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     CGPoint d = [p translationInView:self.superview];
     self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
     [p setTranslation:CGPointZero inView:self.superview];
-    self.center = CGPointMake(MAX(80, MIN(620, self.center.x)), MAX(40, MIN(660, self.center.y)));
+    self.center = CGPointMake(MAX(60, MIN(640, self.center.x)), MAX(30, MIN(670, self.center.y)));
     if (self.onMove) self.onMove(self.nodeId, self.center);
 }
 
@@ -446,11 +456,6 @@ static NSString *LCNodeRegionText(NSString *r) {
 
 + (NSMutableDictionary *)treeFromSteps:(NSArray<NSString *> *)steps {
     NSMutableArray *arr = [NSMutableArray array];
-    NSMutableDictionary *root = [@{
-        @"id": @"root", @"type": @"start", @"title": @"开始",
-        @"x": @40, @"y": @40, @"wait": @0.1
-    } mutableCopy];
-    [arr addObject:root];
     NSMutableArray *clean = [NSMutableArray array];
     for (NSString *s in steps) {
         NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -460,20 +465,19 @@ static NSString *LCNodeRegionText(NSString *r) {
     for (NSInteger i = 0; i < (NSInteger)clean.count; i++) {
         NSString *nid = [NSString stringWithFormat:@"s%ld", (long)i];
         NSMutableDictionary *n = [@{
-            @"id": nid, @"type": @"find", @"title": clean[i],
+            @"id": nid, @"type": @"find", @"title": clean[i], @"order": @(i + 1),
             @"aliases": @[clean[i]], @"match": @"exact", @"region": @"full",
-            @"action": @"text", @"wait": @1.5, @"retry": @3,
-            @"x": @(40 + (i / 6) * 190), @"y": @(125 + (i % 6) * 88)
+            @"action": @"text", @"wait": @1.5, @"retry": @999,
+            @"x": @(40 + (i / 6) * 150), @"y": @(620 - (i % 6) * 85)
         } mutableCopy];
         [arr addObject:n];
     }
     for (NSInteger i = 0; i < (NSInteger)clean.count; i++) {
-        NSMutableDictionary *n = arr[i + 1];
+        NSMutableDictionary *n = arr[i];
         NSString *next = (i + 1 < (NSInteger)clean.count) ? [NSString stringWithFormat:@"s%ld", (long)(i + 1)] : @"s0";
         n[@"next"] = next;
     }
-    root[@"next"] = @"s0";
-    return [@{@"root": @"root", @"nodes": arr} mutableCopy];
+    return [@{@"root": @"s0", @"nodes": arr} mutableCopy];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame tree:(NSMutableDictionary *)tree onSave:(void (^)(NSMutableDictionary *))onSave onTest:(void (^)(NSString *))onTest onCancel:(void (^)(void))onCancel {
@@ -584,8 +588,8 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (void)moveNode:(NSString *)nid center:(CGPoint)c {
     NSMutableDictionary *n = [self nodeById:nid];
     if (!n) return;
-    n[@"x"] = @(c.x - 71);
-    n[@"y"] = @(c.y - 34);
+    n[@"x"] = @(c.x - 55);
+    n[@"y"] = @(c.y - 25);
     [self drawLines];
 }
 
@@ -593,22 +597,22 @@ static NSString *LCNodeRegionText(NSString *r) {
     UIBezierPath *path = [UIBezierPath bezierPath];
     UIBezierPath *failPath = [UIBezierPath bezierPath];
     for (NSMutableDictionary *n in self.nodes) {
-        CGFloat x1 = [n[@"x"] doubleValue] + 71;
-        CGFloat y1 = [n[@"y"] doubleValue] + 68;
+        CGFloat x1 = [n[@"x"] doubleValue] + 55;
+        CGFloat y1 = [n[@"y"] doubleValue];
         NSString *next = n[@"next"];
         NSString *fail = n[@"failNext"];
         NSMutableDictionary *tn = next.length ? [self nodeById:next] : nil;
         NSMutableDictionary *fn = fail.length ? [self nodeById:fail] : nil;
         if (tn) {
-            CGFloat x2 = [tn[@"x"] doubleValue] + 71;
-            CGFloat y2 = [tn[@"y"] doubleValue];
+            CGFloat x2 = [tn[@"x"] doubleValue] + 55;
+            CGFloat y2 = [tn[@"y"] doubleValue] + 50;
             [path moveToPoint:CGPointMake(x1, y1)];
             CGFloat midY = (y1 + y2) / 2.0;
             [path addCurveToPoint:CGPointMake(x2, y2) controlPoint1:CGPointMake(x1, midY) controlPoint2:CGPointMake(x2, midY)];
         }
         if (fn) {
-            CGFloat x2 = [fn[@"x"] doubleValue] + 71;
-            CGFloat y2 = [fn[@"y"] doubleValue];
+            CGFloat x2 = [fn[@"x"] doubleValue] + 55;
+            CGFloat y2 = [fn[@"y"] doubleValue] + 50;
             [failPath moveToPoint:CGPointMake(x1, y1)];
             [failPath addLineToPoint:CGPointMake(x2, y2)];
         }
@@ -655,7 +659,17 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (void)toolTapped:(UIButton *)b {
     NSInteger idx = b.tag - 200;
     if (idx == 0) [self addNode];
-    else if (idx == 1) [self.scroll setZoomScale:0.78 animated:YES];
+    else if (idx == 1) {
+        [self.nodes sortUsingComparator:^NSComparisonResult(NSMutableDictionary *a, NSMutableDictionary *b) {
+            return [a[@"order"] compare:b[@"order"]];
+        }];
+        for (NSInteger i = 0; i < (NSInteger)self.nodes.count; i++) {
+            NSMutableDictionary *n = self.nodes[i];
+            n[@"x"] = @(40 + (i / 6) * 150);
+            n[@"y"] = @(620 - (i % 6) * 85);
+        }
+        [self reloadCanvas];
+    }
     else if (idx == 2) {
         NSString *nid = self.selectedId;
         if (!nid.length) {
@@ -671,11 +685,14 @@ static NSString *LCNodeRegionText(NSString *r) {
 }
 
 - (void)addNode {
+    NSInteger maxOrder = 0;
+    for (NSMutableDictionary *n0 in self.nodes) maxOrder = MAX(maxOrder, [n0[@"order"] integerValue]);
+    NSInteger idx = maxOrder;
     NSMutableDictionary *n = [@{
-        @"id": [NSUUID UUID].UUIDString, @"type": @"find", @"title": @"新步骤",
+        @"id": [NSUUID UUID].UUIDString, @"type": @"find", @"title": @"新步骤", @"order": @(idx + 1),
         @"aliases": @[@"新步骤"], @"match": @"exact", @"region": @"full",
-        @"action": @"text", @"wait": @1.5, @"retry": @3,
-        @"x": @(40 + (self.nodes.count % 2) * 190), @"y": @(40 + (self.nodes.count % 7) * 88)
+        @"action": @"text", @"wait": @1.5, @"retry": @999,
+        @"x": @(40 + (idx / 6) * 150), @"y": @(620 - (idx % 6) * 85)
     } mutableCopy];
     NSMutableDictionary *selected = self.selectedId.length ? [self nodeById:self.selectedId] : nil;
     if (selected && !selected[@"next"]) selected[@"next"] = n[@"id"];
