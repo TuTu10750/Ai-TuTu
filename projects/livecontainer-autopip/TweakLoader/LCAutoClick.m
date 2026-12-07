@@ -915,7 +915,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     }
     if (self.battleMode) {
         CFTimeInterval now = CACurrentMediaTime();
-        if (now - self.lastBattleCheck < 2.5) return;
+        if (now - self.lastBattleCheck < 4.0) return;
         self.lastBattleCheck = now;
         self.busy = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1203,6 +1203,7 @@ static CGRect LCRegionROI(NSString *region) {
     if (!text.length) return NO;
     NSString *u = [text uppercaseString];
     // only strong in-battle markers; pre-battle ENEMY page has FRIEND/ITEM/超必殺 but no TURN
+    if ([u containsString:@"ENEMY"] && [u containsString:@"SKILL"]) return YES;
     if ([u containsString:@"TURN"]) return YES;
     if ([u containsString:@"NEXT CHARACTER"]) return YES;
     if ([u containsString:@"DAMAGES"]) return YES;
@@ -1245,7 +1246,7 @@ static CGRect LCRegionROI(NSString *region) {
             self.battleMissCount += 1;
             self.lastBattleCheck = CACurrentMediaTime();
             LCAutoClickLog(@"battle uncertain %ld", (long)self.battleMissCount);
-            if (self.battleMissCount >= 6) {
+            if (self.battleMissCount >= 4) {
                 self.battleMode = NO;
                 self.battleMissCount = 0;
                 [self.rootVC.ball setBattle:NO];
