@@ -153,11 +153,11 @@ static uint32_t LCContextIdForWindow(UIWindow *window) {
 
 static uint32_t LCLastTouchID = 1;
 
-static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t touchID) {
+static BOOL LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t touchID) {
     LCHIDLoad();
     if (!LCCreateDigitizer || !LCCreateFinger || !LCAppend || !LCSetDigitizer) {
         LCAutoClickLog(@"HID unavailable create=%p finger=%p append=%p digitizer=%p", LCCreateDigitizer, LCCreateFinger, LCAppend, LCSetDigitizer);
-        return;
+        return NO;
     }
 
     uint64_t t = mach_absolute_time();
@@ -166,7 +166,7 @@ static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t tou
     uint32_t changed = touchMask;
 
     CFTypeRef hand = LCCreateDigitizer(NULL, t, 3, 0, 0, changed, 0, 0, 0, 0, 0, 0, false, down, 0);
-    if (!hand) return;
+    if (!hand) return NO;
     if (LCSetInt) LCSetInt(hand, 0xB0019, 1);
     if (LCSetSender) LCSetSender(hand, 0x123456789);
 
@@ -187,18 +187,20 @@ static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t tou
     if ([app respondsToSelector:enqueue]) {
         void (*fn)(id, SEL, CFTypeRef) = (void *)objc_msgSend;
         fn(app, enqueue, hand);
-    } else {
-        LCAutoClickLog(@"_enqueueHIDEvent: unavailable");
+        return YES;
     }
+    LCAutoClickLog(@"_enqueueHIDEvent: unavailable");
+    return NO;
 }
 
-static void LCClickAtPoint(UIWindow *window, CGPoint point) {
+static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     uint32_t touchID = ++LCLastTouchID;
     LCAutoClickLog(@"HID click id=%u point=%.1f,%.1f ctx=%u", touchID, point.x, point.y, LCContextIdForWindow(window));
-    LCSendTouch(window, point, YES, touchID);
+    BOOL ok = LCSendTouch(window, point, YES, touchID);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         LCSendTouch(window, point, NO, touchID);
     });
+    return ok;
 }
 
 #pragma mark - Ball
@@ -903,11 +905,15 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
         self.lastClickTime = now;
         self.hitCount += 1;
         self.pendingAdvanceUntil = now + wait;
-        LCClickAtPoint(window, CGPointMake(x, y));
+        BOOL clickOK = LCClickAtPoint(window, CGPointMake(x, y));
         NSArray *st = [self steps];
         NSInteger nextIdx = (self.currentStepIndex + 1) % (NSInteger)st.count;
         LCAutoClickLog(@"step %ld clicked %@ -> next %@", (long)(self.currentStepIndex+1), text, st[nextIdx]);
-        [self.rootVC showPanel:[NSString stringWithFormat:@"已点「%@」\n%0.1f 秒后进入第 %ld/%lu 步：%@" , text, wait, (long)(nextIdx+1), (unsigned long)st.count, st[nextIdx]]];
+        if (clickOK) {
+            [self.rootVC showPanel:[NSString stringWithFormat:@"已点「%@」\n%0.1f 秒后进入第 %ld/%lu 步：%@", text, wait, (long)(nextIdx+1), (unsigned long)st.count, st[nextIdx]]];
+        } else {
+            [self.rootVC showPanel:@"识别到了，但 HID 点击失败。\n请把 Documents/LCAutoClick.log 发我。"];
+        }
         self.busy = NO;
     });
 }
