@@ -68,6 +68,10 @@ static BHGroupMask BHGroupForClass(NSString *cls) {
     if ([cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"]) {
         return BHGroupDatingBanner;
     }
+    // REV5 1.3：推广卡进目标表（主杀法仍是遍历，这里让目标表完整）
+    if ([cls isEqualToString:@"BDSuperCallBannerView4"] || [cls hasSuffix:@"BDSuperCallBannerPhotoCell"]) {
+        return BHGroupDatingBanner;
+    }
     return BHGroupNone;
 }
 
@@ -137,75 +141,89 @@ static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger count) {
 
 // 1.1 身边 header 收缩：BDNearbyHeaderView 是高表格的 tableHeaderView（内部嵌套 UITableView 的行已塌 0），
 // 行塌 0 后 header 自身高度不会自动缩，白块还在。这里把 header 高度改到内部 TopFixView 的实际底边（一次、非滚动）。
-// 从内层容器往上找外层 UITableView（BDNearbyHeaderView 是其 tableHeaderView）
-static UITableView *BHOuterTableForContainer(UIView *container) {
-    if ([container isKindOfClass:[UITableView class]]) return (UITableView *)container;
-    UIView *p = container.superview;
+// REV5：查表从 container.superview 开始（跳过容器自己——身边目标 cell 在 BDNearbyTopFixView 内嵌表里），
+// 沿 superview 往上找「tableHeaderView 的类名是 BDNearbyHeaderView」的那张外层表；找不到就什么都不改。
+static UITableView *BHOuterHeaderTableFor(UIView *container) {
+    UIView *p = container ? container.superview : nil;
     while (p) {
-        if ([p isKindOfClass:[UITableView class]]) return (UITableView *)p;
+        if ([p isKindOfClass:[UITableView class]]) {
+            UITableView *tv = (UITableView *)p;
+            UIView *h = tv.tableHeaderView;
+            if (h && [NSStringFromClass([h class]) isEqualToString:@"BDNearbyHeaderView"]) return tv;
+        }
         p = p.superview;
     }
     return nil;
 }
 
+// 塌掉后的实际内容高度：用内嵌表的 contentSize（行已塌 0，contentSize 跟着缩），而不是 frame.maxY
+static CGFloat BHNestedTableContentHeight(UITableView *tv) {
+    if (!tv) return 0.0;
+    CGSize cs = tv.contentSize;
+    CGFloat h = cs.height;
+    if (h <= 1.0) {
+        // 兜底：可见行高之和（cell 已 hidden 的不算）
+        h = 0.0;
+        for (NSInteger s = 0; s < (NSInteger)tv.numberOfSections; s++) {
+            for (NSInteger r = 0; r < (NSInteger)[tv numberOfRowsInSection:s]; r++) {
+                NSIndexPath *ip = [NSIndexPath indexPathForRow:r inSection:s];
+                UITableViewCell *cell = [tv cellForRowAtIndexPath:ip];
+                if (cell && !cell.hidden) h += cell.frame.size.height > 1.0 ? cell.frame.size.height : tv.rowHeight;
+            }
+        }
+    }
+    return h;
+}
+
 static void BHShrinkNearbyHeader(UIView *container) {
     if (!container) return;
-    UITableView *outer = BHOuterTableForContainer(container);
-    if (outer) {
-        if (outer.isTracking || outer.isDragging || outer.isDecelerating) return;
-        UIView *header = outer.tableHeaderView;
-        if (header && [NSStringFromClass([header class]) isEqualToString:@"BDNearbyHeaderView"]) {
-            CGFloat bottom = 0.0;
-            for (UIView *v in header.subviews) {
-                if (![NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) continue;
-                for (UIView *sub in v.subviews) {
-                    if (sub.hidden || sub.alpha < 0.01) continue;
-                    CGFloat b = CGRectGetMaxY(sub.frame);
-                    if (b > bottom) bottom = b;
-                }
-                CGRect vf = v.frame;
-                vf.size.height = bottom;
-                v.frame = vf;
-            }
-            CGRect hf = header.frame;
-            if (fabs(hf.size.height - bottom) < 1.0) return;   // 已相等：不重复写（防循环）
-            hf.size.height = bottom;
-            header.frame = hf;
-            outer.tableHeaderView = header;   // 重新赋值才会让外层表重排（一次，非滚动）
-            BHLog(@"[BHRemove] header shrunk to %.1f", bottom);
-            return;
-        }
+    UITableView *outer = BHOuterHeaderTableFor(container);
+    if (!outer) return;                                   // 结构不对：不动
+    if (outer.isTracking || outer.isDragging || outer.isDecelerating) return;
+
+    UIView *header = outer.tableHeaderView;
+    if (!header) return;
+    if (![NSStringFromClass([header class]) isEqualToString:@"BDNearbyHeaderView"]) return;
+
+    UIView *topFix = nil;
+    for (UIView *v in header.subviews) {
+        if ([NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) { topFix = v; break; }
+    }
+    if (!topFix) return;                                  // REV5 缺陷 3：绝不清 0
+
+    // 嵌套表的布局：高度收紧到「塌后内容高度」，不吃它自己的 frame
+    for (UIView *v in topFix.subviews) {
+        if (v.hidden || v.alpha < 0.01) continue;
+        if (![v isKindOfClass:[UITableView class]]) continue;
+        UITableView *nt = (UITableView *)v;
+        if (nt.isTracking || nt.isDragging || nt.isDecelerating) continue;
+        CGFloat ch = BHNestedTableContentHeight(nt);
+        if (ch < 1.0) ch = 1.0;
+        CGFloat sy = CGRectGetMinY(v.frame);
+        v.frame = CGRectMake(CGRectGetMinX(v.frame), sy, CGRectGetWidth(v.frame), ch);
     }
 
-    if ([container isKindOfClass:[UITableView class]]) {
-        UITableView *tv = (UITableView *)container;
-        if (tv.isTracking || tv.isDragging || tv.isDecelerating) return;
-        UIView *header = tv.tableHeaderView;
-        if (!header) return;
-        if (![NSStringFromClass([header class]) isEqualToString:@"BDNearbyHeaderView"]) return;
-
-        // 找内部 BDNearbyTopFixView，用它的内容高度算目标高度
-        CGFloat bottom = 0.0;
-        for (UIView *v in header.subviews) {
-            if ([NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) {
-                for (UIView *sub in v.subviews) {
-                    if ((sub.hidden || sub.alpha < 0.01)) continue;
-                    CGFloat b = CGRectGetMaxY(sub.frame);
-                    if (b > bottom) bottom = b;
-                }
-                CGRect vf = v.frame;
-                vf.size.height = bottom;
-                v.frame = vf;
-            }
-        }
-        CGFloat newH = bottom > 0.0 ? bottom : 0.0;
-        CGRect hf = header.frame;
-        if (fabs(hf.size.height - newH) < 1.0) return;   // 已相等，不重复写（防循环）
-        hf.size.height = newH;
-        header.frame = hf;
-        tv.tableHeaderView = header;   // 重新赋值才会重排（一次，非滚动）
-        BHLog(@"[BHRemove] header shrunk to %.1f", newH);
+    // TopFixView 高度 = 未隐藏子视图最大底边（此时嵌套表已收紧）
+    CGFloat contentH = 0.0;
+    for (UIView *v in topFix.subviews) {
+        if (v.hidden || v.alpha < 0.01) continue;
+        CGFloat b = CGRectGetMaxY(v.frame);
+        if (b > contentH) contentH = b;
     }
+    if (contentH <= 1.0) return;                          // 算不出来：不动
+    CGRect tff = topFix.frame;
+    if (fabs(tff.size.height - contentH) >= 1.0) {
+        tff.size.height = contentH;
+        topFix.frame = tff;
+    }
+
+    // 外层 header 高度收紧（1pt 容差幂等，防循环）
+    CGRect hf = header.frame;
+    if (fabs(hf.size.height - contentH) < 1.0) return;
+    hf.size.height = contentH;
+    header.frame = hf;
+    outer.tableHeaderView = header;
+    BHLog(@"[BHRemove] header shrunk to %.1f", contentH);
 }
 
 + (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip {
