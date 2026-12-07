@@ -25,7 +25,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`ccbed780331ab558280c8c0e484cc325f1eab3975b4c6488e4a258f824a6543f`
+- SHA256：`65ca3b5f419379be0ef3e75f45be0a0e24d7e519b72afe2338e80f64c14bf2c1`
 
 ## 真机反馈
 - 2026-12-07 00:49：悬浮球已在 LiveContainer 浮窗里出现；OCR 能读 CLEARED/SUPER/2,194,977；用户当时在关卡页，不是组队页，所以找不到独立 2。
@@ -38,3 +38,12 @@
   - HID 事件参数与 FingerTap 对齐：hand event mask=touchMask，hand 坐标=0，finger isRange=isTouch=down，递增 touchID。
   - OCR 文字做 Hant-Hans 归一 + 去标点 + 长度>=2 包含匹配，修「出發/出发」。
   - 点击失败时面板直接提示，日志 `Documents/LCAutoClick.log` 含 HID click ctx。
+
+
+## 2026-12-07 08:43 第二次视频排查
+- 视频里引擎显示「第1步找 出發」，但从未出现「已点」或「HID 失败」提示 → OCR 没匹配上，不是点击失败。
+- 可能原因：识别语言只配了 zh-Hans/en-US，游戏是繁体/日文；按钮是发光美术字。
+- 已加：`zh-Hant`、`zh-Hans`、`ja-JP`、`en-US`；`customWords` 注入目标；iOS16+ 自动语言检测。
+- 已加：配置面板「测一测」按钮，直接截当前画面并显示 OCR 看到的所有文字。
+- 已加：没找到目标时，每 3 秒显示一次「画面看到：…」。
+- 已加：设置页「查看 AutoClick 日志」，读取 guest `Documents/LCAutoClick.log`。
