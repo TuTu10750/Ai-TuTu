@@ -1,11 +1,10 @@
-// BHRemove.m — 074 REV2 去广三页
+// BHRemove.m — 074 REV3
 //
-// REV1 的四个缺陷修法（父侧核查结论）：
-//   ① orig 全局共用 → 改为按 (类, selector) 存（在 BHRemoveDelegatePatch.m 里实现），子类继承已 patch 实现时跳过；
-//   ② 关开关恢复不了 → 高度/size 方法入口先查开关，开关关了直接返回原值；同时清缓存；
-//   ③ 补充视图整容器标目标 → 改为只缓存 (容器, kind, indexPath)，isTargetIndexPath 只认 cell 的 indexPath；
-//   ④ 首屏第一帧塌不掉 → 首次缓存目标行后，对容器做一次有界重查（非滚动时一次 beginUpdates/endUpdates，
-//      每容器每轮数据最多一次，由 willDisplay 触发但**不是** reloadData）。
+// REV2 三个残留缺陷：
+//   ① 子类实例 orig 丢 → 已由 BHRemoveDelegatePatch.m 的「定义方类存 + 沿 superclass 查找」修掉；
+//   ② 单开关关闭恢复不了 → 缓存逐行带类别（BHGroupMask），高度/size 查该行自己的开关；
+//   ③ 下拉刷新后缓存变脏 → willDisplay 里做自我清理（indexPath 在缓存但 cell 不是目标类 → 剔除 + 有界重查）；
+//   ④ 首屏触发器滚动中不消耗 → 滚动中直接 return，不更新计数。
 #import "BHRemove.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
@@ -13,11 +12,15 @@
 
 extern void BHLog(NSString *fmt, ...);
 
-// 容器 → 已判定为目标行的 indexPath 集合（"section/row"）
-static NSMapTable<UIView *, NSMutableSet<NSString *> *> *gBHTargetRows = nil;
-// 容器 → 已做过一次“有界重查”的标记
-static NSMapTable<UIView *, NSNumber *> *gBHRechecked = nil;
-// 容器 → 上次重查时的目标行数量（数量变化才允许再查一次，保证有界）
+typedef NS_ENUM(NSUInteger, BHGroupMask) {
+    BHGroupNone = 0,
+    BHGroupDatingBanner = 1 << 0,   // no_dating_banner
+    BHGroupCarousel = 1 << 1,       // no_carousel
+};
+
+// 容器 → { "section/row": @(BHGroupMask) }
+static NSMapTable<UIView *, NSMutableDictionary<NSString *, NSNumber *> *> *gBHTargetRows = nil;
+// 容器 → 上次触发重查时的目标行数量
 static NSMapTable<UIView *, NSNumber *> *gBHLastCount = nil;
 static NSMutableSet<NSString *> *gBHLogged = nil;
 static NSMutableSet<NSString *> *gBHPatchedDelegateNames = nil;
@@ -35,62 +38,60 @@ static NSString *BHIndexKey(NSIndexPath *ip) {
     return [NSString stringWithFormat:@"%ld/%ld", (long)ip.section, (long)ip.row];
 }
 
-// ---------- 目标类（18 类）----------
-static BOOL BHIsNearbyTarget(NSString *cls) {
-    if ([cls containsString:@"BDNearbySceneMatching"]) return YES;
-    if ([cls isEqualToString:@"BDNearbyTopFixNowView"]) return YES;
-    if ([cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"]) return YES;
-    if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return YES;
-    return NO;
-}
-static BOOL BHIsChatTarget(NSString *cls) {
-    if ([cls isEqualToString:@"BDSessionCallLiveHeader"]) return YES;
-    if ([cls containsString:@"BDSessionCallLiveCardView"]) return YES;
-    if ([cls containsString:@"BDSessionCallLiveItemCell"]) return YES;
-    return NO;
-}
-static BOOL BHIsMineTarget(NSString *cls) {
-    if ([cls isEqualToString:@"BDMineBannerCell"]) return YES;
-    if ([cls isEqualToString:@"BDMineBannerTwoImageCollectionViewCell"]) return YES;
-    if ([cls isEqualToString:@"BDMineServiceCollectionCell3"]) return YES;
-    if ([cls isEqualToString:@"BDMineWalletCollectionCell3"]) return YES;
-    if ([cls isEqualToString:@"BDOtherServiceCollectionCell"]) return YES;
-    if ([cls isEqualToString:@"BDLiveServiceCollectionCell3"]) return YES;
-    if ([cls isEqualToString:@"BDHealthServiceCollectionCell"]) return YES;
-    if ([cls isEqualToString:@"BDMenHealthCareCenterCollectionViewCell"]) return YES;
-    return NO;
-}
-static BOOL BHIsCarouselTarget(NSString *cls) {
-    if ([cls isEqualToString:@"BDMineVipCarouselCardView"]) return YES;
-    if ([cls isEqualToString:@"BDCarouselView"]) return YES;
-    return NO;
-}
-static BOOL BHShouldRemoveClass(NSString *cls) {
-    if (!cls.length) return NO;
-    if (BHIsNearbyTarget(cls) || BHIsChatTarget(cls) || BHIsMineTarget(cls)) {
-        return BHSwitchEnabled(BHKeyNoDatingBanner);
+// ---------- 目标类（18 类）→ 所属开关 ----------
+static BHGroupMask BHGroupForClass(NSString *cls) {
+    if (!cls.length) return BHGroupNone;
+    if ([cls containsString:@"BDNearbySceneMatching"] ||
+        [cls isEqualToString:@"BDNearbyTopFixNowView"] ||
+        [cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"] ||
+        [cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) {
+        return BHGroupDatingBanner;
     }
-    if (BHIsCarouselTarget(cls)) {
-        return BHSwitchEnabled(BHKeyNoCarousel);
+    if ([cls isEqualToString:@"BDSessionCallLiveHeader"] ||
+        [cls containsString:@"BDSessionCallLiveCardView"] ||
+        [cls containsString:@"BDSessionCallLiveItemCell"]) {
+        return BHGroupDatingBanner;
     }
+    if ([cls isEqualToString:@"BDMineBannerCell"] ||
+        [cls isEqualToString:@"BDMineBannerTwoImageCollectionViewCell"] ||
+        [cls isEqualToString:@"BDMineServiceCollectionCell3"] ||
+        [cls isEqualToString:@"BDMineWalletCollectionCell3"] ||
+        [cls isEqualToString:@"BDOtherServiceCollectionCell"] ||
+        [cls isEqualToString:@"BDLiveServiceCollectionCell3"] ||
+        [cls isEqualToString:@"BDHealthServiceCollectionCell"] ||
+        [cls isEqualToString:@"BDMenHealthCareCenterCollectionViewCell"]) {
+        return BHGroupDatingBanner;
+    }
+    if ([cls isEqualToString:@"BDMineVipCarouselCardView"] || [cls isEqualToString:@"BDCarouselView"]) {
+        return BHGroupCarousel;
+    }
+    return BHGroupNone;
+}
+
+static BOOL BHGroupSwitchOn(BHGroupMask g) {
+    BOOL dating = BHSwitchEnabled(BHKeyNoDatingBanner);
+    BOOL carousel = BHSwitchEnabled(BHKeyNoCarousel);
+    if ((g & BHGroupDatingBanner) && dating) return YES;
+    if ((g & BHGroupCarousel) && carousel) return YES;
     return NO;
+}
+
+// 该类现在是否应被去掉（类归属 + 它自己那个开关）
+static BOOL BHShouldRemoveClass(NSString *cls, BHGroupMask *outGroup) {
+    BHGroupMask g = BHGroupForClass(cls);
+    if (outGroup) *outGroup = g;
+    if (g == BHGroupNone) return NO;
+    return BHGroupSwitchOn(g);
 }
 
 @implementation BHRemove
 
 + (void)install {
     if (!gBHTargetRows) gBHTargetRows = [NSMapTable weakToStrongObjectsMapTable];
-    if (!gBHRechecked) gBHRechecked = [NSMapTable weakToStrongObjectsMapTable];
     if (!gBHLastCount) gBHLastCount = [NSMapTable weakToStrongObjectsMapTable];
     if (!gBHLogged) gBHLogged = [NSMutableSet set];
     if (!gBHPatchedDelegateNames) gBHPatchedDelegateNames = [NSMutableSet set];
-    BHRemoveLog(@"installed (074R2: per-class IMP + switch-aware height + no whole-container mark)");
-}
-
-+ (void)resetCache {
-    [gBHTargetRows removeAllObjects];
-    [gBHRechecked removeAllObjects];
-    [gBHLastCount removeAllObjects];
+    BHRemoveLog(@"installed (074R3: per-row switch mask + dirty purge + non-consuming scroll)");
 }
 
 + (void)noteDelegatePatched:(Class)cls {
@@ -105,33 +106,40 @@ static BOOL BHShouldRemoveClass(NSString *cls) {
     BHRemoveLog(@"skip inherited patch %@::%@", clsName, selName);
 }
 
-
-// 有界重查：只在“非滚动 / 非拖拽 / 非减速”且该容器的目标行数量比上次多时才做一次 endUpdates
-static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger targetCount) {
+// 有界重查：滚动中**不消耗**触发机会（不更新计数），等不滚动了再触发
+static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger count) {
     if (!container) return;
-    NSNumber *last = [gBHLastCount objectForKey:container];
-    if (last && [last unsignedIntegerValue] == targetCount && [gBHRechecked objectForKey:container]) return;
-    [gBHLastCount setObject:@(targetCount) forKey:container];
-    [gBHRechecked setObject:@YES forKey:container];
 
     if ([container isKindOfClass:[UITableView class]]) {
         UITableView *tv = (UITableView *)container;
-        if (tv.isTracking || tv.isDragging || tv.isDecelerating) return;   // 滚动中不碰布局
+        if (tv.isTracking || tv.isDragging || tv.isDecelerating) return;   // 不更新计数、不消耗
+    } else if ([container isKindOfClass:[UICollectionView class]]) {
+        UICollectionView *cv = (UICollectionView *)container;
+        if (cv.isTracking || cv.isDragging || cv.isDecelerating) return;
+    }
+
+    NSNumber *last = [gBHLastCount objectForKey:container];
+    if (last && [last unsignedIntegerValue] == count) return;   // 目标数没变：不再触发
+    [gBHLastCount setObject:@(count) forKey:container];
+
+    if ([container isKindOfClass:[UITableView class]]) {
+        UITableView *tv = (UITableView *)container;
         [tv beginUpdates];
         [tv endUpdates];
     } else if ([container isKindOfClass:[UICollectionView class]]) {
         UICollectionView *cv = (UICollectionView *)container;
-        if (cv.isTracking || cv.isDragging || cv.isDecelerating) return;
-        [cv.collectionViewLayout invalidateLayout];   // 不 reload，仅让布局重算一次尺寸
+        [cv.collectionViewLayout invalidateLayout];   // 只重算布局，不 reloadData
     }
 }
 
-+ (void)markTarget:(UIView *)cell container:(UIView *)container indexPath:(NSIndexPath *)ip {
++ (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip {
     if (!cell || !container || !ip) return;
-    NSMutableSet<NSString *> *set = [gBHTargetRows objectForKey:container];
-    if (!set) { set = [NSMutableSet set]; [gBHTargetRows setObject:set forKey:container]; }
-    BOOL isNew = ![set containsObject:BHIndexKey(ip)];
-    [set addObject:BHIndexKey(ip)];
+    NSMutableDictionary<NSString *, NSNumber *> *map = [gBHTargetRows objectForKey:container];
+    if (!map) { map = [NSMutableDictionary dictionary]; [gBHTargetRows setObject:map forKey:container]; }
+    NSString *key = BHIndexKey(ip);
+    NSNumber *old = map[key];
+    map[key] = @(group);
+    BOOL isNew = (old == nil);
 
     NSString *cls = NSStringFromClass([cell class]);
     if (cls.length && ![gBHLogged containsObject:cls]) {
@@ -140,37 +148,56 @@ static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger targetCount) {
     }
     if (!cell.hidden) cell.hidden = YES;
 
-    if (isNew) BHKickRelayoutIfNeeded(container, set.count);   // 首屏第一帧：缓存后做一次有界重查
+    if (isNew) BHKickRelayoutIfNeeded(container, map.count);
+}
+
+// 脏条目自我清理：该 indexPath 在缓存里但当前 cell 不是目标 → 剔除 + 有界重查
++ (void)purgeIfDirty:(NSIndexPath *)ip container:(UIView *)container {
+    if (!ip || !container) return;
+    NSMutableDictionary<NSString *, NSNumber *> *map = [gBHTargetRows objectForKey:container];
+    if (!map) return;
+    NSString *key = BHIndexKey(ip);
+    if (map[key] == nil) return;
+    [map removeObjectForKey:key];
+    BHRemoveLog(@"purge dirty ip=%@ on %@", key, NSStringFromClass([container class]));
+    BHKickRelayoutIfNeeded(container, map.count);
 }
 
 + (void)handleTableCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)ip container:(UITableView *)tv {
     if (!cell) return;
     NSString *cls = NSStringFromClass([cell class]);
-    if (BHShouldRemoveClass(cls)) {
-        [self markTarget:cell container:tv indexPath:ip];
-    } else if ([gBHLogged containsObject:cls] && cell.hidden) {
-        cell.hidden = NO;
+    BHGroupMask g = BHGroupNone;
+    if (BHShouldRemoveClass(cls, &g)) {
+        [self markTarget:cell group:g container:tv indexPath:ip];
+    } else {
+        // ① 复用：恢复我们藏过的
+        if ([gBHLogged containsObject:cls] && cell.hidden) cell.hidden = NO;
+        // ③ 脏条目清理：缓存说这行是目标，但这次展示的不是目标类
+        [self purgeIfDirty:ip container:tv];
     }
 }
 
 + (void)handleCollectionCell:(UICollectionViewCell *)cell indexPath:(NSIndexPath *)ip container:(UICollectionView *)cv {
     if (!cell) return;
     NSString *cls = NSStringFromClass([cell class]);
-    if (BHShouldRemoveClass(cls)) {
-        [self markTarget:cell container:cv indexPath:ip];
-    } else if ([gBHLogged containsObject:cls] && cell.hidden) {
-        cell.hidden = NO;
+    BHGroupMask g = BHGroupNone;
+    if (BHShouldRemoveClass(cls, &g)) {
+        [self markTarget:cell group:g container:cv indexPath:ip];
+    } else {
+        if ([gBHLogged containsObject:cls] && cell.hidden) cell.hidden = NO;
+        [self purgeIfDirty:ip container:cv];
     }
 }
 
-// 补充视图（头/尾）：只藏它自己，不标整容器、不写进 indexPath 缓存
+// 补充视图：只藏自己，不进 indexPath 缓存、不标容器
 + (void)handleSupplementary:(UICollectionReusableView *)view
                        kind:(NSString *)kind
                  indexPath:(NSIndexPath *)ip
                  container:(UICollectionView *)cv {
     if (!view) return;
     NSString *cls = NSStringFromClass([view class]);
-    if (!BHShouldRemoveClass(cls)) {
+    BHGroupMask g = BHGroupNone;
+    if (!BHShouldRemoveClass(cls, &g)) {
         if ([gBHLogged containsObject:cls] && view.hidden) view.hidden = NO;
         return;
     }
@@ -179,24 +206,31 @@ static void BHKickRelayoutIfNeeded(UIView *container, NSUInteger targetCount) {
         [gBHLogged addObject:cls];
         BHRemoveLog(@"removed %@ (kind=%@ ip=%@)", cls, kind ?: @"-", BHIndexKey(ip));
     }
-    // 注意：这里**不**改动容器的 indexPath 缓存，聊天页其它会话行保持原尺寸。
 }
 
+// ② 高度/size 判定：先查该行自己的开关（逐行带 mask，单开关关闭也能恢复）
 + (BOOL)isTargetIndexPath:(NSIndexPath *)ip container:(UIView *)container {
     if (!container || !ip) return NO;
-    // ② 高度查询入口也要看开关：开关关了立即走原实现
-    if (!BHSwitchEnabled(BHKeyNoDatingBanner) && !BHSwitchEnabled(BHKeyNoCarousel)) return NO;
+    NSMutableDictionary<NSString *, NSNumber *> *map = [gBHTargetRows objectForKey:container];
+    if (!map) return NO;
+    NSString *key = BHIndexKey(ip);
+    NSNumber *maskNum = map[key];
+    if (!maskNum) return NO;
 
-    NSMutableSet<NSString *> *set = [gBHTargetRows objectForKey:container];
-    if (!set) return NO;
-    if (![set containsObject:BHIndexKey(ip)]) return NO;
-
-    // 缓存命中后还要确认这个 indexPath 当前的类仍然该去（开关关了 / 目标类变了 → 清掉缓存走原实现）
-    if (!BHSwitchEnabled(BHKeyNoDatingBanner) && !BHSwitchEnabled(BHKeyNoCarousel)) {
-        [set removeObject:BHIndexKey(ip)];
+    BHGroupMask g = (BHGroupMask)[maskNum unsignedIntegerValue];
+    if (!BHGroupSwitchOn(g)) {
+        // 该行所属开关已关：剔除这条缓存，本次直接走原实现
+        [map removeObjectForKey:key];
+        BHLog(@"[BHRemove] row off by switch ip=%@ mask=%lu", key, (unsigned long)g);
         return NO;
     }
     return YES;
+}
+
+// 供以后开关切换时整体清缓存（本轮保留为 API）
++ (void)resetCache {
+    [gBHTargetRows removeAllObjects];
+    [gBHLastCount removeAllObjects];
 }
 
 @end
