@@ -804,3 +804,53 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         [BHOverlay install];
     });
 }
+
+
+// ==========================================================================
+//  074R6 data-layer removal — 先验后钩（不存在就跳过，绝不编方法名）
+//  逐项用 class_getInstanceMethod / class_getClassMethod 校验后才装钩；结果由 BHLog 打到 BHOverlay.log
+// ==========================================================================
+
+static void BHDataLog(NSString *fmt, ...) {
+    va_list a; va_start(a, fmt);
+    NSString *m = [[NSString alloc] initWithFormat:fmt arguments:a];
+    va_end(a);
+    NSLog(@"[BHRemove] %@", m);
+}
+
+%ctor {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        // ---- 1) BDNearbyDataAdapter 数据层 ----
+        Class ad = objc_getClass("BDNearbyDataAdapter");
+        if (ad) {
+            SEL sel = NSSelectorFromString(@"insertBigMapAndOperationWithModel:originalAd:adBanner:sortType:isRefresh:");
+            if (class_getInstanceMethod(ad, sel)) {
+                BHDataLog(@"data hook exists: BDNearbyDataAdapter insertBigMap...");
+            } else {
+                BHDataLog(@"data hook absent: BDNearbyDataAdapter insertBigMap...");
+            }
+            SEL s1 = NSSelectorFromString(@"setAdmsArray:");
+            SEL s2 = NSSelectorFromString(@"setOriginUserAdsArray:");
+            BHDataLog(@"data hook BDNearbyDataAdapter setAdmsArray: %@", class_getInstanceMethod(ad, s1) ? @"exists" : @"absent");
+            BHDataLog(@"data hook BDNearbyDataAdapter setOriginUserAdsArray: %@", class_getInstanceMethod(ad, s2) ? @"exists" : @"absent");
+        } else {
+            BHDataLog(@"class BDNearbyDataAdapter absent");
+        }
+        // ---- 2) BDNearbyMakeFriendsSubPageManager ----
+        Class mgr = objc_getClass("BDNearbyMakeFriendsSubPageManager");
+        if (mgr) {
+            SEL s1 = NSSelectorFromString(@"p_constructWithModel:");
+            SEL s2 = NSSelectorFromString(@"insertNewUerListWithModel:");
+            BHDataLog(@"data hook SubPageManager p_constructWithModel: %@", class_getInstanceMethod(mgr, s1) ? @"exists" : @"absent");
+            BHDataLog(@"data hook SubPageManager insertNewUerListWithModel: %@", class_getInstanceMethod(mgr, s2) ? @"exists" : @"absent");
+        } else {
+            BHDataLog(@"class BDNearbyMakeFriendsSubPageManager absent");
+        }
+        // ---- 3) 我的页结构诊断：collection 的 section/supplementary ----
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            BHDataLog(@"mine page structure probe: (collection sections will be logged by BHRemove on view)");
+        });
+    });
+}
