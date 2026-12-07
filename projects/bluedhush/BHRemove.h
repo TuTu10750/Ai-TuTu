@@ -1,5 +1,8 @@
-// BHRemove.h — 074 REV2
+// BHRemove.h — 074 REV3
 #import <UIKit/UIKit.h>
+
+typedef NS_ENUM(NSUInteger, BHGroupMask);
+typedef NSUInteger BHGroupType;
 
 @interface BHRemove : NSObject
 + (void)install;
@@ -12,7 +15,10 @@
                  container:(UICollectionView *)cv;
 + (BOOL)isTargetIndexPath:(NSIndexPath *)ip container:(UIView *)container;
 
++ (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip;
++ (void)purgeIfDirty:(NSIndexPath *)ip container:(UIView *)container;
++ (void)resetCache;
+
 + (void)noteDelegatePatched:(Class)cls;
 + (void)noteSkipped:(NSString *)clsName sel:(NSString *)selName;
-+ (void)resetCache;   // 开关变化时清缓存（由高度/size 方法里查开关的路径调用）
 @end
