@@ -10,7 +10,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"073-20261207";
+static NSString *const kBHBuildTag = @"074-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -63,7 +63,7 @@ static void BHLogWriteLine(NSString *line, BOOL allowFallback) {
     [lock unlock];
 }
 
-static void BHLog(NSString *fmt, ...) {
+void BHLog(NSString *fmt, ...) {   // 074：去 static，给 BHRemove.m 用
     va_list args;
     va_start(args, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
@@ -1291,7 +1291,7 @@ static UIWindow *gBHTrailWindow = nil;
         BHLog(@"trail: hitTest probe ballCenter=%@ -> %@", NSStringFromCGPoint(_ballCenter),
               hit ? NSStringFromClass(hit.class) : @"nil");
     }
-    // 073：去广三页（按 072 真机 dump 类名，每 0.6s 扫描一次，全部挂已有开关）
+    // 074：去广三页（路线 A，willDisplay 钩子 + reloadData，全部挂已有开关）
     [BHRemove install];
 
     BHLog(@"build=%@", kBHBuildTag);
