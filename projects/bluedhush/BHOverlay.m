@@ -3,13 +3,14 @@
 #import "BHOverlay.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
+#import "BHRemove.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <stdarg.h>
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"072-20261207";
+static NSString *const kBHBuildTag = @"073-20261207";
 static NSString *gBHLogPath = nil;
 static NSString *gBHLastGlassType = @"none";
 static CGFloat gBHLastTintAlpha = 0.0;
@@ -1290,6 +1291,9 @@ static UIWindow *gBHTrailWindow = nil;
         BHLog(@"trail: hitTest probe ballCenter=%@ -> %@", NSStringFromCGPoint(_ballCenter),
               hit ? NSStringFromClass(hit.class) : @"nil");
     }
+    // 073：去广三页（按 072 真机 dump 类名，每 0.6s 扫描一次，全部挂已有开关）
+    [BHRemove install];
+
     BHLog(@"build=%@", kBHBuildTag);
     BHLog(@"log=%@", BHLogFilePath());
 }
