@@ -10,6 +10,9 @@ typedef NSUInteger BHGroupType;
 + (void)sweepThrottled;
 @end
 
+// REV8 §1.3：安装日志统一读这里，避免连续几轮写死旧 tag 文案
+NSString *BHCurrentBuildTag(void);
+
 @interface BHRemove : NSObject
 + (void)install;
 
