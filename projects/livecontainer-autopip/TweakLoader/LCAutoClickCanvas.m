@@ -654,6 +654,140 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (void)deleteTapped { if ([self.node[@"type"] isEqualToString:@"start"]) return; if (self.onDelete) self.onDelete(self.node[@"id"]); }
 
 @end
+
+#pragma mark - Global words panel
+
+@interface LCAutoClickGlobalWordsPanel : UIView
+@property (nonatomic, strong) UITextView *battleView;
+@property (nonatomic, strong) UITextView *noclkView;
+@property (nonatomic, strong) UITextView *mustView;
+@property (nonatomic, copy) void (^onSave)(void);
+@end
+
+@implementation LCAutoClickGlobalWordsPanel
+
+static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = LCPaper();
+    self.layer.cornerRadius = 16;
+    self.layer.borderWidth = 2.5;
+    self.layer.borderColor = LCInk().CGColor;
+    self.layer.shadowColor = LCInk().CGColor;
+    self.layer.shadowOpacity = 0.4;
+    self.layer.shadowRadius = 10;
+    self.layer.shadowOffset = CGSizeMake(0, 5);
+
+    CGFloat w = frame.size.width;
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 42)];
+    bar.backgroundColor = LCInk();
+    [self addSubview:bar];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, w - 70, 26)];
+    title.text = @"全局关键词";
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = LCPaper();
+    [bar addSubview:title];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(w - 52, 5, 46, 32);
+    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    [close setTitleColor:LCPaper() forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:close];
+
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 42, w, frame.size.height - 82)];
+    [self addSubview:scroll];
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:12],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-12],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:10],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-10],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-24]
+    ]];
+
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:LCGWKey()];
+    NSArray *(^words)(NSString *) = ^(NSString *k) {
+        id v = saved[k];
+        return [v isKindOfClass:NSArray.class] ? v : @[];
+    };
+
+    _battleView = [self section:@"战斗词" color:LCRed() hint:@"识别到 → 战斗中，暂停点击并降频扫描" words:words(@"battle")];
+    _noclkView = [self section:@"不点词" color:LCMuted() hint:@"识别到也绝不点，防误触" words:words(@"noclk")];
+    _mustView = [self section:@"必点词" color:LCGold() hint:@"识别到 → 最高优先级，立刻点" words:words(@"must")];
+    [stack addArrangedSubview:_battleView.superview];
+    [stack addArrangedSubview:_noclkView.superview];
+    [stack addArrangedSubview:_mustView.superview];
+
+    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
+    [save setTitle:@"保存" forState:UIControlStateNormal];
+    LCStyleButton(save, LCBlue(), 9);
+    [save.heightAnchor constraintEqualToConstant:34].active = YES;
+    [save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:save];
+    return self;
+}
+
+- (UITextView *)section:(NSString *)name color:(UIColor *)color hint:(NSString *)hint words:(NSArray *)words {
+    UIView *box = [[UIView alloc] init];
+    box.backgroundColor = [UIColor whiteColor];
+    box.layer.cornerRadius = 10;
+    box.layer.borderWidth = 1.8;
+    box.layer.borderColor = LCInk().CGColor;
+    UIView *stripe = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 5, 76)];
+    stripe.backgroundColor = color;
+    [box addSubview:stripe];
+    UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(12, 6, 200, 20)];
+    h.text = name;
+    h.font = [UIFont boldSystemFontOfSize:13];
+    h.textColor = color;
+    [box addSubview:h];
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(12, 25, 240, 16)];
+    tip.text = hint;
+    tip.font = [UIFont systemFontOfSize:9.5];
+    tip.textColor = LCInkSoft();
+    [box addSubview:tip];
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(10, 44, 240, 28)];
+    tv.backgroundColor = [UIColor clearColor];
+    tv.textColor = LCInk();
+    tv.font = [UIFont systemFontOfSize:11.5];
+    tv.text = [words componentsJoinedByString:@" / "];
+    [box addSubview:tv];
+    [tv.heightAnchor constraintEqualToConstant:30].active = YES;
+    [box.heightAnchor constraintEqualToConstant:80].active = YES;
+    return tv;
+}
+
+- (NSArray *)split:(NSString *)text {
+    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@"/,，\n"];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *s in [text componentsSeparatedByCharactersInSet:sep]) {
+        NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) [out addObject:t];
+    }
+    return out;
+}
+
+- (void)saveTapped {
+    [[NSUserDefaults standardUserDefaults] setObject:@{
+        @"battle": [self split:self.battleView.text ?: @""],
+        @"noclk":  [self split:self.noclkView.text ?: @""],
+        @"must":   [self split:self.mustView.text ?: @""]
+    } forKey:LCGWKey()];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    if (self.onSave) self.onSave();
+    [self closeTapped];
+}
+
+- (void)closeTapped { [self removeFromSuperview]; }
+@end
+
 #pragma mark - Plan panel
 
 @interface LCAutoClickPlanPanel : UIView
@@ -824,6 +958,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, copy) void (^onCancel)(void);
 @property (nonatomic, strong) LCAutoClickNodeSettings *settings;
 @property (nonatomic, strong) LCAutoClickKeywordCard *keywordCard;
+@property (nonatomic, strong) LCAutoClickGlobalWordsPanel *globalWordsPanel;
 @property (nonatomic, strong) NSMutableDictionary *planStore;
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plans;
 @property (nonatomic, copy) NSString *activePlanId;
@@ -983,15 +1118,17 @@ static NSString *LCNodeRegionText(NSString *r) {
     UIView *bottom = [[UIView alloc] initWithFrame:CGRectMake(0, frame.size.height - bottomH, frame.size.width, bottomH)];
     bottom.backgroundColor = LCInk();
     [self addSubview:bottom];
-    NSArray *titles = @[@"＋ 节点", @"适应", @"测一测", @"保存"];
-    CGFloat w = frame.size.width / 4.0;
-    for (NSInteger i = 0; i < 4; i++) {
+    NSArray *titles = @[@"全局词", @"＋节点", @"适应", @"测一测", @"保存"];
+    CGFloat w = frame.size.width / 5.0;
+    for (NSInteger i = 0; i < 5; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(i * w + 4, 7, w - 8, 38);
+        b.frame = CGRectMake(i * w + 3, 7, w - 6, 38);
         [b setTitle:titles[i] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-        LCStyleButton(b, (i == 3) ? LCBlue() : [UIColor colorWithWhite:0.22 alpha:1.0], 9);
-        [b setTitleColor:LCPaper() forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:11];
+        UIColor *fill = (i == 4) ? LCBlue() : (i == 0 ? LCGold() : [UIColor colorWithWhite:0.22 alpha:1.0]);
+        LCStyleButton(b, fill, 9);
+        [b setTitleColor:LCInk() forState:UIControlStateNormal];
+        if (i == 4) [b setTitleColor:LCPaper() forState:UIControlStateNormal];
         b.tag = 200 + i;
         [b addTarget:self action:@selector(toolTapped:) forControlEvents:UIControlEventTouchUpInside];
         [bottom addSubview:b];
@@ -1262,19 +1399,32 @@ static NSString *LCNodeRegionText(NSString *r) {
 
 - (void)toolTapped:(UIButton *)b {
     NSInteger idx = b.tag - 200;
-    if (idx == 0) [self addNode];
-    else if (idx == 1) {
+    if (idx == 0) {
+        [self showGlobalWordsPanel];
+    } else if (idx == 1) [self addNode];
+    else if (idx == 2) {
         [self layoutTree];
         [self reloadCanvas];
         CGFloat maxY = self.scroll.contentSize.height * self.scroll.zoomScale - self.scroll.bounds.size.height;
         self.scroll.contentOffset = CGPointMake(0, MAX(0, maxY));
     }
-    else if (idx == 2) {
+    else if (idx == 3) {
         if (self.onTest) self.onTest(self.selectedId.length ? self.selectedId : nil);
-    } else if (idx == 3) {
+    } else if (idx == 4) {
         [self saveActivePlanTree];
         if (self.onSave) self.onSave(self.tree);
     }
+}
+
+- (void)showGlobalWordsPanel {
+    CGRect b = self.bounds;
+    CGFloat w = MIN(260.0, b.size.width - 26.0);
+    CGFloat h = MIN(370.0, b.size.height - 40.0);
+    CGRect f = CGRectMake((b.size.width - w) / 2.0, (b.size.height - h) / 2.0, w, h);
+    LCAutoClickGlobalWordsPanel *p = [[LCAutoClickGlobalWordsPanel alloc] initWithFrame:f];
+    self.globalWordsPanel = p;
+    [self addSubview:p];
+    [self popIn:p];
 }
 
 - (void)addNode {

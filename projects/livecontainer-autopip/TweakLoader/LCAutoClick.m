@@ -245,6 +245,9 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) NSInteger ssjToken;
 @property (nonatomic, strong) CAShapeLayer *boltA;
 @property (nonatomic, strong) CAShapeLayer *boltB;
+@property (nonatomic, strong) CAShapeLayer *browL;
+@property (nonatomic, strong) CAShapeLayer *browR;
+@property (nonatomic, strong) CAShapeLayer *shade;
 - (void)setBattle:(BOOL)battle;
 - (void)setSuperSaiyan:(BOOL)on;
 - (void)burstSuperSaiyan;
@@ -327,6 +330,21 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _boltB.hidden = YES;
     [self.layer addSublayer:_boltB];
 
+    // 鸟山明风：锐利浓眉 + 面部阴影排线（赛璐璐硬阴影）
+    _shade = [CAShapeLayer layer];
+    _shade.fillColor = [[UIColor colorWithRed:0.75 green:0.42 blue:0.30 alpha:0.45] CGColor];
+    _shade.hidden = YES;
+    [self.layer addSublayer:_shade];
+
+    _browL = [CAShapeLayer layer];
+    _browL.fillColor = LCInk().CGColor;
+    _browL.hidden = YES;
+    [self.layer addSublayer:_browL];
+    _browR = [CAShapeLayer layer];
+    _browR.fillColor = LCInk().CGColor;
+    _browR.hidden = YES;
+    [self.layer addSublayer:_browR];
+
     _stateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _stateLabel.text = @"关";
     _stateLabel.textAlignment = NSTextAlignmentCenter;
@@ -360,17 +378,24 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     // 常态：圆润短发；超级赛亚人：尖长立发
     UIBezierPath *hp = [UIBezierPath bezierPath];
     if (_ssj) {
-        [hp moveToPoint:CGPointMake(d*0.14, d*0.42)];
-        [hp addLineToPoint:CGPointMake(d*0.13, d*0.05)];
-        [hp addLineToPoint:CGPointMake(d*0.27, d*0.26)];
-        [hp addLineToPoint:CGPointMake(d*0.31, -d*0.02)];
-        [hp addLineToPoint:CGPointMake(d*0.43, d*0.22)];
-        [hp addLineToPoint:CGPointMake(d*0.50, -d*0.06)];
-        [hp addLineToPoint:CGPointMake(d*0.57, d*0.22)];
-        [hp addLineToPoint:CGPointMake(d*0.69, -d*0.02)];
-        [hp addLineToPoint:CGPointMake(d*0.73, d*0.26)];
-        [hp addLineToPoint:CGPointMake(d*0.87, d*0.05)];
-        [hp addLineToPoint:CGPointMake(d*0.86, d*0.42)];
+        // 鸟山明式：向上放射的密集锐角尖刺，长短交错、带侧鬓
+        [hp moveToPoint:CGPointMake(d*0.08, d*0.46)];
+        [hp addLineToPoint:CGPointMake(d*0.04, d*0.18)];
+        [hp addLineToPoint:CGPointMake(d*0.17, d*0.32)];
+        [hp addLineToPoint:CGPointMake(d*0.15, d*0.02)];
+        [hp addLineToPoint:CGPointMake(d*0.28, d*0.27)];
+        [hp addLineToPoint:CGPointMake(d*0.33, -d*0.08)];
+        [hp addLineToPoint:CGPointMake(d*0.42, d*0.20)];
+        [hp addLineToPoint:CGPointMake(d*0.50, -d*0.12)];
+        [hp addLineToPoint:CGPointMake(d*0.58, d*0.20)];
+        [hp addLineToPoint:CGPointMake(d*0.67, -d*0.08)];
+        [hp addLineToPoint:CGPointMake(d*0.72, d*0.27)];
+        [hp addLineToPoint:CGPointMake(d*0.85, d*0.02)];
+        [hp addLineToPoint:CGPointMake(d*0.83, d*0.32)];
+        [hp addLineToPoint:CGPointMake(d*0.96, d*0.18)];
+        [hp addLineToPoint:CGPointMake(d*0.92, d*0.46)];
+        [hp addLineToPoint:CGPointMake(d*0.80, d*0.40)];
+        [hp addLineToPoint:CGPointMake(d*0.20, d*0.40)];
         [hp closePath];
     } else {
         [hp moveToPoint:CGPointMake(d*0.18, d*0.40)];
@@ -392,11 +417,51 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
     _face.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.24, d*0.35, d*0.52, d*0.50)].CGPath;
     if (_ssj) {
-        _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.34, d*0.525, d*0.11, d*0.055)].CGPath;
-        _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.55, d*0.525, d*0.11, d*0.055)].CGPath;
+        // 锐利上挑柳叶眼
+        UIBezierPath *eL = [UIBezierPath bezierPath];
+        [eL moveToPoint:CGPointMake(d*0.33, d*0.56)];
+        [eL addLineToPoint:CGPointMake(d*0.46, d*0.535)];
+        [eL addLineToPoint:CGPointMake(d*0.33, d*0.585)];
+        [eL closePath];
+        _eyeL.path = eL.CGPath;
+        UIBezierPath *eR = [UIBezierPath bezierPath];
+        [eR moveToPoint:CGPointMake(d*0.67, d*0.56)];
+        [eR addLineToPoint:CGPointMake(d*0.54, d*0.535)];
+        [eR addLineToPoint:CGPointMake(d*0.67, d*0.585)];
+        [eR closePath];
+        _eyeR.path = eR.CGPath;
+        // 浓眉（内低外高，压下来）
+        UIBezierPath *br = [UIBezierPath bezierPath];
+        [br moveToPoint:CGPointMake(d*0.30, d*0.505)];
+        [br addLineToPoint:CGPointMake(d*0.48, d*0.53)];
+        [br addLineToPoint:CGPointMake(d*0.47, d*0.50)];
+        [br addLineToPoint:CGPointMake(d*0.30, d*0.485)];
+        [br closePath];
+        UIBezierPath *br2 = [UIBezierPath bezierPath];
+        [br2 moveToPoint:CGPointMake(d*0.70, d*0.505)];
+        [br2 addLineToPoint:CGPointMake(d*0.52, d*0.53)];
+        [br2 addLineToPoint:CGPointMake(d*0.53, d*0.50)];
+        [br2 addLineToPoint:CGPointMake(d*0.70, d*0.485)];
+        [br2 closePath];
+        UIBezierPath *brows = [UIBezierPath bezierPath];
+        [brows appendPath:br];
+        [brows appendPath:br2];
+        _browL.path = brows.CGPath;
+        // 面部硬阴影：右下半边脸的赛璐璐暗面
+        UIBezierPath *sh = [UIBezierPath bezierPath];
+        [sh moveToPoint:CGPointMake(d*0.50, d*0.36)];
+        [sh addLineToPoint:CGPointMake(d*0.76, d*0.40)];
+        [sh addLineToPoint:CGPointMake(d*0.70, d*0.80)];
+        [sh addLineToPoint:CGPointMake(d*0.50, d*0.84)];
+        [sh closePath];
+        _shade.path = sh.CGPath;
+        _browL.hidden = NO;
+        _shade.hidden = NO;
     } else {
         _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.36, d*0.52, d*0.08, d*0.10)].CGPath;
         _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.52, d*0.08, d*0.10)].CGPath;
+        _browL.hidden = YES;
+        _shade.hidden = YES;
     }
     _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.485, d*0.63, d*0.03, d*0.028)].CGPath;
 
@@ -811,6 +876,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, copy) NSString *pendingNextId;
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 @property (nonatomic, strong) UIWindow *cachedHostWindow;
+@property (nonatomic, assign) BOOL userStarted;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -970,10 +1036,12 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (void)toggleRunning {
     if (self.timer) {
         self.enabled = NO;
+        self.userStarted = NO;
         [self stop];
         [self.rootVC showPanel:@"已停"];
     } else {
         self.enabled = YES;
+        self.userStarted = YES;
         if (self.hitCount >= LCAutoClickMaxTimes) {
             self.hitCount = 0;
             self.lastTarget = nil;
@@ -989,22 +1057,16 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 }
 
 - (void)onForeground {
-    BOOL wasRunning = (self.timer != nil);
     self.enabled = LCAutoClickBool(@"LCAutoClickEnabled", NO);
     if (self.enabled) {
         [self installBall];
-        if (!wasRunning && self.hitCount > 0) {
-            LCAutoClickLog(@"foreground after PiP, resume engine");
-            [self start];
-        }
-    } else {
-        [self stop];
     }
+    // 不因前台通知停引擎：用户主动启动时它一直在跑（画中画场景）
 }
 
 - (void)onBackground {
-    if (LCAutoClickMirrorActive() && self.timer) {
-        LCAutoClickLog(@"background with PiP mirror, keep engine running");
+    if (self.userStarted && self.timer) {
+        LCAutoClickLog(@"background with running engine, keep (userStarted=1 mirror=%d)", LCAutoClickMirrorActive());
         return;
     }
     [self stop];
@@ -1330,6 +1392,24 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     [self scheduleNext:[self nextIdForNode:node] after:wait];
 }
 
+// 全局关键词三大分类：战斗 / 不点 / 必点
+static NSString *LCGlobalKey(void) { return @"LCAutoClickGlobalWords"; }
+static NSArray *LCGlobalWords(NSString *cat) {
+    NSDictionary *d = [[NSUserDefaults standardUserDefaults] dictionaryForKey:LCGlobalKey()];
+    NSArray *a = d[cat];
+    return [a isKindOfClass:NSArray.class] ? a : @[];
+}
+static BOOL LCGlobalTextHit(NSString *cat, NSString *normalizedText) {
+    if (normalizedText.length == 0) return NO;
+    for (NSString *w in LCGlobalWords(cat)) {
+        NSString *n = LCAutoClickNormalize(w);
+        if (!n.length) continue;
+        if ([normalizedText isEqualToString:n]) return YES;
+        if (n.length >= 2 && [normalizedText containsString:n]) return YES;
+    }
+    return NO;
+}
+
 static CGRect LCRegionROI(NSString *region) {
     if ([region isEqualToString:@"top"]) return CGRectMake(0, 0.52, 1, 0.44);
     if ([region isEqualToString:@"middle"]) return CGRectMake(0, 0.28, 1, 0.44);
@@ -1339,6 +1419,7 @@ static CGRect LCRegionROI(NSString *region) {
 
 - (BOOL)isBattleText:(NSString *)text {
     if (!text.length) return NO;
+    if (LCGlobalTextHit(@"battle", LCAutoClickNormalize(text))) return YES;
     NSString *u = [text uppercaseString];
     // only strong in-battle markers; pre-battle ENEMY page has FRIEND/ITEM/超必殺 but no TURN
     if ([u containsString:@"ENEMY"] && [u containsString:@"SKILL"]) return YES;
@@ -1448,6 +1529,7 @@ static CGRect LCRegionROI(NSString *region) {
     CGFloat sy = imgH / MAX(1.0, win.bounds.size.height);
     NSMutableDictionary *bestNode = nil;
     NSMutableDictionary *best = nil;
+    NSMutableDictionary *bestMust = nil;
     NSInteger bestOrder = -1;
     double bestScore = -1;
 
@@ -1474,6 +1556,15 @@ static CGRect LCRegionROI(NSString *region) {
             if (candText.confidence < 0.15) continue;
             NSString *nText = LCAutoClickNormalize(candText.string);
             if (!nText.length) continue;
+            // 不点：命中这些词一律跳过，防误触（优先级最高）
+            if (LCGlobalTextHit(@"noclk", nText)) {
+                LCAutoClickLog(@"global noclk skip: %@", candText.string);
+                continue;
+            }
+            BOOL mustHit = LCGlobalTextHit(@"must", nText);
+            if (mustHit && !bestMust) {
+                bestMust = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @""} mutableCopy];
+            }
             for (NSMutableDictionary *candNode in cands) {
                 NSString *region = candNode[@"region"] ?: @"full";
                 CGRect rr = LCRegionROI(region);
@@ -1493,7 +1584,8 @@ static CGRect LCRegionROI(NSString *region) {
                 if (!hit) continue;
                 NSInteger order = [candNode[@"order"] integerValue];
                 double area = w * h;
-                double score = order * 1000000.0 + (inRegion ? 500000.0 : 0.0) + area;
+                // 必点：无视 order、区域、节点归属，最高优先级直接点
+                double score = (mustHit ? 1.0e12 : 0.0) + order * 1000000.0 + (inRegion ? 500000.0 : 0.0) + area;
                 if (score > bestScore) {
                     bestScore = score;
                     bestOrder = order;
@@ -1506,6 +1598,15 @@ static CGRect LCRegionROI(NSString *region) {
 
     dispatch_async(dispatch_get_main_queue(), ^{
         self.busy = NO;
+        if (!bestNode && bestMust) {
+            // 必点词不属于任何节点：直接点它，不改变流程节点
+            CGPoint p = CGPointMake([bestMust[@"x"] doubleValue] / sx, [bestMust[@"y"] doubleValue] / sy);
+            BOOL ok = LCClickAtPoint(win, p);
+            [self.rootVC.ball burstSuperSaiyan];
+            [self.rootVC showPanel:[NSString stringWithFormat:@"必点 %@", bestMust[@"text"] ?: @""]];
+            LCAutoClickLog(@"global must click: %@ ok=%d", bestMust[@"text"], ok);
+            return;
+        }
         if (bestNode && best) {
             self.currentNodeId = bestNode[@"id"];
             self.nodeRetryCount = 0;
