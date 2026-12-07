@@ -163,7 +163,7 @@ static void LCSendTouch(UIWindow *window, CGPoint point, BOOL down, uint32_t tou
     uint64_t t = mach_absolute_time();
     uint32_t rangeMask = 1 << 0;
     uint32_t touchMask = 1 << 1;
-    uint32_t changed = rangeMask | touchMask;
+    uint32_t changed = touchMask;
 
     CFTypeRef hand = LCCreateDigitizer(NULL, t, 3, 0, 0, changed, 0, 0, 0, 0, 0, 0, false, down, 0);
     if (!hand) return;
