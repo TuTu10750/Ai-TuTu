@@ -7,7 +7,7 @@
 
 ## 产物
 - `/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`0dc94cf91d571f9362121e3588ffc6c4a10f9cbd8689d79ebd5c9cdda1c887ad`
+- SHA256：`c898fe65588b4871a905be7c9c8468451b9c1c1c1b5ba39e946ffdf82a405542`
 
 ## 说明
 - 之前误基于 `5dbe1ed`，缺少后面 44 个缩放/PiP 提交；本次已改基到 `2dd50e5`。
@@ -98,3 +98,11 @@
 - 方案面板按钮改「新建方案 / 重命名当前 / 删除当前」，删除二次确认，当前方案 ✓。
 - 面板淡入缩放；节点序号可改，下一步/备用用卡片选。
 - 最新包 SHA256 `0dc94cf91d571f9362121e3588ffc6c4a10f9cbd8689d79ebd5c9cdda1c887ad`，run `47785228894`。
+
+## 2026-12-07 17:14 战斗识别与后台
+- 战斗关键词扩到 `TURN / NEXT CHARACTER / DAMAGES / K.O. / 超必殺 / HP+ATK / FRIEND+ITEM / MENU+DOKKAN / 戦門`。
+- 退出战斗需连续 2 次检测不到（每 2.5s 一次）；出现 `CONGRATULATIONS / 過關時間` 立即恢复。减少抖动。
+- 悬浮球再缩小：圆 40px + 右侧徽章；脸/头发/徽章重新居中；保留眨眼/微笑/浮动。
+- 画布主按钮「保存」，关闭自动保存，保存后不自动开始；面板 270×390、圆角+渐变标题。
+- 后台被杀：LiveProcess 是 App Extension；只有 PiP 镜像时 `LCRenewGuestBackgroundTask` 会 beginBackgroundTask 保活，普通后台没有。Dead10ccFix 只处理数据保护终止，不延长后台。`increased-memory-limit` entitlement 存在但重签可能不保留；Dokkan 内存大，易被 jetsam。建议开「切后台自动画中画」+「修复后台任务标识符」。
+- 最新包 SHA256 `c898fe65588b4871a905be7c9c8468451b9c1c1c1b5ba39e946ffdf82a405542`，run `47788555080`。
