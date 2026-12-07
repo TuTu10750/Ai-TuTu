@@ -788,11 +788,18 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.nodes = mutableNodes;
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
-    bar.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
+    bar.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
+    CAGradientLayer *barGrad = [CAGradientLayer layer];
+    barGrad.frame = bar.bounds;
+    barGrad.colors = @[(__bridge id)[UIColor colorWithRed:0.12 green:0.24 blue:0.40 alpha:1.0].CGColor,
+                       (__bridge id)[UIColor colorWithWhite:0.10 alpha:1.0].CGColor];
+    barGrad.startPoint = CGPointMake(0, 0);
+    barGrad.endPoint = CGPointMake(1, 1);
+    [bar.layer insertSublayer:barGrad atIndex:0];
     [self addSubview:bar];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 124, 28)];
     title.text = @"自动点击画布";
-    title.font = [UIFont boldSystemFontOfSize:16];
+    title.font = [UIFont boldSystemFontOfSize:15.5];
     title.textColor = UIColor.whiteColor;
     [bar addSubview:title];
     UIButton *planBtn = [UIButton buttonWithType:UIButtonTypeSystem];

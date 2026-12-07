@@ -614,7 +614,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.view.backgroundColor = [UIColor clearColor];
     self.view.userInteractionEnabled = YES;
 
-    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 72, 150, 58, 44)];
+    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 64, 150, 52, 40)];
     _ball.running = NO;
     [self.view addSubview:_ball];
 
@@ -690,6 +690,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) CFTimeInterval lastClickedTime;
 @property (nonatomic, assign) BOOL battleMode;
 @property (nonatomic, assign) CFTimeInterval lastBattleCheck;
+@property (nonatomic, assign) NSInteger battleMissCount;
 @property (nonatomic, strong) NSMutableDictionary *tree;
 @property (nonatomic, copy) NSString *currentNodeId;
 @property (nonatomic, assign) NSInteger nodeRetryCount;
@@ -762,7 +763,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.rootVC = [LCAutoClickRootVC new];
         self.rootVC.view.frame = host.bounds;
         self.rootVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 32, 150);
+        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 28, 150);
         [host addSubview:self.rootVC.view];
         [self bringBallToFront];
         LCAutoClickLog(@"ball installed in %@ level=%.0f scenes=%lu bounds=%@", NSStringFromClass(host.class), host.windowLevel, (unsigned long)[UIApplication sharedApplication].connectedScenes.count, NSStringFromCGRect(host.bounds));
@@ -784,6 +785,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.lastClickedNodeId = nil;
         self.lastClickedTime = 0;
         self.battleMode = NO;
+        self.battleMissCount = 0;
         self.lastBattleCheck = 0;
         [self.rootVC.ball setBattle:NO];
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
@@ -814,8 +816,8 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     NSMutableDictionary *tree = [self loadTree];
     __weak typeof(self) weakSelf = self;
     CGRect pb = self.rootVC.view.bounds;
-    CGFloat pw = MIN(280.0, MAX(200.0, pb.size.width - 18.0));
-    CGFloat ph = MIN(400.0, MAX(240.0, pb.size.height - 28.0));
+    CGFloat pw = MIN(270.0, MAX(200.0, pb.size.width - 18.0));
+    CGFloat ph = MIN(390.0, MAX(240.0, pb.size.height - 28.0));
     CGRect pf = CGRectMake((pb.size.width - pw)/2.0, (pb.size.height - ph)/2.0, pw, ph);
     LCAutoClickCanvasPanel *p = [[LCAutoClickCanvasPanel alloc] initWithFrame:pf
         tree:tree
@@ -903,7 +905,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     }
     if (self.battleMode) {
         CFTimeInterval now = CACurrentMediaTime();
-        if (now - self.lastBattleCheck < 2.0) return;
+        if (now - self.lastBattleCheck < 2.5) return;
         self.lastBattleCheck = now;
         self.busy = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1184,27 +1186,40 @@ static CGRect LCRegionROI(NSString *region) {
     NSString *u = [text uppercaseString];
     if ([u containsString:@"TURN"]) return YES;
     if ([u containsString:@"NEXT CHARACTER"]) return YES;
+    if ([u containsString:@"DAMAGES"]) return YES;
+    if ([u containsString:@"K.O."]) return YES;
+    if ([u containsString:@"超必殺"] || [u containsString:@"超必杀"]) return YES;
     if ([u containsString:@"HP"] && [u containsString:@"ATK"]) return YES;
+    if ([u containsString:@"FRIEND"] && [u containsString:@"ITEM"]) return YES;
     if ([u containsString:@"MENU"] && [u containsString:@"DOKKAN"]) return YES;
+    if ([u containsString:@"戦門"] || [u containsString:@"戦闘"]) return YES;
     return NO;
 }
 
 - (void)checkBattleImage:(UIImage *)image window:(UIWindow *)win {
     NSArray *texts = [self recognizeAllTexts:image];
     NSString *all = [texts componentsJoinedByString:@" | "];
-    BOOL battle = [self isBattleText:all];
+    NSString *upper = [all uppercaseString];
+    BOOL resultScreen = [upper containsString:@"CONGRATULATIONS"] || [all containsString:@"過關時間"] || [all containsString:@"过关时间"];
+    BOOL battle = [self isBattleText:all] && !resultScreen;
     dispatch_async(dispatch_get_main_queue(), ^{
         self.busy = NO;
         if (battle) {
+            self.battleMissCount = 0;
             self.lastBattleCheck = CACurrentMediaTime();
             [self.rootVC.ball setBattle:YES];
             LCAutoClickLog(@"battle still active");
         } else {
-            self.battleMode = NO;
-            self.lastBattleCheck = 0;
-            [self.rootVC.ball setBattle:NO];
-            [self.rootVC showPanel:@"战斗结束，继续"];
-            LCAutoClickLog(@"battle ended");
+            self.battleMissCount += 1;
+            self.lastBattleCheck = CACurrentMediaTime();
+            LCAutoClickLog(@"battle miss %ld", (long)self.battleMissCount);
+            if (self.battleMissCount >= 2) {
+                self.battleMode = NO;
+                self.battleMissCount = 0;
+                [self.rootVC.ball setBattle:NO];
+                [self.rootVC showPanel:@"战斗结束，继续"];
+                LCAutoClickLog(@"battle ended");
+            }
         }
     });
 }
@@ -1247,6 +1262,7 @@ static CGRect LCRegionROI(NSString *region) {
     NSString *allText = [seenAll componentsJoinedByString:@" | "];
     if ([self isBattleText:allText]) {
         self.battleMode = YES;
+        self.battleMissCount = 0;
         self.lastBattleCheck = CACurrentMediaTime();
         dispatch_async(dispatch_get_main_queue(), ^{
             self.busy = NO;
