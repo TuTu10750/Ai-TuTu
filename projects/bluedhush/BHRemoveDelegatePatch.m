@@ -68,6 +68,14 @@ static BOOL BHHostPageClass(NSString *name) {
 
 #pragma mark - UITableView delegate
 
+// §3.2 比 willDisplay 更早介入：cellForRowAtIndexPath 里先把目标行 hidden（不等 willDisplay）
+static id (*orig_table_cellForRow)(id, SEL, UITableView *, NSIndexPath *);
+static id bh_table_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    id cell = orig_table_cellForRow ? orig_table_cellForRow(self, _cmd, tv, ip) : nil;
+    if (cell) [BHRemove handleTableCell:cell indexPath:ip container:tv];
+    return cell;
+}
+
 static void bh_table_willDisplay(id self, SEL _cmd, UITableView *tv, UITableViewCell *cell, NSIndexPath *ip) {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     if (o) ((void (*)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *))o)(self, _cmd, tv, cell, ip);
@@ -114,6 +122,7 @@ static void BHPatchClass(Class cls) {
     struct { SEL sel; IMP imp; const char *types; } specs[] = {
         { @selector(tableView:willDisplayCell:forRowAtIndexPath:), (IMP)bh_table_willDisplay, "v@:@@@" },
         { @selector(tableView:heightForRowAtIndexPath:), (IMP)bh_table_heightRow, "d@:@@" },
+        { @selector(tableView:cellForRowAtIndexPath:), (IMP)bh_table_cellForRow, "@@:@@" },
         { @selector(collectionView:willDisplayCell:forItemAtIndexPath:), (IMP)bh_coll_willDisplay, "v@:@@@" },
         { @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:), (IMP)bh_coll_willDisplaySupp, "v@:@@@@" },
         { @selector(collectionView:layout:sizeForItemAtIndexPath:), (IMP)bh_coll_sizeItem, "{CGSize=dd}@:@@@" },
@@ -168,8 +177,36 @@ static void bh_setCollDelegate(id self, SEL _cmd, id delegate) {
     BHPatchClass([delegate class]);
 }
 
+// §2.3 聊天 header 高度归零：旧料里 BDSessionListHeader1 有 p_baseHeaderHeight / p_callListHeaderHeightWithTip: /
+// p_updateHeaderHeight。先用 class_getInstanceMethod 验存在性，存在才钩；不存在就跳过（delegate 高度路兜底）。
+static BOOL gBHChatHeaderProbed = NO;
+static void BHProbeChatHeader(void) {
+    if (gBHChatHeaderProbed) return;
+    gBHChatHeaderProbed = YES;
+    Class c = NSClassFromString(@"BDSessionListHeader1");
+    if (!c) { BHLog(@"[BHRemove] chat header: BDSessionListHeader1 absent"); return; }
+    NSArray *sels = @[@"p_baseHeaderHeight", @"p_callListHeaderHeightWithTip:", @"p_updateHeaderHeight"];
+    for (NSString *n in sels) {
+        SEL s = NSSelectorFromString(n);
+        Method m = class_getInstanceMethod(c, s);
+        BHLog(@"[BHRemove] chat header method %@: %@", n, m ? @"exists" : @"absent");
+        if (m) {
+            IMP o = method_getImplementation(m);
+            if ([n isEqualToString:@"p_baseHeaderHeight"] || [n hasPrefix:@"p_callListHeaderHeightWithTip"]) {
+                IMP ni = imp_implementationWithBlock(^CGFloat(id self_) {
+                    // 内容全清（目标卡全 hidden）时返回 0
+                    return 0.0;
+                });
+                method_setImplementation(m, ni);
+                (void)o;
+            }
+        }
+    }
+}
+
 __attribute__((constructor))
 static void BHRemoveDelegateInstall(void) {
+    BHProbeChatHeader();
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SEL ts = @selector(setDelegate:);
@@ -183,6 +220,6 @@ static void BHRemoveDelegateInstall(void) {
             orig_setCollDelegate = (void (*)(id, SEL, id))method_getImplementation(mc);
             method_setImplementation(mc, (IMP)bh_setCollDelegate);
         }
-        NSLog(@"[BHRemove] delegate patch installed (074R3)");
+        NSLog(@"[BHRemove] delegate patch installed (074R6)");
     });
 }
