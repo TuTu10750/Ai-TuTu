@@ -198,7 +198,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     uint32_t touchID = ++LCLastTouchID;
     LCAutoClickLog(@"HID click id=%u point=%.1f,%.1f ctx=%u", touchID, point.x, point.y, LCContextIdForWindow(window));
     BOOL ok = LCSendTouch(window, point, YES, touchID);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         LCSendTouch(window, point, NO, touchID);
     });
     return ok;
@@ -554,6 +554,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (NSMutableDictionary *)loadTree;
 - (void)saveTree:(NSDictionary *)tree;
 - (NSMutableDictionary *)nodeById:(NSString *)nid;
+- (NSString *)nextIdForNode:(NSMutableDictionary *)node;
 - (void)scheduleNext:(NSString *)nextId after:(double)delay;
 - (void)handleSimpleNode:(NSMutableDictionary *)node inWindow:(UIWindow *)win;
 - (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win;
@@ -627,7 +628,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.nodeRetryCount = 0;
         self.pendingAdvanceUntil = 0;
         self.pendingNextId = nil;
-        self.timer = [NSTimer scheduledTimerWithTimeInterval:0.4 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+        self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
         LCAutoClickLog(@"tree engine started node=%@", self.currentNodeId);
@@ -648,7 +649,11 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self hideCanvas];
     NSMutableDictionary *tree = [self loadTree];
     __weak typeof(self) weakSelf = self;
-    LCAutoClickCanvasPanel *p = [[LCAutoClickCanvasPanel alloc] initWithFrame:self.rootVC.view.bounds
+    CGRect pb = self.rootVC.view.bounds;
+    CGFloat pw = MIN(360.0, MAX(210.0, pb.size.width - 18.0));
+    CGFloat ph = MIN(560.0, MAX(280.0, pb.size.height - 28.0));
+    CGRect pf = CGRectMake((pb.size.width - pw)/2.0, (pb.size.height - ph)/2.0, pw, ph);
+    LCAutoClickCanvasPanel *p = [[LCAutoClickCanvasPanel alloc] initWithFrame:pf
         tree:tree
         onSave:^(NSMutableDictionary *t) {
             [weakSelf saveTree:t];
@@ -772,7 +777,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     CGSize size = window.bounds.size;
     if (size.width < 10 || size.height < 10) return nil;
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.scale = 1.0;
+    fmt.scale = 2.0;
     fmt.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
@@ -911,6 +916,23 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     return nil;
 }
 
+- (NSString *)nextIdForNode:(NSMutableDictionary *)node {
+    NSString *next = node[@"next"];
+    if (next.length) return next;
+    NSArray *nodes = self.tree[@"nodes"];
+    if (![nodes isKindOfClass:NSArray.class] || nodes.count == 0) return nil;
+    NSUInteger idx = [nodes indexOfObject:node];
+    if (idx != NSNotFound && idx + 1 < nodes.count) {
+        NSDictionary *n = nodes[idx + 1];
+        if (![n[@"type"] isEqualToString:@"start"]) return n[@"id"];
+    }
+    for (NSDictionary *n in nodes) {
+        if (![n[@"type"] isEqualToString:@"start"] && ![n[@"id"] isEqualToString:node[@"id"]]) return n[@"id"];
+    }
+    if (![node[@"type"] isEqualToString:@"start"]) return node[@"id"];
+    return nil;
+}
+
 - (void)scheduleNext:(NSString *)nextId after:(double)delay {
     if (!nextId.length) {
         [self stop];
@@ -933,7 +955,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     } else if ([type isEqualToString:@"wait"]) {
         [self.rootVC showPanel:[NSString stringWithFormat:@"等待 %.1fs", wait]];
     }
-    [self scheduleNext:node[@"next"] after:wait];
+    [self scheduleNext:[self nextIdForNode:node] after:wait];
 }
 
 static CGRect LCRegionROI(NSString *region) {
@@ -951,8 +973,9 @@ static CGRect LCRegionROI(NSString *region) {
 
     VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-    request.usesLanguageCorrection = NO;
+    request.usesLanguageCorrection = YES;
     request.regionOfInterest = roi;
+    request.minimumTextHeight = 0.004;
     request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
     request.customWords = aliases;
     if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
@@ -974,7 +997,7 @@ static CGRect LCRegionROI(NSString *region) {
         NSArray<VNRecognizedText *> *tops = [obs topCandidates:1];
         if (tops.count == 0) continue;
         VNRecognizedText *cand = tops.firstObject;
-        if (cand.confidence < 0.50) continue;
+        if (cand.confidence < 0.35) continue;
         NSString *nText = LCAutoClickNormalize(cand.string);
         BOOL hit = NO;
         for (NSString *a in aliases) {
@@ -1032,7 +1055,7 @@ static CGRect LCRegionROI(NSString *region) {
                 [self.rootVC showPanel:@"找到了，但点不动"];
             }
             double wait = [node[@"wait"] doubleValue] ?: 1.5;
-            [self scheduleNext:node[@"next"] after:wait];
+            [self scheduleNext:[self nextIdForNode:node] after:wait];
             LCAutoClickLog(@"tree node %@ hit %@ at %.1f,%.1f", node[@"title"], best[@"text"], p.x, p.y);
         } else {
             NSInteger retryMax = [node[@"retry"] integerValue];
@@ -1044,14 +1067,18 @@ static CGRect LCRegionROI(NSString *region) {
                     [self.rootVC showPanel:[NSString stringWithFormat:@"还没找到：%@", node[@"title"] ?: @""]];
                 }
             } else {
-                self.nodeRetryCount = 0;
                 NSString *fail = node[@"failNext"];
                 if (fail.length) {
+                    self.nodeRetryCount = 0;
                     self.currentNodeId = fail;
                     [self.rootVC showPanel:[NSString stringWithFormat:@"走备用：%@", node[@"title"] ?: @""]];
                 } else {
-                    [self stop];
-                    [self.rootVC showPanel:[NSString stringWithFormat:@"卡住了：没找到 %@", node[@"title"] ?: @""]];
+                    self.nodeRetryCount = retryMax;
+                    CFTimeInterval now = CACurrentMediaTime();
+                    if (now - self.lastNoMatchPanelTime > 3.0) {
+                        self.lastNoMatchPanelTime = now;
+                        [self.rootVC showPanel:[NSString stringWithFormat:@"还在等：%@", node[@"title"] ?: @""]];
+                    }
                 }
             }
         }
@@ -1132,8 +1159,9 @@ static CGRect LCRegionROI(NSString *region) {
 
     VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
-    request.usesLanguageCorrection = NO;
+    request.usesLanguageCorrection = YES;
     request.regionOfInterest = roi;
+    request.minimumTextHeight = 0.004;
     request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
     request.customWords = @[target];
     if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;

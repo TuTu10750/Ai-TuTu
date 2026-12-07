@@ -43,7 +43,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     if (!self) return nil;
     _nodeId = node[@"id"];
     NSString *type = node[@"type"] ?: @"find";
-    self.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.96];
+    self.backgroundColor = [UIColor colorWithWhite:0.19 alpha:0.97];
     self.layer.cornerRadius = 13;
     self.layer.borderWidth = 1.5;
     self.layer.borderColor = LCNodeColor(type).CGColor;
@@ -62,7 +62,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     _subLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 29, 122, 32)];
     _subLabel.numberOfLines = 2;
     _subLabel.font = [UIFont systemFontOfSize:9.5];
-    _subLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    _subLabel.textColor = [UIColor colorWithWhite:0.92 alpha:1];
     NSString *region = LCNodeRegionText(node[@"region"] ?: @"full");
     _subLabel.text = [NSString stringWithFormat:@"%@ · %@\n等 %.1fs · 重试 %@", LCNodeActionText(node), region,
                       [node[@"wait"] doubleValue] ?: 1.5, node[@"retry"] ?: @3];
@@ -161,12 +161,12 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (instancetype)initWithFrame:(CGRect)frame node:(NSMutableDictionary *)node allNodes:(NSArray<NSMutableDictionary *> *)allNodes {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.98];
+    self.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.98];
     self.node = node;
     self.allNodes = allNodes;
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 46)];
-    bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
+    bar.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
     [self addSubview:bar];
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
     back.frame = CGRectMake(6, 6, 64, 34);
@@ -187,7 +187,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     _stack = [[UIStackView alloc] init];
     _stack.axis = UILayoutConstraintAxisVertical;
-    _stack.spacing = 9;
+    _stack.spacing = 7;
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     [_scroll addSubview:_stack];
     [NSLayoutConstraint activateConstraints:@[
@@ -208,7 +208,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     _aliasView.textContainerInset = UIEdgeInsetsMake(7, 5, 7, 5);
     NSArray *aliases = node[@"aliases"];
     _aliasView.text = [aliases isKindOfClass:NSArray.class] ? [aliases componentsJoinedByString:@" / "] : (node[@"title"] ?: @"");
-    [_aliasView.heightAnchor constraintEqualToConstant:64].active = YES;
+    [_aliasView.heightAnchor constraintEqualToConstant:50].active = YES;
     [_stack addArrangedSubview:_aliasView];
 
     [_stack addArrangedSubview:[self label:@"怎么认"]];
@@ -294,7 +294,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     UILabel *l = [[UILabel alloc] init];
     l.text = text;
     l.font = [UIFont systemFontOfSize:11];
-    l.textColor = [UIColor colorWithWhite:0.60 alpha:1];
+    l.textColor = [UIColor colorWithWhite:0.78 alpha:1];
     return l;
 }
 
@@ -303,7 +303,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     s.axis = UILayoutConstraintAxisVertical;
     s.spacing = 4;
     [s addArrangedSubview:[self label:label]];
-    f.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
+    f.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
     f.textColor = UIColor.whiteColor;
     f.font = [UIFont systemFontOfSize:13];
     f.textAlignment = NSTextAlignmentRight;
@@ -313,7 +313,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 30)];
     f.leftView = pad;
     f.leftViewMode = UITextFieldViewModeAlways;
-    [f.heightAnchor constraintEqualToConstant:34].active = YES;
+    [f.heightAnchor constraintEqualToConstant:30].active = YES;
     [s addArrangedSubview:f];
     return s;
 }
@@ -323,9 +323,9 @@ static NSString *LCNodeRegionText(NSString *r) {
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:12.5];
-    b.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    b.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
     b.layer.cornerRadius = 8;
-    [b.heightAnchor constraintEqualToConstant:34].active = YES;
+    [b.heightAnchor constraintEqualToConstant:30].active = YES;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -337,7 +337,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     b.titleLabel.font = [UIFont boldSystemFontOfSize:13];
     b.backgroundColor = color;
     b.layer.cornerRadius = 9;
-    [b.heightAnchor constraintEqualToConstant:38].active = YES;
+    [b.heightAnchor constraintEqualToConstant:34].active = YES;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -479,7 +479,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 - (instancetype)initWithFrame:(CGRect)frame tree:(NSMutableDictionary *)tree onSave:(void (^)(NSMutableDictionary *))onSave onTest:(void (^)(NSString *))onTest onCancel:(void (^)(void))onCancel {
     self = [super initWithFrame:frame];
     if (!self) return nil;
-    self.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.98];
+    self.backgroundColor = [UIColor colorWithWhite:0.14 alpha:0.98];
     self.tree = tree ?: [[self.class treeFromSteps:@[@"2"]] mutableCopy];
     self.onSave = onSave;
     self.onTest = onTest;
@@ -500,7 +500,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.nodes = mutableNodes;
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
-    bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
+    bar.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
     [self addSubview:bar];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 70, 28)];
     title.text = @"自动点击画布";
@@ -516,7 +516,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     CGFloat bottomH = 52;
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 44, frame.size.width, frame.size.height - 44 - bottomH)];
-    _scroll.backgroundColor = [UIColor colorWithWhite:0.065 alpha:1];
+    _scroll.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1];
     _scroll.minimumZoomScale = 0.55;
     _scroll.maximumZoomScale = 1.5;
     _scroll.delegate = self;
@@ -537,7 +537,7 @@ static NSString *LCNodeRegionText(NSString *r) {
     [_content.layer addSublayer:_lines];
 
     UIView *bottom = [[UIView alloc] initWithFrame:CGRectMake(0, frame.size.height - bottomH, frame.size.width, bottomH)];
-    bottom.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
+    bottom.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
     [self addSubview:bottom];
     NSArray *titles = @[@"＋ 节点", @"适应", @"测一测", @"开始"];
     CGFloat w = frame.size.width / 4.0;
