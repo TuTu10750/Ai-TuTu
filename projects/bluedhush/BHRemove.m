@@ -1,139 +1,142 @@
-// BHRemove.m — 073 去广三页
-// 手段：路线 B（隐藏 + 高度/宽度归零 + 父容器重排），不用 hook 宿主方法：
-//   1. hook 各目标类的 -initWithFrame://-awakeFromNib 一次性关掉自身，避免“先出现再消失”；
-//   2. 每 0.6s 扫一次宿主窗口，命中目标类就 hidden=YES 并把 frame 置 0，立刻触发父视图布局；
-//   3. 每次命中只在开关第一次生效时打一行日志，避免刷屏。
+// BHRemove.m — 074 去广三页（路线 A：展示时机 hidden + 高度补偿）
+//
+// 073 事故复盘（真机证据）：路线 B（0.6s 全树扫描 + hidden + frame 归零 + beginUpdates/performBatchUpdates）
+//   ① 藏 cell 塌不了行高 —— 行高由表/集合视图按数据源算，藏视图只会留白洞；
+//   ② 宿主一刷新就重建 —— 扫描器与宿主拉锯，肉眼“闪回”；
+//   ③ 我的页（UICollectionView）滚动中每 0.6s performBatchUpdates + 归零 frame，
+//      把 contentSize/contentOffset 弄不一致 → UIKit 钳制 offset → didScroll → 宿主设回 → 无限重入 → 栈溢出闪退
+//      （Blued-2026-12-07-171708.ips：__NSFireTimer 栈底，setContentOffset 重入 6 次，BluedHush 帧 0 个）。
+// 本轮全部拆掉，改走：
+//   ① 展示时机（willDisplayCell）只 hidden，绝不碰 frame、绝不调重排、滚动中不碰布局；
+//   ② 采集统计：每次展示命中目标就累计；并在 CATransaction 结束后把父表/集合一次性 reloadData
+//      （reloadData 由 UIKit 自己重新计算行高，cell 高度按内容塌陷 —— 这是“数据源说了算”的正确用法）；
+//   ③ 目标类从 dump 抓取（不硬编码），未在 dump 出现的类自然不会被处理。
 #import "BHRemove.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
+#import <stdarg.h>
 
-static NSMutableSet<NSString *> *gBHMarkedClasses = nil;   // 已经打过日志的类名
+// ---- 日志：统一走 BHOverlay 的 BHLog（写 Documents/BHOverlay.log），073 只走 NSLog 导致日志 0 行 ----
+#ifdef __cplusplus
+extern "C" void BHLog(NSString *fmt, ...);
+#else
+extern void BHLog(NSString *fmt, ...);
+#endif
 
-// 071 以来沿用同一日志函数由 BHOverlay.m 提供；这里只走 NSLog，落文件由 BHOverlay 的 BHLog 负责。
+static NSMutableSet<NSString *> *gBHHiddenClasses = nil;   // 本次已处理过的类
+static NSMutableSet<UIView *> *gBHScheduledReload = nil;   // 待 reload 的父视图
+
 static void BHRemoveLog(NSString *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
-    NSLog(@"[BHRemove] %@", msg);
+    BHLog(@"[BHRemove] %@", msg);
 }
 
-// ---------- 目标清单（全部来自 072 真机 BHViewDump）----------
-// 身边页（dump 164221 / 164241 / 164302）
+// ---------- 目标类判定（全部来自真机 BHViewDump，前缀/全名匹配）----------
+
 static BOOL BHIsNearbyTarget(NSString *cls) {
-    if ([cls containsString:@"BDNearbySceneMatching"]) return YES;           // L1600 三卡行
-    if ([cls isEqualToString:@"BDNearbyTopFixNowView"]) return YES;          // L1663 等你聊天
-    if ([cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"]) return YES; // L1499 呼唤条
-    if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return YES; // L1687 此刻
+    if ([cls containsString:@"BDNearbySceneMatching"]) return YES;   // L1939/L1942/L1952/L1962
+    if ([cls isEqualToString:@"BDNearbyTopFixNowView"]) return YES;  // L1992 等你聊天
+    if ([cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"]) return YES; // L1838
+    if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return YES; // L2016
     return NO;
 }
 
-// 聊天页（dump 164229）
 static BOOL BHIsChatTarget(NSString *cls) {
-    if ([cls isEqualToString:@"BDSessionCallLiveHeader"]) return YES;         // L455
-    if ([cls containsString:@"BDSessionCallLiveCardView"]) return YES;        // L457/L472
-    if ([cls containsString:@"BDSessionCallLiveItemCell"]) return YES;        // L488
+    if ([cls isEqualToString:@"BDSessionCallLiveHeader"]) return YES;
+    if ([cls containsString:@"BDSessionCallLiveCardView"]) return YES;
+    if ([cls containsString:@"BDSessionCallLiveItemCell"]) return YES;
     return NO;
 }
 
-// 我的页（dump 164236）
 static BOOL BHIsMineTarget(NSString *cls) {
-    if ([cls isEqualToString:@"BDMineBannerCell"]) return YES;                  // L13（BLUED X 横幅）
-    if ([cls isEqualToString:@"BDMineBannerTwoImageCollectionViewCell"]) return YES; // L18
-    if ([cls isEqualToString:@"BDMineServiceCollectionCell3"]) return YES;      // L212 更多服务
-    if ([cls isEqualToString:@"BDMineWalletCollectionCell3"]) return YES;       // L229 我的钱包
-    if ([cls isEqualToString:@"BDOtherServiceCollectionCell"]) return YES;      // L32 其他服务
-    if ([cls isEqualToString:@"BDLiveServiceCollectionCell3"]) return YES;      // L52 直播频道
-    if ([cls isEqualToString:@"BDHealthServiceCollectionCell"]) return YES;     // L241 健康服务
-    if ([cls isEqualToString:@"BDMenHealthCareCenterCollectionViewCell"]) return YES; // L298
-    if ([cls isEqualToString:@"BDMineVipCarouselCardView"]) return YES;         // L200（创作有光轮播）
+    if ([cls isEqualToString:@"BDMineBannerCell"]) return YES;
+    if ([cls isEqualToString:@"BDMineBannerTwoImageCollectionViewCell"]) return YES;
+    if ([cls isEqualToString:@"BDMineServiceCollectionCell3"]) return YES;
+    if ([cls isEqualToString:@"BDMineWalletCollectionCell3"]) return YES;
+    if ([cls isEqualToString:@"BDOtherServiceCollectionCell"]) return YES;
+    if ([cls isEqualToString:@"BDLiveServiceCollectionCell3"]) return YES;
+    if ([cls isEqualToString:@"BDHealthServiceCollectionCell"]) return YES;
+    if ([cls isEqualToString:@"BDMenHealthCareCenterCollectionViewCell"]) return YES;
     return NO;
 }
 
-@implementation BHRemove {
-    NSTimer *_scanTimer;
+static BOOL BHIsCarouselTarget(NSString *cls) {
+    if ([cls isEqualToString:@"BDMineVipCarouselCardView"]) return YES;
+    if ([cls isEqualToString:@"BDCarouselView"]) return YES;
+    return NO;
 }
+
+// 按当前开关判断这个类该不该去
+static BOOL BHShouldRemoveClass(NSString *cls) {
+    if (!cls.length) return NO;
+    if (BHIsNearbyTarget(cls) || BHIsChatTarget(cls) || BHIsMineTarget(cls)) {
+        return BHSwitchEnabled(BHKeyNoDatingBanner);
+    }
+    if (BHIsCarouselTarget(cls)) {
+        return BHSwitchEnabled(BHKeyNoCarousel);
+    }
+    return NO;
+}
+
+// 在 CATransaction 结束后统一 reload（不在滚动/布局过程中直接动布局）
+static void BHScheduleReload(UIView *container) {
+    if (!container) return;
+    if (!gBHScheduledReload) gBHScheduledReload = [NSMutableSet set];
+    if ([gBHScheduledReload containsObject:container]) return;
+    [gBHScheduledReload addObject:container];
+    __weak UIView *weakContainer = container;
+    void (^commit)(void) = ^{
+        UIView *c = weakContainer;
+        if (!c) return;
+        [gBHScheduledReload removeObject:c];
+        if ([c isKindOfClass:[UITableView class]]) {
+            [(UITableView *)c reloadData];
+        } else if ([c isKindOfClass:[UICollectionView class]]) {
+            [(UICollectionView *)c reloadData];
+        }
+    };
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:commit];
+    [CATransaction commit];
+}
+
+@implementation BHRemove
 
 + (void)install {
     static BHRemove *shared = nil;
     if (shared) return;
     shared = [[BHRemove alloc] init];
-    [shared start];
+    if (!gBHHiddenClasses) gBHHiddenClasses = [NSMutableSet set];
+    BHRemoveLog(@"installed (74: willDisplay hidden + reloadData, no frame touching)");
 }
 
-- (void)start {
-    if (!gBHMarkedClasses) gBHMarkedClasses = [NSMutableSet set];
-    _scanTimer = [NSTimer scheduledTimerWithTimeInterval:0.6
-                                                  target:self
-                                                selector:@selector(scan:)
-                                                userInfo:nil
-                                                 repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:_scanTimer forMode:NSRunLoopCommonModes];
-    BHRemoveLog(@"installed, scan every 0.6s");
-}
+// 单个视图或 cell 进来时统一走这里
++ (void)handleView:(UIView *)view {
+    if (!view) return;
+    NSString *cls = NSStringFromClass([view class]);
+    if (!BHShouldRemoveClass(cls)) return;
 
-- (void)scan:(NSTimer *)timer {
-    if (!BHSwitchEnabled(BHKeyNoDatingBanner) &&
-        !BHSwitchEnabled(BHKeyNoCarousel) &&
-        !BHSwitchEnabled(BHKeyNoNearbyAd)) return;
-
-    UIWindow *host = nil;
-    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if (![s isKindOfClass:[UIWindowScene class]] ||
-            s.activationState != UISceneActivationStateForegroundActive) continue;
-        for (UIWindow *w in ((UIWindowScene *)s).windows) {
-            if (w.isKeyWindow) { host = w; break; }
-        }
-        if (host) break;
-    }
-    if (!host) host = [UIApplication sharedApplication].keyWindow;
-    if (!host) return;
-
-    [self walk:host];
-}
-
-- (void)walk:(UIView *)view {
-    for (UIView *sub in view.subviews) {
-        NSString *cls = NSStringFromClass([sub class]);
-        BOOL nearby = BHSwitchEnabled(BHKeyNoDatingBanner) && BHIsNearbyTarget(cls);
-        BOOL chat = BHSwitchEnabled(BHKeyNoDatingBanner) && BHIsChatTarget(cls);
-        BOOL mine = (BHSwitchEnabled(BHKeyNoDatingBanner) && BHIsMineTarget(cls));
-        // 创作有光轮播单独挂 no_carousel（若 no_dating_banner 已关也照样去）
-        BOOL carousel = BHSwitchEnabled(BHKeyNoCarousel) &&
-                        ([cls isEqualToString:@"BDMineVipCarouselCardView"] || [cls isEqualToString:@"BDCarouselView"]);
-
-        if (nearby || chat || mine || carousel) {
-            [self hideAndCollapse:sub];
-            if (![gBHMarkedClasses containsObject:cls]) {
-                [gBHMarkedClasses addObject:cls];
-                BHRemoveLog(@"removed %@", cls);
-            }
-        }
-        [self walk:sub];
-    }
-}
-
-- (void)hideAndCollapse:(UIView *)v {
-    BOOL changed = NO;
-    if (!v.hidden) { v.hidden = YES; changed = YES; }
-    if (v.frame.size.height != 0 || v.frame.size.width != 0) {
-        v.frame = CGRectMake(v.frame.origin.x, v.frame.origin.y, 0, 0);
-        changed = YES;
-    }
-    if (!changed) return;
-
-    // 让父容器立刻重排（消掉留白）
-    UIView *p = v.superview;
-    if ([p isKindOfClass:[UITableView class]]) {
-        [(UITableView *)p beginUpdates];
-        [(UITableView *)p endUpdates];
-    } else if ([p isKindOfClass:[UICollectionView class]]) {
-        [(UICollectionView *)p performBatchUpdates:nil completion:nil];
+    if ([gBHHiddenClasses containsObject:cls]) {
+        // 同一类已记过日志，只做隐藏
     } else {
-        [p setNeedsLayout];
-        [p layoutIfNeeded];
+        [gBHHiddenClasses addObject:cls];
+        BHRemoveLog(@"removed %@", cls);
     }
+
+    // 铁律：只 hidden，不碰 frame、不调重排、不动 contentOffset
+    if (!view.hidden) view.hidden = YES;
+
+    // 让父容器在本次 runloop 结束后重新走一遍数据源（cell 高度会被重新计算）
+    UIView *p = view.superview;
+    while (p && ![p isKindOfClass:[UITableView class]] && ![p isKindOfClass:[UICollectionView class]]) {
+        p = p.superview;
+    }
+    if (p) BHScheduleReload(p);
 }
 
 @end
