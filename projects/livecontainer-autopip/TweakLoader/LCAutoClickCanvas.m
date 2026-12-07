@@ -1,0 +1,690 @@
+#import "LCAutoClickCanvas.h"
+#import <QuartzCore/QuartzCore.h>
+
+static UIColor *LCNodeColor(NSString *type) {
+    if ([type isEqualToString:@"start"]) return [UIColor colorWithRed:0.23 green:0.51 blue:0.96 alpha:1];
+    if ([type isEqualToString:@"tap"]) return [UIColor colorWithRed:0.96 green:0.62 blue:0.04 alpha:1];
+    if ([type isEqualToString:@"wait"]) return [UIColor colorWithWhite:0.55 alpha:1];
+    return [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:1];
+}
+
+static NSString *LCNodeActionText(NSDictionary *node) {
+    NSString *type = node[@"type"] ?: @"find";
+    if ([type isEqualToString:@"start"]) return @"开始";
+    if ([type isEqualToString:@"tap"]) return @"固定坐标点击";
+    if ([type isEqualToString:@"wait"]) return @"只等待";
+    NSString *action = node[@"action"] ?: @"text";
+    if ([action isEqualToString:@"fixed"]) return @"固定坐标";
+    if ([action isEqualToString:@"wait"]) return @"只等待";
+    return @"点文字中心";
+}
+
+static NSString *LCNodeRegionText(NSString *r) {
+    if ([r isEqualToString:@"top"]) return @"上半屏";
+    if ([r isEqualToString:@"middle"]) return @"中间";
+    if ([r isEqualToString:@"bottom"]) return @"下半屏";
+    return @"全屏";
+}
+
+#pragma mark - Node card
+
+@interface LCAutoClickNodeCard : UIView
+@property (nonatomic, copy) NSString *nodeId;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, copy) void (^onTap)(NSString *nodeId);
+@property (nonatomic, copy) void (^onMove)(NSString *nodeId, CGPoint center);
+@end
+
+@implementation LCAutoClickNodeCard
+
+- (instancetype)initWithNode:(NSMutableDictionary *)node {
+    self = [super initWithFrame:CGRectMake([node[@"x"] doubleValue], [node[@"y"] doubleValue], 142, 68)];
+    if (!self) return nil;
+    _nodeId = node[@"id"];
+    NSString *type = node[@"type"] ?: @"find";
+    self.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.96];
+    self.layer.cornerRadius = 13;
+    self.layer.borderWidth = 1.5;
+    self.layer.borderColor = LCNodeColor(type).CGColor;
+    self.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.layer.shadowOpacity = 0.35;
+    self.layer.shadowRadius = 6;
+    self.layer.shadowOffset = CGSizeMake(0, 3);
+
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 7, 122, 21)];
+    _titleLabel.text = node[@"title"] ?: @"新步骤";
+    _titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    _titleLabel.textColor = UIColor.whiteColor;
+    _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self addSubview:_titleLabel];
+
+    _subLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 29, 122, 32)];
+    _subLabel.numberOfLines = 2;
+    _subLabel.font = [UIFont systemFontOfSize:9.5];
+    _subLabel.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    NSString *region = LCNodeRegionText(node[@"region"] ?: @"full");
+    _subLabel.text = [NSString stringWithFormat:@"%@ · %@\n等 %.1fs · 重试 %@", LCNodeActionText(node), region,
+                      [node[@"wait"] doubleValue] ?: 1.5, node[@"retry"] ?: @3];
+    [self addSubview:_subLabel];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    [self addGestureRecognizer:tap];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
+    [self addGestureRecognizer:pan];
+    return self;
+}
+
+- (void)tapped:(id)s {
+    if (self.onTap) self.onTap(self.nodeId);
+}
+
+- (void)panned:(UIPanGestureRecognizer *)p {
+    CGPoint d = [p translationInView:self.superview];
+    self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
+    [p setTranslation:CGPointZero inView:self.superview];
+    self.center = CGPointMake(MAX(80, MIN(620, self.center.x)), MAX(40, MIN(660, self.center.y)));
+    if (self.onMove) self.onMove(self.nodeId, self.center);
+}
+
+@end
+
+#pragma mark - Point picker
+
+@interface LCAutoClickPointPicker : UIView
+@property (nonatomic, copy) void (^onPick)(CGFloat xPct, CGFloat yPct);
+@property (nonatomic, strong) UILabel *hint;
+@end
+
+@implementation LCAutoClickPointPicker
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
+    self.userInteractionEnabled = YES;
+
+    _hint = [[UILabel alloc] initWithFrame:CGRectMake(12, 60, frame.size.width - 24, 46)];
+    _hint.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.8];
+    _hint.textColor = UIColor.whiteColor;
+    _hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    _hint.textAlignment = NSTextAlignmentCenter;
+    _hint.numberOfLines = 2;
+    _hint.layer.cornerRadius = 10;
+    _hint.layer.masksToBounds = YES;
+    _hint.text = @"点一下要按的位置\n点空白处取消";
+    [self addSubview:_hint];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    [self addGestureRecognizer:tap];
+    return self;
+}
+
+- (void)tapped:(UITapGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self];
+    if (p.y < 110 && p.y > 60) { [self removeFromSuperview]; return; }
+    CGFloat xp = MIN(1.0, MAX(0.0, p.x / MAX(1.0, self.bounds.size.width)));
+    CGFloat yp = MIN(1.0, MAX(0.0, p.y / MAX(1.0, self.bounds.size.height)));
+    if (self.onPick) self.onPick(xp, yp);
+    [self removeFromSuperview];
+}
+
+@end
+#pragma mark - Node settings
+
+@interface LCAutoClickNodeSettings : UIView
+@property (nonatomic, strong) NSMutableDictionary *node;
+@property (nonatomic, strong) NSArray<NSMutableDictionary *> *allNodes;
+@property (nonatomic, copy) void (^onSave)(NSMutableDictionary *node);
+@property (nonatomic, copy) void (^onDelete)(NSString *nodeId);
+@property (nonatomic, copy) void (^onCancel)(void);
+@property (nonatomic, strong) UIScrollView *scroll;
+@property (nonatomic, strong) UIStackView *stack;
+@property (nonatomic, strong) UITextView *aliasView;
+@property (nonatomic, strong) UISegmentedControl *matchSeg;
+@property (nonatomic, strong) UISegmentedControl *regionSeg;
+@property (nonatomic, strong) UISegmentedControl *actionSeg;
+@property (nonatomic, strong) UITextField *xField;
+@property (nonatomic, strong) UITextField *yField;
+@property (nonatomic, strong) UITextField *waitField;
+@property (nonatomic, strong) UITextField *retryField;
+@property (nonatomic, strong) UIButton *nextButton;
+@property (nonatomic, strong) UIButton *failButton;
+@property (nonatomic, copy) NSArray *nextOptions;
+@property (nonatomic, copy) NSArray *failOptions;
+@property (nonatomic, assign) NSInteger nextIndex;
+@property (nonatomic, assign) NSInteger failIndex;
+@end
+
+@implementation LCAutoClickNodeSettings
+
+- (instancetype)initWithFrame:(CGRect)frame node:(NSMutableDictionary *)node allNodes:(NSArray<NSMutableDictionary *> *)allNodes {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.98];
+    self.node = node;
+    self.allNodes = allNodes;
+
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 46)];
+    bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
+    [self addSubview:bar];
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    back.frame = CGRectMake(6, 6, 64, 34);
+    [back setTitle:@"‹ 画布" forState:UIControlStateNormal];
+    back.titleLabel.font = [UIFont systemFontOfSize:13];
+    [back addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:back];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(74, 8, frame.size.width - 140, 30)];
+    title.text = [NSString stringWithFormat:@"节点设置 · %@", node[@"title"] ?: @"新步骤"];
+    title.font = [UIFont boldSystemFontOfSize:15];
+    title.textColor = UIColor.whiteColor;
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    [bar addSubview:title];
+
+    _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 46, frame.size.width, frame.size.height - 46)];
+    _scroll.alwaysBounceVertical = YES;
+    [self addSubview:_scroll];
+
+    _stack = [[UIStackView alloc] init];
+    _stack.axis = UILayoutConstraintAxisVertical;
+    _stack.spacing = 9;
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [_scroll addSubview:_stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [_stack.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor constant:10],
+        [_stack.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor constant:-10],
+        [_stack.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:10],
+        [_stack.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-12],
+        [_stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-20]
+    ]];
+
+    UILabel *aliasLabel = [self label:@"要找的字（多个用 / 分隔）"];
+    [_stack addArrangedSubview:aliasLabel];
+    _aliasView = [[UITextView alloc] init];
+    _aliasView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
+    _aliasView.textColor = UIColor.whiteColor;
+    _aliasView.font = [UIFont systemFontOfSize:13];
+    _aliasView.layer.cornerRadius = 8;
+    _aliasView.textContainerInset = UIEdgeInsetsMake(7, 5, 7, 5);
+    NSArray *aliases = node[@"aliases"];
+    _aliasView.text = [aliases isKindOfClass:NSArray.class] ? [aliases componentsJoinedByString:@" / "] : (node[@"title"] ?: @"");
+    [_aliasView.heightAnchor constraintEqualToConstant:64].active = YES;
+    [_stack addArrangedSubview:_aliasView];
+
+    [_stack addArrangedSubview:[self label:@"怎么认"]];
+    _matchSeg = [[UISegmentedControl alloc] initWithItems:@[@"完全一样", @"包含就行"]];
+    _matchSeg.selectedSegmentIndex = [node[@"match"] isEqualToString:@"contains"] ? 1 : 0;
+    [_stack addArrangedSubview:_matchSeg];
+
+    [_stack addArrangedSubview:[self label:@"在哪找"]];
+    _regionSeg = [[UISegmentedControl alloc] initWithItems:@[@"全屏", @"上", @"中", @"下"]];
+    NSString *region = node[@"region"] ?: @"full";
+    _regionSeg.selectedSegmentIndex = [region isEqualToString:@"top"] ? 1 : ([region isEqualToString:@"middle"] ? 2 : ([region isEqualToString:@"bottom"] ? 3 : 0));
+    [_stack addArrangedSubview:_regionSeg];
+
+    [_stack addArrangedSubview:[self label:@"动作"]];
+    _actionSeg = [[UISegmentedControl alloc] initWithItems:@[@"识别后点", @"直接点坐标", @"只等待"]];
+    NSString *type = node[@"type"] ?: @"find";
+    if ([type isEqualToString:@"tap"]) _actionSeg.selectedSegmentIndex = 1;
+    else if ([type isEqualToString:@"wait"]) _actionSeg.selectedSegmentIndex = 2;
+    else _actionSeg.selectedSegmentIndex = 0;
+    [_actionSeg addTarget:self action:@selector(actionChanged) forControlEvents:UIControlEventValueChanged];
+    [_stack addArrangedSubview:_actionSeg];
+
+    UIStackView *xy = [[UIStackView alloc] init];
+    xy.axis = UILayoutConstraintAxisHorizontal;
+    xy.spacing = 8;
+    xy.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *xf = [self fieldStack:@"X 百分比" field:&_xField value:[NSString stringWithFormat:@"%.0f", [node[@"xpct"] doubleValue] * 100.0]];
+    UIStackView *yf = [self fieldStack:@"Y 百分比" field:&_yField value:[NSString stringWithFormat:@"%.0f", [node[@"ypct"] doubleValue] * 100.0]];
+    [xy addArrangedSubview:xf];
+    [xy addArrangedSubview:yf];
+    [_stack addArrangedSubview:xy];
+
+    UIButton *pick = [self smallButton:@"从当前画面取点" action:@selector(pickTapped)];
+    [_stack addArrangedSubview:pick];
+
+    UIStackView *wr = [[UIStackView alloc] init];
+    wr.axis = UILayoutConstraintAxisHorizontal;
+    wr.spacing = 8;
+    wr.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *wf = [self fieldStack:@"等多久(秒)" field:&_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]];
+    UIStackView *rf = [self fieldStack:@"找不到重试" field:&_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]];
+    [wr addArrangedSubview:wf];
+    [wr addArrangedSubview:rf];
+    [_stack addArrangedSubview:wr];
+
+    NSMutableArray *nextOptions = [NSMutableArray arrayWithObject:[NSNull null]];
+    NSMutableArray *failOptions = [NSMutableArray arrayWithObject:[NSNull null]];
+    for (NSMutableDictionary *n in allNodes) {
+        if ([n[@"id"] isEqualToString:node[@"id"]]) continue;
+        [nextOptions addObject:n[@"id"]];
+        [failOptions addObject:n[@"id"]];
+    }
+    _nextOptions = nextOptions;
+    _failOptions = failOptions;
+    _nextIndex = [self indexOfId:node[@"next"] inOptions:nextOptions];
+    _failIndex = [self indexOfId:node[@"failNext"] inOptions:failOptions];
+
+    [_stack addArrangedSubview:[self label:@"成功 → 下一步"]];
+    _nextButton = [self smallButton:[self optionTitle:_nextIndex options:nextOptions] action:@selector(nextCycle)];
+    [_stack addArrangedSubview:_nextButton];
+    [_stack addArrangedSubview:[self label:@"找不到 → 备用"]];
+    _failButton = [self smallButton:[self optionTitle:_failIndex options:failOptions] action:@selector(failCycle)];
+    [_stack addArrangedSubview:_failButton];
+
+    UIStackView *buttons = [[UIStackView alloc] init];
+    buttons.axis = UILayoutConstraintAxisHorizontal;
+    buttons.spacing = 8;
+    buttons.distribution = UIStackViewDistributionFillEqually;
+    [buttons addArrangedSubview:[self button:@"删除" color:[UIColor systemRedColor] action:@selector(deleteTapped)]];
+    [buttons addArrangedSubview:[self button:@"取消" color:[UIColor colorWithWhite:0.25 alpha:1] action:@selector(cancelTapped)]];
+    [buttons addArrangedSubview:[self button:@"保存" color:[UIColor systemBlueColor] action:@selector(saveTapped)]];
+    [_stack addArrangedSubview:buttons];
+
+    [self actionChanged];
+    return self;
+}
+
+- (UILabel *)label:(NSString *)text {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:11];
+    l.textColor = [UIColor colorWithWhite:0.60 alpha:1];
+    return l;
+}
+
+- (UIStackView *)fieldStack:(NSString *)label field:(UITextField **)out value:(NSString *)value {
+    UIStackView *s = [[UIStackView alloc] init];
+    s.axis = UILayoutConstraintAxisVertical;
+    s.spacing = 4;
+    [s addArrangedSubview:[self label:label]];
+    UITextField *f = [[UITextField alloc] init];
+    f.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
+    f.textColor = UIColor.whiteColor;
+    f.font = [UIFont systemFontOfSize:13];
+    f.textAlignment = NSTextAlignmentRight;
+    f.keyboardType = UIKeyboardTypeDecimalPad;
+    f.layer.cornerRadius = 8;
+    f.text = value;
+    UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 30)];
+    f.leftView = pad;
+    f.leftViewMode = UITextFieldViewModeAlways;
+    [f.heightAnchor constraintEqualToConstant:34].active = YES;
+    [s addArrangedSubview:f];
+    *out = f;
+    return s;
+}
+
+- (UIButton *)smallButton:(NSString *)title action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:12.5];
+    b.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    b.layer.cornerRadius = 8;
+    [b.heightAnchor constraintEqualToConstant:34].active = YES;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (UIButton *)button:(NSString *)title color:(UIColor *)color action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    b.backgroundColor = color;
+    b.layer.cornerRadius = 9;
+    [b.heightAnchor constraintEqualToConstant:38].active = YES;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+
+- (void)actionChanged {
+    BOOL find = self.actionSeg.selectedSegmentIndex == 0;
+    self.aliasView.alpha = find ? 1.0 : 0.35;
+    self.aliasView.userInteractionEnabled = find;
+    self.matchSeg.enabled = find;
+    self.regionSeg.enabled = find;
+    self.xField.enabled = self.actionSeg.selectedSegmentIndex != 2;
+    self.yField.enabled = self.actionSeg.selectedSegmentIndex != 2;
+}
+
+- (NSInteger)indexOfId:(NSString *)nid inOptions:(NSArray *)opts {
+    if (!nid.length) return 0;
+    NSUInteger i = [opts indexOfObject:nid];
+    return i == NSNotFound ? 0 : (NSInteger)i;
+}
+
+- (NSString *)optionTitle:(NSInteger)idx options:(NSArray *)opts {
+    if (idx <= 0 || idx >= opts.count) return @"停住";
+    NSString *nid = opts[idx];
+    for (NSMutableDictionary *n in self.allNodes) {
+        if ([n[@"id"] isEqualToString:nid]) return n[@"title"] ?: nid;
+    }
+    return @"停住";
+}
+
+- (void)nextCycle {
+    self.nextIndex = (self.nextIndex + 1) % (NSInteger)self.nextOptions.count;
+    [self.nextButton setTitle:[self optionTitle:self.nextIndex options:self.nextOptions] forState:UIControlStateNormal];
+}
+
+- (void)failCycle {
+    self.failIndex = (self.failIndex + 1) % (NSInteger)self.failOptions.count;
+    [self.failButton setTitle:[self optionTitle:self.failIndex options:self.failOptions] forState:UIControlStateNormal];
+}
+
+- (void)pickTapped {
+    UIView *host = self.window ?: self.superview;
+    if (!host) return;
+    LCAutoClickPointPicker *p = [[LCAutoClickPointPicker alloc] initWithFrame:host.bounds];
+    __weak typeof(self) ws = self;
+    p.onPick = ^(CGFloat xp, CGFloat yp) {
+        ws.xField.text = [NSString stringWithFormat:@"%.0f", xp * 100];
+        ws.yField.text = [NSString stringWithFormat:@"%.0f", yp * 100];
+    };
+    [host addSubview:p];
+}
+
+- (void)saveTapped {
+    NSString *txt = self.aliasView.text ?: @"";
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@"/,，\n"];
+    NSArray *raw = [txt componentsSeparatedByCharactersInSet:seps];
+    NSMutableArray *aliases = [NSMutableArray array];
+    for (NSString *s in raw) {
+        NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) [aliases addObject:t];
+    }
+    if (aliases.count == 0) [aliases addObject:(self.node[@"title"] ?: @"新步骤")];
+    self.node[@"aliases"] = aliases;
+    self.node[@"title"] = aliases.firstObject;
+    BOOL isStart = [self.node[@"type"] isEqualToString:@"start"];
+    if (!isStart) {
+    self.node[@"match"] = self.matchSeg.selectedSegmentIndex == 1 ? @"contains" : @"exact";
+    NSString *region = self.regionSeg.selectedSegmentIndex == 1 ? @"top" : (self.regionSeg.selectedSegmentIndex == 2 ? @"middle" : (self.regionSeg.selectedSegmentIndex == 3 ? @"bottom" : @"full"));
+    self.node[@"region"] = region;
+    NSInteger act = self.actionSeg.selectedSegmentIndex;
+    self.node[@"type"] = (act == 1) ? @"tap" : ((act == 2) ? @"wait" : @"find");
+    self.node[@"action"] = (act == 1) ? @"fixed" : ((act == 2) ? @"wait" : @"text");
+    self.node[@"xpct"] = @(MAX(0.0, MIN(1.0, [self.xField.text doubleValue] / 100.0)));
+    self.node[@"ypct"] = @(MAX(0.0, MIN(1.0, [self.yField.text doubleValue] / 100.0)));
+    self.node[@"wait"] = @(MAX(0.1, MIN(30.0, [self.waitField.text doubleValue])));
+    self.node[@"retry"] = @(MAX(0, MIN(20, [self.retryField.text integerValue])));
+    }
+    if (self.nextIndex > 0 && self.nextIndex < self.nextOptions.count) self.node[@"next"] = self.nextOptions[self.nextIndex];
+    else [self.node removeObjectForKey:@"next"];
+    if (self.failIndex > 0 && self.failIndex < self.failOptions.count) self.node[@"failNext"] = self.failOptions[self.failIndex];
+    else [self.node removeObjectForKey:@"failNext"];
+    if (self.onSave) self.onSave(self.node);
+}
+
+- (void)cancelTapped { if (self.onCancel) self.onCancel(); }
+- (void)deleteTapped { if ([self.node[@"type"] isEqualToString:@"start"]) return; if (self.onDelete) self.onDelete(self.node[@"id"]); }
+
+@end
+#pragma mark - Canvas
+
+@interface LCAutoClickCanvasPanel () <UIScrollViewDelegate>
+@property (nonatomic, strong) NSMutableDictionary *tree;
+@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *nodes;
+@property (nonatomic, strong) UIScrollView *scroll;
+@property (nonatomic, strong) UIView *content;
+@property (nonatomic, strong) CAShapeLayer *lines;
+@property (nonatomic, strong) CAShapeLayer *failLines;
+@property (nonatomic, strong) NSMutableArray<LCAutoClickNodeCard *> *cards;
+@property (nonatomic, copy) NSString *selectedId;
+@property (nonatomic, copy) void (^onSave)(NSMutableDictionary *tree);
+@property (nonatomic, copy) void (^onTest)(NSString *nodeId);
+@property (nonatomic, copy) void (^onCancel)(void);
+@property (nonatomic, strong) LCAutoClickNodeSettings *settings;
+@end
+
+@implementation LCAutoClickCanvasPanel
+
++ (NSMutableDictionary *)treeFromSteps:(NSArray<NSString *> *)steps {
+    NSMutableArray *arr = [NSMutableArray array];
+    NSMutableDictionary *root = [@{
+        @"id": @"root", @"type": @"start", @"title": @"开始",
+        @"x": @40, @"y": @40, @"wait": @0.1
+    } mutableCopy];
+    [arr addObject:root];
+    NSMutableArray *clean = [NSMutableArray array];
+    for (NSString *s in steps) {
+        NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length) [clean addObject:t];
+    }
+    if (clean.count == 0) [clean addObject:@"2"];
+    for (NSInteger i = 0; i < (NSInteger)clean.count; i++) {
+        NSString *nid = [NSString stringWithFormat:@"s%ld", (long)i];
+        NSMutableDictionary *n = [@{
+            @"id": nid, @"type": @"find", @"title": clean[i],
+            @"aliases": @[clean[i]], @"match": @"exact", @"region": @"full",
+            @"action": @"text", @"wait": @1.5, @"retry": @3,
+            @"x": @(40 + (i / 6) * 190), @"y": @(125 + (i % 6) * 88)
+        } mutableCopy];
+        [arr addObject:n];
+    }
+    for (NSInteger i = 0; i < (NSInteger)clean.count; i++) {
+        NSMutableDictionary *n = arr[i + 1];
+        NSString *next = (i + 1 < (NSInteger)clean.count) ? [NSString stringWithFormat:@"s%ld", (long)(i + 1)] : @"s0";
+        n[@"next"] = next;
+    }
+    root[@"next"] = @"s0";
+    return [@{@"root": @"root", @"nodes": arr} mutableCopy];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame tree:(NSMutableDictionary *)tree onSave:(void (^)(NSMutableDictionary *))onSave onTest:(void (^)(NSString *))onTest onCancel:(void (^)(void))onCancel {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.045 alpha:0.98];
+    self.tree = tree ?: [[self.class treeFromSteps:@[@"2"]] mutableCopy];
+    self.onSave = onSave;
+    self.onTest = onTest;
+    self.onCancel = onCancel;
+    self.cards = [NSMutableArray array];
+
+    NSMutableArray *nodes = [self.tree[@"nodes"] mutableCopy];
+    if (!nodes) nodes = [NSMutableArray array];
+    NSMutableArray *mutableNodes = [NSMutableArray array];
+    for (NSDictionary *n in nodes) {
+        if ([n isKindOfClass:NSDictionary.class]) [mutableNodes addObject:[n mutableCopy]];
+    }
+    if (mutableNodes.count == 0) {
+        NSMutableDictionary *fallback = [self.class treeFromSteps:@[@"2"]];
+        for (NSDictionary *n in fallback[@"nodes"]) [mutableNodes addObject:[n mutableCopy]];
+        self.tree = fallback;
+    }
+    self.nodes = mutableNodes;
+
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
+    bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
+    [self addSubview:bar];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 70, 28)];
+    title.text = @"自动点击画布";
+    title.font = [UIFont boldSystemFontOfSize:16];
+    title.textColor = UIColor.whiteColor;
+    [bar addSubview:title];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(frame.size.width - 58, 5, 52, 34);
+    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:13];
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:close];
+
+    CGFloat bottomH = 52;
+    _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 44, frame.size.width, frame.size.height - 44 - bottomH)];
+    _scroll.backgroundColor = [UIColor colorWithWhite:0.065 alpha:1];
+    _scroll.minimumZoomScale = 0.55;
+    _scroll.maximumZoomScale = 1.5;
+    _scroll.delegate = self;
+    _scroll.showsHorizontalScrollIndicator = NO;
+    _scroll.showsVerticalScrollIndicator = NO;
+    [self addSubview:_scroll];
+
+    _content = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 700, 700)];
+    _content.backgroundColor = [UIColor clearColor];
+    [_scroll addSubview:_content];
+    _scroll.contentSize = CGSizeMake(700, 700);
+
+    _lines = [CAShapeLayer layer];
+    _lines.frame = _content.bounds;
+    _lines.fillColor = UIColor.clearColor.CGColor;
+    _lines.strokeColor = [UIColor colorWithRed:0.35 green:0.51 blue:0.68 alpha:1].CGColor;
+    _lines.lineWidth = 2.0;
+    [_content.layer addSublayer:_lines];
+
+    UIView *bottom = [[UIView alloc] initWithFrame:CGRectMake(0, frame.size.height - bottomH, frame.size.width, bottomH)];
+    bottom.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
+    [self addSubview:bottom];
+    NSArray *titles = @[@"＋ 节点", @"适应", @"测一测", @"开始"];
+    CGFloat w = frame.size.width / 4.0;
+    for (NSInteger i = 0; i < 4; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(i * w + 4, 7, w - 8, 38);
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+        b.backgroundColor = (i == 3) ? [UIColor systemBlueColor] : [UIColor colorWithWhite:1.0 alpha:0.10];
+        b.layer.cornerRadius = 9;
+        b.tag = 200 + i;
+        [b addTarget:self action:@selector(toolTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [bottom addSubview:b];
+    }
+
+    [self reloadCanvas];
+    _scroll.zoomScale = 0.82;
+    return self;
+}
+
+- (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return self.content; }
+
+- (void)reloadCanvas {
+    for (LCAutoClickNodeCard *c in self.cards) [c removeFromSuperview];
+    [self.cards removeAllObjects];
+    for (NSMutableDictionary *n in self.nodes) {
+        LCAutoClickNodeCard *card = [[LCAutoClickNodeCard alloc] initWithNode:n];
+        __weak typeof(self) weakSelf = self;
+        card.onTap = ^(NSString *nid) { [weakSelf editNode:nid]; };
+        card.onMove = ^(NSString *nid, CGPoint center) { [weakSelf moveNode:nid center:center]; };
+        [self.content addSubview:card];
+        [self.cards addObject:card];
+    }
+    [self drawLines];
+    for (LCAutoClickNodeCard *c in self.cards) [self.content bringSubviewToFront:c];
+}
+
+- (NSMutableDictionary *)nodeById:(NSString *)nid {
+    for (NSMutableDictionary *n in self.nodes) if ([n[@"id"] isEqualToString:nid]) return n;
+    return nil;
+}
+
+- (void)moveNode:(NSString *)nid center:(CGPoint)c {
+    NSMutableDictionary *n = [self nodeById:nid];
+    if (!n) return;
+    n[@"x"] = @(c.x - 71);
+    n[@"y"] = @(c.y - 34);
+    [self drawLines];
+}
+
+- (void)drawLines {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    UIBezierPath *failPath = [UIBezierPath bezierPath];
+    for (NSMutableDictionary *n in self.nodes) {
+        CGFloat x1 = [n[@"x"] doubleValue] + 71;
+        CGFloat y1 = [n[@"y"] doubleValue] + 68;
+        NSString *next = n[@"next"];
+        NSString *fail = n[@"failNext"];
+        NSMutableDictionary *tn = next.length ? [self nodeById:next] : nil;
+        NSMutableDictionary *fn = fail.length ? [self nodeById:fail] : nil;
+        if (tn) {
+            CGFloat x2 = [tn[@"x"] doubleValue] + 71;
+            CGFloat y2 = [tn[@"y"] doubleValue];
+            [path moveToPoint:CGPointMake(x1, y1)];
+            CGFloat midY = (y1 + y2) / 2.0;
+            [path addCurveToPoint:CGPointMake(x2, y2) controlPoint1:CGPointMake(x1, midY) controlPoint2:CGPointMake(x2, midY)];
+        }
+        if (fn) {
+            CGFloat x2 = [fn[@"x"] doubleValue] + 71;
+            CGFloat y2 = [fn[@"y"] doubleValue];
+            [failPath moveToPoint:CGPointMake(x1, y1)];
+            [failPath addLineToPoint:CGPointMake(x2, y2)];
+        }
+    }
+    self.lines.path = path.CGPath;
+    if (!self.failLines) {
+        self.failLines = [CAShapeLayer layer];
+        self.failLines.fillColor = UIColor.clearColor.CGColor;
+        self.failLines.strokeColor = [UIColor colorWithRed:0.96 green:0.62 blue:0.04 alpha:0.8].CGColor;
+        self.failLines.lineWidth = 2;
+        self.failLines.lineDashPattern = @[@5, @4];
+        [self.content.layer insertSublayer:self.failLines below:self.lines];
+    }
+    self.failLines.frame = self.content.bounds;
+    self.failLines.path = failPath.CGPath;
+}
+
+- (void)editNode:(NSString *)nid {
+    NSMutableDictionary *n = [self nodeById:nid];
+    if (!n) return;
+    self.selectedId = nid;
+    LCAutoClickNodeSettings *s = [[LCAutoClickNodeSettings alloc] initWithFrame:self.bounds node:n allNodes:self.nodes];
+    __weak typeof(self) weakSelf = self;
+    s.onCancel = ^{ [weakSelf closeSettings]; };
+    s.onSave = ^(NSMutableDictionary *node) { [weakSelf closeSettings]; [weakSelf reloadCanvas]; };
+    s.onDelete = ^(NSString *delId) {
+        [weakSelf.nodes removeObject:node];
+        for (NSMutableDictionary *other in weakSelf.nodes) {
+            if ([other[@"next"] isEqualToString:delId]) [other removeObjectForKey:@"next"];
+            if ([other[@"failNext"] isEqualToString:delId]) [other removeObjectForKey:@"failNext"];
+        }
+        [weakSelf closeSettings];
+        [weakSelf reloadCanvas];
+    };
+    self.settings = s;
+    [self addSubview:s];
+}
+
+- (void)closeSettings {
+    [self.settings removeFromSuperview];
+    self.settings = nil;
+}
+
+- (void)toolTapped:(UIButton *)b {
+    NSInteger idx = b.tag - 200;
+    if (idx == 0) [self addNode];
+    else if (idx == 1) [self.scroll setZoomScale:0.78 animated:YES];
+    else if (idx == 2) {
+        NSString *nid = self.selectedId;
+        if (!nid.length) {
+            for (NSMutableDictionary *n in self.nodes) {
+                if ([n[@"type"] isEqualToString:@"find"]) { nid = n[@"id"]; break; }
+            }
+        }
+        if (nid.length && self.onTest) self.onTest(nid);
+    } else if (idx == 3) {
+        self.tree[@"nodes"] = self.nodes;
+        if (self.onSave) self.onSave(self.tree);
+    }
+}
+
+- (void)addNode {
+    NSMutableDictionary *n = [@{
+        @"id": [NSUUID UUID].UUIDString, @"type": @"find", @"title": @"新步骤",
+        @"aliases": @[@"新步骤"], @"match": @"exact", @"region": @"full",
+        @"action": @"text", @"wait": @1.5, @"retry": @3,
+        @"x": @(40 + (self.nodes.count % 2) * 190), @"y": @(40 + (self.nodes.count % 7) * 88)
+    } mutableCopy];
+    NSMutableDictionary *selected = self.selectedId.length ? [self nodeById:self.selectedId] : nil;
+    if (selected && !selected[@"next"]) selected[@"next"] = n[@"id"];
+    else {
+        NSMutableDictionary *last = self.nodes.lastObject;
+        if (last && !last[@"next"]) last[@"next"] = n[@"id"];
+    }
+    [self.nodes addObject:n];
+    [self reloadCanvas];
+}
+
+- (void)closeTapped { if (self.onCancel) self.onCancel(); }
+
+@end

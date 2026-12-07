@@ -1,4 +1,5 @@
 #import "LCAutoClick.h"
+#import "LCAutoClickCanvas.h"
 #import "../LiveContainer/utils.h"
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -539,12 +540,25 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 @property (nonatomic, assign) NSInteger currentStepIndex;
 @property (nonatomic, assign) CFTimeInterval pendingAdvanceUntil;
 @property (nonatomic, assign) CFTimeInterval lastNoMatchPanelTime;
+@property (nonatomic, strong) NSMutableDictionary *tree;
+@property (nonatomic, copy) NSString *currentNodeId;
+@property (nonatomic, assign) NSInteger nodeRetryCount;
+@property (nonatomic, copy) NSString *pendingNextId;
+@property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
 - (void)recognizeImage:(UIImage *)image inWindow:(UIWindow *)window;
 - (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image;
 - (void)testRecognition;
+- (NSMutableDictionary *)loadTree;
+- (void)saveTree:(NSDictionary *)tree;
+- (NSMutableDictionary *)nodeById:(NSString *)nid;
+- (void)scheduleNext:(NSString *)nextId after:(double)delay;
+- (void)handleSimpleNode:(NSMutableDictionary *)node inWindow:(UIWindow *)win;
+- (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win;
+- (void)testNode:(NSString *)nodeId;
+- (void)hideCanvas;
 @end
 
 @implementation LCAutoClickOverlay
@@ -608,10 +622,15 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (void)start {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.timer) return;
+        self.tree = [self loadTree];
+        self.currentNodeId = self.tree[@"root"] ?: @"root";
+        self.nodeRetryCount = 0;
+        self.pendingAdvanceUntil = 0;
+        self.pendingNextId = nil;
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.4 target:self selector:@selector(tick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
         [self.rootVC.ball setRunning:YES];
-        LCAutoClickLog(@"engine started target=%@", [self target]);
+        LCAutoClickLog(@"tree engine started node=%@", self.currentNodeId);
     });
 }
 
@@ -626,14 +645,26 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 - (void)showDebugPanel {
     [self stop];
-    NSArray *steps = [self steps];
+    [self hideCanvas];
+    NSMutableDictionary *tree = [self loadTree];
     __weak typeof(self) weakSelf = self;
-    [self.rootVC showConfigPanelWithSteps:steps delay:[self stepDelay] onSave:^(NSString *raw, double d) {
-        NSArray *parsed = [weakSelf parseSteps:raw];
-        [weakSelf saveSteps:parsed delay:d];
-    } onTest:^{
-        [weakSelf testRecognition];
-    }];
+    LCAutoClickCanvasPanel *p = [[LCAutoClickCanvasPanel alloc] initWithFrame:self.rootVC.view.bounds
+        tree:tree
+        onSave:^(NSMutableDictionary *t) {
+            [weakSelf saveTree:t];
+            [weakSelf hideCanvas];
+            [weakSelf start];
+            [weakSelf.rootVC showPanel:@"已开始"];
+        }
+        onTest:^(NSString *nid) { [weakSelf testNode:nid]; }
+        onCancel:^{ [weakSelf hideCanvas]; }];
+    self.canvasPanel = p;
+    [self.rootVC.view addSubview:p];
+}
+
+- (void)hideCanvas {
+    [self.canvasPanel removeFromSuperview];
+    self.canvasPanel = nil;
 }
 
 - (void)toggleRunning {
@@ -653,7 +684,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.currentStepIndex = 0;
         [self start];
         NSArray *st = [self steps];
-        [self.rootVC showPanel:[NSString stringWithFormat:@"已开始\n正在找：%@", [self target]]];
+        [self.rootVC showPanel:@"已开始"];
     }
 }
 
@@ -688,27 +719,37 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     if (self.pendingAdvanceUntil > 0) {
         if (CACurrentMediaTime() < self.pendingAdvanceUntil) return;
         self.pendingAdvanceUntil = 0;
-        NSArray *st = [self steps];
-        if (st.count > 0) self.currentStepIndex = (self.currentStepIndex + 1) % (NSInteger)st.count;
+        if (self.pendingNextId.length) {
+            self.currentNodeId = self.pendingNextId;
+            self.pendingNextId = nil;
+            self.nodeRetryCount = 0;
+        }
         self.lastOCR = nil;
         self.lastSeen = nil;
-        self.lastTarget = nil;
+    }
+    if (!self.tree) self.tree = [self loadTree];
+    NSMutableDictionary *node = [self nodeById:self.currentNodeId];
+    if (!node) {
+        self.currentNodeId = self.tree[@"root"] ?: @"root";
+        node = [self nodeById:self.currentNodeId];
+        if (!node) return;
+    }
+    NSString *type = node[@"type"] ?: @"find";
+    if ([type isEqualToString:@"start"] || [type isEqualToString:@"tap"] || [type isEqualToString:@"wait"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleSimpleNode:node inWindow:[self targetWindow]];
+        });
+        return;
     }
     self.busy = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *win = [self targetWindow];
-        if (!win) {
-            self.busy = NO;
-            return;
-        }
+        if (!win) { self.busy = NO; return; }
         UIImage *image = [self captureWindow:win];
-        if (!image) {
-            self.busy = NO;
-            return;
-        }
+        if (!image) { self.busy = NO; return; }
         self.lastImage = image;
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-            [self recognizeImage:image inWindow:win];
+            [self processFindNode:node image:image window:win];
         });
     });
 }
@@ -828,13 +869,214 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     self.hitCount = 0;
     self.lastTarget = nil;
     self.enabled = YES;
+    NSMutableDictionary *tree = [LCAutoClickCanvasPanel treeFromSteps:clean];
+    [self saveTree:tree];
     [self start];
-    [self.rootVC showPanel:[NSString stringWithFormat:@"已开始\n正在找：%@", clean.firstObject]];
+    [self.rootVC showPanel:@"已开始"];
 }
 
 - (void)saveRuntimeTarget:(NSString *)target {
     if (target.length == 0) target = LCAutoClickDefaultTarget;
     [self saveSteps:@[target] delay:[self stepDelay]];
+}
+
+- (NSMutableDictionary *)loadTree {
+    NSData *data = [[NSUserDefaults standardUserDefaults] dataForKey:@"LCAutoClickTree"];
+    NSMutableDictionary *tree = nil;
+    if (data) {
+        tree = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    }
+    if (![tree isKindOfClass:NSMutableDictionary.class] || ![(NSArray *)tree[@"nodes"] count]) {
+        tree = [LCAutoClickCanvasPanel treeFromSteps:[self steps]];
+    }
+    if (!tree[@"root"]) tree[@"root"] = @"root";
+    return tree;
+}
+
+- (void)saveTree:(NSDictionary *)tree {
+    self.tree = [tree mutableCopy];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:tree options:0 error:nil];
+    if (data) {
+        [[NSUserDefaults standardUserDefaults] setObject:data forKey:@"LCAutoClickTree"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+    }
+}
+
+- (NSMutableDictionary *)nodeById:(NSString *)nid {
+    if (!nid.length) return nil;
+    if (!self.tree) self.tree = [self loadTree];
+    for (NSMutableDictionary *n in self.tree[@"nodes"]) {
+        if ([n[@"id"] isEqualToString:nid]) return n;
+    }
+    return nil;
+}
+
+- (void)scheduleNext:(NSString *)nextId after:(double)delay {
+    if (!nextId.length) {
+        [self stop];
+        [self.rootVC showPanel:@"流程结束"];
+        return;
+    }
+    self.pendingNextId = nextId;
+    self.pendingAdvanceUntil = CACurrentMediaTime() + MAX(0.1, delay);
+}
+
+- (void)handleSimpleNode:(NSMutableDictionary *)node inWindow:(UIWindow *)win {
+    if (!win) return;
+    NSString *type = node[@"type"] ?: @"find";
+    double wait = [node[@"wait"] doubleValue] ?: 1.5;
+    if ([type isEqualToString:@"tap"]) {
+        CGFloat px = [node[@"xpct"] doubleValue] * win.bounds.size.width;
+        CGFloat py = [node[@"ypct"] doubleValue] * win.bounds.size.height;
+        LCClickAtPoint(win, CGPointMake(px, py));
+        [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", node[@"title"] ?: @""]];
+    } else if ([type isEqualToString:@"wait"]) {
+        [self.rootVC showPanel:[NSString stringWithFormat:@"等待 %.1fs", wait]];
+    }
+    [self scheduleNext:node[@"next"] after:wait];
+}
+
+static CGRect LCRegionROI(NSString *region) {
+    if ([region isEqualToString:@"top"]) return CGRectMake(0, 0.52, 1, 0.44);
+    if ([region isEqualToString:@"middle"]) return CGRectMake(0, 0.28, 1, 0.44);
+    if ([region isEqualToString:@"bottom"]) return CGRectMake(0, 0.03, 1, 0.43);
+    return CGRectMake(0, 0.03, 1, 0.94);
+}
+
+- (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win {
+    NSArray *aliases = node[@"aliases"];
+    if (![aliases isKindOfClass:NSArray.class] || aliases.count == 0) aliases = @[node[@"title"] ?: @""];
+    BOOL contains = [node[@"match"] isEqualToString:@"contains"];
+    CGRect roi = LCRegionROI(node[@"region"] ?: @"full");
+
+    VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.usesLanguageCorrection = NO;
+    request.regionOfInterest = roi;
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
+    request.customWords = aliases;
+    if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
+    NSError *err = nil;
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
+    [handler performRequests:@[request] error:&err];
+    if (err) {
+        LCAutoClickLog(@"tree Vision error: %@", err.localizedDescription);
+        dispatch_async(dispatch_get_main_queue(), ^{ self.busy = NO; });
+        return;
+    }
+
+    CGFloat imgW = image.size.width, imgH = image.size.height;
+    CGFloat sx = imgW / MAX(1.0, win.bounds.size.width);
+    CGFloat sy = imgH / MAX(1.0, win.bounds.size.height);
+    NSMutableDictionary *best = nil;
+    double bestArea = 0;
+    for (VNRecognizedTextObservation *obs in request.results) {
+        NSArray<VNRecognizedText *> *tops = [obs topCandidates:1];
+        if (tops.count == 0) continue;
+        VNRecognizedText *cand = tops.firstObject;
+        if (cand.confidence < 0.50) continue;
+        NSString *nText = LCAutoClickNormalize(cand.string);
+        BOOL hit = NO;
+        for (NSString *a in aliases) {
+            NSString *nA = LCAutoClickNormalize(a);
+            if (!nA.length) continue;
+            if ([nText isEqualToString:nA]) { hit = YES; break; }
+            if (contains && nA.length >= 3 && nText.length <= nA.length + 3 && [nText containsString:nA]) { hit = YES; break; }
+        }
+        if (!hit) continue;
+        CGRect box = obs.boundingBox;
+        CGFloat w = box.size.width * imgW, h = box.size.height * imgH;
+        if (h < imgH * 0.03 || w > imgW * 0.60) continue;
+        CGFloat cx = (box.origin.x + box.size.width / 2.0) * imgW;
+        CGFloat cy = (1.0 - box.origin.y - box.size.height / 2.0) * imgH;
+        CGRect r = CGRectMake(cx - w/2, cy - h/2, w, h);
+        if (self.rootVC.ball) {
+            CGRect br = self.rootVC.ball.frame;
+            CGRect bi = CGRectMake(br.origin.x*sx, br.origin.y*sy, br.size.width*sx, br.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(r,-2,-2), bi)) continue;
+        }
+        if (self.rootVC.panel.alpha > 0.05) {
+            CGRect pr = self.rootVC.panel.frame;
+            CGRect pi = CGRectMake(pr.origin.x*sx, pr.origin.y*sy, pr.size.width*sx, pr.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(r,-2,-2), pi)) continue;
+        }
+        if (self.canvasPanel) {
+            CGRect cr = self.canvasPanel.frame;
+            CGRect ci = CGRectMake(cr.origin.x*sx, cr.origin.y*sy, cr.size.width*sx, cr.size.height*sy);
+            if (CGRectIntersectsRect(CGRectInset(r,-2,-2), ci)) continue;
+        }
+        double area = w * h;
+        if (area > bestArea) {
+            bestArea = area;
+            best = [@{@"x": @(cx), @"y": @(cy), @"text": cand.string ?: @""} mutableCopy];
+        }
+    }
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.busy = NO;
+        if (best) {
+            CGPoint p;
+            if ([node[@"action"] isEqualToString:@"fixed"] || [node[@"type"] isEqualToString:@"tap"]) {
+                p = CGPointMake([node[@"xpct"] doubleValue] * win.bounds.size.width,
+                                [node[@"ypct"] doubleValue] * win.bounds.size.height);
+            } else if ([node[@"action"] isEqualToString:@"wait"]) {
+                p = CGPointMake(win.bounds.size.width / 2, win.bounds.size.height / 2);
+            } else {
+                p = CGPointMake([best[@"x"] doubleValue], [best[@"y"] doubleValue]);
+            }
+            BOOL clicked = YES;
+            if (![node[@"action"] isEqualToString:@"wait"]) clicked = LCClickAtPoint(win, p);
+            if (clicked) {
+                [self.rootVC showPanel:[NSString stringWithFormat:@"点到了：%@", node[@"title"] ?: @""]];
+            } else {
+                [self.rootVC showPanel:@"找到了，但点不动"];
+            }
+            double wait = [node[@"wait"] doubleValue] ?: 1.5;
+            [self scheduleNext:node[@"next"] after:wait];
+            LCAutoClickLog(@"tree node %@ hit %@ at %.1f,%.1f", node[@"title"], best[@"text"], p.x, p.y);
+        } else {
+            NSInteger retryMax = [node[@"retry"] integerValue];
+            self.nodeRetryCount += 1;
+            if (self.nodeRetryCount <= retryMax) {
+                CFTimeInterval now = CACurrentMediaTime();
+                if (now - self.lastNoMatchPanelTime > 3.0) {
+                    self.lastNoMatchPanelTime = now;
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"还没找到：%@", node[@"title"] ?: @""]];
+                }
+            } else {
+                self.nodeRetryCount = 0;
+                NSString *fail = node[@"failNext"];
+                if (fail.length) {
+                    self.currentNodeId = fail;
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"走备用：%@", node[@"title"] ?: @""]];
+                } else {
+                    [self stop];
+                    [self.rootVC showPanel:[NSString stringWithFormat:@"卡住了：没找到 %@", node[@"title"] ?: @""]];
+                }
+            }
+        }
+    });
+}
+
+- (void)testNode:(NSString *)nodeId {
+    NSMutableDictionary *node = [self nodeById:nodeId];
+    if (!node) return;
+    UIWindow *win = [self targetWindow];
+    if (!win) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIImage *image = [self captureWindow:win];
+        if (!image) return;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSArray *texts = [self recognizeAllTexts:image];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSString *all = [texts componentsJoinedByString:@" | "];
+                if (all.length > 120) all = [[all substringToIndex:120] stringByAppendingString:@"…"];
+                if (!all.length) all = @"什么也没看到";
+                [self.rootVC.view bringSubviewToFront:self.rootVC.panel];
+                [self.rootVC showPanel:[NSString stringWithFormat:@"%@ 看到：%@", node[@"title"] ?: @"节点", all]];
+            });
+        });
+    });
 }
 
 - (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image {

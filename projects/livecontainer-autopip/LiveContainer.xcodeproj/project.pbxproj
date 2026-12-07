@@ -220,6 +220,7 @@
 				TweakLoader.m,
 				"UIKit+GuestHooks.m",
 				LCAutoClick.m,
+				LCAutoClickCanvas.m,
 			);
 			target = 174140392D9C0D0000F3F928 /* TweakLoader */;
 		};
