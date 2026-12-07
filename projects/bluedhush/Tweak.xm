@@ -807,7 +807,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 
 
 // ==========================================================================
-//  074R8 data-layer removal — 先验后钩（不存在就跳过，绝不编方法名）
+//  074R9 data-layer removal — 先验后钩（不存在就跳过，绝不编方法名）
 //  逐项用 class_getInstanceMethod / class_getClassMethod 校验后才装钩；结果由 BHLog 打到 BHOverlay.log
 // ==========================================================================
 
@@ -908,5 +908,117 @@ static void BHDataLog(NSString *fmt, ...) {
             }
             BHDataLog(@"mine probe: no mine collection found");
         });
+    });
+}
+
+
+// ==========================================================================
+//  074R9 data-layer wiring — 真正接线（只对 REV8 设备日志已证实存在的 5 个方法）
+//  先验后钩：运行时 class_getInstanceMethod 存在才装；不存在跳过并记日志。
+//  每个 replacement 首行记入口日志（类名 + 方法名）。
+// ==========================================================================
+
+// ---- 1) BDNearbyDataAdapter：insertBigMap... 把 originalAd / adBanner 传 nil；setAdmsArray / setOriginUserAdsArray 空实现 ----
+static IMP orig_insertBigMap;
+static void bh_insertBigMap(id self, SEL _cmd, id model, id originalAd, id adBanner, id sortType, BOOL isRefresh) {
+    BHDataLog(@"hook entry: BDNearbyDataAdapter insertBigMapAndOperation... (nil ads)");
+    if (orig_insertBigMap) ((void (*)(id, SEL, id, id, id, id, BOOL))orig_insertBigMap)(self, _cmd, model, nil, nil, sortType, isRefresh);
+}
+
+static IMP orig_setAdmsArray;
+static void bh_setAdmsArray(id self, SEL _cmd, id arr) {
+    BHDataLog(@"hook entry: BDNearbyDataAdapter setAdmsArray: (swallowed)");
+    if (orig_setAdmsArray) ((void (*)(id, SEL, id))orig_setAdmsArray)(self, _cmd, nil);
+}
+
+static IMP orig_setOriginUserAdsArray;
+static void bh_setOriginUserAdsArray(id self, SEL _cmd, id arr) {
+    BHDataLog(@"hook entry: BDNearbyDataAdapter setOriginUserAdsArray: (swallowed)");
+    if (orig_setOriginUserAdsArray) ((void (*)(id, SEL, id))orig_setOriginUserAdsArray)(self, _cmd, nil);
+}
+
+// ---- 2) BDNearbyMakeFriendsSubPageManager：%orig 后过滤 listDataSources ----
+static IMP orig_constructWithModel;
+static void bh_constructWithModel(id self, SEL _cmd, id model) {
+    BHDataLog(@"hook entry: SubPageManager p_constructWithModel:");
+    if (orig_constructWithModel) ((void (*)(id, SEL, id))orig_constructWithModel)(self, _cmd, model);
+    // 过滤 listDataSources：删 BDNearbyInsertFloor 与 is_ads != 0
+    @try {
+        id ds = [self valueForKey:@"listDataSources"];
+        if ([ds isKindOfClass:[NSMutableArray class]]) {
+            NSMutableArray *arr = (NSMutableArray *)ds;
+            NSMutableArray *keep = [NSMutableArray array];
+            for (id item in arr) {
+                NSString *cn = NSStringFromClass([item class]);
+                if ([cn containsString:@"BDNearbyInsertFloor"]) continue;
+                @try {
+                    id v = [item valueForKey:@"is_ads"];
+                    if (v && [v respondsToSelector:@selector(intValue)] && [v intValue] != 0) continue;
+                } @catch (__unused NSException *e) {}
+                [keep addObject:item];
+            }
+            if (keep.count != arr.count) {
+                BHDataLog(@"data filter: listDataSources %lu -> %lu", (unsigned long)arr.count, (unsigned long)keep.count);
+                [arr setArray:keep];
+            }
+        }
+    } @catch (__unused NSException *e) {
+        BHDataLog(@"data filter: listDataSources KVC failed");
+    }
+}
+
+static IMP orig_insertNewUerList;
+static void bh_insertNewUerList(id self, SEL _cmd, id model) {
+    BHDataLog(@"hook entry: SubPageManager insertNewUerListWithModel:");
+    if (orig_insertNewUerList) ((void (*)(id, SEL, id))orig_insertNewUerList)(self, _cmd, model);
+    @try {
+        id ds = [self valueForKey:@"listDataSources"];
+        if ([ds isKindOfClass:[NSMutableArray class]]) {
+            NSMutableArray *arr = (NSMutableArray *)ds;
+            NSMutableArray *keep = [NSMutableArray array];
+            for (id item in arr) {
+                NSString *cn = NSStringFromClass([item class]);
+                if ([cn containsString:@"BDNearbyInsertFloor"]) continue;
+                @try {
+                    id v = [item valueForKey:@"is_ads"];
+                    if (v && [v respondsToSelector:@selector(intValue)] && [v intValue] != 0) continue;
+                } @catch (__unused NSException *e) {}
+                [keep addObject:item];
+            }
+            if (keep.count != arr.count) {
+                BHDataLog(@"data filter: listDataSources %lu -> %lu", (unsigned long)arr.count, (unsigned long)keep.count);
+                [arr setArray:keep];
+            }
+        }
+    } @catch (__unused NSException *e) {
+        BHDataLog(@"data filter: listDataSources KVC failed");
+    }
+}
+
+__attribute__((constructor))
+static void BHDataLayerInstall(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        Class ad = objc_getClass("BDNearbyDataAdapter");
+        if (ad) {
+            SEL s = NSSelectorFromString(@"insertBigMapAndOperationWithModel:originalAd:adBanner:sortType:isRefresh:");
+            Method m = class_getInstanceMethod(ad, s);
+            if (m) { orig_insertBigMap = (IMP)method_getImplementation(m); method_setImplementation(m, (IMP)bh_insertBigMap); BHDataLog(@"wired: insertBigMap"); }
+            SEL s1 = NSSelectorFromString(@"setAdmsArray:");
+            Method m1 = class_getInstanceMethod(ad, s1);
+            if (m1) { orig_setAdmsArray = (IMP)method_getImplementation(m1); method_setImplementation(m1, (IMP)bh_setAdmsArray); BHDataLog(@"wired: setAdmsArray"); }
+            SEL s2 = NSSelectorFromString(@"setOriginUserAdsArray:");
+            Method m2 = class_getInstanceMethod(ad, s2);
+            if (m2) { orig_setOriginUserAdsArray = (IMP)method_getImplementation(m2); method_setImplementation(m2, (IMP)bh_setOriginUserAdsArray); BHDataLog(@"wired: setOriginUserAdsArray"); }
+        }
+        Class mgr = objc_getClass("BDNearbyMakeFriendsSubPageManager");
+        if (mgr) {
+            SEL s = NSSelectorFromString(@"p_constructWithModel:");
+            Method m = class_getInstanceMethod(mgr, s);
+            if (m) { orig_constructWithModel = (IMP)method_getImplementation(m); method_setImplementation(m, (IMP)bh_constructWithModel); BHDataLog(@"wired: p_constructWithModel"); }
+            SEL s2 = NSSelectorFromString(@"insertNewUerListWithModel:");
+            Method m2 = class_getInstanceMethod(mgr, s2);
+            if (m2) { orig_insertNewUerList = (IMP)method_getImplementation(m2); method_setImplementation(m2, (IMP)bh_insertNewUerList); BHDataLog(@"wired: insertNewUerListWithModel"); }
+        }
     });
 }
