@@ -410,3 +410,281 @@ static void BHRemoveDelegateInstall(void) {
         BHLog(@"[BHRemove] delegate patch installed (%@)", BHCurrentBuildTag());
     });
 }
+
+
+// ===================== REV12 M-2/M-4/M-5/M-6（我们自己的安装模式，不抄 F 轴 replacement 体）=====================
+
+// ---------- §1.2 M-2：BDMineHeaderView3 的 VIP 卡区（行为目标：vipCardHeight 返 0 / updateVipCardHidden 强制 YES / updateVipCard 与 layoutSubviews 藏 vipHeaderView）----------
+// 目标数字：implementation 后 +vipCardHeight 实测应为 0（基线 147.4），header 高度收到 247–252pt。
+static BOOL gR12MineVipOn(void) { return BHSwitchEnabled(BHKeyNoMineVip); }
+static BOOL gIn_r12ClassVip = NO;
+static CGFloat r12_classVipCardHeight(id self, SEL _cmd) {
+    if (gIn_r12ClassVip) { BHLog(@"[BHRemove] reentrancy blocked M-2 +vipCardHeight"); return 0.0; }
+    gIn_r12ClassVip = YES;
+
+    if (!gR12MineVipOn()) return 0.0;
+    IMP o = BHOrigIMPForInstance((id)[self class], _cmd);
+    if (!o) o = BHOrigIMPForInstance(self, _cmd);
+    CGFloat v = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+    BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v);
+    return 0.0;
+}
+static BOOL gIn_r12InstVip = NO;
+static CGFloat r12_instVipCardHeight(id self, SEL _cmd) {
+    if (gIn_r12InstVip) { BHLog(@"[BHRemove] reentrancy blocked M-2 -vipCardHeight"); return 0.0; }
+    gIn_r12InstVip = YES;
+
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (!gR12MineVipOn()) return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+    CGFloat v = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+    BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v);
+    return 0.0;
+}
+static BOOL gIn_r12UpdHidden = NO;
+static void r12_updateVipCardHidden(id self, SEL _cmd, BOOL hidden) {
+    if (gIn_r12UpdHidden) { BHLog(@"[BHRemove] reentrancy blocked M-2 -updateVipCardHidden:"); return; }
+    gIn_r12UpdHidden = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    BOOL arg = gR12MineVipOn() ? YES : hidden;
+    BHLog(@"[BHRemove] M-2 entry: -updateVipCardHidden: arg=%d -> %d", hidden, arg);
+    if (o) ((void (*)(id, SEL, BOOL))o)(self, _cmd, arg);
+    } @finally { gIn_r12UpdHidden = NO; }
+}
+
+static BOOL gIn_r12UpdCard = NO;
+static void r12_updateVipCard(id self, SEL _cmd) {
+    if (gIn_r12UpdCard) { BHLog(@"[BHRemove] reentrancy blocked M-2 -updateVipCard"); return; }
+    gIn_r12UpdCard = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (o) ((void (*)(id, SEL))o)(self, _cmd);
+    if (!gR12MineVipOn()) return;
+    UIView *vipHeaderView = nil;
+    @try { vipHeaderView = [self valueForKey:@"vipHeaderView"]; } @catch (__unused NSException *e) {}
+    if ([vipHeaderView isKindOfClass:[UIView class]]) {
+        BHLog(@"[BHRemove] M-2 entry: -updateVipCard hidden(before)=%d", vipHeaderView.hidden);
+        vipHeaderView.hidden = YES;
+    }
+    } @finally { gIn_r12UpdCard = NO; }
+}
+
+static BOOL gIn_r12Layout = NO;
+static void r12_layoutSubviews(id self, SEL _cmd) {
+    if (gIn_r12Layout) { BHLog(@"[BHRemove] reentrancy blocked M-2 -layoutSubviews"); return; }
+    gIn_r12Layout = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (o) ((void (*)(id, SEL))o)(self, _cmd);
+    if (!gR12MineVipOn()) return;
+    UIView *vipHeaderView = nil;
+    @try { vipHeaderView = [self valueForKey:@"vipHeaderView"]; } @catch (__unused NSException *e) {}
+    if ([vipHeaderView isKindOfClass:[UIView class]] && !vipHeaderView.hidden) {
+        vipHeaderView.hidden = YES;
+        BHLog(@"[BHRemove] M-2 entry: -layoutSubviews hid vipHeaderView");
+    }
+    } @finally { gIn_r12Layout = NO; }
+}
+// ---------- §1.5 M-4：身边通话模块两个 BOOL（行为目标：开关开返 NO）----------
+static BOOL gIn_r12Call = NO;
+static BOOL r12_shouldDisplayCallModule(id self, SEL _cmd) {
+    if (gIn_r12Call) { BHLog(@"[BHRemove] reentrancy blocked M-4 -shouldDisplayCallModule"); return NO; }
+    gIn_r12Call = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
+    BOOL hit = BHSwitchEnabled(BHKeyNoDatingBanner);
+    BHLog(@"[BHRemove] M-4 entry: -%@ orig=%d -> %d", NSStringFromSelector(_cmd), orig, hit ? 0 : orig);
+    return hit ? NO : orig;
+    } @finally { gIn_r12Call = NO; }
+}
+// ---------- §1.5 M-6：SuperCall banner showNsnofyView 直接吞掉（行为目标：开关开不调 orig）----------
+static BOOL gIn_r12Nsnofy = NO;
+static void r12_showNsnofyView(id self, SEL _cmd) {
+    if (gIn_r12Nsnofy) { BHLog(@"[BHRemove] reentrancy blocked M-6 -showNsnofyView"); return; }
+    gIn_r12Nsnofy = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    BOOL hit = BHSwitchEnabled(BHKeyNoDatingBanner);
+    BHLog(@"[BHRemove] M-6 entry: -[%@ showNsnofyView] swallowed=%d", NSStringFromClass([self class]), hit);
+    if (!hit && o) ((void (*)(id, SEL))o)(self, _cmd);
+    } @finally { gIn_r12Nsnofy = NO; }
+}
+// ---------- §1.8 M-5：p_sessionCallLiveHeaderIfNeeded 返 nil（最强杠杆）----------
+static BOOL gIn_r12SessHdr = NO;
+static id r12_sessionCallLiveHeaderIfNeeded(id self, SEL _cmd) {
+    if (gIn_r12SessHdr) { BHLog(@"[BHRemove] reentrancy blocked M-5 -p_sessionCallLiveHeaderIfNeeded"); return nil; }
+    gIn_r12SessHdr = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    BOOL hit = BHSwitchEnabled(BHKeyNoDatingBanner);
+    id v = hit ? nil : (o ? ((id (*)(id, SEL))o)(self, _cmd) : nil);
+    BHLog(@"[BHRemove] M-5 entry: -p_sessionCallLiveHeaderIfNeeded hit=%d -> %@", hit, v ? @"view" : @"nil");
+    return v;
+    } @finally { gIn_r12SessHdr = NO; }
+}
+// 通用安装：方法存在才 patch；orig 按定义方类存；定义方类是自己就 setImplementation，父类就 class_addMethod。
+static void BHInstallOne(Class c, NSString *selName, IMP imp, const char *types) {
+    if (!c) { BHLog(@"[BHRemove] install %@: class absent", selName); return; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) { BHLog(@"[BHRemove] install %@: absent，不做", selName); return; }
+    if (method_getImplementation(m) == imp) { BHLog(@"[BHRemove] install %@: already patched", selName); return; }
+    const char *enc = method_getTypeEncoding(m);
+    Class defCls = BHDefiningClass(c, sel);
+    BHStoreOrig(defCls, sel, method_getImplementation(m));
+    if (defCls == c) {
+        method_setImplementation(m, imp);
+    } else {
+        class_addMethod(c, sel, imp, enc ? enc : types);
+    }
+    BHLog(@"[BHRemove] install %@ on %@ (def=%@)", selName, NSStringFromClass(c), NSStringFromClass(defCls));
+}
+
+static void BHInstallClassMethodOne(Class c, NSString *selName, IMP imp, const char *types) {
+    if (!c) { BHLog(@"[BHRemove] install +%@: class absent", selName); return; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getClassMethod(c, sel);
+    if (!m) { BHLog(@"[BHRemove] install +%@: absent，不做", selName); return; }
+    Class meta = object_getClass((id)c);
+    const char *enc = method_getTypeEncoding(m);
+    Class defCls = BHDefiningClass(meta, sel);
+    BHStoreOrig(defCls, sel, method_getImplementation(m));
+    if (defCls == meta) method_setImplementation(m, imp);
+    else class_addMethod(meta, sel, imp, enc ? enc : types);
+    BHLog(@"[BHRemove] install +%@ on %@ (def=%@)", selName, NSStringFromClass(c), NSStringFromClass(defCls));
+}
+
+static void BHInstallREV12MineService(void);
+
+__attribute__((constructor))
+static void BHInstallREV12Targets(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        // M-2
+        Class mineHeader = NSClassFromString(@"BDMineHeaderView3");
+        BHInstallClassMethodOne(mineHeader, @"vipCardHeight", (IMP)r12_classVipCardHeight, "d@:");
+        BHInstallOne(mineHeader, @"vipCardHeight", (IMP)r12_instVipCardHeight, "d@:");
+        BHInstallOne(mineHeader, @"updateVipCardHidden:", (IMP)r12_updateVipCardHidden, "v@:B");
+        BHInstallOne(mineHeader, @"updateVipCard", (IMP)r12_updateVipCard, "v@:");
+        BHInstallOne(mineHeader, @"layoutSubviews", (IMP)r12_layoutSubviews, "v@:");
+
+        // M-4（两方法共用同一 replacement 语义：开关开返 NO）
+        Class topFix = NSClassFromString(@"BDNearbyTopFixView");
+        BHInstallOne(topFix, @"p_shouldDisplayCallModule", (IMP)r12_shouldDisplayCallModule, "B@:");
+        BHInstallOne(topFix, @"p_shouldShowCallModule", (IMP)r12_shouldDisplayCallModule, "B@:");
+
+        // M-6
+        Class v4 = NSClassFromString(@"BDSuperCallBannerView4");
+        BHInstallOne(v4, @"showNsnofyView", (IMP)r12_showNsnofyView, "v@:");
+        Class v3 = NSClassFromString(@"_TtC5Blued22BDSuperCallBannerView3");
+        BHInstallOne(v3, @"showNsnofyView", (IMP)r12_showNsnofyView, "v@:");
+
+        // M-5
+        Class svc = NSClassFromString(@"BDSessionViewController");
+        BHInstallOne(svc, @"p_sessionCallLiveHeaderIfNeeded", (IMP)r12_sessionCallLiveHeaderIfNeeded, "@@:");
+
+        // §1.3 M-3（必须在 BHInstallOne 定义之后调用，故放这里）
+        BHInstallREV12MineService();
+    });
+}
+
+
+// ===================== REV12 M-3：我的页服务 cell 数据层去除 =====================
+// 机制：numberOfItems 按「section→类名表」查，命中隐藏类返 0（不调 orig）；cellForItem 先调 orig 再登记 +
+//      把命中隐藏类的 cell 藏掉，并触发一次【唯一例外】的 reloadData（主队列 async + 一次性标志 + 只在命中隐藏类后）。
+//       sizeForItem 先调 orig，仅 section 0 且 VIP 高度缓存 > 0 时扣减缓存（宽度不变）——不许返 CGSizeZero。
+static NSMutableDictionary<NSNumber *, NSString *> *gR12SecClass = nil;   // section -> 最后一次见过的 cell 类名
+static CGFloat gR12VipSavedHeight = 0.0;                                  // VC2 约束手术省下的高度（0.5pt 取整）
+static BOOL gR12ReloadArmed = YES;                                        // 一次性标志（可重新武装）
+
+static BOOL gR12MineServiceOn(void) { return BHSwitchEnabled(BHKeyNoMineService); }
+
+// 11 类名 -> 我方开关：本轮真机已确认的 8 个类名走 no_mine_service；其余 3 个同语义
+static BOOL gR12IsHiddenServiceClass(NSString *cls) {
+    if (!cls.length) return NO;
+    static NSArray *names = nil;
+    if (!names) names = @[@"BDMineServiceCollectionCell", @"BDMineServiceCollectionCell3",
+                          @"BDHealthServiceCollectionCell", @"BDMenHealthCareCenterCollectionViewCell",
+                          @"BDOtherServiceCollectionCell",
+                          @"BDLiveServiceCollectionCell", @"BDLiveServiceCollectionCell3",
+                          @"BDMineBannerCell", @"BDMineBannerTwoImageCollectionViewCell",
+                          @"BDMineWalletCollectionCell", @"BDMineWalletCollectionCell3"];
+    return [names containsObject:cls];
+}
+
+// 只在命中隐藏类 cell 后触发一次 reloadData（三护栏：主队列 async / 一次性标志 / 命中隐藏类后）
+static void gR12ScheduleOneShotReload(UICollectionView *cv) {
+    if (!cv || !gR12ReloadArmed) return;
+    gR12ReloadArmed = NO;
+    UICollectionView *target = cv;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BHLog(@"[BHRemove] M-3 reloadData (one-shot, hidden-class cell hit)");
+        [target reloadData];
+        gR12ReloadArmed = YES;   // 调完重新武装
+    });
+}
+
+static BOOL gIn_r12Num = NO;
+static NSInteger r12_numberOfItems(id self, SEL _cmd, UICollectionView *cv, NSInteger section) {
+    if (gIn_r12Num) { BHLog(@"[BHRemove] reentrancy blocked M-3 -numberOfItemsInSection:"); return 0; }
+    gIn_r12Num = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    if (gR12MineServiceOn()) {
+        NSString *cls = gR12SecClass[@(section)];
+        if (cls && gR12IsHiddenServiceClass(cls)) {
+            BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld -> 0 (cls=%@)", (long)section, cls);
+            return 0;
+        }
+    }
+    return o ? ((NSInteger (*)(id, SEL, UICollectionView *, NSInteger))o)(self, _cmd, cv, section) : 0;
+    } @finally { gIn_r12Num = NO; }
+}
+static BOOL gIn_r12Cell = NO;
+static id r12_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    if (gIn_r12Cell) { BHLog(@"[BHRemove] reentrancy blocked M-3 -cellForItemAtIndexPath:"); return nil; }
+    gIn_r12Cell = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    id cell = o ? ((id (*)(id, SEL, UICollectionView *, NSIndexPath *))o)(self, _cmd, cv, ip) : nil;
+    if (cell && ip) {
+        NSString *cls = NSStringFromClass([cell class]);
+        if (!gR12SecClass) gR12SecClass = [NSMutableDictionary dictionary];
+        if (!gR12SecClass[@(ip.section)]) gR12SecClass[@(ip.section)] = cls;   // 只登记首次见到的类名
+        if (gR12MineServiceOn() && gR12IsHiddenServiceClass(cls)) {
+            [cell setHidden:YES];
+            BHLog(@"[BHRemove] M-3 entry: cellForItem hid %@ at %ld/%ld", cls, (long)ip.section, (long)ip.item);
+            gR12ScheduleOneShotReload(cv);
+        }
+    }
+    return cell;
+    } @finally { gIn_r12Cell = NO; }
+}
+static BOOL gIn_r12Size = NO;
+static CGSize r12_sizeForItem(id self, SEL _cmd, UICollectionView *cv, UICollectionViewLayout *lay, NSIndexPath *ip) {
+    if (gIn_r12Size) { BHLog(@"[BHRemove] reentrancy blocked M-3 -sizeForItemAtIndexPath:"); return CGSizeMake(1.0, 1.0); }
+    gIn_r12Size = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    CGSize sz = o ? ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))o)(self, _cmd, cv, lay, ip)
+                  : CGSizeMake(1.0, 1.0);
+    // 仅 section 0、VIP 开关开、缓存 > 0 时高度减缓存值；宽度不变。不许返 CGSizeZero。
+    if (ip && ip.section == 0 && BHSwitchEnabled(BHKeyNoMineVip) && gR12VipSavedHeight > 0.0) {
+        CGFloat nh = sz.height - gR12VipSavedHeight;
+        if (nh < 1.0) nh = 1.0;
+        BHLog(@"[BHRemove] M-3 entry: sizeForItem sec0 %.1f -> %.1f", sz.height, nh);
+        sz.height = nh;
+    }
+    return sz;
+    } @finally { gIn_r12Size = NO; }
+}
+static void BHInstallREV12MineService(void) {
+    NSArray *classes = @[@"BDMineViewController2", @"BDMineViewController3"];
+    for (NSString *n in classes) {
+        Class c = NSClassFromString(n);
+        BHInstallOne(c, @"collectionView:numberOfItemsInSection:", (IMP)r12_numberOfItems, "q@:@q");
+        BHInstallOne(c, @"collectionView:cellForItemAtIndexPath:", (IMP)r12_cellForItem, "@@:@@");
+        BHInstallOne(c, @"collectionView:layout:sizeForItemAtIndexPath:", (IMP)r12_sizeForItem, "{CGSize=dd}@:@@@");
+    }
+}
