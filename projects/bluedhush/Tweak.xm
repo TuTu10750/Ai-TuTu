@@ -807,7 +807,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 
 
 // ==========================================================================
-//  074R19 data-layer removal — 先验后钩（不存在就跳过，绝不编方法名）
+//  074R20 data-layer removal — 先验后钩（不存在就跳过，绝不编方法名）
 //  逐项用 class_getInstanceMethod / class_getClassMethod 校验后才装钩；结果由 BHLog 打到 BHOverlay.log
 // ==========================================================================
 

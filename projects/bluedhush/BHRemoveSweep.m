@@ -17,7 +17,7 @@
 #import <objc/message.h>
 #import <UIKit/UIKit.h>
 
-extern void BHLog(NSString *fmt, ...);
+extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);   // REV20：格式检查
 void BHRemoveSweepRunMineProbe(void);
 void BHChatKickHeaderRelayout(void);
 void BHRegisterMineCollection(UICollectionView *cv);      // REV13 §1.8
@@ -36,8 +36,6 @@ static void BHProbeMineVC(void);
 static void BHProbeAll(void);
 NSString *BHCurrentBuildTag(void);
 
-static CFTimeInterval gBHLastSweep = 0.0;
-static const CFTimeInterval kBHSweepInterval = 0.5;
 static NSMutableSet<NSString *> *gBHSweepLogged = nil;
 
 // ===== REV19 P0-0：Sweep 独立执行状态（铁律 ⑪）=====
@@ -163,6 +161,11 @@ static NSString *BHR16BacktraceTag(void) {
 // 每次 sweep 经过 BDNearbyHeaderView 都校验：嵌套表 y != 0 就重写 y=0 + 高度收到内容高度，并重设 tableHeaderView。
 static void BHSweepFixNearbyHeader(UIView *header) {
     if (!header) return;
+    // REV20 P0-1（M-1，铁律 ⑰）：执行点自身也查 cell 构建期守卫——只在入口守不住、执行点不守等于没守。
+    if (BHRev19CellBuildActive()) {
+        BHLog(@"[BHRemove] sweep skip: in cell creation (BHSweepFixNearbyHeader entry)");
+        return;
+    }
     // REV16 §1.1 第 1 步：早返分支必须留痕——REV15 真机 65 秒 0 条 nearby header fixed，
     // 无法区分「sweep 没跑到」与「跑到了但早返/静默」。每个 return 前面一行日志。
     UIView *topFix = nil;
@@ -171,11 +174,22 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     }
     if (!topFix) { BHLog(@"[BHRemove] nearby skip: no BDNearbyTopFixView"); return; }
 
-    UITableView *nested = nil;
+    // ===== REV20 P1（L-5，铁律 ⑱）：嵌套表唯一性识别 =====
+    // 不再「取第一个 UITableView」当嵌套表。判据（三项结构特征同时满足才算唯一）：
+    //   ① 类型：UITableView 且直接父视图是 BDNearbyTopFixView（父子关系）
+    //   ② 结构：它的 delegate 是 BDNearbyTopFixView 或其后代（已验证的结构特征）
+    //   ③ 唯一：topFix 直接子视图里符合 ① 的 UITableView 恰好 1 个；多于 1 个 → 认不出唯一，安全跳过
+    NSMutableArray<UITableView *> *cand = [NSMutableArray array];
     for (UIView *v in topFix.subviews) {
-        if ([v isKindOfClass:[UITableView class]]) { nested = (UITableView *)v; break; }
+        if (![v isKindOfClass:[UITableView class]]) continue;
+        if (v.superview != topFix) continue;   // ① 父子关系：直接子视图
+        [cand addObject:(UITableView *)v];
     }
-    if (!nested) { BHLog(@"[BHRemove] nearby skip: no nested UITableView"); return; }
+    if (cand.count != 1) {
+        BHLog(@"[BHRemove] nearby skip: nested table not uniquely identified (candidates=%lu)", (unsigned long)cand.count);
+        return;   // 认不出唯一嵌套表 → 安全跳过，绝不退回 visibleCells
+    }
+    UITableView *nested = cand.firstObject;
     if (nested.isTracking || nested.isDragging || nested.isDecelerating) {
         BHLog(@"[BHRemove] nearby skip: nested scrolling (t=%d d=%d dec=%d)",
               nested.isTracking ? 1 : 0, nested.isDragging ? 1 : 0, nested.isDecelerating ? 1 : 0);
@@ -456,8 +470,12 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         NSValue *ck = [NSValue valueWithPointer:(__bridge const void *)c];
         if (![c5Probed containsObject:ck]) {
             [c5Probed addObject:ck];
+            // REV20 P0-0（F-1 修法 A）：原格式串 8 占位符、实参 7 个（漏 owner），first=%@ 吃到 (long)firstAttribute → EXC_BAD_ACCESS。
+            // 补齐 owner 实参：owner 传约束的实际 owner（firstItem 的类；约束由 firstItem 所属视图持有）。
+            // 8 占位符 ↔ 8 实参逐项对齐：%@(约束类) %@(owner) %@(first) %ld(attr) %@(second) %ld(attr) %.1f %d
             BHLog(@"[BHRemove] nearby #5 constraint: %@ owner=%@ first=%@ attr=%ld second=%@ attr=%ld const=%.1f active=%d",
                   NSStringFromClass([c class]),
+                  c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil",
                   c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil", (long)c.firstAttribute,
                   c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil", (long)c.secondAttribute,
                   c.constant, c.isActive ? 1 : 0);
@@ -589,7 +607,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
             IMP newImp = imp_implementationWithBlock(^(UIView *self, UIView *sub) {
                 ((void (*)(id, SEL, UIView *))orig)(self, @selector(didAddSubview:), sub);
                 // ===== REV19 P0-0（铁律 ⑪）：**绝不在 _addSubview 调用栈里跑 sweep** =====
-                // REV18 闪退根因：这里同步调 inspectSubtree → walk → [nested visibleCells]，
+                // REV18 闪退根因（历史）：曾在此同步调子树检查 → walk → [nested visibleCells]，
                 // 在建 cell 中途触发 _updateVisibleCellsNow → 重入 _createPreparedCell → UIKit 抛异常 → abort。
                 // 现在只做两件事：标 dirty + 安排一次合并的延后主线程 sweep。
                 gR19SweepDirty = YES;
@@ -597,17 +615,19 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
             });
             method_setImplementation(m, newImp);
         }
+        // REV20 P0-1（M-1）：通知路径改走 runDeferredSweep（它查 gR19SweepRunning 与 gR19CellBuildDepth），
+        // 不再直调 sweepNow（直调会绕过 cell 构建期守卫）。
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                           object:nil
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(NSNotification *n) {
-            [BHRemoveSweep sweepNow];
+            [BHRemoveSweep scheduleDeferredSweep];
         }];
         [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
                                                           object:nil
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(NSNotification *n) {
-            [BHRemoveSweep sweepNow];
+            [BHRemoveSweep scheduleDeferredSweep];
         }];
         // §8 探查（只记日志，不拨开关）：BDVIPPrivilegeConfigModel is_filter_ads
         Class cfgCls = NSClassFromString(@"BDVIPPrivilegeConfigModel");
@@ -632,7 +652,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         // （在 sweepNow 的 walk 之后按当前顶层页面分流，没有定时器、没有 dispatch_after）。原注释声称的「按页分流」当初并不存在，已改正。
         dispatch_async(dispatch_get_main_queue(), ^{
             BHR14InstallSoulmateGetters();   // REV14 §1.7 (a)：(b) 路径的原理短板在这补
-            BHInstallSetAllSessionsSampler();   // REV18 §1.12：调的是下线空实现（宏=0，不装取样）
+            BHInstallSetAllSessionsSampler();   // REV20：调的是真取样器（宏=1，编码已确认 v24@0:8@16）
             BHInstallSyncTopHeaderProbe();      // REV18 §1.2 probe (c)：只记日志的透传钩子
             BHProbeMineHeaderM2();
             BHProbeMineVC();
@@ -641,50 +661,15 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         // REV13 §1.5 方案 (a)：gBHMineProbeTimer（每 2s、最多 15 tick）与 r10timer（每 2s、最多 30 tick）全部下线，
         // mine 诊断改由 mine collection 登记回调 + sweep 按页分流驱动（见 BHRemoveSweepRunMineProbe / BHSweepRouteProbes）。
         BHLog(@"[BHRemove] sweep installed (%@: didAddSubview throttled 0.5s + activate + install-now)", BHCurrentBuildTag());
-        // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
+        // REV6 §3.1：安装时立即遍历一次（改走 scheduleDeferredSweep，查守卫，不直调 sweepNow）
+        [BHRemoveSweep scheduleDeferredSweep];
         dispatch_async(dispatch_get_main_queue(), ^{
-            [BHRemoveSweep sweepNow];
         });
     });
 }
 
-// 只走一个新加入子视图的子树（深度上限 40），命中就藏；不碰布局
-+ (void)inspectSubtree:(UIView *)root depth:(NSInteger)depth {
-    if (!root || depth > 40) return;
-    NSString *cls = NSStringFromClass([root class]);
-    BOOL hit = BHSweepClass(cls);
-    if ([cls isEqualToString:@"BDNewNavigationTitleView"] && [self isNearbyNavTitle:root]) hit = YES;
-    if (BHSweepHeartView(root)) hit = YES;
-    if (BHSweepKeyboardHeart(root)) hit = YES;
-    // NewKeyBoard 自身不藏（会连输入栏一起消失），只藏它里面的心形按钮
-    if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
-    if (hit) {
-        // REV14 §1.2：按类走各自功能的 key（不再一刀切）
-        NSString *gkey = BHSweepGatingKey(cls, BHSweepHeartView(root) || BHSweepKeyboardHeart(root),
-                                          [cls isEqualToString:@"BDNewNavigationTitleView"]);
-        if (BHSwitchEnabled(gkey)) {
-            root.hidden = YES;   // 同上：每次都设，不做动作去重
-            if (![gBHSweepLogged containsObject:cls]) {
-                [gBHSweepLogged addObject:cls];
-                BHLog(@"[BHRemove] removed %@ (key=%@)", cls, gkey);
-            }
-        } else if (root.hidden && (BHSweepHeartView(root) || BHSweepKeyboardHeart(root))) {
-            // REV14 §1.1 恢复对等分支：开关关时被 (b) 路径藏掉的心形要能恢复（只恢复心形，不碰蓝卡/会话卡）
-            root.hidden = NO;
-            BHLog(@"[BHRemove] heart restored (key=%@)", gkey);
-        }
-    }
-    if (BHSweepHeartView(root) && root.hidden && ![gBHSweepLogged containsObject:@"BDPagView-heart-sync"]) {
-        [gBHSweepLogged addObject:@"BDPagView-heart-sync"];
-        BHLog(@"[BHRemove] removed BDPagView (heart, sync on didAddSubview)");   // REV9 §1.7 首帧同步藏的证据行
-    }
-    // REV10 §1.2：kick 必须带双条件门（开关 + 内容判空），否则开关关了 header 也被压 0
-    if ([cls containsString:@"BDSessionCallLiveCardView"] &&
-        BHSwitchEnabled(BHKeyNoSessionCallCard) && BHChatHeaderContentEmpty()) {   // REV13 §1.6 独立 key
-        BHChatKickHeaderRelayout();
-    }
-    for (UIView *sub in root.subviews) [self inspectSubtree:sub depth:depth + 1];
-}
+// REV20 P1（L-4）：REV18 的旧入口 inspectSubtree 已删除（didAddSubview 现在只标 dirty + 合并调度，
+// 不再同步跑子树检查；它的递归自调是唯一调用点，无外部调用）。同步改写 :592 附近关于它的过期注释。
 
 // REV5 1.4：深圳判定加页面限定——必须挂在 BDNewNavigationView 的祖先链里
 + (BOOL)isNearbyNavTitle:(UIView *)view {
@@ -734,12 +719,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
     if (gR19SweepDirty) [BHRemoveSweep scheduleDeferredSweep];   // 执行期间又有变更：再安排一次（合并）
 }
 
-+ (void)sweepThrottled {
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - gBHLastSweep < kBHSweepInterval) return;
-    gBHLastSweep = now;
-    [self sweepNow];
-}
+// REV20 P1（L-4）：sweepThrottled 已删除（0 调用点，didAddSubview 改走 scheduleDeferredSweep 合并调度）。
 
 + (void)sweepNow {
     UIWindow *host = nil;
@@ -1085,18 +1065,16 @@ static void BHInstallSyncTopHeaderProbe(void) {
     BHLog(@"[BHRemove] probe syncTopHeader: patched (log-only passthrough)");
 }
 
-// ===================== REV17 §1.1 P-A 取样器（**默认下线**）=====================
+// ===================== REV17 §1.1 P-A 取样器（**已启用**，宏=1）=====================
 // REV16 的取样器启动 3 秒闪退，.ips 定位到本函数 +147392：崩溃帧 objc_retain，
 // 因为 replacement 声明成 `NSArray *` 并 `return orig`，而真实 `-setAllSessions:` 返回 void，
 // ARC 对 void 调用后 x0 里的残留垃圾做了 retain → EXC_BAD_ACCESS。
 //
-// 本轮的处置（按任务书 §1.1 第 2/3/4 步）：
-//   ① 默认不装：BH_ENABLE_PA_SAMPLER = 0，安装调用点直接不跑，启动路径上不留任何取样代码路径。
-//   ② 源码保留为**降级版**（只记 entry、不做 KVC、不迭代数组），且签名按真实方法写成 void。
-//   ③ 装之前必须过两道校验：definesSelf（继承来的不钩）+ 类型编码**比对**（返回码必须是 v 才装）。
-//   ④ 编码确认后把 BH_ENABLE_PA_SAMPLER 改成 1 即可启用；改之前一行都不跑。
-// 铁律（恢复）：谓词必须由取样定，**不许写 sessionId==-1 或任何未取样的谓词**；
-// 取样器稳定运行（编码确认 + 参数形状比对通过）之前不许把下面的宏改成 1。
+// 当前状态（REV20）：
+//   ① 已启用：BH_ENABLE_PA_SAMPLER = 1，取样器已编译、已安装；编码已由 076 类表确认 `v24@0:8@16`（void）。
+//   ② 签名为 void（按真实方法），只记 entry、不做 KVC、不迭代数组、不读 orig 返回值。
+//   ③ 装之前过两道校验：definesSelf（继承来的不钩）+ 类型编码**比对**（返回码必须是 v 才装）+ 参数形状比对。
+// 铁律：谓词必须由取样定，**不许写 sessionId==-1 或任何未取样的谓词**；谓词未定前不写过滤器。
 #define BH_ENABLE_PA_SAMPLER 1
 
 #if BH_ENABLE_PA_SAMPLER

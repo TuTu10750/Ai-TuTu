@@ -7,7 +7,6 @@ typedef NSUInteger BHGroupType;
 @interface BHRemoveSweep : NSObject
 + (void)install;
 + (void)sweepNow;
-+ (void)sweepThrottled;
 @end
 
 // REV8 §1.3：安装日志统一读这里，避免连续几轮写死旧 tag 文案
