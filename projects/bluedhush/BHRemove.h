@@ -24,7 +24,6 @@ void BHChatKickHeaderRelayout(void);
                  indexPath:(NSIndexPath *)ip
                  container:(UICollectionView *)cv;
 + (BOOL)isTargetIndexPath:(NSIndexPath *)ip container:(UIView *)container;
-+ (BOOL)isEmptyPlainCellAtIndexPath:(NSIndexPath *)ip container:(UITableView *)tv;
 
 + (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip;
 + (void)purgeIfDirty:(NSIndexPath *)ip container:(UIView *)container;
