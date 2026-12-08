@@ -1235,6 +1235,7 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
 @property (nonatomic, strong) LCAutoClickNodeSettings *settings;
 @property (nonatomic, strong) LCAutoClickKeywordCard *keywordCard;
 @property (nonatomic, strong) LCAutoClickGlobalWordsPanel *globalWordsPanel;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *linkButtons;
 @property (nonatomic, strong) NSMutableDictionary *planStore;
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plans;
 @property (nonatomic, copy) NSString *activePlanId;
@@ -1495,6 +1496,9 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
 }
 
 - (void)drawLines {
+    for (UIButton *b in self.linkButtons) [b removeFromSuperview];
+    if (!self.linkButtons) self.linkButtons = [NSMutableArray array];
+    [self.linkButtons removeAllObjects];
     UIBezierPath *path = [UIBezierPath bezierPath];
     UIBezierPath *failPath = [UIBezierPath bezierPath];
     for (NSMutableDictionary *n in self.nodes) {
@@ -1510,6 +1514,22 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
             [path moveToPoint:CGPointMake(x1, y1)];
             CGFloat midY = (y1 + y2) / 2.0;
             [path addCurveToPoint:CGPointMake(x2, y2) controlPoint1:CGPointMake(x1, midY) controlPoint2:CGPointMake(x2, midY)];
+
+            // 连线中点：小节点，填「点完上一节点后等几秒才点下一个」
+            CGFloat lw = [n[@"linkWait"] doubleValue];
+            UIButton *lb = [UIButton buttonWithType:UIButtonTypeCustom];
+            lb.frame = CGRectMake((x1 + x2) / 2.0 - 13, (y1 + y2) / 2.0 - 9, 26, 18);
+            lb.backgroundColor = lw > 0 ? LCBlue() : LCPaper();
+            lb.layer.cornerRadius = 9;
+            lb.layer.borderWidth = 1.6;
+            lb.layer.borderColor = LCInk().CGColor;
+            lb.titleLabel.font = [UIFont boldSystemFontOfSize:9];
+            [lb setTitleColor:(lw > 0 ? UIColor.whiteColor : LCInkSoft()) forState:UIControlStateNormal];
+            [lb setTitle:(lw > 0 ? [NSString stringWithFormat:@"%.0fs", lw] : @"+") forState:UIControlStateNormal];
+            lb.accessibilityIdentifier = n[@"id"];
+            [lb addTarget:self action:@selector(linkWaitTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [self.content addSubview:lb];
+            [self.linkButtons addObject:lb];
         }
         if (fn) {
             CGFloat x2 = [fn[@"x"] doubleValue] + 55;
@@ -1529,6 +1549,35 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
     }
     self.failLines.frame = self.content.bounds;
     self.failLines.path = failPath.CGPath;
+}
+
+- (void)linkWaitTapped:(UIButton *)b {
+    NSString *nid = b.accessibilityIdentifier;
+    NSMutableDictionary *n = [self nodeById:nid];
+    if (!n) return;
+    __weak typeof(self) ws = self;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"连线等待"
+        message:@"上一节点点完后，等几秒才点下一个" preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.keyboardType = UIKeyboardTypeDecimalPad;
+        tf.text = [NSString stringWithFormat:@"%.1f", [n[@"linkWait"] doubleValue]];
+        tf.placeholder = @"秒（0 = 不用等）";
+    }];
+    [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [n removeObjectForKey:@"linkWait"];
+        [ws drawLines];
+        [ws saveActivePlanTree];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        double v = [ac.textFields.firstObject.text doubleValue];
+        if (v > 0) n[@"linkWait"] = @(MIN(60.0, v));
+        else [n removeObjectForKey:@"linkWait"];
+        [ws drawLines];
+        [ws saveActivePlanTree];
+    }]];
+    UIViewController *vc = self.window.rootViewController;
+    if (vc) [vc presentViewController:ac animated:YES completion:nil];
 }
 
 - (void)showKeywordCard:(NSString *)nid {

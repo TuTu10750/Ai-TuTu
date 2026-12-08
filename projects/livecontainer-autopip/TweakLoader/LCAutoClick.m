@@ -1264,6 +1264,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     } else if ([type isEqualToString:@"wait"]) {
         [self.rootVC showPanel:[NSString stringWithFormat:@"等待 %.1fs", wait]];
     }
+    wait += [node[@"linkWait"] doubleValue];   // 连线上设置的额外等待
     [self scheduleNext:[self nextIdForNode:node] after:wait];
 }
 
@@ -1424,7 +1425,7 @@ static CGRect LCRegionROI(NSString *region) {
         }
         if (clicked) [self.rootVC.ball burstSuperSaiyan];
         LCAutoClickLog(@"color hit %@ at %.0f,%.0f pixels=%ld", node[@"colorHex"], p.x, p.y, cnt);
-        double wait = [node[@"wait"] doubleValue] ?: 1.5;
+        double wait = ([node[@"wait"] doubleValue] ?: 1.5) + [node[@"linkWait"] doubleValue];
         [self scheduleNext:[self nextIdForNode:node] after:wait];
     });
 }
@@ -1594,7 +1595,7 @@ static CGRect LCRegionROI(NSString *region) {
                     [self.rootVC showPanel:[NSString stringWithFormat:@"命中 %ld %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"] ?: @""]];
                 }
             } else [self.rootVC showPanel:@"命中·点不动"];
-            double wait = [bestNode[@"wait"] doubleValue] ?: 1.5;
+            double wait = ([bestNode[@"wait"] doubleValue] ?: 1.5) + [bestNode[@"linkWait"] doubleValue];
             [self scheduleNext:[self nextIdForNode:bestNode] after:wait];
             LCAutoClickLog(@"tree skip->step%ld %@ hit %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"], best[@"text"]);
         } else {
