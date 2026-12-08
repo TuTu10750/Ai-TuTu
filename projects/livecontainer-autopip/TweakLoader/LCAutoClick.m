@@ -735,7 +735,6 @@ static UIImage *LCBallImage(NSString *b64) {
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 @property (nonatomic, strong) UIWindow *cachedHostWindow;
 @property (nonatomic, assign) BOOL userStarted;
-@property (nonatomic, strong) NSMutableDictionary *mustClickAt;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -836,7 +835,6 @@ static UIImage *LCBallImage(NSString *b64) {
         self.battleMode = NO;
         self.battleMissCount = 0;
         self.lastBattleCheck = 0;
-        self.mustClickAt = [NSMutableDictionary dictionary];
         [self.rootVC.ball setBattle:NO];
         [self.rootVC.ball setSuperSaiyan:NO];
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
@@ -1519,10 +1517,7 @@ static CGRect LCRegionROI(NSString *region) {
             }
             NSInteger mustRank = LCGlobalWordRank(@"must", nText);
             if (mustRank >= 0) {
-                // 点过就冷却 8 秒，期间绝不再点，直接轮到下一个必点词（防止 OCR 闪烁导致来回点）
-                NSNumber *lastT = self.mustClickAt[@(mustRank)];
-                BOOL cooled = lastT && (CACurrentMediaTime() - lastT.doubleValue < 8.0);
-                if (!cooled && mustRank < bestMustRank) {
+                if (mustRank < bestMustRank) {
                     bestMustRank = mustRank;
                     bestMust = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @"", @"rank": @(mustRank)} mutableCopy];
                 }
@@ -1567,8 +1562,7 @@ static CGRect LCRegionROI(NSString *region) {
             BOOL ok = LCClickAtPoint(win, p);
             [self.rootVC.ball burstSuperSaiyan];
             NSNumber *rk = bestMust[@"rank"] ?: @(0);
-            if (!self.mustClickAt) self.mustClickAt = [NSMutableDictionary dictionary];
-            self.mustClickAt[rk] = @(CACurrentMediaTime());
+            self.pendingAdvanceUntil = CACurrentMediaTime() + 1.5;   // 点完后等，跟节点同一节拍
             [self.rootVC showPanel:[NSString stringWithFormat:@"必点 %ld %@", (long)([rk integerValue] + 1), bestMust[@"text"] ?: @""]];
             LCAutoClickLog(@"global must click rank=%ld %@ ok=%d", (long)([rk integerValue] + 1), bestMust[@"text"], ok);
             return;

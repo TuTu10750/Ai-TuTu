@@ -575,8 +575,8 @@ static NSString *LCNodeRegionText(NSString *r) {
     _waitField = [[UITextField alloc] init];
     _retryField = [[UITextField alloc] init];
     [row2 addArrangedSubview:[self fieldStack:@"第几步" field:_orderField value:[NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 1)]]];
-    [row2 addArrangedSubview:[self fieldStack:@"等(秒)" field:_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]]];
-    [row2 addArrangedSubview:[self fieldStack:@"重试" field:_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]]];
+    [row2 addArrangedSubview:[self fieldStack:@"点完后等(秒)" field:_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]]];
+    [row2 addArrangedSubview:[self fieldStack:@"找不到重试" field:_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]]];
     [_stack addArrangedSubview:row2];
 
     // X/Y + 取点
