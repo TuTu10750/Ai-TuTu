@@ -943,7 +943,8 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
         preview.numberOfLines = 2;
         preview.font = [UIFont systemFontOfSize:10.5];
         preview.textColor = LCInk();
-        preview.text = ws.count ? [ws componentsJoinedByString:@" / "] : @"点此添加…";
+        NSString *joiner = [cat isEqualToString:@"must"] ? @" › " : @" / ";
+        preview.text = ws.count ? [ws componentsJoinedByString:joiner] : @"点此添加…";
         if (!ws.count) preview.textColor = LCMuted();
         [card addSubview:preview];
         UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(card.frame.size.width - 42, 8, 34, 20)];
@@ -1001,7 +1002,9 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
     [box addSubview:back];
 
     UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(70, 6, b.size.width - 84, 26)];
-    t.text = [NSString stringWithFormat:@"%@ · 每行或 / 分隔", meta[0]];
+    t.text = [cat isEqualToString:@"must"]
+        ? [NSString stringWithFormat:@"%@ · 从上到下依次优先", meta[0]]
+        : [NSString stringWithFormat:@"%@ · 每行或 / 分隔", meta[0]];
     t.font = [UIFont boldSystemFontOfSize:12.5];
     t.textColor = meta[1];
     [box addSubview:t];

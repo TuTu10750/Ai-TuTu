@@ -247,6 +247,7 @@ static UIImage *LCBallImage(NSString *b64) {
 @property (nonatomic, assign) NSInteger ssjToken;
 @property (nonatomic, assign) CGPoint panStart;
 @property (nonatomic, assign) BOOL moved;
+@property (nonatomic, assign) CGFloat maxMove;
 - (void)setBattle:(BOOL)battle;
 - (void)setSuperSaiyan:(BOOL)on;
 - (void)burstSuperSaiyan;
@@ -304,8 +305,10 @@ static UIImage *LCBallImage(NSString *b64) {
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [self addGestureRecognizer:pan];
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
-    lp.minimumPressDuration = 0.5;
+    lp.minimumPressDuration = 0.45;
+    lp.allowableMovement = 44;   // 手抖不算拖动，长按更稳
     [self addGestureRecognizer:lp];
+    [tap requireGestureRecognizerToFail:lp];   // 长按后不再误触发开关
     return self;
 }
 
@@ -482,7 +485,7 @@ static UIImage *LCBallImage(NSString *b64) {
 }
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)lp {
-    if (lp.state == UIGestureRecognizerStateBegan && !self.moved) {
+    if (lp.state == UIGestureRecognizerStateBegan && self.maxMove < 16) {
         [[LCAutoClickOverlay shared] showDebugPanel];
     }
 }
@@ -491,9 +494,12 @@ static UIImage *LCBallImage(NSString *b64) {
     if (pan.state == UIGestureRecognizerStateBegan) {
         self.panStart = [pan translationInView:self.superview];
         self.moved = NO;
+        self.maxMove = 0;
     }
     CGPoint d = [pan translationInView:self.superview];
-    if (fabs(d.x - self.panStart.x) > 6 || fabs(d.y - self.panStart.y) > 6) self.moved = YES;
+    CGFloat dx = fabs(d.x - self.panStart.x), dy = fabs(d.y - self.panStart.y);
+    self.maxMove = MAX(self.maxMove, MAX(dx, dy));
+    if (dx > 6 || dy > 6) self.moved = YES;
     self.center = CGPointMake(self.center.x + d.x - self.panStart.x, self.center.y + d.y - self.panStart.y);
     [pan setTranslation:CGPointZero inView:self.superview];
     self.panStart = CGPointZero;
@@ -729,6 +735,7 @@ static UIImage *LCBallImage(NSString *b64) {
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 @property (nonatomic, strong) UIWindow *cachedHostWindow;
 @property (nonatomic, assign) BOOL userStarted;
+@property (nonatomic, strong) NSMutableDictionary *mustClickAt;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -1276,6 +1283,19 @@ static BOOL LCGlobalTextHit(NSString *cat, NSString *normalizedText) {
     return NO;
 }
 
+// 必点词顺序：返回该词在列表中的序号（0 最高优先），未命中返回 -1
+static NSInteger LCGlobalWordRank(NSString *cat, NSString *normalizedText) {
+    if (normalizedText.length == 0) return -1;
+    NSArray *list = LCGlobalWords(cat);
+    for (NSInteger i = 0; i < (NSInteger)list.count; i++) {
+        NSString *n = LCAutoClickNormalize(list[i]);
+        if (!n.length) continue;
+        if ([normalizedText isEqualToString:n]) return i;
+        if (n.length >= 2 && [normalizedText containsString:n]) return i;
+    }
+    return -1;
+}
+
 static CGRect LCRegionROI(NSString *region) {
     if ([region isEqualToString:@"top"]) return CGRectMake(0, 0.52, 1, 0.44);
     if ([region isEqualToString:@"middle"]) return CGRectMake(0, 0.28, 1, 0.44);
@@ -1461,6 +1481,7 @@ static CGRect LCRegionROI(NSString *region) {
     NSMutableDictionary *bestNode = nil;
     NSMutableDictionary *best = nil;
     NSMutableDictionary *bestMust = nil;
+    NSInteger bestMustRank = NSIntegerMax;
     NSInteger bestOrder = -1;
     double bestScore = -1;
 
@@ -1492,9 +1513,16 @@ static CGRect LCRegionROI(NSString *region) {
                 LCAutoClickLog(@"global noclk skip: %@", candText.string);
                 continue;
             }
-            BOOL mustHit = LCGlobalTextHit(@"must", nText);
-            if (mustHit && !bestMust) {
-                bestMust = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @""} mutableCopy];
+            NSInteger mustRank = LCGlobalWordRank(@"must", nText);
+            BOOL mustHit = (mustRank >= 0);
+            if (mustHit) {
+                // 已点过的必点词短暂冷却，让位给下一个（同页两个都出现时按序推进）
+                NSNumber *lastT = self.mustClickAt[@(mustRank)];
+                BOOL cooled = lastT && (CACurrentMediaTime() - lastT.doubleValue < 2.6);
+                if (!cooled && mustRank < bestMustRank) {
+                    bestMustRank = mustRank;
+                    bestMust = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @"", @"rank": @(mustRank)} mutableCopy];
+                }
             }
             for (NSMutableDictionary *candNode in cands) {
                 NSString *region = candNode[@"region"] ?: @"full";
@@ -1516,7 +1544,8 @@ static CGRect LCRegionROI(NSString *region) {
                 NSInteger order = [candNode[@"order"] integerValue];
                 double area = w * h;
                 // 必点：无视 order、区域、节点归属，最高优先级直接点
-                double score = (mustHit ? 1.0e12 : 0.0) + order * 1000000.0 + (inRegion ? 500000.0 : 0.0) + area;
+                double mustBoost = (mustRank >= 0) ? (1.0e12 - mustRank * 1.0e10) : 0.0;
+                double score = mustBoost + order * 1000000.0 + (inRegion ? 500000.0 : 0.0) + area;
                 if (score > bestScore) {
                     bestScore = score;
                     bestOrder = order;
@@ -1534,8 +1563,11 @@ static CGRect LCRegionROI(NSString *region) {
             CGPoint p = CGPointMake([bestMust[@"x"] doubleValue] / sx, [bestMust[@"y"] doubleValue] / sy);
             BOOL ok = LCClickAtPoint(win, p);
             [self.rootVC.ball burstSuperSaiyan];
-            [self.rootVC showPanel:[NSString stringWithFormat:@"必点 %@", bestMust[@"text"] ?: @""]];
-            LCAutoClickLog(@"global must click: %@ ok=%d", bestMust[@"text"], ok);
+            NSNumber *rk = bestMust[@"rank"] ?: @(0);
+            if (!self.mustClickAt) self.mustClickAt = [NSMutableDictionary dictionary];
+            self.mustClickAt[rk] = @(CACurrentMediaTime());
+            [self.rootVC showPanel:[NSString stringWithFormat:@"必点 %ld %@", (long)([rk integerValue] + 1), bestMust[@"text"] ?: @""]];
+            LCAutoClickLog(@"global must click rank=%ld %@ ok=%d", (long)([rk integerValue] + 1), bestMust[@"text"], ok);
             return;
         }
         if (bestNode && best) {
