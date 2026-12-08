@@ -250,6 +250,100 @@ static NSString *LCNodeRegionText(NSString *r) {
 }
 
 @end
+#pragma mark - Color picker
+
+@interface LCAutoColorPicker : UIView
+@property (nonatomic, copy) void (^onPick)(NSString *hex);
+@property (nonatomic, copy) void (^onCancel)(void);
+@property (nonatomic, strong) UIImage *image;
+@property (nonatomic, strong) UILabel *hint;
+@property (nonatomic, strong) UIView *preview;
+@end
+
+@implementation LCAutoColorPicker
+
+- (instancetype)initWithFrame:(CGRect)frame image:(UIImage *)image {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.image = image;
+    self.backgroundColor = UIColor.blackColor;
+    UIImageView *bg = [[UIImageView alloc] initWithFrame:self.bounds];
+    bg.image = image;
+    bg.contentMode = UIViewContentModeScaleToFill;
+    [self addSubview:bg];
+
+    _hint = [[UILabel alloc] initWithFrame:CGRectMake(12, frame.size.height - 96, frame.size.width - 24, 52)];
+    _hint.backgroundColor = LCInk();
+    _hint.textColor = LCPaper();
+    _hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    _hint.textAlignment = NSTextAlignmentCenter;
+    _hint.numberOfLines = 2;
+    _hint.layer.cornerRadius = 12;
+    _hint.layer.borderWidth = 2;
+    _hint.layer.borderColor = LCGold().CGColor;
+    _hint.layer.masksToBounds = YES;
+    _hint.text = @"点画面任意位置取颜色\n点此提示条取消";
+    [self addSubview:_hint];
+
+    _preview = [[UIView alloc] initWithFrame:CGRectMake(16, 60, 44, 44)];
+    _preview.backgroundColor = UIColor.clearColor;
+    _preview.layer.cornerRadius = 22;
+    _preview.layer.borderWidth = 3;
+    _preview.layer.borderColor = UIColor.whiteColor.CGColor;
+    [self addSubview:_preview];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    [self addGestureRecognizer:tap];
+    return self;
+}
+
+- (NSString *)hexAtPoint:(CGPoint)pt {
+    if (!self.image) return nil;
+    CGFloat sx = self.image.size.width / MAX(1.0, self.bounds.size.width);
+    CGFloat sy = self.image.size.height / MAX(1.0, self.bounds.size.height);
+    CGPoint ip = CGPointMake(pt.x * sx, pt.y * sy);
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat defaultFormat];
+    f.scale = 1.0; f.opaque = NO;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(1, 1) format:f];
+    UIImage *one = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [self.image drawAtPoint:CGPointMake(-ip.x, -ip.y)];
+    }];
+    CGImageRef cg = one.CGImage;
+    if (!cg) return nil;
+    unsigned char buf[4] = {0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(buf, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), cg);
+    CGContextRelease(ctx); CGColorSpaceRelease(cs);
+    return [NSString stringWithFormat:@"#%02X%02X%02X", buf[0], buf[1], buf[2]];
+}
+
+- (void)tapped:(UITapGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self];
+    if (CGRectContainsPoint(self.hint.frame, p)) {
+        if (self.onCancel) self.onCancel();
+        [self removeFromSuperview];
+        return;
+    }
+    NSString *hex = [self hexAtPoint:p];
+    if (hex) {
+        self.preview.backgroundColor = [self colorFromHex:hex];
+        self.hint.text = [NSString stringWithFormat:@"已取 %@  再点确认", hex];
+        if (self.onPick) self.onPick(hex);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self removeFromSuperview];
+        });
+    }
+}
+
+- (UIColor *)colorFromHex:(NSString *)hex {
+    NSString *h = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    unsigned int rgb = 0;
+    if (h.length >= 6) { NSScanner *sc = [NSScanner scannerWithString:h]; [sc scanHexInt:&rgb]; }
+    return [UIColor colorWithRed:((rgb>>16)&0xFF)/255.0 green:((rgb>>8)&0xFF)/255.0 blue:(rgb&0xFF)/255.0 alpha:1.0];
+}
+
+@end
 #pragma mark - Node picker
 
 @interface LCAutoClickNodePickerView : UIView
@@ -371,6 +465,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 40)];
     bar.backgroundColor = LCInk();
+    LCApplyHeader(bar);
     [self addSubview:bar];
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
     back.frame = CGRectMake(4, 4, 58, 32);
@@ -382,7 +477,9 @@ static NSString *LCNodeRegionText(NSString *r) {
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(66, 6, frame.size.width - 128, 28)];
     title.text = [NSString stringWithFormat:@"节点 · %@", node[@"title"] ?: @"新步骤"];
     title.font = [UIFont boldSystemFontOfSize:14];
-    title.textColor = LCPaper();
+    title.textColor = UIColor.whiteColor;
+    title.shadowColor = [UIColor colorWithRed:0.48 green:0.24 blue:0.0 alpha:1.0];
+    title.shadowOffset = CGSizeMake(0, 1);
     title.lineBreakMode = NSLineBreakByTruncatingTail;
     [bar addSubview:title];
 
@@ -542,9 +639,8 @@ static NSString *LCNodeRegionText(NSString *r) {
 
 - (UILabel *)label:(NSString *)text {
     UILabel *l = [[UILabel alloc] init];
-    l.text = text;
-    l.font = [UIFont boldSystemFontOfSize:11];
-    l.textColor = LCInkSoft();
+    l.text = [@" " stringByAppendingString:(text ?: @"")];
+    LCApplyLabelBar(l);
     return l;
 }
 
@@ -657,27 +753,24 @@ static NSString *LCNodeRegionText(NSString *r) {
 }
 
 - (void)pickColorTapped {
-    // 预设色板：点选常用颜色填入，稳定零依赖
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选颜色" message:@"也可手动输入 #RRGGBB" preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray *presets = @[
-        @[@"红 #FF3B30", @"#FF3B30"], @[@"绿 #34C759", @"#34C759"],
-        @[@"蓝 #007AFF", @"#007AFF"], @[@"黄 #FFCC00", @"#FFCC00"],
-        @[@"橙 #FF9500", @"#FF9500"], @[@"紫 #AF52DE", @"#AF52DE"],
-        @[@"白 #FFFFFF", @"#FFFFFF"], @[@"黑 #000000", @"#000000"]
-    ];
+    UIWindow *win = self.window;
+    if (!win) return;
+    // 隐藏整个画布面板，截一张干净画面，再让用户在冻结的画面上点取颜色
+    UIView *canvas = self.superview ?: self;
+    BOOL wasHidden = canvas.hidden;
+    canvas.hidden = YES;
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat defaultFormat];
+    f.scale = 1.0; f.opaque = YES;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:win.bounds.size format:f];
+    UIImage *shot = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [win drawViewHierarchyInRect:win.bounds afterScreenUpdates:YES];
+    }];
+    canvas.hidden = wasHidden;
+    if (!shot) return;
+    LCAutoColorPicker *p = [[LCAutoColorPicker alloc] initWithFrame:win.bounds image:shot];
     __weak typeof(self) ws = self;
-    for (NSArray *p in presets) {
-        [sheet addAction:[UIAlertAction actionWithTitle:p[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            ws.colorField.text = p[1];
-        }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    UIViewController *vc = self.window.rootViewController;
-    if (vc) {
-        sheet.popoverPresentationController.sourceView = self;
-        sheet.popoverPresentationController.sourceRect = self.bounds;
-        [vc presentViewController:sheet animated:YES completion:nil];
-    }
+    p.onPick = ^(NSString *hex) { ws.colorField.text = hex; };
+    [win addSubview:p];
 }
 
 - (void)pickTapped {
@@ -785,13 +878,16 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
     CGFloat w = frame.size.width, h = frame.size.height;
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 44)];
     bar.backgroundColor = LCInk();
+    LCApplyHeader(bar);
     bar.layer.cornerRadius = 18;
     bar.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     [self addSubview:bar];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, 9, w - 74, 26)];
     title.text = @"全局关键词";
     title.font = [UIFont boldSystemFontOfSize:15.5];
-    title.textColor = LCPaper();
+    title.textColor = UIColor.whiteColor;
+    title.shadowColor = [UIColor colorWithRed:0.48 green:0.24 blue:0.0 alpha:1.0];
+    title.shadowOffset = CGSizeMake(0, 1);
     [bar addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(w - 56, 6, 48, 32);
@@ -1240,6 +1336,7 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
 
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 44)];
     bar.backgroundColor = LCInk();
+    LCApplyHeader(bar);
     CAGradientLayer *barGrad = [CAGradientLayer layer];
     barGrad.frame = bar.bounds;
     barGrad.colors = @[(__bridge id)LCInk().CGColor,
@@ -1251,7 +1348,9 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, frame.size.width - 124, 28)];
     title.text = @"自动点击画布";
     title.font = [UIFont boldSystemFontOfSize:15.5];
-    title.textColor = LCPaper();
+    title.textColor = UIColor.whiteColor;
+    title.shadowColor = [UIColor colorWithRed:0.48 green:0.24 blue:0.0 alpha:1.0];
+    title.shadowOffset = CGSizeMake(0, 1);
     [bar addSubview:title];
     UIButton *planBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     planBtn.frame = CGRectMake(frame.size.width - 110, 5, 50, 34);

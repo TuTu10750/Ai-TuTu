@@ -225,29 +225,28 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 
 #pragma mark - Ball
 
+// 三态球图（用户原图抠圆，base64 内嵌，避免资源打包问题）
+static UIImage *LCBallImage(NSString *b64) {
+    if (!b64.length) return nil;
+    NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+    return d ? [UIImage imageWithData:d] : nil;
+}
+
+#include "ballart.inc"
+
 @interface LCAutoClickBall : UIView
-@property (nonatomic, strong) CAShapeLayer *ring;
-@property (nonatomic, strong) CAShapeLayer *bg;
-@property (nonatomic, strong) CAShapeLayer *hair;
-@property (nonatomic, strong) CAShapeLayer *face;
-@property (nonatomic, strong) CAShapeLayer *eyeL;
-@property (nonatomic, strong) CAShapeLayer *eyeR;
-@property (nonatomic, strong) CAShapeLayer *smile;
-@property (nonatomic, strong) CAShapeLayer *nose;
-@property (nonatomic, strong) UILabel *stateLabel;
+@property (nonatomic, strong) UIImageView *avatar;
 @property (nonatomic, strong) CAShapeLayer *aura;
-@property (nonatomic, strong) CAShapeLayer *spark;
-@property (nonatomic, assign) NSInteger animTick;
+@property (nonatomic, strong) NSMutableArray<CAShapeLayer *> *flames;
+@property (nonatomic, strong) NSMutableArray<CAShapeLayer *> *bolts;
+@property (nonatomic, strong) UILabel *stateLabel;
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, assign) BOOL battle;
-@property (nonatomic, assign) BOOL animated;
 @property (nonatomic, assign) BOOL ssj;
+@property (nonatomic, assign) BOOL animated;
 @property (nonatomic, assign) NSInteger ssjToken;
-@property (nonatomic, strong) CAShapeLayer *boltA;
-@property (nonatomic, strong) CAShapeLayer *boltB;
-@property (nonatomic, strong) CAShapeLayer *browL;
-@property (nonatomic, strong) CAShapeLayer *browR;
-@property (nonatomic, strong) CAShapeLayer *shade;
+@property (nonatomic, assign) CGPoint panStart;
+@property (nonatomic, assign) BOOL moved;
 - (void)setBattle:(BOOL)battle;
 - (void)setSuperSaiyan:(BOOL)on;
 - (void)burstSuperSaiyan;
@@ -259,101 +258,44 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = UIColor.clearColor;
-    self.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.layer.shadowRadius = 4;
-    self.layer.shadowOpacity = 0.35;
-    self.layer.shadowOffset = CGSizeMake(0, 2);
 
     _aura = [CAShapeLayer layer];
-    _aura.fillColor = [UIColor colorWithRed:0.20 green:0.55 blue:0.88 alpha:0.22].CGColor;
-    _aura.strokeColor = LCInk().CGColor;
-    _aura.lineWidth = 1.0;
+    _aura.fillColor = [UIColor colorWithRed:0.25 green:0.53 blue:0.85 alpha:0.28].CGColor;
     [self.layer addSublayer:_aura];
 
-    _ring = [CAShapeLayer layer];
-    _ring.fillColor = LCPaper().CGColor;
-    _ring.strokeColor = LCInk().CGColor;
-    _ring.lineWidth = 2.2;
-    [self.layer addSublayer:_ring];
+    _avatar = [[UIImageView alloc] initWithFrame:CGRectZero];
+    _avatar.contentMode = UIViewContentModeScaleAspectFit;
+    _avatar.image = LCBallImage(LCBallArt_normal());
+    [self addSubview:_avatar];
 
-    _bg = [CAShapeLayer layer];
-    _bg.fillColor = LCBlue().CGColor;
-    [self.layer addSublayer:_bg];
+    _flames = [NSMutableArray array];
+    for (NSInteger i = 0; i < 3; i++) {
+        CAShapeLayer *f = [CAShapeLayer layer];
+        f.fillColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.25 alpha:0.95].CGColor;
+        f.opacity = 0;
+        [self.layer addSublayer:f];
+        [_flames addObject:f];
+    }
 
-    _hair = [CAShapeLayer layer];
-    _hair.fillColor = LCInk().CGColor;   // 常态黑发
-    _hair.strokeColor = [UIColor colorWithWhite:0.05 alpha:1.0].CGColor;
-    _hair.lineWidth = 1.2;
-    [self.layer addSublayer:_hair];
-
-    _face = [CAShapeLayer layer];
-    _face.fillColor = [UIColor colorWithRed:0.99 green:0.90 blue:0.78 alpha:1.0].CGColor;
-    _face.strokeColor = LCInk().CGColor;
-    _face.lineWidth = 1.2;
-    [self.layer addSublayer:_face];
-
-    _eyeL = [CAShapeLayer layer];
-    _eyeL.fillColor = LCInk().CGColor;
-    [self.layer addSublayer:_eyeL];
-    _eyeR = [CAShapeLayer layer];
-    _eyeR.fillColor = LCInk().CGColor;
-    [self.layer addSublayer:_eyeR];
-
-    _smile = [CAShapeLayer layer];
-    _smile.fillColor = UIColor.clearColor.CGColor;
-    _smile.strokeColor = LCInk().CGColor;
-    _smile.lineWidth = 1.4;
-    _smile.lineCap = kCALineCapRound;
-    [self.layer addSublayer:_smile];
-
-    _nose = [CAShapeLayer layer];
-    _nose.fillColor = LCRed().CGColor;
-    [self.layer addSublayer:_nose];
-
-    _spark = [CAShapeLayer layer];
-    _spark.fillColor = [UIColor colorWithRed:1.0 green:0.92 blue:0.35 alpha:0.95].CGColor;
-    [self.layer addSublayer:_spark];
-
-    _boltA = [CAShapeLayer layer];
-    _boltA.fillColor = UIColor.clearColor.CGColor;
-    _boltA.strokeColor = LCGold().CGColor;
-    _boltA.lineWidth = 1.4;
-    _boltA.lineCap = kCALineCapRound;
-    _boltA.hidden = YES;
-    [self.layer addSublayer:_boltA];
-
-    _boltB = [CAShapeLayer layer];
-    _boltB.fillColor = UIColor.clearColor.CGColor;
-    _boltB.strokeColor = LCGold().CGColor;
-    _boltB.lineWidth = 1.2;
-    _boltB.lineCap = kCALineCapRound;
-    _boltB.hidden = YES;
-    [self.layer addSublayer:_boltB];
-
-    // 鸟山明风：锐利浓眉 + 面部阴影排线（赛璐璐硬阴影）
-    _shade = [CAShapeLayer layer];
-    _shade.fillColor = [[UIColor colorWithRed:0.75 green:0.42 blue:0.30 alpha:0.45] CGColor];
-    _shade.hidden = YES;
-    [self.layer addSublayer:_shade];
-
-    _browL = [CAShapeLayer layer];
-    _browL.fillColor = LCInk().CGColor;
-    _browL.hidden = YES;
-    [self.layer addSublayer:_browL];
-    _browR = [CAShapeLayer layer];
-    _browR.fillColor = LCInk().CGColor;
-    _browR.hidden = YES;
-    [self.layer addSublayer:_browR];
+    _bolts = [NSMutableArray array];
+    for (NSInteger i = 0; i < 2; i++) {
+        CAShapeLayer *b = [CAShapeLayer layer];
+        b.fillColor = UIColor.clearColor.CGColor;
+        b.strokeColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.45 alpha:0.95].CGColor;
+        b.lineWidth = 1.6;
+        b.lineCap = kCALineCapRound;
+        b.opacity = 0;
+        [self.layer addSublayer:b];
+        [_bolts addObject:b];
+    }
 
     _stateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _stateLabel.text = @"关";
     _stateLabel.textAlignment = NSTextAlignmentCenter;
-    _stateLabel.font = [UIFont boldSystemFontOfSize:7.5];
-    _stateLabel.textColor = LCPaper();
-    _stateLabel.backgroundColor = LCInk();
-    _stateLabel.layer.cornerRadius = 5;
-    _stateLabel.layer.borderWidth = 1.0;
-    _stateLabel.layer.borderColor = LCPaper().CGColor;
+    _stateLabel.font = [UIFont boldSystemFontOfSize:9];
+    _stateLabel.textColor = [UIColor whiteColor];
+    _stateLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
+    _stateLabel.layer.cornerRadius = 6;
     _stateLabel.layer.masksToBounds = YES;
     [self addSubview:_stateLabel];
 
@@ -362,144 +304,48 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [self addGestureRecognizer:pan];
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
-    lp.minimumPressDuration = 0.6;
+    lp.minimumPressDuration = 0.5;
     [self addGestureRecognizer:lp];
     return self;
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat d = MIN(self.bounds.size.height, self.bounds.size.width - 14);
+    CGFloat d = MIN(self.bounds.size.height, self.bounds.size.width - 16);
+    if (d <= 0) return;
     CGRect circle = CGRectMake(0, 0, d, d);
-    _aura.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, -1, -1)].CGPath;
-    _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 1, 1)].CGPath;
-    _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 3, 3)].CGPath;
+    _aura.path = [UIBezierPath bezierPathWithOvalInRect:circle].CGPath;
 
-    // 头发：常态圆润短刺 / 超级赛亚人密集竖立尖刺（鸟山明式分层）
-    UIBezierPath *hp = [UIBezierPath bezierPath];
-    if (_ssj) {
-        // 主发冠：向上放射的锐角尖刺，长短交错
-        [hp moveToPoint:CGPointMake(d*0.10, d*0.50)];
-        [hp addLineToPoint:CGPointMake(d*0.06, d*0.24)];
-        [hp addLineToPoint:CGPointMake(d*0.19, d*0.34)];
-        [hp addLineToPoint:CGPointMake(d*0.17, d*0.06)];
-        [hp addLineToPoint:CGPointMake(d*0.30, d*0.29)];
-        [hp addLineToPoint:CGPointMake(d*0.35, -d*0.04)];
-        [hp addLineToPoint:CGPointMake(d*0.43, d*0.22)];
-        [hp addLineToPoint:CGPointMake(d*0.50, -d*0.10)];
-        [hp addLineToPoint:CGPointMake(d*0.57, d*0.22)];
-        [hp addLineToPoint:CGPointMake(d*0.65, -d*0.04)];
-        [hp addLineToPoint:CGPointMake(d*0.70, d*0.29)];
-        [hp addLineToPoint:CGPointMake(d*0.83, d*0.06)];
-        [hp addLineToPoint:CGPointMake(d*0.81, d*0.34)];
-        [hp addLineToPoint:CGPointMake(d*0.94, d*0.24)];
-        [hp addLineToPoint:CGPointMake(d*0.90, d*0.50)];
-        // 侧鬓尖角
-        [hp addLineToPoint:CGPointMake(d*0.86, d*0.62)];
-        [hp addLineToPoint:CGPointMake(d*0.78, d*0.50)];
-        [hp addLineToPoint:CGPointMake(d*0.22, d*0.50)];
-        [hp addLineToPoint:CGPointMake(d*0.14, d*0.62)];
-        [hp closePath];
-    } else {
-        // 常态：圆润短发带小尖角
-        [hp moveToPoint:CGPointMake(d*0.16, d*0.48)];
-        [hp addLineToPoint:CGPointMake(d*0.14, d*0.26)];
-        [hp addLineToPoint:CGPointMake(d*0.24, d*0.34)];
-        [hp addLineToPoint:CGPointMake(d*0.28, d*0.16)];
-        [hp addLineToPoint:CGPointMake(d*0.37, d*0.30)];
-        [hp addLineToPoint:CGPointMake(d*0.43, d*0.12)];
-        [hp addLineToPoint:CGPointMake(d*0.50, d*0.28)];
-        [hp addLineToPoint:CGPointMake(d*0.57, d*0.12)];
-        [hp addLineToPoint:CGPointMake(d*0.63, d*0.30)];
-        [hp addLineToPoint:CGPointMake(d*0.72, d*0.16)];
-        [hp addLineToPoint:CGPointMake(d*0.76, d*0.34)];
-        [hp addLineToPoint:CGPointMake(d*0.86, d*0.26)];
-        [hp addLineToPoint:CGPointMake(d*0.84, d*0.48)];
-        [hp addLineToPoint:CGPointMake(d*0.78, d*0.56)];
-        [hp addLineToPoint:CGPointMake(d*0.22, d*0.56)];
-        [hp addLineToPoint:CGPointMake(d*0.16, d*0.48)];
-        [hp closePath];
+    _avatar.frame = CGRectMake(2, 2, d - 4, d - 4);
+    _avatar.layer.cornerRadius = (d - 4) / 2;
+    _avatar.layer.masksToBounds = YES;
+
+    // 火焰舌：头顶三束
+    for (NSInteger i = 0; i < _flames.count; i++) {
+        CAShapeLayer *f = _flames[i];
+        CGFloat cx = d * (0.34 + i * 0.16);
+        CGFloat w = d * 0.13, h = d * 0.30;
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(cx, d * 0.30)];
+        [p addQuadCurveToPoint:CGPointMake(cx + w * 0.5, d * 0.30 - h)
+                     controlPoint:CGPointMake(cx - w * 0.5, d * 0.30 - h * 0.5)];
+        [p addQuadCurveToPoint:CGPointMake(cx, d * 0.30)
+                     controlPoint:CGPointMake(cx + w * 1.1, d * 0.30 - h * 0.35)];
+        [p closePath];
+        f.path = p.CGPath;
     }
-    _hair.path = hp.CGPath;
-
-    // 脸：稍宽的下颌，鸟山明式
-    UIBezierPath *fp = [UIBezierPath bezierPath];
-    [fp moveToPoint:CGPointMake(d*0.26, d*0.44)];
-    [fp addCurveToPoint:CGPointMake(d*0.74, d*0.44) controlPoint1:CGPointMake(d*0.30, d*0.36) controlPoint2:CGPointMake(d*0.70, d*0.36)];
-    [fp addCurveToPoint:CGPointMake(d*0.50, d*0.86) controlPoint1:CGPointMake(d*0.74, d*0.68) controlPoint2:CGPointMake(d*0.66, d*0.86)];
-    [fp addCurveToPoint:CGPointMake(d*0.26, d*0.44) controlPoint1:CGPointMake(d*0.34, d*0.86) controlPoint2:CGPointMake(d*0.26, d*0.68)];
-    [fp closePath];
-    _face.path = fp.CGPath;
-
-    if (_ssj) {
-        // 锐利上挑柳叶眼 + 眼白高光
-        UIBezierPath *eL = [UIBezierPath bezierPath];
-        [eL moveToPoint:CGPointMake(d*0.31, d*0.60)];
-        [eL addLineToPoint:CGPointMake(d*0.45, d*0.575)];
-        [eL addLineToPoint:CGPointMake(d*0.45, d*0.625)];
-        [eL addLineToPoint:CGPointMake(d*0.31, d*0.635)];
-        [eL closePath];
-        _eyeL.path = eL.CGPath;
-        UIBezierPath *eR = [UIBezierPath bezierPath];
-        [eR moveToPoint:CGPointMake(d*0.69, d*0.60)];
-        [eR addLineToPoint:CGPointMake(d*0.55, d*0.575)];
-        [eR addLineToPoint:CGPointMake(d*0.55, d*0.625)];
-        [eR addLineToPoint:CGPointMake(d*0.69, d*0.635)];
-        [eR closePath];
-        _eyeR.path = eR.CGPath;
-        // 浓眉（内低外高，压低）
-        UIBezierPath *brows = [UIBezierPath bezierPath];
-        [brows moveToPoint:CGPointMake(d*0.29, d*0.545)];
-        [brows addLineToPoint:CGPointMake(d*0.47, d*0.565)];
-        [brows addLineToPoint:CGPointMake(d*0.46, d*0.535)];
-        [brows addLineToPoint:CGPointMake(d*0.29, d*0.52)];
-        [brows closePath];
-        [brows moveToPoint:CGPointMake(d*0.71, d*0.545)];
-        [brows addLineToPoint:CGPointMake(d*0.53, d*0.565)];
-        [brows addLineToPoint:CGPointMake(d*0.54, d*0.535)];
-        [brows addLineToPoint:CGPointMake(d*0.71, d*0.52)];
-        [brows closePath];
-        _browL.path = brows.CGPath;
-        // 右半脸硬阴影
-        UIBezierPath *sh = [UIBezierPath bezierPath];
-        [sh moveToPoint:CGPointMake(d*0.50, d*0.40)];
-        [sh addLineToPoint:CGPointMake(d*0.74, d*0.44)];
-        [sh addCurveToPoint:CGPointMake(d*0.50, d*0.86) controlPoint1:CGPointMake(d*0.74, d*0.68) controlPoint2:CGPointMake(d*0.66, d*0.86)];
-        [sh closePath];
-        _shade.path = sh.CGPath;
-        _browL.hidden = NO;
-        _shade.hidden = NO;
-        _smile.hidden = YES; // 赛亚人不笑，抿嘴
-    } else {
-        // 常态：柔和大眼
-        _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.35, d*0.55, d*0.09, d*0.12)].CGPath;
-        _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.55, d*0.09, d*0.12)].CGPath;
-        _browL.hidden = YES;
-        _shade.hidden = YES;
-        _smile.hidden = NO;
+    for (NSInteger i = 0; i < _bolts.count; i++) {
+        CAShapeLayer *b = _bolts[i];
+        CGFloat x0 = i == 0 ? d * 0.02 : d * 0.80;
+        CGFloat y0 = d * 0.16;
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(x0, y0)];
+        [p addLineToPoint:CGPointMake(x0 + d * 0.14, y0 + d * 0.10)];
+        [p addLineToPoint:CGPointMake(x0 + d * 0.05, y0 + d * 0.20)];
+        [p addLineToPoint:CGPointMake(x0 + d * 0.17, y0 + d * 0.30)];
+        b.path = p.CGPath;
     }
-    _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.485, d*0.66, d*0.03, d*0.026)].CGPath;
-
-    UIBezierPath *sm = [UIBezierPath bezierPath];
-    [sm moveToPoint:CGPointMake(d*0.42, d*0.72)];
-    [sm addQuadCurveToPoint:CGPointMake(d*0.58, d*0.72) controlPoint:CGPointMake(d*0.50, d*0.79)];
-    _smile.path = sm.CGPath;
-
-    UIBezierPath *b1 = [UIBezierPath bezierPath];
-    [b1 moveToPoint:CGPointMake(d*0.04, d*0.30)];
-    [b1 addLineToPoint:CGPointMake(d*0.15, d*0.24)];
-    [b1 addLineToPoint:CGPointMake(d*0.08, d*0.16)];
-    [b1 addLineToPoint:CGPointMake(d*0.20, d*0.10)];
-    _boltA.path = b1.CGPath;
-    UIBezierPath *b2 = [UIBezierPath bezierPath];
-    [b2 moveToPoint:CGPointMake(d*0.96, d*0.36)];
-    [b2 addLineToPoint:CGPointMake(d*0.85, d*0.29)];
-    [b2 addLineToPoint:CGPointMake(d*0.92, d*0.21)];
-    [b2 addLineToPoint:CGPointMake(d*0.80, d*0.15)];
-    _boltB.path = b2.CGPath;
-
-    _spark.hidden = YES;
-    _stateLabel.frame = CGRectMake(d + 2, (self.bounds.size.height - 11) / 2.0, 12, 11);
+    _stateLabel.frame = CGRectMake(d - 6, (self.bounds.size.height - 13) / 2.0 + 6, 15, 13);
 }
 
 - (void)didMoveToWindow {
@@ -510,127 +356,99 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     }
 }
 
-- (void)animationTick {
-    self.animTick += 1;
-    if (self.animTick % 7 == 0) {
-        [CATransaction begin];
-        [CATransaction setAnimationDuration:0.10];
-        _eyeL.transform = CATransform3DMakeScale(1, 0.12, 1);
-        _eyeR.transform = CATransform3DMakeScale(1, 0.12, 1);
-        [CATransaction commit];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.13 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [CATransaction begin];
-            [CATransaction setAnimationDuration:0.10];
-            _eyeL.transform = CATransform3DIdentity;
-            _eyeR.transform = CATransform3DIdentity;
-            [CATransaction commit];
-        });
-    }
-    if (self.animTick % 11 == 0) {
-        [CATransaction begin];
-        [CATransaction setAnimationDuration:0.18];
-        _smile.transform = CATransform3DMakeScale(1.18, 1.15, 1);
-        [CATransaction commit];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [CATransaction begin];
-            [CATransaction setAnimationDuration:0.18];
-            _smile.transform = CATransform3DIdentity;
-            [CATransaction commit];
-        });
-    }
-    _spark.transform = CATransform3DRotate(_spark.transform, M_PI / 9.0, 0, 0, 1);
-    if (self.ssj) {
-        _aura.opacity = (self.animTick % 3 == 0) ? 1.0 : 0.7;
-        _boltA.hidden = (self.animTick % 4 == 0);
-        _boltB.hidden = (self.animTick % 4 == 2);
-    } else {
-        _aura.opacity = (self.animTick % 6 < 3) ? 0.65 : 1.0;
-        _boltA.hidden = YES;
-        _boltB.hidden = YES;
-    }
-    __weak typeof(self) ws = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (ws.window) [ws animationTick];
-    });
-}
-
 - (void)startAnimations {
-    if (self.animTick == 0) self.animTick = 1;
-    CAKeyframeAnimation *blink = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
-    blink.values = @[@1, @1, @0.12, @1, @1];
-    blink.keyTimes = @[@0, @0.92, @0.955, @0.98, @1];
-    blink.duration = 4.2;
-    blink.repeatCount = HUGE_VALF;
-    [_eyeL addAnimation:blink forKey:@"blink"];
-    [_eyeR addAnimation:blink forKey:@"blink"];
+    // 气焰呼吸
+    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    pulse.fromValue = @0.94;
+    pulse.toValue = @1.10;
+    pulse.duration = 0.9;
+    pulse.autoreverses = YES;
+    pulse.repeatCount = HUGE_VALF;
+    [_aura addAnimation:pulse forKey:@"auraPulse"];
 
-    CABasicAnimation *smilePulse = [CABasicAnimation animationWithKeyPath:@"transform.scale.x"];
-    smilePulse.fromValue = @0.96;
-    smilePulse.toValue = @1.08;
-    smilePulse.duration = 2.1;
-    smilePulse.autoreverses = YES;
-    smilePulse.repeatCount = HUGE_VALF;
-    [_smile addAnimation:smilePulse forKey:@"smile"];
+    // 火焰上窜
+    for (NSInteger i = 0; i < _flames.count; i++) {
+        CAShapeLayer *f = _flames[i];
+        CAKeyframeAnimation *rise = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+        rise.values = @[
+            [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.5, 0.4, 1)],
+            [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.9, 1.15, 1)],
+            [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.4, 1.5, 1)]
+        ];
+        rise.keyTimes = @[@0, @0.35, @1];
+        rise.duration = 1.1;
+        rise.repeatCount = HUGE_VALF;
+        rise.beginTime = CACurrentMediaTime() + i * 0.28;
+        [f addAnimation:rise forKey:@"flameRise"];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @0.0;
+        fade.toValue = @0.95;
+        fade.duration = 0.55;
+        fade.autoreverses = YES;
+        fade.repeatCount = HUGE_VALF;
+        fade.beginTime = CACurrentMediaTime() + i * 0.28;
+        [f addAnimation:fade forKey:@"flameFade"];
+    }
 
-    CABasicAnimation *bob = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-    bob.fromValue = @0;
-    bob.toValue = @-2.0;
-    bob.duration = 1.8;
-    bob.autoreverses = YES;
-    bob.repeatCount = HUGE_VALF;
-    [self.layer addAnimation:bob forKey:@"bob"];
-
-    __weak typeof(self) ws = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (ws.window) [ws animationTick];
-    });
+    // 闪电闪烁
+    for (NSInteger i = 0; i < _bolts.count; i++) {
+        CAShapeLayer *b = _bolts[i];
+        CAKeyframeAnimation *fl = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+        fl.values = @[@0.95, @0.1, @0.95, @0.0, @0.9];
+        fl.keyTimes = @[@0, @0.25, @0.5, @0.75, @1];
+        fl.duration = 0.6;
+        fl.repeatCount = HUGE_VALF;
+        fl.beginTime = CACurrentMediaTime() + i * 0.18;
+        [b addAnimation:fl forKey:@"boltFlick"];
+    }
 }
 
 - (void)refreshAppearance {
     UIColor *ring;
-    if (self.battle) ring = [UIColor systemOrangeColor];
+    BOOL gold = (self.running || self.ssj) && !self.battle;
+    BOOL blue = self.battle;
+    if (self.battle) ring = [UIColor colorWithRed:0.25 green:0.72 blue:0.95 alpha:1.0];
     else if (self.ssj) ring = [UIColor colorWithRed:1.0 green:0.80 blue:0.10 alpha:1.0];
-    else if (self.running) ring = [UIColor systemGreenColor];
-    else ring = [UIColor systemGrayColor];
-    _ring.strokeColor = ring.CGColor;
+    else if (self.running) ring = [UIColor colorWithRed:0.25 green:0.75 blue:0.40 alpha:1.0];
+    else ring = [UIColor colorWithWhite:0.62 alpha:1.0];
 
-    if (self.battle) {
-        _stateLabel.text = @"战";
-    } else if (self.ssj) {
-        _stateLabel.text = @"中";
-    } else if (self.running) {
-        _stateLabel.text = @"找";
-    } else {
-        _stateLabel.text = @"关";
-    }
-    _stateLabel.backgroundColor = (self.battle || self.ssj || self.running) ? ring : LCInk();
+    if (gold) _aura.fillColor = [UIColor colorWithRed:1.0 green:0.78 blue:0.20 alpha:0.42].CGColor;
+    else if (blue) _aura.fillColor = [UIColor colorWithRed:0.25 green:0.75 blue:0.95 alpha:0.42].CGColor;
+    else _aura.fillColor = [UIColor colorWithRed:0.25 green:0.53 blue:0.85 alpha:0.26].CGColor;
+
+    UIColor *flame = blue ? [UIColor colorWithRed:0.35 green:0.85 blue:1.0 alpha:0.95]
+                          : [UIColor colorWithRed:1.0 green:0.80 blue:0.25 alpha:0.95];
+    for (CAShapeLayer *f in _flames) f.fillColor = flame.CGColor;
+    for (CAShapeLayer *b in _bolts) b.strokeColor = (blue ? [UIColor colorWithRed:0.6 green:0.95 blue:1.0 alpha:0.95]
+                                                          : [UIColor colorWithRed:1.0 green:0.95 blue:0.45 alpha:0.95]).CGColor;
+    BOOL show = self.running || self.ssj || self.battle;
+    for (CAShapeLayer *f in _flames) f.hidden = !show;
+    for (CAShapeLayer *b in _bolts) b.hidden = !(self.ssj || self.battle);
+
+    if (self.battle) _stateLabel.text = @"战";
+    else if (self.ssj) _stateLabel.text = @"中";
+    else if (self.running) _stateLabel.text = @"找";
+    else _stateLabel.text = @"关";
+    _stateLabel.backgroundColor = (show || self.battle) ? ring : [UIColor colorWithWhite:0.0 alpha:0.6];
+}
+
+- (void)setRunning:(BOOL)running {
+    _running = running;
+    self.avatar.image = LCBallImage(running ? LCBallArt_gold() : LCBallArt_normal());
+    [self refreshAppearance];
 }
 
 - (void)setSuperSaiyan:(BOOL)on {
     if (_ssj == on) return;
     _ssj = on;
-    if (on) {
-        // 超级赛亚人：金发、青绿眼、金色火焰气焰、闪电
-        _hair.fillColor = LCGold().CGColor;
-        _hair.strokeColor = [UIColor colorWithRed:0.75 green:0.55 blue:0.05 alpha:1.0].CGColor;
-        _bg.fillColor = LCRed().CGColor;
-        _aura.fillColor = [UIColor colorWithRed:1.0 green:0.82 blue:0.18 alpha:0.45].CGColor;
-        _eyeL.fillColor = [UIColor colorWithRed:0.10 green:0.72 blue:0.66 alpha:1.0].CGColor;
-        _eyeR.fillColor = [UIColor colorWithRed:0.10 green:0.72 blue:0.66 alpha:1.0].CGColor;
-        _boltA.hidden = NO;
-        _boltB.hidden = NO;
-    } else {
-        // 常态：黑发、黑眼、蓝气焰
-        _hair.fillColor = LCInk().CGColor;
-        _hair.strokeColor = [UIColor colorWithWhite:0.05 alpha:1.0].CGColor;
-        _bg.fillColor = LCBlue().CGColor;
-        _aura.fillColor = [UIColor colorWithRed:0.20 green:0.55 blue:0.88 alpha:0.22].CGColor;
-        _eyeL.fillColor = LCInk().CGColor;
-        _eyeR.fillColor = LCInk().CGColor;
-        _boltA.hidden = YES;
-        _boltB.hidden = YES;
-    }
-    [self setNeedsLayout];
+    if (on) self.avatar.image = LCBallImage(LCBallArt_gold());
+    else if (!self.battle && !self.running) self.avatar.image = LCBallImage(LCBallArt_normal());
+    [self refreshAppearance];
+}
+
+- (void)setBattle:(BOOL)battle {
+    _battle = battle;
+    self.avatar.image = LCBallImage(battle ? LCBallArt_blue() : (self.running ? LCBallArt_gold() : LCBallArt_normal()));
     [self refreshAppearance];
 }
 
@@ -638,32 +456,47 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.ssjToken += 1;
     NSInteger token = self.ssjToken;
     [self setSuperSaiyan:YES];
+
+    CABasicAnimation *pop = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    pop.fromValue = @1.0;
+    pop.toValue = @1.18;
+    pop.duration = 0.16;
+    pop.autoreverses = YES;
+    [self.avatar.layer addAnimation:pop forKey:@"burst"];
+    CABasicAnimation *flash = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    flash.fromValue = @1.0;
+    flash.toValue = @0.35;
+    flash.duration = 0.18;
+    flash.autoreverses = YES;
+    [_aura addAnimation:flash forKey:@"burstat"];
+
     __weak typeof(self) ws = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (ws.ssjToken == token && !ws.battle) [ws setSuperSaiyan:NO];
     });
 }
 
-- (void)setRunning:(BOOL)running {
-    _running = running;
-    if (!running && !self.battle) [self setSuperSaiyan:NO];
-    [self refreshAppearance];
+- (void)onTap:(id)sender {
+    if (self.moved) { self.moved = NO; return; }
+    [[LCAutoClickOverlay shared] toggleRunning];
 }
 
-- (void)setBattle:(BOOL)battle {
-    _battle = battle;
-    [self setSuperSaiyan:battle];
-    [self refreshAppearance];
-}
-
-- (void)onTap:(id)sender { [[LCAutoClickOverlay shared] toggleRunning]; }
 - (void)onLongPress:(UILongPressGestureRecognizer *)lp {
-    if (lp.state == UIGestureRecognizerStateBegan) [[LCAutoClickOverlay shared] showDebugPanel];
+    if (lp.state == UIGestureRecognizerStateBegan && !self.moved) {
+        [[LCAutoClickOverlay shared] showDebugPanel];
+    }
 }
+
 - (void)onPan:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.panStart = [pan translationInView:self.superview];
+        self.moved = NO;
+    }
     CGPoint d = [pan translationInView:self.superview];
-    self.center = CGPointMake(self.center.x + d.x, self.center.y + d.y);
+    if (fabs(d.x - self.panStart.x) > 6 || fabs(d.y - self.panStart.y) > 6) self.moved = YES;
+    self.center = CGPointMake(self.center.x + d.x - self.panStart.x, self.center.y + d.y - self.panStart.y);
     [pan setTranslation:CGPointZero inView:self.superview];
+    self.panStart = CGPointZero;
     CGRect bounds = self.superview.bounds;
     self.center = CGPointMake(MIN(MAX(self.center.x, self.bounds.size.width / 2 + 5), bounds.size.width - self.bounds.size.width / 2 - 5),
                               MIN(MAX(self.center.y, self.bounds.size.height / 2 + 26), bounds.size.height - self.bounds.size.height / 2 - 5));
