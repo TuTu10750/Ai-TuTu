@@ -73,53 +73,87 @@ static BOOL BHHostPageClass(NSString *name) {
 // §3.2 比 willDisplay 更早介入：cellForRowAtIndexPath 里先把目标行 hidden（不等 willDisplay）
 // REV7 §1.1：与其它 5 个 handler 一致，取 orig 走 BHOrigIMPForInstance（按定义方类存、沿父类链查）。
 // 不再用文件级全局指针（那是 REV1 缺陷 #1 的翻版，恒为 NULL → 返回 nil cell → UIKit 抛异常）。
+static BOOL gIn_cellForRow = NO;
 static id bh_table_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    if (gIn_cellForRow) { BHLog(@"[BHRemove] reentrancy blocked tableView:cellForRowAtIndexPath:"); return nil; }
+    gIn_cellForRow = YES;
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if (!o) {
-        // 该类原本没实现 cellForRow：我们不该替宿主造 cell。退回“调 super 链 / 返回 nil”，
-        // 但更安全的是直接返回 nil 并让 UIKit 报错前先记日志——实践中走不到（见 BHPatchClass 的 addMissing 分支）
-        BHLog(@"[BHRemove] cellForRow: no orig on %@", NSStringFromClass([self class]));
-        return nil;
-    }
-    id cell = ((id (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
-    if (cell) [BHRemove handleTableCell:cell indexPath:ip container:tv];
+    id cell = nil;
+    @try {
+        if (!o) {
+            BHLog(@"[BHRemove] cellForRow: no orig on %@", NSStringFromClass([self class]));
+        } else {
+            cell = ((id (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
+            if (cell) [BHRemove handleTableCell:cell indexPath:ip container:tv];
+        }
+    } @finally { gIn_cellForRow = NO; }
     return cell;
 }
 
+static BOOL gIn_willDisplay = NO;
 static void bh_table_willDisplay(id self, SEL _cmd, UITableView *tv, UITableViewCell *cell, NSIndexPath *ip) {
+    if (gIn_willDisplay) { BHLog(@"[BHRemove] reentrancy blocked tableView:willDisplayCell:"); return; }
+    gIn_willDisplay = YES;
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if (o) ((void (*)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *))o)(self, _cmd, tv, cell, ip);
-    [BHRemove handleTableCell:cell indexPath:ip container:tv];
+    @try {
+        if (o) ((void (*)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *))o)(self, _cmd, tv, cell, ip);
+        [BHRemove handleTableCell:cell indexPath:ip container:tv];
+    } @finally { gIn_willDisplay = NO; }
 }
 
+static BOOL gIn_heightRow = NO;
 static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    if (gIn_heightRow) { BHLog(@"[BHRemove] reentrancy blocked tableView:heightForRowAtIndexPath:"); return 0.0; }
+    gIn_heightRow = YES;
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if ([BHRemove isTargetIndexPath:ip container:tv]) return 0.0;
-    // REV9 §1.2：空 plain cell（身边 3 个空壳）高度归零
-    if ([BHRemove isEmptyPlainCellAtIndexPath:ip container:tv]) return 0.0;
-    if (o) return ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
-    return tv.rowHeight;   // 回退值：宿主没实现该方法时，等价于表默认行高
+    CGFloat r = 0.0;
+    @try {
+        if ([BHRemove isTargetIndexPath:ip container:tv]) {
+            r = 0.0;
+        } else {
+            r = o ? ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip)
+                  : tv.rowHeight;
+        }
+    } @finally { gIn_heightRow = NO; }
+    return r;
 }
 
 #pragma mark - UICollectionView delegate
 
+static BOOL gIn_collWillDisplay = NO;
 static void bh_coll_willDisplay(id self, SEL _cmd, UICollectionView *cv, UICollectionViewCell *cell, NSIndexPath *ip) {
+    if (gIn_collWillDisplay) { BHLog(@"[BHRemove] reentrancy blocked collectionView:willDisplayCell:"); return; }
+    gIn_collWillDisplay = YES;
+    @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     if (o) ((void (*)(id, SEL, UICollectionView *, UICollectionViewCell *, NSIndexPath *))o)(self, _cmd, cv, cell, ip);
     [BHRemove handleCollectionCell:cell indexPath:ip container:cv];
+    } @finally { gIn_collWillDisplay = NO; }
 }
 
+static BOOL gIn_collWillDisplaySupp = NO;
 static void bh_coll_willDisplaySupp(id self, SEL _cmd, UICollectionView *cv, UICollectionReusableView *view, NSString *kind, NSIndexPath *ip) {
+    if (gIn_collWillDisplaySupp) { BHLog(@"[BHRemove] reentrancy blocked collectionView:willDisplaySupplementaryView:"); return; }
+    gIn_collWillDisplaySupp = YES;
+    @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     if (o) ((void (*)(id, SEL, UICollectionView *, UICollectionReusableView *, NSString *, NSIndexPath *))o)(self, _cmd, cv, view, kind, ip);
     [BHRemove handleSupplementary:view kind:kind indexPath:ip container:cv];
+    } @finally { gIn_collWillDisplaySupp = NO; }
 }
 
+static BOOL gIn_sizeItem = NO;
 static CGSize bh_coll_sizeItem(id self, SEL _cmd, UICollectionView *cv, UICollectionViewLayout *layout, NSIndexPath *ip) {
+    if (gIn_sizeItem) { BHLog(@"[BHRemove] reentrancy blocked collectionView:sizeForItemAtIndexPath:"); return CGSizeMake(1.0, 1.0); }
+    gIn_sizeItem = YES;
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if ([BHRemove isTargetIndexPath:ip container:cv]) return CGSizeZero;
-    if (o) return ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))o)(self, _cmd, cv, layout, ip);
-    return CGSizeMake(1, 1);   // 回退值：宿主没实现时的默认 1×1
+    // REV11 §1.2：REV9 遗留的 CGSizeZero 已删；目标项按 orig 尺寸走（扣减缓存见 M-3，本轮未实现）
+    CGSize sz = CGSizeMake(1, 1);
+    @try {
+        sz = o ? ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))o)(self, _cmd, cv, layout, ip)
+               : CGSizeMake(1, 1);
+    } @finally { gIn_sizeItem = NO; }
+    return sz;
 }
 
 #pragma mark - 单个类的 patch（落点是定义方类，不改继承来的方法表）
@@ -146,6 +180,13 @@ static void BHPatchClass(Class cls) {
         if (!m) {
             // REV7 §1.1：cellForRow 没实现时**不补**——给它补一个实现会把「宿主本来由 dataSource 提供的 cell」
             // 换成我们的 nil，UIKit 直接抛 NSInternalInconsistencyException。只补纯通知型（willDisplay 类）。
+            // REV11 §1.1 第4步：height / sizeForItem / numberOfItems 一律不补（崩溃放大器：宿主本来用默认行高）
+            if (sel == @selector(tableView:heightForRowAtIndexPath:) ||
+                sel == @selector(collectionView:layout:sizeForItemAtIndexPath:) ||
+                sel == @selector(collectionView:numberOfItemsInSection:)) {
+                BHLog(@"[BHRemove] skip addMissing %@ on %@", NSStringFromSelector(sel), key);
+                continue;
+            }
             if (sel == @selector(tableView:cellForRowAtIndexPath:)) {
                 BHLog(@"[BHRemove] skip addMissing cellForRow on %@", key);
                 continue;
@@ -247,13 +288,22 @@ BOOL BHChatHeaderContentEmpty(void) {
     return !hasOtherVisible;
 }
 
+static BOOL gIn_chatHeaderHeight = NO;
 static CGFloat bh_chatHeaderHeight(id self, SEL _cmd) {
+    if (gIn_chatHeaderHeight) { BHLog(@"[BHRemove] reentrancy blocked BDSessionListHeader1 p_baseHeaderHeight"); return 0.0; }
+    gIn_chatHeaderHeight = YES;
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
-        return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
-    }
-    if (BHChatHeaderContentEmpty()) return 0.0;
-    return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+    CGFloat r = 0.0;
+    @try {
+        if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
+            r = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+        } else if (BHChatHeaderContentEmpty()) {
+            r = 0.0;
+        } else {
+            r = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+        }
+    } @finally { gIn_chatHeaderHeight = NO; }
+    return r;
 }
 
 // REV9 §1.3：藏卡后主动让外层表重算 header 高（重设 tableHeaderView —— 一次、非滚动、幂等）。
@@ -289,13 +339,22 @@ void BHChatKickHeaderRelayout(void) {
     }
 }
 
+static BOOL gIn_chatHeaderHeightWithTip = NO;
 static CGFloat bh_chatHeaderHeightWithTip(id self, SEL _cmd, id tip) {
+    if (gIn_chatHeaderHeightWithTip) { BHLog(@"[BHRemove] reentrancy blocked BDSessionListHeader1 p_callListHeaderHeightWithTip:"); return 0.0; }
+    gIn_chatHeaderHeightWithTip = YES;
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
-        return o ? ((CGFloat (*)(id, SEL, id))o)(self, _cmd, tip) : 0.0;
-    }
-    if (BHChatHeaderContentEmpty()) return 0.0;
-    return o ? ((CGFloat (*)(id, SEL, id))o)(self, _cmd, tip) : 0.0;
+    CGFloat r = 0.0;
+    @try {
+        if (!BHSwitchEnabled(BHKeyNoDatingBanner)) {
+            r = o ? ((CGFloat (*)(id, SEL, id))o)(self, _cmd, tip) : 0.0;
+        } else if (BHChatHeaderContentEmpty()) {
+            r = 0.0;
+        } else {
+            r = o ? ((CGFloat (*)(id, SEL, id))o)(self, _cmd, tip) : 0.0;
+        }
+    } @finally { gIn_chatHeaderHeightWithTip = NO; }
+    return r;
 }
 
 static void BHProbeChatHeader(void) {
