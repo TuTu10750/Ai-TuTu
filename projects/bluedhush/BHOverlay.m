@@ -10,7 +10,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R16-20261208";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074R17-20261208";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -577,7 +577,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyNoNearbyListAd, @"short": @"列表" },
                @{ @"key": BHKeyNoVisitorAd, @"short": @"访客" },
                @{ @"key": BHKeyCleanTabbar, @"short": @"底栏" },
-               // REV13 §1.7/§1.6 + REV14 §1.2：只加开关入口，不改面板结构（去广分类 12 项：
+               // REV13 §1.7/§1.6 + REV14 §1.2：只加开关入口，不改面板结构（去广分类 13 项：
                // 开屏/身边/横幅/轮播/列表/访客/底栏/我的VIP/我的服务/通话/会话卡/爱心）
                @{ @"key": BHKeyNoMineVip, @"short": @"我的VIP" },
                @{ @"key": BHKeyNoMineService, @"short": @"我的服务" },
@@ -974,7 +974,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
     NSInteger n = (NSInteger)items.count;
-    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // REV13/REV14：去广分类 12 项，半径按 7 项以上走
+    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // REV13/REV14：去广分类 13 项，半径按 7 项以上走
     CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
 
     for (NSInteger i = 0; i < n; i++) {

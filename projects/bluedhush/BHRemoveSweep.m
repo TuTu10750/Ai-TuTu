@@ -121,12 +121,14 @@ static NSMapTable<UIView *, NSNumber *> *gR16LastY = nil;
 static NSMapTable<UIView *, NSNumber *> *gR16LastWriteY = nil;
 
 // 栈取样器：**不在 BHSweepFixNearbyHeader 内部调用**（那是 REV15 的死坑），
-// 由 sweep 的 walk 在进入 header 之前调用一次，栈里第一帧是 walk，能看到真正的 caller 形状。
+// REV17 §1.2 M-2：调用点在 BHSweepFixNearbyHeader 内部（不是 walk）；改走 BHLog 才进 BHOverlay.log——
+// 上一轮用 NSLog，文件里一行都没有，白块排查时拿不到栈。
+// 前 12 帧各一行（不是「每隔 12 帧」）。
 static NSString *BHR16BacktraceTag(void) {
     NSArray *sym = [NSThread callStackSymbols];
-    NSLog(@"[BHRemove] y109 backtrace depth=%lu", (unsigned long)sym.count);
+    BHLog(@"[BHRemove] y109 backtrace depth=%lu", (unsigned long)sym.count);
     for (NSUInteger i = 0; i < sym.count && i < 12; i++) {
-        NSLog(@"[BHRemove] y109 bt[%lu] %@", (unsigned long)i, sym[i]);
+        BHLog(@"[BHRemove] y109 bt[%lu] %@", (unsigned long)i, sym[i]);
     }
     return @"see-bt-lines";
 }
@@ -186,14 +188,13 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     if (!gR16LastY) gR16LastY = [NSMapTable strongToStrongObjectsMapTable];
     if (!gR16LastWriteY) gR16LastWriteY = [NSMapTable strongToStrongObjectsMapTable];
     CGFloat lastYForThis = [gR16LastY objectForKey:nested] ? [[gR16LastY objectForKey:nested] doubleValue] : -1.0;
-    CGFloat lastWriteYForThis = [gR16LastWriteY objectForKey:nested] ? [[gR16LastWriteY objectForKey:nested] doubleValue] : -1.0;
+    CGFloat lastWriteYForThis = [gR16LastWriteY objectForKey:nested] ? [[gR16LastWriteY objectForKey:nested] doubleValue] : -1.0;   // REV17 §1.2 L-4：-1.0 哨兵如实保留，不再覆写成 0.0
     // ===== REV16 §1.1 第 2 步：y=109 观测（选 (ii)：sweep 入口前后值 + backtrace）=====
     // REV15 的 BHR15CallerTag 在本函数内部取栈，第 1 帧必是自己 → 永远返回 sweep，hostLayout 是死代码。
     // 本轮改成：本函数一进来先记「上次写 0、本次读 109」的前后值 + 带 backtrace 的一次观测；
     // 去重按「上次 y 值」而不是终身一次（REV15 的 yProbed 静态集合永不清，同一实例终身只记一次）。
     if (fabs(nf.origin.y) >= 0.5 && fabs(lastYForThis - nf.origin.y) >= 0.5) {
         lastYForThis = nf.origin.y;
-        lastWriteYForThis = 0.0;
         // ① translatesAutoresizingMaskIntoConstraints
         // ② autoresizingMask
         // ③ constraints 清单（nested 与 topFix 各一份）
@@ -225,7 +226,33 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     // 记本次读到的 y（供下次比较），写回成功时再记 write
     [gR16LastY setObject:@(nf.origin.y) forKey:nested];
     BOOL changed = NO;
-    if (fabs(nf.origin.y) >= 0.5) { nf.origin.y = 0.0; changed = YES; }
+    // ===== REV17 §1.2 (a)：y=109 是**约束驱动**的（真机 y109 probe：topFix.constraint top const=109.0 active=1）=====
+    // frame.y 写 0 会被布局引擎下一轮推回来（前两轮都是这个死路）。改成把那条 top 约束的 constant 改成 0。
+    // 定位方式：按「约束的类 + 属性 top(firstAttribute==NSLayoutAttributeTop) + active」定位，
+    // 不用数组下标（下标随宿主版本变动，写死就是猜）。
+    BOOL yFixedByConstraint = NO;
+    if (fabs(nf.origin.y) >= 0.5) {
+        for (NSLayoutConstraint *c in topFix.constraints) {
+            if (!c.isActive) continue;
+            // top 约束：first/second 之一必须是嵌套表本身，且常量≈109（±2 容差）
+            BOOL involvesNested = (c.firstItem == nested) || (c.secondItem == nested);
+            if (!involvesNested) continue;
+            BOOL isTop = (c.firstAttribute == NSLayoutAttributeTop) || (c.secondAttribute == NSLayoutAttributeTop);
+            if (!isTop) continue;
+            if (fabs(c.constant - 109.0) > 2.0) continue;   // 只改那条把顶边钉在 109 的
+            BHLog(@"[BHRemove] nearby y109 constraintFIX: %@ top const=%.1f active=1 -> 0.0",
+                  NSStringFromClass([c class]), c.constant);
+            c.constant = 0.0;
+            yFixedByConstraint = YES;
+            break;
+        }
+    }
+    if (!yFixedByConstraint && fabs(nf.origin.y) >= 0.5) {
+        // 兜底：没找到那条约束时，frame 写 0 仍保留（但记日志，说明这次靠 frame 兜底）
+        BHLog(@"[BHRemove] nearby y109 frameFallback: no top constraint found, frame.y %.1f -> 0", nf.origin.y);
+        nf.origin.y = 0.0;
+        changed = YES;
+    }
     if (fabs(nf.size.height - ch) >= 1.0) { nf.size.height = ch; changed = YES; }
     if (changed) {
         nested.frame = nf;
@@ -249,7 +276,17 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         CGFloat b = CGRectGetMaxY(v.frame);
         if (b > contentH) contentH = b;
     }
-    if (contentH <= 1.0) { BHLog(@"[BHRemove] nearby skip: contentH<=1 (topFix 无可见子视图)"); return; }
+    // REV17 §1.2 第 2 步：contentH<=1 不许直接 return（这是 REV16 白块的截断点，14 次全堵在这）。
+    // 选「后备值」：contentH 算不出来时用 ch（已按藏行求和算出，≥1.0 兜底）作为目标顶栏高。
+    if (contentH <= 1.0) {
+        BHLog(@"[BHRemove] nearby contentH<=1 fallback: contentH=%.1f -> ch=%.1f (sumH=%.1f sections=%ld rows=%ld visible=%lu rowH=%.1f nested.hidden=%d nested.frame=%@)",
+              contentH, ch, sumH, (long)nested.numberOfSections,
+              (long)[nested numberOfRowsInSection:0],
+              (unsigned long)nested.visibleCells.count, nested.rowHeight,
+              nested.hidden ? 1 : 0, NSStringFromCGRect(nested.frame));
+        contentH = ch;   // 后备：用藏行后求和的高（y=109 约束已在上一步修掉）
+        if (contentH <= 1.0) contentH = 1.0;
+    }
     CGRect tf = topFix.frame;
     if (fabs(tf.size.height - contentH) >= 1.0) { tf.size.height = contentH; topFix.frame = tf; }
 
@@ -323,7 +360,12 @@ static void BHSweepFixMineHeader(UIView *header) {
         CGFloat b = CGRectGetMaxY(v.frame);
         if (b > contentH) contentH = b;
     }
-    if (contentH <= 1.0) return;   // 算不出来：不动
+    // REV17 §1.2：同款静默返回一并拆掉——记诊断日志，不直接吞掉
+    if (contentH <= 1.0) {
+        BHLog(@"[BHRemove] mine header skip: contentH<=1 headerH=%.1f subviews=%lu (记诊断，不静默)",
+              header.frame.size.height, (unsigned long)header.subviews.count);
+        return;
+    }
     CGRect hf = header.frame;
     if (fabs(hf.size.height - contentH) < 1.0) return;   // 幂等
     hf.size.height = contentH;
@@ -709,64 +751,75 @@ static void BHProbeMineHeaderM2(void) {
 }
 
 
-// ===================== REV16 §1.2 P-A 取样（setAllSessions: 入口日志 + 原样透传）=====================
-// 只取样、不写过滤器（铁律：谓词必须由取样定，不许写 sessionId==-1）。
-// 行为：调 orig 拿原数组 → 原样返回 → 逐项记 sessionId / 名字 / 类名 / 字段分布 + 调用方栈。
-static IMP gR16OrigSetAllSessions = NULL;
-static BOOL gInR16SetAllSessions = NO;
-static NSInteger gR16SampleRounds = 0;
+// ===================== REV17 §1.1 P-A 取样器（**默认下线**）=====================
+// REV16 的取样器启动 3 秒闪退，.ips 定位到本函数 +147392：崩溃帧 objc_retain，
+// 因为 replacement 声明成 `NSArray *` 并 `return orig`，而真实 `-setAllSessions:` 返回 void，
+// ARC 对 void 调用后 x0 里的残留垃圾做了 retain → EXC_BAD_ACCESS。
+//
+// 本轮的处置（按任务书 §1.1 第 2/3/4 步）：
+//   ① 默认不装：BH_ENABLE_PA_SAMPLER = 0，安装调用点直接不跑，启动路径上不留任何取样代码路径。
+//   ② 源码保留为**降级版**（只记 entry、不做 KVC、不迭代数组），且签名按真实方法写成 void。
+//   ③ 装之前必须过两道校验：definesSelf（继承来的不钩）+ 类型编码**比对**（返回码必须是 v 才装）。
+//   ④ 编码确认后把 BH_ENABLE_PA_SAMPLER 改成 1 即可启用；改之前一行都不跑。
+#define BH_ENABLE_PA_SAMPLER 0
 
-static NSString *gR16SampleDesc(id sess) {
-    if (!sess) return @"nil";
-    NSString *cls = NSStringFromClass([sess class]);
-    NSMutableString *m = [NSMutableString stringWithFormat:@"%@", cls];
-    for (NSString *f in @[@"sessionId", @"uid", @"name", @"nickName", @"is_ads", @"type", @"sessionType", @"officialType", @"isOfficial"]) {
-        if (![sess respondsToSelector:NSSelectorFromString(f)]) continue;
-        @try {
-            id v = [sess valueForKey:f];
-            [m appendFormat:@" %@=%@", f, v ?: @"nil"];
-        } @catch (__unused NSException *e) { [m appendFormat:@" %@=<kvc-threw>", f]; }
+#if BH_ENABLE_PA_SAMPLER
+static IMP gR17OrigSetAllSessions = NULL;
+static BOOL gInR17SetAllSessions = NO;
+static NSInteger gR17SampleRounds = 0;
+
+// 签名按真实方法写：void 返回。**只读输入 sessions，不读 orig 返回值**（原版 M-1 也从不用返回值）。
+static void r17_setAllSessions(id self, SEL _cmd, NSArray *sessions) {
+    if (gInR17SetAllSessions) {
+        BHLog(@"[BHRemove] P-A reentrancy blocked -setAllSessions:");
+        if (gR17OrigSetAllSessions) ((void (*)(id, SEL, NSArray *))gR17OrigSetAllSessions)(self, _cmd, sessions);
+        return;
     }
-    return m;
-}
-
-static NSArray *r16_setAllSessions(id self, SEL _cmd, NSArray *sessions) {
-    if (gInR16SetAllSessions) { BHLog(@"[BHRemove] P-A reentrancy blocked -setAllSessions:"); return gR16OrigSetAllSessions ? ((NSArray *(*)(id, SEL, NSArray *))gR16OrigSetAllSessions)(self, _cmd, sessions) : sessions; }
-    gInR16SetAllSessions = YES;
+    gInR17SetAllSessions = YES;
     @try {
-    NSArray *orig = sessions;
-    if (gR16OrigSetAllSessions) orig = ((NSArray *(*)(id, SEL, NSArray *))gR16OrigSetAllSessions)(self, _cmd, sessions);
-    gR16SampleRounds++;
-    if (gR16SampleRounds <= 12) {
-        NSMutableArray *frames = [NSMutableArray array];
-        NSArray *sym = [NSThread callStackSymbols];
-        for (NSUInteger i = 0; i < sym.count && i < 10; i++) [frames addObject:sym[i]];
-        BHLog(@"[BHRemove] P-A setAllSessions entry: round=%ld count=%lu bt=%@",
-              (long)gR16SampleRounds, (unsigned long)orig.count, [frames componentsJoinedByString:@" | "]);
-        NSInteger idx = 0;
-        for (id s in orig) {
-            if (idx++ >= 24) break;
-            BHLog(@"[BHRemove] P-A sess[%ld] %@", (long)idx - 1, gR16SampleDesc(s));
-        }
+    gR17SampleRounds++;
+    if (gR17SampleRounds <= 12) {
+        BHLog(@"[BHRemove] P-A entry round=%ld count=%lu", (long)gR17SampleRounds, (unsigned long)(sessions ? sessions.count : 0));
     }
-    return orig;   // 原样透传：本轮只取样，不过滤
-    } @finally { gInR16SetAllSessions = NO; }
+    if (gR17OrigSetAllSessions) ((void (*)(id, SEL, NSArray *))gR17OrigSetAllSessions)(self, _cmd, sessions);
+    } @finally { gInR17SetAllSessions = NO; }
 }
 
+// 安装前两道校验：definesSelf + 类型编码比对（不符拒装，记日志）
 static void BHInstallSetAllSessionsSampler(void) {
     Class c = NSClassFromString(@"BDSessionViewController");
     if (!c) { BHLog(@"[BHRemove] P-A install: BDSessionViewController absent, 不存在，不做"); return; }
     SEL sel = NSSelectorFromString(@"setAllSessions:");
     Method m = class_getInstanceMethod(c, sel);
     if (!m) { BHLog(@"[BHRemove] P-A install: -setAllSessions: absent, 不存在，不做"); return; }
+    // 校验 ① definesSelf：方法必须定义在本类，继承来的不钩
+    unsigned int n = 0;
+    BOOL owns = NO;
+    Method *ms = class_copyMethodList(c, &n);
+    for (unsigned int i = 0; i < n; i++) { if (method_getName(ms[i]) == sel) { owns = YES; break; } }
+    if (ms) free(ms);
+    if (!owns) { BHLog(@"[BHRemove] P-A install: -setAllSessions: skip (definesSelf=0, 继承方法不钩)"); return; }
+    // 校验 ② 类型编码**比对**（不是只记日志）：返回码必须是 v
     const char *enc = method_getTypeEncoding(m);
-    BHLog(@"[BHRemove] P-A install: -setAllSessions: exists typeEncoding=%s", enc ? enc : "(null)");
+    char rc = enc ? enc[0] : 0;
+    BHLog(@"[BHRemove] P-A install: typeEncoding=%s ret=%c", enc ? enc : "(null)", rc);
+    if (rc != 'v') {
+        BHLog(@"[BHRemove] P-A install: -setAllSessions: skip (return code '%c' != 'v')", rc);
+        return;
+    }
     IMP cur = method_getImplementation(m);
-    if (cur == (IMP)r16_setAllSessions) { BHLog(@"[BHRemove] P-A install: already patched"); return; }
-    gR16OrigSetAllSessions = cur;
-    method_setImplementation(m, (IMP)r16_setAllSessions);
-    BHLog(@"[BHRemove] P-A install: -setAllSessions: patched (取样 mode, no filter)");
+    if (cur == (IMP)r17_setAllSessions) { BHLog(@"[BHRemove] P-A install: already patched"); return; }
+    gR17OrigSetAllSessions = cur;
+    method_setImplementation(m, (IMP)r17_setAllSessions);
+    BHLog(@"[BHRemove] P-A install: -setAllSessions: patched (void, degraded sampler)");
 }
+#else
+// 下线状态：保留空实现，保证调用点不产生符号缺失，但一行取样代码都不执行
+static void BHInstallSetAllSessionsSampler(void) {
+    BHLog(@"[BHRemove] P-A sampler disabled (BH_ENABLE_PA_SAMPLER=0, 编码未确认前不装)");
+}
+#endif
+
 
 // ===================== REV15 §1.6 深圳入口数据层探测 =====================
 // 目标：BDNewNavigationView 的标题数组。先探数据来源方法（不编类名）：按方法名模式筛
