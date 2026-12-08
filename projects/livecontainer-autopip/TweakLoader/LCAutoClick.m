@@ -735,7 +735,8 @@ static UIImage *LCBallImage(NSString *b64) {
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 @property (nonatomic, strong) UIWindow *cachedHostWindow;
 @property (nonatomic, assign) BOOL userStarted;
-@property (nonatomic, strong) NSMutableDictionary *mustClickAt;
+@property (nonatomic, assign) NSInteger lastMustRank;
+@property (nonatomic, copy) NSString *lastMustText;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -845,7 +846,10 @@ static UIImage *LCBallImage(NSString *b64) {
         for (NSDictionary *n in self.tree[@"nodes"]) {
             [desc addObject:[NSString stringWithFormat:@"%ld:%@", (long)[n[@"order"] integerValue], n[@"title"] ?: @""]];
         }
-        LCAutoClickLog(@"engine start node=%@ enabled=%d nodes=%@", self.currentNodeId, self.enabled, [desc componentsJoinedByString:@", "]);
+        NSMutableArray *mustList = [NSMutableArray array];
+        for (NSString *w in LCGlobalWords(@"must")) [mustList addObject:w];
+        LCAutoClickLog(@"engine start node=%@ enabled=%d nodes=%@ must=[%@]", self.currentNodeId, self.enabled,
+                       [desc componentsJoinedByString:@", "], [mustList componentsJoinedByString:@" > "]);
     });
 }
 
@@ -1292,6 +1296,7 @@ static NSInteger LCGlobalWordRank(NSString *cat, NSString *normalizedText) {
         if (!n.length) continue;
         if ([normalizedText isEqualToString:n]) return i;
         if (n.length >= 2 && [normalizedText containsString:n]) return i;
+        if (normalizedText.length >= 3 && n.length >= 3 && [n containsString:normalizedText]) return i;
     }
     return -1;
 }
@@ -1463,6 +1468,19 @@ static CGRect LCRegionROI(NSString *region) {
         if (tc.count) [seenAll addObject:((VNRecognizedText *)tc.firstObject).string];
     }
     NSString *allText = [seenAll componentsJoinedByString:@" | "];
+    // 已点的必点词若已不在画面，解除封锁，允许下次再点（新一页）
+    if (self.lastMustText.length) {
+        NSString *needle = LCAutoClickNormalize(self.lastMustText);
+        BOOL still = NO;
+        for (NSString *t in seenAll) {
+            if ([LCAutoClickNormalize(t) containsString:needle]) { still = YES; break; }
+        }
+        if (!still) {
+            LCAutoClickLog(@"must unlocked (gone): %@", self.lastMustText);
+            self.lastMustText = nil;
+            self.lastMustRank = -1;
+        }
+    }
     if ([self isBattleText:allText]) {
         self.battleMode = YES;
         self.battleMissCount = 0;
@@ -1514,12 +1532,10 @@ static CGRect LCRegionROI(NSString *region) {
                 continue;
             }
             NSInteger mustRank = LCGlobalWordRank(@"must", nText);
-            BOOL mustHit = (mustRank >= 0);
-            if (mustHit) {
-                // 已点过的必点词短暂冷却，让位给下一个（同页两个都出现时按序推进）
-                NSNumber *lastT = self.mustClickAt[@(mustRank)];
-                BOOL cooled = lastT && (CACurrentMediaTime() - lastT.doubleValue < 2.6);
-                if (!cooled && mustRank < bestMustRank) {
+            if (mustRank >= 0) {
+                // 刚点过的这个词还留在画面 -> 封锁，不许重复点；让位给下一个必点词
+                BOOL blocked = (mustRank == self.lastMustRank);
+                if (!blocked && mustRank < bestMustRank) {
                     bestMustRank = mustRank;
                     bestMust = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @"", @"rank": @(mustRank)} mutableCopy];
                 }
@@ -1558,14 +1574,14 @@ static CGRect LCRegionROI(NSString *region) {
 
     dispatch_async(dispatch_get_main_queue(), ^{
         self.busy = NO;
-        if (!bestNode && bestMust) {
+        if (bestMust) {
             // 必点词不属于任何节点：直接点它，不改变流程节点
             CGPoint p = CGPointMake([bestMust[@"x"] doubleValue] / sx, [bestMust[@"y"] doubleValue] / sy);
             BOOL ok = LCClickAtPoint(win, p);
             [self.rootVC.ball burstSuperSaiyan];
             NSNumber *rk = bestMust[@"rank"] ?: @(0);
-            if (!self.mustClickAt) self.mustClickAt = [NSMutableDictionary dictionary];
-            self.mustClickAt[rk] = @(CACurrentMediaTime());
+            self.lastMustRank = [rk integerValue];
+            self.lastMustText = bestMust[@"text"] ?: @"";
             [self.rootVC showPanel:[NSString stringWithFormat:@"必点 %ld %@", (long)([rk integerValue] + 1), bestMust[@"text"] ?: @""]];
             LCAutoClickLog(@"global must click rank=%ld %@ ok=%d", (long)([rk integerValue] + 1), bestMust[@"text"], ok);
             return;
