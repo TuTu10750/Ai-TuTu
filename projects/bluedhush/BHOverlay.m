@@ -10,7 +10,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R11-20261208";
+static NSString *const kBHBuildTag = @"074R12-20261208";
 
 // REV8 §1.3：供其它翻译单元取当前 build tag（替代写死的旧文案）
 NSString *BHCurrentBuildTag(void) { return kBHBuildTag; }
