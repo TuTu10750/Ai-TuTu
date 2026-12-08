@@ -7,9 +7,9 @@
 - 基于最后一份含完整源码的提交：`2dd50e5`（已包含前面 44 个缩放 / PiP / 虚拟屏幕 / 重启适配提交）
 - AutoClick 代码提交：`b668a0c`
 - 交接文档提交：`36932b7`
-- 最新构建 run：`48006613933`
+- 最新构建 run：`48013321038`
 - 产物：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`c5b5a750c04e6263726b5e3e9c039b50122d4d8647e63e0e58282ab29065e742`
+- SHA256：`beb8c844bea395c99097c7856b6a123fc89b2898908a5290d17ab56c4873f6e0`
 - 构建 workflow：`.github/workflows/livecontainer-autopip.yml`（macos-26）
 
 ## 1. 用户需求（不要偏离）
@@ -71,7 +71,7 @@ git switch autoclick2
 ```
 - 构建脚本：`projects/livecontainer-autopip/scripts/build-full.sh`。
 - 产物名固定：`livecontainer-autopip-sidestore-ipa`。
-- 最新成功 run：`48006613933`。
+- 最新成功 run：`48013321038`。
 - 覆盖安装必须用与 LiveContainer 相同证书重签。
 
 ## 7. 已知问题 / 下一步
