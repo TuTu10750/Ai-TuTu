@@ -16,8 +16,9 @@ typedef NS_ENUM(NSUInteger, BHGroupMask) {
     BHGroupNone = 0,
     BHGroupDatingBanner = 1 << 0,   // no_dating_banner
     BHGroupCarousel = 1 << 1,       // no_carousel
-    BHGroupNearbyAd = 1 << 2,       // REV15 §1.2：no_nearby_ad（身边三卡片，与 sweep 扫藏路径同一个 key）
-    BHGroupMineVip = 1 << 3,        // REV15 §1.2：no_mine_vip（我的页 VIP 蓝卡，与数据层/扫藏同一个 key）
+    BHGroupNearbyAd = 1 << 2,       // no_nearby_ad（身边三卡片，与 sweep 扫藏路径同一个 key）
+    BHGroupMineVip = 1 << 3,        // no_mine_vip（我的页 VIP 蓝卡，与数据层/扫藏同一个 key）
+    BHGroupMineService = 1 << 4,    // REV16 §1.4：no_mine_service（我的页 8 个服务 cell，三路同 key）
 };
 
 // 容器 → { "section/row": @(BHGroupMask) }
@@ -60,6 +61,8 @@ static BHGroupMask BHGroupForClass(NSString *cls) {
         [cls containsString:@"BDSessionCallLiveItemCell"]) {
         return BHGroupDatingBanner;
     }
+    // REV16 §1.4：我的页 8 个服务 cell 从「横幅」组改映到「我的服务」组——
+    // 它们的高度/藏行门控必须是 no_mine_service，与数据层 numberOfItems 的 BHKeyNoMineService 同一个 key。
     if ([cls isEqualToString:@"BDMineBannerCell"] ||
         [cls isEqualToString:@"BDMineBannerTwoImageCollectionViewCell"] ||
         [cls isEqualToString:@"BDMineServiceCollectionCell3"] ||
@@ -68,7 +71,7 @@ static BHGroupMask BHGroupForClass(NSString *cls) {
         [cls isEqualToString:@"BDLiveServiceCollectionCell3"] ||
         [cls isEqualToString:@"BDHealthServiceCollectionCell"] ||
         [cls isEqualToString:@"BDMenHealthCareCenterCollectionViewCell"]) {
-        return BHGroupDatingBanner;
+        return BHGroupMineService;
     }
     if ([cls isEqualToString:@"BDMineVipCarouselCardView"] || [cls isEqualToString:@"BDCarouselView"]) {
         return BHGroupCarousel;
@@ -93,6 +96,7 @@ static BOOL BHGroupSwitchOn(BHGroupMask g) {
     if ((g & BHGroupCarousel) && BHSwitchEnabled(BHKeyNoCarousel)) return YES;
     if ((g & BHGroupNearbyAd) && BHSwitchEnabled(BHKeyNoNearbyAd)) return YES;   // 三卡片：与扫藏同 key
     if ((g & BHGroupMineVip) && BHSwitchEnabled(BHKeyNoMineVip)) return YES;     // 蓝卡：与扫藏同 key
+    if ((g & BHGroupMineService) && BHSwitchEnabled(BHKeyNoMineService)) return YES;   // REV16 §1.4：服务 cell 三路同 key
     return NO;
 }
 

@@ -23,6 +23,15 @@ extern void BHLog(NSString *fmt, ...);
 
 static BOOL BHR14SoulmateStateOn(void) { return BHSwitchEnabled(BHKeyNoChatHeart); }
 
+// REV16 §1.7：入口日志节流——REV15 真机 soulmate 入口日志 994 行占全日志 55%（GS enable ≈11 次/秒）。
+// 规则：**采样记**，每 100 次记第 1 次；**开关关恢复行与类型校验行不节流**（诊断关键行照常记）。
+// 只改日志调用，返回值 / orig 调用 / 重入守卫 / 安装逻辑一律不动。
+static NSUInteger gR16LogTickEnable = 0;
+static NSUInteger gR16LogTickStage1 = 0;
+static NSUInteger gR16LogTickStage2 = 0;
+#define BHR16_LOG_SAMPLE(tickVar, fmt, ...) \
+    do { if (((tickVar)++ % 100) == 0) BHLog(fmt, ##__VA_ARGS__); } while (0)
+
 // 原 IMP 在安装前抓一份存这里。getter 里绝不能用 class_getMethodImplementation(object_getClass(self), _cmd)——
 // 那个 API 会查到我们自己刚装上去的 IMP，一调就自递归（方法库 M-006）。
 static IMP gR14OrigUBEnable = NULL, gR14OrigUBStage1 = NULL, gR14OrigUBStage2 = NULL;
@@ -37,7 +46,7 @@ static int BHR14_ub_enable(id self, SEL _cmd) {
     int v = 0;
     if (gR14OrigUBEnable) v = ((int (*)(id, SEL))gR14OrigUBEnable)(self, _cmd);
     if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_enable orig=%d (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a -soulmate_enable orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    BHR16_LOG_SAMPLE(gR16LogTickEnable, @"[BHRemove] §1.7a -soulmate_enable orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
     return 0;
     } @finally { gInR14UBEnable = NO; }
 }
@@ -49,7 +58,7 @@ static int BHR14_ub_stage1(id self, SEL _cmd) {
     int v = 0;
     if (gR14OrigUBStage1) v = ((int (*)(id, SEL))gR14OrigUBStage1)(self, _cmd);
     if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_stage1 orig=%d (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a -soulmate_stage1 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    BHR16_LOG_SAMPLE(gR16LogTickStage1, @"[BHRemove] §1.7a -soulmate_stage1 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
     return 0;
     } @finally { gInR14UBStage1 = NO; }
 }
@@ -61,7 +70,7 @@ static int BHR14_ub_stage2(id self, SEL _cmd) {
     int v = 0;
     if (gR14OrigUBStage2) v = ((int (*)(id, SEL))gR14OrigUBStage2)(self, _cmd);
     if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_stage2 orig=%d (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a -soulmate_stage2 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    BHR16_LOG_SAMPLE(gR16LogTickStage2, @"[BHRemove] §1.7a -soulmate_stage2 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
     return 0;
     } @finally { gInR14UBStage2 = NO; }
 }
@@ -75,7 +84,7 @@ static int BHR14_gs_enable(id self, SEL _cmd) {
     int v = 0;
     if (gR14OrigGSEnable) v = ((int (*)(id, SEL))gR14OrigGSEnable)(self, _cmd);
     if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a GS -soulmate_enable orig=%d (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a GS -soulmate_enable orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    BHR16_LOG_SAMPLE(gR16LogTickEnable, @"[BHRemove] §1.7a GS -soulmate_enable orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
     return 0;
     } @finally { gInR14GSEnable = NO; }
 }
@@ -87,7 +96,7 @@ static int BHR14_gs_stage1(id self, SEL _cmd) {
     int v = 0;
     if (gR14OrigGSStage1) v = ((int (*)(id, SEL))gR14OrigGSStage1)(self, _cmd);
     if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a GS -soulmate_stage1 orig=%d (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a GS -soulmate_stage1 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    BHR16_LOG_SAMPLE(gR16LogTickStage1, @"[BHRemove] §1.7a GS -soulmate_stage1 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
     return 0;
     } @finally { gInR14GSStage1 = NO; }
 }
@@ -99,7 +108,7 @@ static int BHR14_gs_stage2(id self, SEL _cmd) {
     int v = 0;
     if (gR14OrigGSStage2) v = ((int (*)(id, SEL))gR14OrigGSStage2)(self, _cmd);
     if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a GS -soulmate_stage2 orig=%d (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a GS -soulmate_stage2 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    BHR16_LOG_SAMPLE(gR16LogTickStage2, @"[BHRemove] §1.7a GS -soulmate_stage2 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
     return 0;
     } @finally { gInR14GSStage2 = NO; }
 }

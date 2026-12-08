@@ -146,6 +146,9 @@ static void bh_table_willDisplay(id self, SEL _cmd, UITableView *tv, UITableView
     } @finally { gIn_willDisplay = NO; }
 }
 
+// REV16 §1.1 断点 ①：SceneMatching 行的 height 回调计数（只计数与记返回值，**不取 cell**——REV10 闪退根因）
+static NSMutableDictionary<NSString *, NSNumber *> *gR16SceneHits = nil;
+
 static BOOL gIn_heightRow = NO;
 static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     if (gIn_heightRow) { BHLog(@"[BHRemove] reentrancy blocked tableView:heightForRowAtIndexPath:"); return 0.0; }
@@ -153,7 +156,16 @@ static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPat
     IMP o = BHOrigIMPForInstance(self, _cmd);
     CGFloat r = 0.0;
     @try {
-        if ([BHRemove isTargetIndexPath:ip container:tv]) {
+        BOOL isTarget = [BHRemove isTargetIndexPath:ip container:tv];
+        // REV16 §1.1 断点 ①：只对 sec/row 做计数（每次刷新记一行），不碰 cell
+        if (!gR16SceneHits) gR16SceneHits = [NSMutableDictionary dictionary];
+        NSString *hk = [NSString stringWithFormat:@"%ld/%ld", (long)ip.section, (long)ip.row];
+        NSInteger cnt = gR16SceneHits[hk] ? [gR16SceneHits[hk] integerValue] + 1 : 1;
+        gR16SceneHits[hk] = @(cnt);
+        BHLog(@"[BHRemove] heightRow probe: ip=%@ count=%ld target=%d ret=%.1f cached=%d",
+              hk, (long)cnt, isTarget ? 1 : 0, isTarget ? 0.0 : -1.0,
+              [BHRemove isTargetIndexPath:ip container:tv] ? 1 : 0);
+        if (isTarget) {
             r = 0.0;
         } else {
             r = o ? ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip)
@@ -707,6 +719,24 @@ static BOOL gR12IsHiddenServiceClass(NSString *cls) {
 // 首次返 0 的分支（布局一定会问它），并加采样背调区分调用方。cellForItem 里不再有调度点。
 static NSString *BHR12CallerTag(void) {
     NSArray *sym = [NSThread callStackSymbols];
+    // REV15 真机 numberOfItems 的 caller 分类全是 other —— 栈里既没 probe 也没 UICollectionView 符号。
+    // REV16 §1.3：命中不了已知模式时把前 11 帧原样打出来，让 other 到底是谁有据可查（只在采样点调用，不刷屏）。
+    {
+        BOOL known = NO;
+        for (NSUInteger i = 1; i < sym.count && i < 12; i++) {
+            NSString *s = sym[i];
+            if ([s containsString:@"BHSweepRouteProbes"] || [s containsString:@"BHProbeMine"] ||
+                [s containsString:@"mine probe"] || [s containsString:@"UICollectionView"] ||
+                [s containsString:@"_UICollectionView"] || [s containsString:@"layoutAttributes"] ||
+                [s containsString:@"reloadData"] || [s containsString:@"prepareLayout"] ||
+                [s containsString:@"layoutSubviews"]) { known = YES; break; }
+        }
+        if (!known) {
+            for (NSUInteger i = 1; i < sym.count && i < 12; i++) {
+                BHLog(@"[BHRemove] caller other bt[%lu] %@", (unsigned long)i, sym[i]);
+            }
+        }
+    }
     NSUInteger n = sym.count;
     for (NSUInteger i = 1; i < n && i < 12; i++) {
         NSString *s = sym[i];
@@ -731,8 +761,20 @@ static void gR12ScheduleOneShotReload(UICollectionView *cv, NSInteger section, N
     NSString *caller = BHR12CallerTag();
     UICollectionView *target = cv;
     dispatch_async(dispatch_get_main_queue(), ^{
-        BHLog(@"[BHRemove] M-3 reloadData (once per section, sec=%ld cls=%@ caller=%@)", (long)section, cls ?: @"?", caller);
+        BHLog(@"[BHRemove] M-3 reloadData (once per section, sec=%ld cls=%@ caller=%@ cv=%p)", (long)section, cls ?: @"?", caller, (__bridge void *)target);
         [target reloadData];
+        // REV16 §1.3 (c)：生效检测——reload 后 1s / 5s 各记一次 numberOfItems + visibleCells
+        __weak UICollectionView *weakCV = target;
+        for (NSInteger delay = 1; delay <= 5; delay += 4) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                UICollectionView *c2 = weakCV;
+                if (!c2) return;
+                NSInteger n = (NSInteger)[c2 numberOfItemsInSection:section];
+                BHLog(@"[BHRemove] M-3 reload effect(+%lds): sec=%ld numberOfItems=%ld visibleCells=%lu cv=%p",
+                      (long)delay, (long)section, (long)n, (unsigned long)c2.visibleCells.count, (__bridge void *)c2);
+            });
+        }
     });
 }
 
@@ -799,7 +841,7 @@ static id r12_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
             if (!model) { @try { model = [cell valueForKey:@"userModel"]; } @catch (__unused NSException *e) {} }
             if (model) BHProbeAdsModel(model, cls);
         }
-        BHLog(@"[BHRemove] M-3 cell class: %@ sec=%ld item=%ld size=%.1fx%.1f", cls, (long)ip.section, (long)ip.item,
+        BHLog(@"[BHRemove] M-3 cell class: %@ sec=%ld item=%ld t=%.3f size=%.1fx%.1f", cls, (long)ip.section, (long)ip.item, CACurrentMediaTime(),
               [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.width : -1.0,
               [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.height : -1.0);
         // REV13 §1.4：登记该 section 见到的**每一个**类名（不再只记首次），同 section 第二个隐藏类也能触发

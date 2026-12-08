@@ -24,8 +24,9 @@ void BHRegisterMineCollection(UICollectionView *cv);      // REV13 §1.8
 void BHProbeAdsModel(id model, NSString *where);          // REV13 §1.10 P-H
 UICollectionView *BHRegisteredMineCollection(void);       // REV13 §1.8
 static NSString *R12PagResourceName(UIView *pagView);  // REV13 §1.5
-static BOOL gR15DpProbed = NO;                          // REV15 §1.3 断点三步只记一次
-static NSString *BHR15CallerTag(void);                  // REV15 §1.3 backtrace 取样
+// REV16 §1.1：BHR15CallerTag 声明已删（函数体也已删），改用 gR16LastY + BHR16BacktraceTag
+static BOOL gR15DpProbed = NO;                          // 断点三步 ②③ 只记一次
+static void BHInstallSetAllSessionsSampler(void);   // REV16 §1.2
 void BHR14InstallSoulmateGetters(void);                 // REV14 §1.7 (a) 独立单元
 void BHR14ProbeSoulmateState(void);                     // REV14 §1.7 (a) 只读探测
 BOOL BHChatHeaderContentEmpty(void);
@@ -110,37 +111,48 @@ static NSString *R12PagResourceName(UIView *pagView) {
     }
     return @"unknown";
 }
+// REV16 §1.1：REV15 的 BHR15CallerTag 已整段删除 —— 它在 BHSweepFixNearbyHeader 内部取栈，第 1 帧必是自己，
+// 永远返回 sweep，hostLayout 是死代码。已换成 gR16LastY 前后值 + BHR16BacktraceTag。
 
-// REV15 §1.3：backtrace 取样——看 y 归零那几帧是 sweep 自己在写，还是宿主布局/约束在写。
-static NSString *BHR15CallerTag(void) {
+
+// REV16 §1.1：per-instance 的「上次读到的 y」与「上次写回的 y」——按值变化去重，而不是终身一次。
+// 用两张小表存：key 是嵌套表指针，value 是 NSNumber 包的 y。
+static NSMapTable<UIView *, NSNumber *> *gR16LastY = nil;
+static NSMapTable<UIView *, NSNumber *> *gR16LastWriteY = nil;
+
+// 栈取样器：**不在 BHSweepFixNearbyHeader 内部调用**（那是 REV15 的死坑），
+// 由 sweep 的 walk 在进入 header 之前调用一次，栈里第一帧是 walk，能看到真正的 caller 形状。
+static NSString *BHR16BacktraceTag(void) {
     NSArray *sym = [NSThread callStackSymbols];
-    NSUInteger n = sym.count;
-    for (NSUInteger i = 1; i < n && i < 11; i++) {
-        NSString *s = sym[i];
-        if ([s containsString:@"BHSweepFixNearbyHeader"]) return @"sweep";
-        if ([s containsString:@"layoutSubviews"] || [s containsString:@"setFrame"] ||
-            [s containsString:@"LayoutEngine"] || [s containsString:@"NSLayoutConstraint"] ||
-            [s containsString:@"UIViewLayout"]) return @"hostLayout";
+    NSLog(@"[BHRemove] y109 backtrace depth=%lu", (unsigned long)sym.count);
+    for (NSUInteger i = 0; i < sym.count && i < 12; i++) {
+        NSLog(@"[BHRemove] y109 bt[%lu] %@", (unsigned long)i, sym[i]);
     }
-    return @"other";
+    return @"see-bt-lines";
 }
 
 // ===== REV9 §1.1：身边 header 的嵌套表 y 必须归 0（REV8 只在 markTarget 时写一次，活实例没吃到）=====
 // 每次 sweep 经过 BDNearbyHeaderView 都校验：嵌套表 y != 0 就重写 y=0 + 高度收到内容高度，并重设 tableHeaderView。
 static void BHSweepFixNearbyHeader(UIView *header) {
     if (!header) return;
+    // REV16 §1.1 第 1 步：早返分支必须留痕——REV15 真机 65 秒 0 条 nearby header fixed，
+    // 无法区分「sweep 没跑到」与「跑到了但早返/静默」。每个 return 前面一行日志。
     UIView *topFix = nil;
     for (UIView *v in header.subviews) {
         if ([NSStringFromClass([v class]) isEqualToString:@"BDNearbyTopFixView"]) { topFix = v; break; }
     }
-    if (!topFix) return;
+    if (!topFix) { BHLog(@"[BHRemove] nearby skip: no BDNearbyTopFixView"); return; }
 
     UITableView *nested = nil;
     for (UIView *v in topFix.subviews) {
         if ([v isKindOfClass:[UITableView class]]) { nested = (UITableView *)v; break; }
     }
-    if (!nested) return;
-    if (nested.isTracking || nested.isDragging || nested.isDecelerating) return;
+    if (!nested) { BHLog(@"[BHRemove] nearby skip: no nested UITableView"); return; }
+    if (nested.isTracking || nested.isDragging || nested.isDecelerating) {
+        BHLog(@"[BHRemove] nearby skip: nested scrolling (t=%d d=%d dec=%d)",
+              nested.isTracking ? 1 : 0, nested.isDragging ? 1 : 0, nested.isDecelerating ? 1 : 0);
+        return;
+    }
 
     // REV14 §1.5：先量后写——写 frame 之前把**实测值**记下来。REV13 是先写 frame 再在日志里读 nested.frame，
     // 读到的永远是自己刚写进去的值（dump 里仍是 y=109，日志却写 y=0），这是自证式测量，本轮改成先读后写。
@@ -170,12 +182,18 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     if (ch < 1.0) ch = 1.0;
 
     CGRect nf = nested.frame;
-    // ===== REV15 §1.3：y=109 约束调查（四项，每次逮到 y != 0 时记一次，每实例每轮只记一次）=====
-    static NSMutableSet<NSString *> *yProbed = nil;
-    if (!yProbed) yProbed = [NSMutableSet set];
-    NSString *yk = [NSString stringWithFormat:@"%p", nested];
-    if (fabs(nf.origin.y) >= 0.5 && ![yProbed containsObject:yk]) {
-        [yProbed addObject:yk];
+    // per-instance 上次值（REV16 §1.1 第 2 步）：按值变化去重
+    if (!gR16LastY) gR16LastY = [NSMapTable strongToStrongObjectsMapTable];
+    if (!gR16LastWriteY) gR16LastWriteY = [NSMapTable strongToStrongObjectsMapTable];
+    CGFloat lastYForThis = [gR16LastY objectForKey:nested] ? [[gR16LastY objectForKey:nested] doubleValue] : -1.0;
+    CGFloat lastWriteYForThis = [gR16LastWriteY objectForKey:nested] ? [[gR16LastWriteY objectForKey:nested] doubleValue] : -1.0;
+    // ===== REV16 §1.1 第 2 步：y=109 观测（选 (ii)：sweep 入口前后值 + backtrace）=====
+    // REV15 的 BHR15CallerTag 在本函数内部取栈，第 1 帧必是自己 → 永远返回 sweep，hostLayout 是死代码。
+    // 本轮改成：本函数一进来先记「上次写 0、本次读 109」的前后值 + 带 backtrace 的一次观测；
+    // 去重按「上次 y 值」而不是终身一次（REV15 的 yProbed 静态集合永不清，同一实例终身只记一次）。
+    if (fabs(nf.origin.y) >= 0.5 && fabs(lastYForThis - nf.origin.y) >= 0.5) {
+        lastYForThis = nf.origin.y;
+        lastWriteYForThis = 0.0;
         // ① translatesAutoresizingMaskIntoConstraints
         // ② autoresizingMask
         // ③ constraints 清单（nested 与 topFix 各一份）
@@ -200,21 +218,38 @@ static void BHSweepFixNearbyHeader(UIView *header) {
                   c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil", (long)c.secondAttribute,
                   c.constant, c.isActive ? 1 : 0);
         }
-        BHLog(@"[BHRemove] y109 probe: caller=%@", BHR15CallerTag());
+        // REV16 §1.1：本次读到 109 是「谁写回来的」——栈取在 sweep 入口（本函数第一段），第一帧不以自己开头
+        BHLog(@"[BHRemove] y109 probe: y-read=%.1f last-write=%.1f backtrace=%@",
+              nf.origin.y, lastWriteYForThis, BHR16BacktraceTag());
     }
+    // 记本次读到的 y（供下次比较），写回成功时再记 write
+    [gR16LastY setObject:@(nf.origin.y) forKey:nested];
     BOOL changed = NO;
     if (fabs(nf.origin.y) >= 0.5) { nf.origin.y = 0.0; changed = YES; }
     if (fabs(nf.size.height - ch) >= 1.0) { nf.size.height = ch; changed = YES; }
-    if (changed) nested.frame = nf;
+    if (changed) {
+        nested.frame = nf;
+        if (gR16LastWriteY) [gR16LastWriteY setObject:@(nf.origin.y) forKey:nested];   // REV16 §1.1：记我们写回的 y
+    }
 
-    // TopFixView 高度 = 未隐藏子视图最大底边（嵌套表已收紧到 y=0 起）
+    // ===== REV16 §1.1 第 3 步：contentH 改成「目标值」，不再以宿主恢复后的 frame 为基准 =====
+    // REV15 的 bug（白块根因）：contentH = 顶栏可见子视图最大底边，其中嵌套表用的是它**当前 frame.maxY**。
+    // 宿主把嵌套表恢复成 y=109/高 168 后，contentH = 109+168 = 277，恰好等于 header 现高 277 →
+    // 下面 |header − contentH| < 1 静默返回，认为「已经正确」，永远收不回来。
+    // 现在：嵌套表那一项按**目标值**算（y=0 + 目标高 ch），其余子视图仍按当前底边；取最大值即目标 header 高。
     CGFloat contentH = 0.0;
     for (UIView *v in topFix.subviews) {
         if (v.hidden || v.alpha < 0.01) continue;
+        if (v == nested) {
+            // 目标：y=0、高 ch（ch 已按藏行后求和 + contentSize 取小算好）
+            CGFloat b = ch;
+            if (b > contentH) contentH = b;
+            continue;
+        }
         CGFloat b = CGRectGetMaxY(v.frame);
         if (b > contentH) contentH = b;
     }
-    if (contentH <= 1.0) return;
+    if (contentH <= 1.0) { BHLog(@"[BHRemove] nearby skip: contentH<=1 (topFix 无可见子视图)"); return; }
     CGRect tf = topFix.frame;
     if (fabs(tf.size.height - contentH) >= 1.0) { tf.size.height = contentH; topFix.frame = tf; }
 
@@ -237,11 +272,22 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         }
         p = p.superview;
     }
-    if (!outer) return;
-    if (outer.isTracking || outer.isDragging || outer.isDecelerating) return;
+    if (!outer) { BHLog(@"[BHRemove] nearby skip: no outer UITableView with header=BDNearbyHeaderView"); return; }
+    if (outer.isTracking || outer.isDragging || outer.isDecelerating) {
+        BHLog(@"[BHRemove] nearby skip: outer scrolling (t=%d d=%d dec=%d)",
+              outer.isTracking ? 1 : 0, outer.isDragging ? 1 : 0, outer.isDecelerating ? 1 : 0);
+        return;
+    }
     CGRect hf = header.frame;
     CGFloat oldHeaderH = hf.size.height;
-    if (fabs(hf.size.height - contentH) < 1.0) return;
+    if (fabs(hf.size.height - contentH) < 1.0) {
+        // REV16 §1.1：高度已等于目标时也要留痕——REV15 在这里静默 return，日志上看起来像「没跑」。
+        if (fabs(nested.frame.origin.y) >= 0.5) {
+            BHLog(@"[BHRemove] nearby y still 109 (header unchanged headerH=%.1f target=%.1f nested.y=%.1f)",
+                  oldHeaderH, contentH, nested.frame.origin.y);
+        }
+        return;
+    }
     hf.size.height = contentH;
     header.frame = hf;
     outer.tableHeaderView = header;
@@ -258,10 +304,10 @@ static void BHSweepFixNearbyHeader(UIView *header) {
               beforeOffOuter, outer.contentOffset.y, dH);
     }
 
-    BHLog(@"[BHRemove] nearby header fixed: nestedH=%.1f headerH=%.1f rowH=%.1f nested.y=%.1f->%.1f contentSize=%@ before=%@",
-          ch, contentH, nested.rowHeight, beforeY, nested.frame.origin.y,
-          NSStringFromCGSize(nested.contentSize),
-          NSStringFromCGSize(beforeCS));
+    // REV16 §1.1：before/after 四个数全记（header 现高/目标高、嵌套表 y before/after）
+    BHLog(@"[BHRemove] nearby header fixed: headerH=%.1f->%.1f target=%.1f nested.y=%.1f->%.1f nestedH=%.1f rowH=%.1f contentSize=%@ before=%@",
+          oldHeaderH, header.frame.size.height, contentH, beforeY, nested.frame.origin.y,
+          ch, nested.rowHeight, NSStringFromCGSize(nested.contentSize), NSStringFromCGSize(beforeCS));
     BHLog(@"[BHRemove] nearby nested offsets: before=%.1f after=%.1f", beforeOff, nested.contentOffset.y);
 }
 
@@ -309,6 +355,15 @@ static NSString *BHSweepGatingKey(NSString *cls, BOOL heartHit, BOOL navTitle) {
     if (heartHit) return BHKeyNoChatHeart;
     if (!cls.length) return BHKeyNoSessionCallCard;
     if ([cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"]) return BHKeyNoMineVip;
+    // REV16 §1.4：我的页 8 个服务 cell —— 扫藏 / 高度 / 数据层 numberOfItems 三路都必须走 no_mine_service
+    if ([cls isEqualToString:@"BDMineBannerCell"] ||
+        [cls isEqualToString:@"BDMineBannerTwoImageCollectionViewCell"] ||
+        [cls isEqualToString:@"BDMineServiceCollectionCell3"] ||
+        [cls isEqualToString:@"BDMineWalletCollectionCell3"] ||
+        [cls isEqualToString:@"BDOtherServiceCollectionCell"] ||
+        [cls isEqualToString:@"BDLiveServiceCollectionCell3"] ||
+        [cls isEqualToString:@"BDHealthServiceCollectionCell"] ||
+        [cls isEqualToString:@"BDMenHealthCareCenterCollectionViewCell"]) return BHKeyNoMineService;
     if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return BHKeyNoNearbyAd;
     // REV15 §1.2：三卡片（在线匹配/语音交友/社交测试）走「身边」开关——与高度路径 BHGroupNearbyAd 同一个 key
     if ([cls isEqualToString:@"BDNearbySceneMatchingTableViewCell"]) return BHKeyNoNearbyAd;
@@ -380,6 +435,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         // （在 sweepNow 的 walk 之后按当前顶层页面分流，没有定时器、没有 dispatch_after）。原注释声称的「按页分流」当初并不存在，已改正。
         dispatch_async(dispatch_get_main_queue(), ^{
             BHR14InstallSoulmateGetters();   // REV14 §1.7 (a)：(b) 路径的原理短板在这补
+            BHInstallSetAllSessionsSampler();   // REV16 §1.2 P-A 取样（只取样，不写过滤器）
             BHProbeMineHeaderM2();
             BHProbeMineVC();
             BHProbeAll();
@@ -499,6 +555,13 @@ static void BHSweepRouteProbes(UIView *host) {
     if (!view || depth > 40) return;
     for (UIView *sub in view.subviews) {
         NSString *cls = NSStringFromClass([sub class]);
+        // REV16 §1.6：残留行剔除必须真跑——REV15 有函数零调用点是死代码。
+        // 落点选在 walk（而不是 markTarget）：markTarget 只处理「现在是目标」的行，
+        // 残留行恰恰是「已经不是目标、但缓存里还记着」的那些，只有每轮遍历才看得到。
+        if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) {
+            NSInteger purged = [BHRemove purgeResidual:sub];
+            if (purged > 0) BHLog(@"[BHRemove] walk purge residual %@ = %ld", cls, (long)purged);
+        }
         BOOL hit = BHSweepClass(cls);
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
             if ([self isNearbyNavTitle:sub]) hit = YES;
@@ -645,6 +708,65 @@ static void BHProbeMineHeaderM2(void) {
     BHLog(@"[BHRemove] P-B: -layoutSubviews %@", mLayout ? @"exists" : @"absent");
 }
 
+
+// ===================== REV16 §1.2 P-A 取样（setAllSessions: 入口日志 + 原样透传）=====================
+// 只取样、不写过滤器（铁律：谓词必须由取样定，不许写 sessionId==-1）。
+// 行为：调 orig 拿原数组 → 原样返回 → 逐项记 sessionId / 名字 / 类名 / 字段分布 + 调用方栈。
+static IMP gR16OrigSetAllSessions = NULL;
+static BOOL gInR16SetAllSessions = NO;
+static NSInteger gR16SampleRounds = 0;
+
+static NSString *gR16SampleDesc(id sess) {
+    if (!sess) return @"nil";
+    NSString *cls = NSStringFromClass([sess class]);
+    NSMutableString *m = [NSMutableString stringWithFormat:@"%@", cls];
+    for (NSString *f in @[@"sessionId", @"uid", @"name", @"nickName", @"is_ads", @"type", @"sessionType", @"officialType", @"isOfficial"]) {
+        if (![sess respondsToSelector:NSSelectorFromString(f)]) continue;
+        @try {
+            id v = [sess valueForKey:f];
+            [m appendFormat:@" %@=%@", f, v ?: @"nil"];
+        } @catch (__unused NSException *e) { [m appendFormat:@" %@=<kvc-threw>", f]; }
+    }
+    return m;
+}
+
+static NSArray *r16_setAllSessions(id self, SEL _cmd, NSArray *sessions) {
+    if (gInR16SetAllSessions) { BHLog(@"[BHRemove] P-A reentrancy blocked -setAllSessions:"); return gR16OrigSetAllSessions ? ((NSArray *(*)(id, SEL, NSArray *))gR16OrigSetAllSessions)(self, _cmd, sessions) : sessions; }
+    gInR16SetAllSessions = YES;
+    @try {
+    NSArray *orig = sessions;
+    if (gR16OrigSetAllSessions) orig = ((NSArray *(*)(id, SEL, NSArray *))gR16OrigSetAllSessions)(self, _cmd, sessions);
+    gR16SampleRounds++;
+    if (gR16SampleRounds <= 12) {
+        NSMutableArray *frames = [NSMutableArray array];
+        NSArray *sym = [NSThread callStackSymbols];
+        for (NSUInteger i = 0; i < sym.count && i < 10; i++) [frames addObject:sym[i]];
+        BHLog(@"[BHRemove] P-A setAllSessions entry: round=%ld count=%lu bt=%@",
+              (long)gR16SampleRounds, (unsigned long)orig.count, [frames componentsJoinedByString:@" | "]);
+        NSInteger idx = 0;
+        for (id s in orig) {
+            if (idx++ >= 24) break;
+            BHLog(@"[BHRemove] P-A sess[%ld] %@", (long)idx - 1, gR16SampleDesc(s));
+        }
+    }
+    return orig;   // 原样透传：本轮只取样，不过滤
+    } @finally { gInR16SetAllSessions = NO; }
+}
+
+static void BHInstallSetAllSessionsSampler(void) {
+    Class c = NSClassFromString(@"BDSessionViewController");
+    if (!c) { BHLog(@"[BHRemove] P-A install: BDSessionViewController absent, 不存在，不做"); return; }
+    SEL sel = NSSelectorFromString(@"setAllSessions:");
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) { BHLog(@"[BHRemove] P-A install: -setAllSessions: absent, 不存在，不做"); return; }
+    const char *enc = method_getTypeEncoding(m);
+    BHLog(@"[BHRemove] P-A install: -setAllSessions: exists typeEncoding=%s", enc ? enc : "(null)");
+    IMP cur = method_getImplementation(m);
+    if (cur == (IMP)r16_setAllSessions) { BHLog(@"[BHRemove] P-A install: already patched"); return; }
+    gR16OrigSetAllSessions = cur;
+    method_setImplementation(m, (IMP)r16_setAllSessions);
+    BHLog(@"[BHRemove] P-A install: -setAllSessions: patched (取样 mode, no filter)");
+}
 
 // ===================== REV15 §1.6 深圳入口数据层探测 =====================
 // 目标：BDNewNavigationView 的标题数组。先探数据来源方法（不编类名）：按方法名模式筛
