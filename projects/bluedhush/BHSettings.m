@@ -10,7 +10,9 @@ static NSArray<NSString *> *BHAllKeys(void) {
         BHKeyNoSplash, BHKeyNoNearbyAd, BHKeyNoDatingBanner, BHKeyNoCarousel,
         BHKeyNoNearbyListAd, BHKeyNoVisitorAd, BHKeyCleanTabbar,
         BHKeyLocalSVIP, BHKeyPrivilegeAll, BHKeyAlbumSave,
-        BHKeyTouchTrail
+        BHKeyTouchTrail,
+        BHKeyNoMineVip, BHKeyNoMineService
+
     ];
 }
 
