@@ -735,8 +735,7 @@ static UIImage *LCBallImage(NSString *b64) {
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 @property (nonatomic, strong) UIWindow *cachedHostWindow;
 @property (nonatomic, assign) BOOL userStarted;
-@property (nonatomic, assign) NSInteger lastMustRank;
-@property (nonatomic, copy) NSString *lastMustText;
+@property (nonatomic, strong) NSMutableDictionary *mustClickAt;
 - (void)startIfEnabled;
 - (void)installBall;
 - (void)tick;
@@ -837,6 +836,7 @@ static UIImage *LCBallImage(NSString *b64) {
         self.battleMode = NO;
         self.battleMissCount = 0;
         self.lastBattleCheck = 0;
+        self.mustClickAt = [NSMutableDictionary dictionary];
         [self.rootVC.ball setBattle:NO];
         [self.rootVC.ball setSuperSaiyan:NO];
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
@@ -1468,19 +1468,6 @@ static CGRect LCRegionROI(NSString *region) {
         if (tc.count) [seenAll addObject:((VNRecognizedText *)tc.firstObject).string];
     }
     NSString *allText = [seenAll componentsJoinedByString:@" | "];
-    // 已点的必点词若已不在画面，解除封锁，允许下次再点（新一页）
-    if (self.lastMustText.length) {
-        NSString *needle = LCAutoClickNormalize(self.lastMustText);
-        BOOL still = NO;
-        for (NSString *t in seenAll) {
-            if ([LCAutoClickNormalize(t) containsString:needle]) { still = YES; break; }
-        }
-        if (!still) {
-            LCAutoClickLog(@"must unlocked (gone): %@", self.lastMustText);
-            self.lastMustText = nil;
-            self.lastMustRank = -1;
-        }
-    }
     if ([self isBattleText:allText]) {
         self.battleMode = YES;
         self.battleMissCount = 0;
@@ -1533,9 +1520,10 @@ static CGRect LCRegionROI(NSString *region) {
             }
             NSInteger mustRank = LCGlobalWordRank(@"must", nText);
             if (mustRank >= 0) {
-                // 刚点过的这个词还留在画面 -> 封锁，不许重复点；让位给下一个必点词
-                BOOL blocked = (mustRank == self.lastMustRank);
-                if (!blocked && mustRank < bestMustRank) {
+                // 点过就冷却 8 秒，期间绝不再点，直接轮到下一个必点词（防止 OCR 闪烁导致来回点）
+                NSNumber *lastT = self.mustClickAt[@(mustRank)];
+                BOOL cooled = lastT && (CACurrentMediaTime() - lastT.doubleValue < 8.0);
+                if (!cooled && mustRank < bestMustRank) {
                     bestMustRank = mustRank;
                     bestMust = [@{@"x": @(cx), @"y": @(cy), @"text": candText.string ?: @"", @"rank": @(mustRank)} mutableCopy];
                 }
@@ -1580,8 +1568,8 @@ static CGRect LCRegionROI(NSString *region) {
             BOOL ok = LCClickAtPoint(win, p);
             [self.rootVC.ball burstSuperSaiyan];
             NSNumber *rk = bestMust[@"rank"] ?: @(0);
-            self.lastMustRank = [rk integerValue];
-            self.lastMustText = bestMust[@"text"] ?: @"";
+            if (!self.mustClickAt) self.mustClickAt = [NSMutableDictionary dictionary];
+            self.mustClickAt[rk] = @(CACurrentMediaTime());
             [self.rootVC showPanel:[NSString stringWithFormat:@"必点 %ld %@", (long)([rk integerValue] + 1), bestMust[@"text"] ?: @""]];
             LCAutoClickLog(@"global must click rank=%ld %@ ok=%d", (long)([rk integerValue] + 1), bestMust[@"text"], ok);
             return;
