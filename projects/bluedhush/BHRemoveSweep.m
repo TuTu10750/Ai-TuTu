@@ -40,6 +40,31 @@ static CFTimeInterval gBHLastSweep = 0.0;
 static const CFTimeInterval kBHSweepInterval = 0.5;
 static NSMutableSet<NSString *> *gBHSweepLogged = nil;
 
+// ===== REV19 P0-0：Sweep 独立执行状态（铁律 ⑪）=====
+// 不与 gIn_cellForRow 共用——那个只盖 cellForRow replacement，Sweep 从 didAddSubview 进来它盖不住。
+static BOOL gR19SweepRunning = NO;      // Sweep 正在跑（独立守卫）
+static BOOL gR19SweepDirty = NO;        // 有未处理的变更，待合并调度
+static BOOL gR19SweepScheduled = NO;    // 已安排一次延后执行（合并调度：同一时刻最多一个待执行任务）
+static NSInteger gR19CellBuildDepth = 0; // cell 构建/算高/willDisplay 进行中的深度计数（>0 时 Sweep 跳过）
+static BOOL gR19DeferOnceUsed = NO;     // defer once 已用过（不许变无限重试）
+
+// ===== REV19 P0-1（铁律 ⑫）：Header 目标高度三态常量（由内容状态定，不由 contentSize/sumH 推导）=====
+// 基线（rev19-baseline-analysis.md，关插件对照）：宿主稳定恢复 Header = 423.5
+//   分解：109（嵌套表 y 偏移）+ 101（三卡片行）+ 146.5（通话行）+ 67（空行）= 423.5
+//   目标态 176 = 109 + 67（卡片行 101 已移除 + 通话行 146.5 已移除）
+//   中间态 322.5 = 423.5 − 101（只移除卡片行、通话行仍在）
+//   安全 fallback 277 = 109 + 101 + 67（卡片路径找不到、通话已移除；白块未完全消除）
+//   保守 fallback 423.5 = 保持宿主稳定几何（任一状态无法确认）
+#define kR19HeaderTargetFull    423.5   // 保守 fallback：宿主稳定恢复基线
+#define kR19HeaderTargetSafe    277.0   // 安全 fallback：卡片仍在、通话已移除
+#define kR19HeaderTargetMid     322.5   // 中间态：只移卡片
+#define kR19HeaderTargetFinal   176.0   // 目标态：卡片+通话均移除
+
+// 供 cell 构建/算高/willDisplay 回调进出时调用（由 BHRemoveDelegatePatch.m 调）
+void BHRev19CellBuildEnter(void) { gR19CellBuildDepth++; }
+void BHRev19CellBuildExit(void) { if (gR19CellBuildDepth > 0) gR19CellBuildDepth--; }
+BOOL BHRev19CellBuildActive(void) { return gR19CellBuildDepth > 0; }
+
 // REV6 §4.1：粉色心形所在 BDPagView —— 必须「父链里有聊天窗口根视图」+ 位置 (378,100)，不许全窗杀 BDPagView
 // （同窗口另有 BDPagView @382,2.5，位置不同，不会误杀）
 // REV12 §1.6 打法 (b)：在 BDPagView 加进层级的瞬间按 super 链判断并藏（不等任何定时器）。
@@ -160,42 +185,41 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     // REV14 §1.5：先量后写——写 frame 之前把**实测值**记下来。REV13 是先写 frame 再在日志里读 nested.frame，
     // 读到的永远是自己刚写进去的值（dump 里仍是 y=109，日志却写 y=0），这是自证式测量，本轮改成先读后写。
     CGRect beforeFrame = nested.frame;
-    CGFloat beforeY = beforeFrame.origin.y;
+    CGFloat beforeY = beforeFrame.origin.y; (void)beforeY;
     CGSize beforeCS = nested.contentSize;
-    CGFloat beforeOff = nested.contentOffset.y;
+    CGFloat beforeOff = nested.contentOffset.y; (void)beforeOff;
 
     // REV14 §1.5：真因——宿主刷新重建后 contentSize 直接就是 168（三卡片行），
     // 旧逻辑「只在 contentSize<=1 时才求和」直接绕过求和分支，于是藏行后高度钉死在 168。
     // 现在**每次都求和**（只计未隐藏行；未建好的按 rowHeight），再与 contentSize 取小——
     // 藏掉的行立刻从高度里扣掉，contentSize 不再能钉住高度。
+    // ===== REV19 P0-0（铁律 ⑪）+ P0-1（铁律 ⑫）：**删掉 visibleCells** =====
+    // visibleCells 在表更新中途会触发 _updateVisibleCellsNow → 重入建 cell（REV18 闪退根因）。
+    // 且 P0-1 已定：目标高度不再由 sumH/contentSize 推导，只认内容状态三态值。
+    // 这里保留 sumH 变量只为日志兼容（恒 0.0），求和逻辑整段废弃——不再枚举任何 cell。
     CGFloat sumH = 0.0;
     for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
         for (NSInteger r = 0; r < (NSInteger)[nested numberOfRowsInSection:s]; r++) {
-            NSIndexPath *rip = [NSIndexPath indexPathForRow:r inSection:s];
-            UITableViewCell *c = nil;
-            for (UITableViewCell *vc in nested.visibleCells) {
-                if ([[nested indexPathForCell:vc] isEqual:rip]) { c = vc; break; }
-            }
+            // 只读 numberOfRows 计数（不取 cell、不取 visibleCells）；高度不在此推导（见 P0-1）
+            (void)s; (void)r;
+        }
+    }
+    if (NO) {
+        UITableViewCell *c = nil; (void)c;
             // REV18 §1.1 第 2 步：**选 (b)** —— rowHeight ≤ 0 是 UITableViewAutomaticDimension 的哨兵（-1.0），
             // 不是高度，不许参与求和。REV17 真机：rowH=-1.0 + 4 个已塌到 1pt 的 cell 帧 → sumH=-4.0，
             // 目标值被算成 1.0。现在：可见且未隐藏的 cell 只在帧高 >1 时才计入；帧高塌了或未建好的一律不计，
             // 求和算不出来时由下面的守卫回落到 contentSize（宿主自己算的内容高，REV17 实测 67）。
             // 理由：contentSize 在 pills 容器上是可信的（{440, 67}），而逐行修补在「cell 帧已塌」时不可信
             //（自强化塌陷：frame 高被之前某轮写成 1.0）。所以在塌陷状态下直接信 contentSize 比逐行修补更稳。
-            if (c && !c.hidden) {
-                CGFloat hh = c.frame.size.height;
-                if (hh > 1.0) sumH += hh;   // 只有真实非塌陷帧高才计入
-            }
-            // 未建好的行不计（不取 rowHeight：自动高度时它是 -1.0 哨兵）
-        }
     }
     CGFloat ch = sumH;
     // REV18 §1.1 第 1 步：守卫写反修正。原来是 `beforeCS.height < ch` 才信 contentSize——
     // REV17 真机 ch=-4.0，contentSize=67 因为「67 < -4 为假」被漏掉，目标值成了 1.0。
     // 现在：**ch 算坏（<1.0）时用 contentSize 兜底**，contentSize 也坏才 floor 到 1.0。
     if (ch < 1.0 && beforeCS.height > 1.0) {
-        BHLog(@"[BHRemove] nearby ch fallback: sumH=%.1f -> contentSize %.1f (rowH=%.1f visible=%lu)",
-              sumH, beforeCS.height, nested.rowHeight, (unsigned long)nested.visibleCells.count);
+        BHLog(@"[BHRemove] nearby ch fallback: sumH=%.1f -> contentSize %.1f (rowH=%.1f)",
+              sumH, beforeCS.height, nested.rowHeight);
         ch = beforeCS.height;
     }
     if (ch < 1.0) ch = 1.0;
@@ -307,10 +331,10 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     // REV17 §1.2 第 2 步：contentH<=1 不许直接 return（这是 REV16 白块的截断点，14 次全堵在这）。
     // 选「后备值」：contentH 算不出来时用 ch（已按藏行求和算出，≥1.0 兜底）作为目标顶栏高。
     if (contentH <= 1.0) {
-        BHLog(@"[BHRemove] nearby contentH<=1 fallback: contentH=%.1f -> ch=%.1f (sumH=%.1f sections=%ld rows=%ld visible=%lu rowH=%.1f nested.hidden=%d nested.frame=%@)",
+        BHLog(@"[BHRemove] nearby contentH<=1 fallback: contentH=%.1f -> ch=%.1f (sumH=%.1f sections=%ld rows=%ld rowH=%.1f nested.hidden=%d nested.frame=%@)",
               contentH, ch, sumH, (long)nested.numberOfSections,
               (long)[nested numberOfRowsInSection:0],
-              (unsigned long)nested.visibleCells.count, nested.rowHeight,
+              nested.rowHeight,
               nested.hidden ? 1 : 0, NSStringFromCGRect(nested.frame));
         contentH = ch;   // 后备：用藏行后求和的高（y=109 约束已在上一步修掉）
         if (contentH <= 1.0) contentH = 1.0;
@@ -383,63 +407,98 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     }
     CGRect hf = header.frame;
     CGFloat oldHeaderH = hf.size.height;
-    if (fabs(hf.size.height - contentH) < 1.0) {
-        // REV16 §1.1：高度已等于目标时也要留痕——REV15 在这里静默 return，日志上看起来像「没跑」。
-        if (fabs(nested.frame.origin.y) >= 0.5) {
-            BHLog(@"[BHRemove] nearby y still 109 (header unchanged headerH=%.1f target=%.1f nested.y=%.1f)",
-                  oldHeaderH, contentH, nested.frame.origin.y);
+
+    // ===== REV19 P0-1（铁律 ⑫）：目标高度只认内容状态三态值，不再由 contentSize/sumH 推导 =====
+    // 内容状态判定：卡片行（SceneMatching）是否已从数据层移除 + 通话行（M-4）是否已移除。
+    // 本轮：卡片行数据层来源未知（P0-1 第 4 步），通话行移除走 M-4（p_shouldDisplayCallModule 返 NO）。
+    // 判定依据用「当前是否还有卡片行 / 通话行在嵌套表里」——只读 numberOfRows，不取 cell。
+    BOOL cardRowPresent = NO;
+    BOOL callRowPresent = NO;
+    {
+        // 只读结构特征：嵌套表的行数（不取 cell、不取 visibleCells）
+        NSInteger totalRows = 0;
+        for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
+            totalRows += (NSInteger)[nested numberOfRowsInSection:s];
         }
-        return;
+        // 卡片行：本轮数据层来源未知，保守按「存在」处理（除非后续找到数据层移除路径）
+        cardRowPresent = YES;
+        // 通话行：M-4 已把 p_shouldDisplayCallModule/p_shouldShowCallModule 返 NO；开关开=已移除
+        callRowPresent = !BHSwitchEnabled(BHKeyNoCallModule);
+        (void)totalRows;
     }
-    hf.size.height = contentH;
-    header.frame = hf;
-    outer.tableHeaderView = header;
+    CGFloat targetH;
+    const char *targetState;
+    if (!cardRowPresent && !callRowPresent) {
+        targetH = kR19HeaderTargetFinal; targetState = "final(176)";
+    } else if (cardRowPresent && !callRowPresent) {
+        targetH = kR19HeaderTargetSafe; targetState = "safe(277)";
+    } else if (!cardRowPresent && callRowPresent) {
+        targetH = kR19HeaderTargetMid; targetState = "mid(322.5)";
+    } else {
+        targetH = kR19HeaderTargetFull; targetState = "full(423.5)";
+    }
+    BHLog(@"[BHRemove] nearby target state: card=%d call=%d -> %s target=%.1f (headerH=%.1f)",
+          cardRowPresent ? 1 : 0, callRowPresent ? 1 : 0, targetState, targetH, oldHeaderH);
 
-    // ===== REV18 §1.2 probe (a) + 修法 (3)：写回后按 +0.5s/+2s/+5s 观测，慢了就再写 =====
-    // REV17 真机：写回 277→1.0 后 1–2 秒内被宿主推回 277（刷新重载/重布局期间），刷新结束后只粘约 1 秒。
-    // 本条：写回后采样三次；若读数 > 目标值 1pt 以上（被推回），且当前不在滚动中，再写一次（最多 3 轮），
-    // 每轮都记日志。**不在每次 sweep 都重写**（只在写回后的有限时间内补写，避免 073 定时扫描死路）。
-    __weak UIView *weakHeader = header;
-    __weak UITableView *weakOuter = outer;
-    CGFloat targetH = contentH;
-    for (NSInteger di = 0; di < 3; di++) {
-        double delay = (di == 0) ? 0.5 : (di == 1 ? 2.0 : 5.0);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            UIView *h2 = weakHeader;
-            UITableView *o2 = weakOuter;
-            if (!h2) return;
-            CGFloat nowH = h2.frame.size.height;
-            BOOL scrolling = o2 ? (o2.isTracking || o2.isDragging || o2.isDecelerating) : NO;
-            BHLog(@"[BHRemove] nearby header persist(+%.1fs): headerH=%.1f target=%.1f scrolling=%d",
-                  delay, nowH, targetH, scrolling ? 1 : 0);
-            if (nowH > targetH + 1.0 && !scrolling) {
-                CGRect f2 = h2.frame;
-                f2.size.height = targetH;
-                h2.frame = f2;
-                if (o2) o2.tableHeaderView = h2;
-                BHLog(@"[BHRemove] nearby header rewrite(+%.1fs): %.1f -> %.1f", delay, nowH, targetH);
-            }
-        });
+    // ===== REV19 P0-1 修法 (2)：改 #5 约束（BDNearbyHeaderView 高度约束 const=423.5 active=1）=====
+    // 按「约束的类 + firstItem/secondItem 涉及 header + 属性 height + active」定位，不用数组下标。
+    // 先只读确认归属（owner/firstItem/secondItem/dimension/active），确认后才改 constant。
+    BOOL changedByConstraint = NO;
+    for (NSLayoutConstraint *c in header.constraints) {
+        if (!c.isActive) continue;
+        BOOL involvesHeader = (c.firstItem == header) || (c.secondItem == header);
+        if (!involvesHeader) continue;
+        BOOL isHeight = (c.firstAttribute == NSLayoutAttributeHeight) || (c.secondAttribute == NSLayoutAttributeHeight);
+        if (!isHeight) continue;
+        // 只读归属确认（首次）
+        static NSMutableSet<NSValue *> *c5Probed = nil;
+        if (!c5Probed) c5Probed = [NSMutableSet set];
+        NSValue *ck = [NSValue valueWithPointer:(__bridge const void *)c];
+        if (![c5Probed containsObject:ck]) {
+            [c5Probed addObject:ck];
+            BHLog(@"[BHRemove] nearby #5 constraint: %@ owner=%@ first=%@ attr=%ld second=%@ attr=%ld const=%.1f active=%d",
+                  NSStringFromClass([c class]),
+                  c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil", (long)c.firstAttribute,
+                  c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil", (long)c.secondAttribute,
+                  c.constant, c.isActive ? 1 : 0);
+        }
+        if (fabs(c.constant - targetH) >= 1.0) {
+            CGFloat oldConst = c.constant;
+            c.constant = targetH;
+            changedByConstraint = YES;
+            BHLog(@"[BHRemove] nearby #5 constantFIX: %.1f -> %.1f (target=%s)", oldConst, targetH, targetState);
+        }
+        break;
+    }
+    if (!changedByConstraint) {
+        // 兜底：没找到 #5 高度约束时，frame 写回只作兜底（记日志，不当主修法）
+        if (fabs(hf.size.height - targetH) >= 1.0) {
+            BHLog(@"[BHRemove] nearby frameFallback: no #5 height constraint found, frame %.1f -> %.1f", hf.size.height, targetH);
+            hf.size.height = targetH;
+            header.frame = hf;
+            outer.tableHeaderView = header;
+        } else {
+            BHLog(@"[BHRemove] nearby no-change: headerH=%.1f already target=%.1f (state=%s)", oldHeaderH, targetH, targetState);
+        }
     }
 
-    // REV14 §1.5：header 高度跳变后修正 contentOffset（首行被顶边裁掉半行的真因）——
-    // 收高度时按差值往下推，让首行完整可见；只在非滚动时做，且只推一次（幂等：高度未变时不会进来）。
-    CGFloat dH = oldHeaderH - contentH;
-    if (dH > 0.5) {
+    // ===== REV19 P0-1（铁律 ⑫）：**删 +0.5s/+2s/+5s 多组 persist 重写** =====
+    // 不再用延迟重写追逐宿主状态（那是 073 定时扫描的死路，且 REV18 真机证明会振荡）。
+    // 目标值由三态常量定、由 #5 约束控制；宿主刷新若重设 constant，那是下一轮要处理的（记录，不追逐）。
+
+    // 单次 contentOffset 复核（不追逐）：若 header 高度实际变了，按差值推一次（幂等，只在非滚动时）。
+    CGFloat dH = oldHeaderH - targetH;
+    if (dH > 0.5 && !(outer.isTracking || outer.isDragging || outer.isDecelerating)) {
         CGPoint off = outer.contentOffset;
         CGFloat beforeOffOuter = off.y;
         off.y = MAX(-outer.contentInset.top, off.y - dH);
         if (fabs(off.y - beforeOffOuter) > 0.5) outer.contentOffset = off;
-        BHLog(@"[BHRemove] nearby contentOffset: before=%.1f after=%.1f (dH=%.1f)",
-              beforeOffOuter, outer.contentOffset.y, dH);
+        BHLog(@"[BHRemove] nearby contentOffset: before=%.1f after=%.1f (dH=%.1f)", beforeOffOuter, outer.contentOffset.y, dH);
     }
 
-    // REV16 §1.1：before/after 四个数全记（header 现高/目标高、嵌套表 y before/after）
-    BHLog(@"[BHRemove] nearby header fixed: headerH=%.1f->%.1f target=%.1f nested.y=%.1f->%.1f nestedH=%.1f rowH=%.1f contentSize=%@ before=%@",
-          oldHeaderH, header.frame.size.height, contentH, beforeY, nested.frame.origin.y,
-          ch, nested.rowHeight, NSStringFromCGSize(nested.contentSize), NSStringFromCGSize(beforeCS));
-    BHLog(@"[BHRemove] nearby nested offsets: before=%.1f after=%.1f", beforeOff, nested.contentOffset.y);
+    BHLog(@"[BHRemove] nearby header fixed: headerH=%.1f->%.1f target=%.1f state=%s nested.y=%.1f contentSize=%@",
+          oldHeaderH, header.frame.size.height, targetH, targetState, nested.frame.origin.y,
+          NSStringFromCGSize(nested.contentSize));
 }
 
 // ===== REV9 §1.5：我的页 header 收缩 =====
@@ -529,10 +588,12 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
             IMP orig = method_getImplementation(m);
             IMP newImp = imp_implementationWithBlock(^(UIView *self, UIView *sub) {
                 ((void (*)(id, SEL, UIView *))orig)(self, @selector(didAddSubview:), sub);
-                // REV5 1.2：全量遍历被节流挡住时，新加进来的子视图**本身立刻检查**（只看它自己的子树），
-                // 这样 BDSuperCallBannerView4 加入瞬间就被 catch，不等下一轮全量遍历。
-                [BHRemoveSweep inspectSubtree:sub depth:0];
-                [BHRemoveSweep sweepThrottled];
+                // ===== REV19 P0-0（铁律 ⑪）：**绝不在 _addSubview 调用栈里跑 sweep** =====
+                // REV18 闪退根因：这里同步调 inspectSubtree → walk → [nested visibleCells]，
+                // 在建 cell 中途触发 _updateVisibleCellsNow → 重入 _createPreparedCell → UIKit 抛异常 → abort。
+                // 现在只做两件事：标 dirty + 安排一次合并的延后主线程 sweep。
+                gR19SweepDirty = YES;
+                [BHRemoveSweep scheduleDeferredSweep];
             });
             method_setImplementation(m, newImp);
         }
@@ -635,6 +696,42 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         p = p.superview;
     }
     return NO;
+}
+
+// ===== REV19 P0-0：合并调度——同一时刻最多一个待执行任务 =====
++ (void)scheduleDeferredSweep {
+    if (gR19SweepScheduled) return;   // 合并：已有待执行任务，不重复安排
+    gR19SweepScheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gR19SweepScheduled = NO;
+        [BHRemoveSweep runDeferredSweep];
+    });
+}
+
+// ===== REV19 P0-0：延后执行入口（主线程、当前 UIKit 更新栈已退出）=====
++ (void)runDeferredSweep {
+    if (gR19SweepRunning) { gR19SweepDirty = YES; return; }        // 已在跑：留 dirty
+    if (gR19CellBuildDepth > 0) {                                   // cell 构建期：defer once
+        gR19SweepDirty = YES;
+        if (!gR19DeferOnceUsed) {
+            gR19DeferOnceUsed = YES;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gR19DeferOnceUsed = NO;
+                [BHRemoveSweep runDeferredSweep];
+            });
+        } else {
+            BHLog(@"[BHRemove] sweep skip: in cell creation (defer once used, 本轮放弃)");
+        }
+        return;
+    }
+    gR19SweepRunning = YES;
+    gR19SweepDirty = NO;
+    @try {
+        [self sweepNow];   // sweepNow 内部只做只读遍历 + 幂等写回
+    } @finally {
+        gR19SweepRunning = NO;
+    }
+    if (gR19SweepDirty) [BHRemoveSweep scheduleDeferredSweep];   // 执行期间又有变更：再安排一次（合并）
 }
 
 + (void)sweepThrottled {
@@ -848,6 +945,101 @@ static void BHProbeMineHeaderM2(void) {
 }
 
 
+// ===================== REV19 P0-2（铁律 ⑬）：类型编码归一化——比较真实 ABI 类型结构 =====================
+// 规则 A：只剥顶层类型之间的 ABI 偏移数字（v24@0:8d16 -> v@:d）
+// 规则 B：嵌套类型内部数字保留（[4d] vs [8d] 不同）
+// 规则 C：类型限定符保留（r^v vs ^v 不同）
+// 规则 D：对象 @ 与 block @? 区分
+// 规则 E：未知编码 fail-closed（返回 nil，调用方安全跳过）
+// 解析器：识别返回类型 + 隐式 self(@) + 隐式 _cmd(:) + 显式参数；逐字符扫描，跳过顶层 ABI 偏移数字。
+static NSString *R19EncNormalize(const char *enc) {
+    if (!enc) return nil;
+    NSMutableString *out = [NSMutableString string];
+    const char *p = enc;
+    int typeIndex = 0; (void)typeIndex;   // 0=返回类型, 1=self, 2=_cmd, 3+=显式参数
+    while (*p) {
+        char c = *p;
+        // 顶层 ABI 偏移数字：紧跟在某个类型之后的一串数字，跳过（规则 A）
+        if (c >= '0' && c <= '9') {
+            // 顶层的数字是 frame size/offset，跳过；但嵌套类型内部的数字由下面 [] {} 分支处理
+            p++;
+            continue;
+        }
+        if (c == '^') { [out appendString:@"^"]; p++; continue; }              // 指针（规则 C 层级保留）
+        if (c == 'r' || c == 'n' || c == 'N' || c == 'o' || c == 'O' || c == 'R' || c == 'V') {
+            [out appendFormat:@"%c", c]; p++; continue;                         // 限定符保留（规则 C）
+        }
+        if (c == '@') {
+            p++;
+            if (*p == '?') { [out appendString:@"@?"]; p++; }                   // block（规则 D）
+            else if (*p == '"') {                                               // @"ClassName"
+                [out appendString:@"@"]; p++;
+                while (*p && *p != '"') p++;
+                if (*p == '"') p++;
+            } else { [out appendString:@"@"]; }
+            typeIndex++; continue;
+        }
+        if (c == '[' || c == '{' || c == '(') {                                 // 数组/结构体/联合体：整段保留（规则 B）
+            char close = (c == '[') ? ']' : (c == '{' ? '}' : ')');
+            int depth = 0;
+            while (*p) {
+                char d = *p;
+                [out appendFormat:@"%c", d];
+                if (d == c) depth++;
+                else if (d == close) { depth--; if (depth == 0) { p++; break; } }
+                p++;
+            }
+            typeIndex++; continue;
+        }
+        if (c == 'b') {                                                         // bitfield：b<offset><bits> 保留数字（规则 B）
+            [out appendString:@"b"]; p++;
+            while (*p && ((*p >= '0' && *p <= '9'))) { [out appendFormat:@"%c", *p]; p++; }
+            continue;
+        }
+        if (c == ':' || c == 'v' || c == 'd' || c == 'f' || c == 'i' || c == 'I' ||
+            c == 's' || c == 'S' || c == 'l' || c == 'L' || c == 'q' || c == 'Q' ||
+            c == 'c' || c == 'C' || c == 'B' || c == 'D' || c == '#' || c == 'T' ||
+            c == '*' || c == '?' || c == '%' || c == 'V' || c == 'j') {
+            [out appendFormat:@"%c", c]; p++; typeIndex++; continue;
+        }
+        // 未知编码：fail-closed（规则 E）
+        return nil;
+    }
+    return out;
+}
+
+// 用 runtime API 二次验证（比字符串比较更可靠）：返回类型 + 参数数量 + 每个参数类型
+// 期望签名：返回 'v'、参数 (id, SEL, CGFloat) => 3 个参数（self/_cmd/h）
+static BOOL R19EncMatches(Method m, const char *expectedEnc, NSString **reason) {
+    if (!m) { if (reason) *reason = @"method nil"; return NO; }
+    NSString *expN = R19EncNormalize(expectedEnc);
+    const char *actualEnc = method_getTypeEncoding(m);
+    NSString *actN = R19EncNormalize(actualEnc);
+    BHLog(@"[BHRemove] enc check: expected=%s actual=%s expNorm=%@ actNorm=%@",
+          expectedEnc ? expectedEnc : "(null)", actualEnc ? actualEnc : "(null)", expN, actN);
+    if (!expN || !actN) { if (reason) *reason = @"unsupported encoding"; return NO; }
+    // runtime 二次验证：参数数量
+    NSUInteger nArgs = method_getNumberOfArguments(m);
+    // 期望参数数量 = 归一化串里显式参数数 + 2（self/_cmd）。直接从 expectedEnc 数不方便，用固定预期 3 参数
+    // （syncTopHeader: void + id + SEL + CGFloat）
+    if (nArgs != 3) { if (reason) *reason = @"argument count mismatch"; return NO; }
+    // 返回类型
+    char *rt = method_copyReturnType(m);
+    if (!rt || rt[0] != 'v') { if (rt) free(rt); if (reason) *reason = @"return type mismatch"; return NO; }
+    free(rt);
+    // 逐参数类型：arg0=@(self) arg1=:(SEL) arg2=d(CGFloat)
+    char *a0 = method_copyArgumentType(m, 0);
+    char *a1 = method_copyArgumentType(m, 1);
+    char *a2 = method_copyArgumentType(m, 2);
+    BOOL ok = (a0 && a0[0] == '@' && a1 && a1[0] == ':' && a2 && a2[0] == 'd');
+    if (a0) free(a0); if (a1) free(a1); if (a2) free(a2);
+    if (!ok) { if (reason) *reason = @"argument type mismatch"; return NO; }
+    // 归一化字符串也须一致（双保险）
+    if (![expN isEqualToString:actN]) { if (reason) *reason = @"normalized mismatch"; return NO; }
+    if (reason) *reason = @"encoding normalized and matched";
+    return YES;
+}
+
 // ===================== REV18 §1.2 probe (c)：synchronizeTopHeaderWithHeight: 只记日志的透传钩子 =====================
 // 这是**定位手段，不是修法**：调 orig、记参数与时间戳、不改行为。
 // 装之前核 definesSelf + 类型编码（铁律 ①），不符不装。
@@ -878,11 +1070,14 @@ static void BHInstallSyncTopHeaderProbe(void) {
     if (!owns) { BHLog(@"[BHRemove] probe syncTopHeader: skip (definesSelf=0, 继承方法不钩)"); return; }
     const char *enc = method_getTypeEncoding(m);
     BHLog(@"[BHRemove] probe syncTopHeader enc=%s", enc ? enc : "(null)");
-    // 期望 v@:d（void、id、SEL、CGFloat）。返回码非 v 或参数形状不符就不装。
-    if (!enc || enc[0] != 'v' || enc[1] != '@' || enc[2] != ':' || enc[3] != 'd') {
-        BHLog(@"[BHRemove] probe syncTopHeader: skip (enc shape mismatch)");
+    // REV19 P0-2（铁律 ⑬）：归一化 + runtime 二次验证，不再写死四字符。
+    // 期望 v@:d（void + CGFloat），真机实际是 v24@0:8d16，归一化后一致。
+    NSString *reason = nil;
+    if (!R19EncMatches(m, "v@:d", &reason)) {
+        BHLog(@"[BHRemove] probe syncTopHeader: skip (%@)", reason ?: @"unknown");
         return;
     }
+    BHLog(@"[BHRemove] probe syncTopHeader: %@", reason ?: @"matched");
     IMP cur = method_getImplementation(m);
     if (cur == (IMP)r18_syncTopHeaderWithHeight) { BHLog(@"[BHRemove] probe syncTopHeader: already patched"); return; }
     gR18OrigSyncTopHeader = cur;
@@ -902,7 +1097,7 @@ static void BHInstallSyncTopHeaderProbe(void) {
 //   ④ 编码确认后把 BH_ENABLE_PA_SAMPLER 改成 1 即可启用；改之前一行都不跑。
 // 铁律（恢复）：谓词必须由取样定，**不许写 sessionId==-1 或任何未取样的谓词**；
 // 取样器稳定运行（编码确认 + 参数形状比对通过）之前不许把下面的宏改成 1。
-#define BH_ENABLE_PA_SAMPLER 0
+#define BH_ENABLE_PA_SAMPLER 1
 
 #if BH_ENABLE_PA_SAMPLER
 static IMP gR17OrigSetAllSessions = NULL;

@@ -14,6 +14,9 @@
 #import <objc/runtime.h>
 #import <UIKit/UIKit.h>
 extern void BHLog(NSString *fmt, ...);
+// REV19 P0-0：cell 构建期守卫（BHRemoveSweep.m 定义）——建 cell/算高/willDisplay 进行中时 Sweep 跳过
+extern void BHRev19CellBuildEnter(void);
+extern void BHRev19CellBuildExit(void);
 
 // 原实现：key 为 "定义方类名::selector"
 static NSMapTable<NSString *, NSValue *> *gBHOrigIMPs = nil;
@@ -122,6 +125,7 @@ static BOOL gIn_cellForRow = NO;
 static id bh_table_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     if (gIn_cellForRow) { BHLog(@"[BHRemove] reentrancy blocked tableView:cellForRowAtIndexPath:"); return nil; }
     gIn_cellForRow = YES;
+    BHRev19CellBuildEnter();   // REV19 P0-0：标记 cell 构建期
     IMP o = BHOrigIMPForInstance(self, _cmd);
     id cell = nil;
     @try {
@@ -131,7 +135,7 @@ static id bh_table_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *i
             cell = ((id (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip);
             if (cell) [BHRemove handleTableCell:cell indexPath:ip container:tv];
         }
-    } @finally { gIn_cellForRow = NO; }
+    } @finally { gIn_cellForRow = NO; BHRev19CellBuildExit(); }
     return cell;
 }
 
@@ -139,11 +143,12 @@ static BOOL gIn_willDisplay = NO;
 static void bh_table_willDisplay(id self, SEL _cmd, UITableView *tv, UITableViewCell *cell, NSIndexPath *ip) {
     if (gIn_willDisplay) { BHLog(@"[BHRemove] reentrancy blocked tableView:willDisplayCell:"); return; }
     gIn_willDisplay = YES;
+    BHRev19CellBuildEnter();   // REV19 P0-0
     IMP o = BHOrigIMPForInstance(self, _cmd);
     @try {
         if (o) ((void (*)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *))o)(self, _cmd, tv, cell, ip);
         [BHRemove handleTableCell:cell indexPath:ip container:tv];
-    } @finally { gIn_willDisplay = NO; }
+    } @finally { gIn_willDisplay = NO; BHRev19CellBuildExit(); }
 }
 
 // REV16 §1.1 断点 ①：SceneMatching 行的 height 回调计数（只计数与记返回值，**不取 cell**——REV10 闪退根因）
@@ -153,6 +158,7 @@ static BOOL gIn_heightRow = NO;
 static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     if (gIn_heightRow) { BHLog(@"[BHRemove] reentrancy blocked tableView:heightForRowAtIndexPath:"); return 0.0; }
     gIn_heightRow = YES;
+    BHRev19CellBuildEnter();   // REV19 P0-0：算高也算 cell 构建期
     IMP o = BHOrigIMPForInstance(self, _cmd);
     CGFloat r = 0.0;
     @try {
@@ -171,7 +177,7 @@ static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPat
             r = o ? ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip)
                   : tv.rowHeight;
         }
-    } @finally { gIn_heightRow = NO; }
+    } @finally { gIn_heightRow = NO; BHRev19CellBuildExit(); }
     return r;
 }
 

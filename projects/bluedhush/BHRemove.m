@@ -178,21 +178,15 @@ static CGFloat BHNestedTableContentHeight(UITableView *tv) {
     if (!tv) return 0.0;
     CGSize cs = tv.contentSize;
     CGFloat h = cs.height;
+    // ===== REV19 P0-0（铁律 ⑪）：**删掉 visibleCells** =====
+    // 旧注释「改走 visibleCells（不触发建 cell）」是错的——REV18 .ips 实证：visibleCells 在表更新中途
+    // 会触发 _updateVisibleCellsNow → 重入 _createPreparedCell → UIKit 抛内部一致性异常 → abort。
+    // 建 cell 调用栈里禁调一切会触发 _updateVisibleCellsNow 的 UITableView 访问器
+    //（visibleCells、cellForRowAtIndexPath:、indexPathForRow... 等）。
+    // 这里不再枚举任何 cell：contentSize 算不出来时直接返回 contentSize 原值（fail-closed，见 P0-1）。
     if (h <= 1.0) {
-        // 兜底：可见行高之和（cell 已 hidden 的不算）
+        // fail-closed：量不出来就不量，返回 0（调用方按 P0-1 三态目标处理，不据此推导高度）
         h = 0.0;
-        for (NSInteger s = 0; s < (NSInteger)tv.numberOfSections; s++) {
-            for (NSInteger r = 0; r < (NSInteger)[tv numberOfRowsInSection:s]; r++) {
-                NSIndexPath *ip = [NSIndexPath indexPathForRow:r inSection:s];
-                // REV11 §1.2：改走 visibleCells（不触发建 cell，绝不调 cellForRowAtIndexPath:）
-                UITableViewCell *cell = nil;
-                // REV13 §1.12 L-3：去掉多余的一次 indexPathForCell:（== 比较冗余，isEqual: 已够用）
-                for (UITableViewCell *vc in tv.visibleCells) {
-                    if ([[tv indexPathForCell:vc] isEqual:ip]) { cell = vc; break; }
-                }
-                if (cell && !cell.hidden) h += cell.frame.size.height > 1.0 ? cell.frame.size.height : tv.rowHeight;
-            }
-        }
     }
     return h;
 }
