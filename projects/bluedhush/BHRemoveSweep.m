@@ -70,8 +70,14 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         ch = 0.0;
         for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
             for (NSInteger r = 0; r < (NSInteger)[nested numberOfRowsInSection:s]; r++) {
-                UITableViewCell *c = [nested cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:s]];
+                // REV11 §1.2：改走 visibleCells（不触发建 cell）
+                NSIndexPath *rip = [NSIndexPath indexPathForRow:r inSection:s];
+                UITableViewCell *c = nil;
+                for (UITableViewCell *vc in nested.visibleCells) {
+                    if ([[nested indexPathForCell:vc] isEqual:rip]) { c = vc; break; }
+                }
                 if (c && !c.hidden) ch += (c.frame.size.height > 1.0 ? c.frame.size.height : nested.rowHeight);
+                else ch += nested.rowHeight;   // 未建好的按默认行高计
             }
         }
     }
