@@ -281,9 +281,9 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     [self.layer addSublayer:_bg];
 
     _hair = [CAShapeLayer layer];
-    _hair.fillColor = LCGold().CGColor;
-    _hair.strokeColor = LCInk().CGColor;
-    _hair.lineWidth = 1.5;
+    _hair.fillColor = LCInk().CGColor;   // 常态黑发
+    _hair.strokeColor = [UIColor colorWithWhite:0.05 alpha:1.0].CGColor;
+    _hair.lineWidth = 1.2;
     [self.layer addSublayer:_hair];
 
     _face = [CAShapeLayer layer];
@@ -375,112 +375,127 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     _ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 1, 1)].CGPath;
     _bg.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 3, 3)].CGPath;
 
-    // 常态：圆润短发；超级赛亚人：尖长立发
+    // 头发：常态圆润短刺 / 超级赛亚人密集竖立尖刺（鸟山明式分层）
     UIBezierPath *hp = [UIBezierPath bezierPath];
     if (_ssj) {
-        // 鸟山明式：向上放射的密集锐角尖刺，长短交错、带侧鬓
-        [hp moveToPoint:CGPointMake(d*0.08, d*0.46)];
-        [hp addLineToPoint:CGPointMake(d*0.04, d*0.18)];
-        [hp addLineToPoint:CGPointMake(d*0.17, d*0.32)];
-        [hp addLineToPoint:CGPointMake(d*0.15, d*0.02)];
-        [hp addLineToPoint:CGPointMake(d*0.28, d*0.27)];
-        [hp addLineToPoint:CGPointMake(d*0.33, -d*0.08)];
-        [hp addLineToPoint:CGPointMake(d*0.42, d*0.20)];
-        [hp addLineToPoint:CGPointMake(d*0.50, -d*0.12)];
-        [hp addLineToPoint:CGPointMake(d*0.58, d*0.20)];
-        [hp addLineToPoint:CGPointMake(d*0.67, -d*0.08)];
-        [hp addLineToPoint:CGPointMake(d*0.72, d*0.27)];
-        [hp addLineToPoint:CGPointMake(d*0.85, d*0.02)];
-        [hp addLineToPoint:CGPointMake(d*0.83, d*0.32)];
-        [hp addLineToPoint:CGPointMake(d*0.96, d*0.18)];
-        [hp addLineToPoint:CGPointMake(d*0.92, d*0.46)];
-        [hp addLineToPoint:CGPointMake(d*0.80, d*0.40)];
-        [hp addLineToPoint:CGPointMake(d*0.20, d*0.40)];
+        // 主发冠：向上放射的锐角尖刺，长短交错
+        [hp moveToPoint:CGPointMake(d*0.10, d*0.50)];
+        [hp addLineToPoint:CGPointMake(d*0.06, d*0.24)];
+        [hp addLineToPoint:CGPointMake(d*0.19, d*0.34)];
+        [hp addLineToPoint:CGPointMake(d*0.17, d*0.06)];
+        [hp addLineToPoint:CGPointMake(d*0.30, d*0.29)];
+        [hp addLineToPoint:CGPointMake(d*0.35, -d*0.04)];
+        [hp addLineToPoint:CGPointMake(d*0.43, d*0.22)];
+        [hp addLineToPoint:CGPointMake(d*0.50, -d*0.10)];
+        [hp addLineToPoint:CGPointMake(d*0.57, d*0.22)];
+        [hp addLineToPoint:CGPointMake(d*0.65, -d*0.04)];
+        [hp addLineToPoint:CGPointMake(d*0.70, d*0.29)];
+        [hp addLineToPoint:CGPointMake(d*0.83, d*0.06)];
+        [hp addLineToPoint:CGPointMake(d*0.81, d*0.34)];
+        [hp addLineToPoint:CGPointMake(d*0.94, d*0.24)];
+        [hp addLineToPoint:CGPointMake(d*0.90, d*0.50)];
+        // 侧鬓尖角
+        [hp addLineToPoint:CGPointMake(d*0.86, d*0.62)];
+        [hp addLineToPoint:CGPointMake(d*0.78, d*0.50)];
+        [hp addLineToPoint:CGPointMake(d*0.22, d*0.50)];
+        [hp addLineToPoint:CGPointMake(d*0.14, d*0.62)];
         [hp closePath];
     } else {
-        [hp moveToPoint:CGPointMake(d*0.18, d*0.40)];
-        [hp addLineToPoint:CGPointMake(d*0.21, d*0.16)];
-        [hp addLineToPoint:CGPointMake(d*0.30, d*0.29)];
-        [hp addLineToPoint:CGPointMake(d*0.36, d*0.08)];
-        [hp addLineToPoint:CGPointMake(d*0.44, d*0.26)];
-        [hp addLineToPoint:CGPointMake(d*0.50, d*0.04)];
-        [hp addLineToPoint:CGPointMake(d*0.56, d*0.26)];
-        [hp addLineToPoint:CGPointMake(d*0.64, d*0.08)];
-        [hp addLineToPoint:CGPointMake(d*0.70, d*0.29)];
-        [hp addLineToPoint:CGPointMake(d*0.79, d*0.16)];
-        [hp addLineToPoint:CGPointMake(d*0.82, d*0.40)];
-        [hp addLineToPoint:CGPointMake(d*0.68, d*0.44)];
-        [hp addLineToPoint:CGPointMake(d*0.32, d*0.44)];
+        // 常态：圆润短发带小尖角
+        [hp moveToPoint:CGPointMake(d*0.16, d*0.48)];
+        [hp addLineToPoint:CGPointMake(d*0.14, d*0.26)];
+        [hp addLineToPoint:CGPointMake(d*0.24, d*0.34)];
+        [hp addLineToPoint:CGPointMake(d*0.28, d*0.16)];
+        [hp addLineToPoint:CGPointMake(d*0.37, d*0.30)];
+        [hp addLineToPoint:CGPointMake(d*0.43, d*0.12)];
+        [hp addLineToPoint:CGPointMake(d*0.50, d*0.28)];
+        [hp addLineToPoint:CGPointMake(d*0.57, d*0.12)];
+        [hp addLineToPoint:CGPointMake(d*0.63, d*0.30)];
+        [hp addLineToPoint:CGPointMake(d*0.72, d*0.16)];
+        [hp addLineToPoint:CGPointMake(d*0.76, d*0.34)];
+        [hp addLineToPoint:CGPointMake(d*0.86, d*0.26)];
+        [hp addLineToPoint:CGPointMake(d*0.84, d*0.48)];
+        [hp addLineToPoint:CGPointMake(d*0.78, d*0.56)];
+        [hp addLineToPoint:CGPointMake(d*0.22, d*0.56)];
+        [hp addLineToPoint:CGPointMake(d*0.16, d*0.48)];
         [hp closePath];
     }
     _hair.path = hp.CGPath;
 
-    _face.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.24, d*0.35, d*0.52, d*0.50)].CGPath;
+    // 脸：稍宽的下颌，鸟山明式
+    UIBezierPath *fp = [UIBezierPath bezierPath];
+    [fp moveToPoint:CGPointMake(d*0.26, d*0.44)];
+    [fp addCurveToPoint:CGPointMake(d*0.74, d*0.44) controlPoint1:CGPointMake(d*0.30, d*0.36) controlPoint2:CGPointMake(d*0.70, d*0.36)];
+    [fp addCurveToPoint:CGPointMake(d*0.50, d*0.86) controlPoint1:CGPointMake(d*0.74, d*0.68) controlPoint2:CGPointMake(d*0.66, d*0.86)];
+    [fp addCurveToPoint:CGPointMake(d*0.26, d*0.44) controlPoint1:CGPointMake(d*0.34, d*0.86) controlPoint2:CGPointMake(d*0.26, d*0.68)];
+    [fp closePath];
+    _face.path = fp.CGPath;
+
     if (_ssj) {
-        // 锐利上挑柳叶眼
+        // 锐利上挑柳叶眼 + 眼白高光
         UIBezierPath *eL = [UIBezierPath bezierPath];
-        [eL moveToPoint:CGPointMake(d*0.33, d*0.56)];
-        [eL addLineToPoint:CGPointMake(d*0.46, d*0.535)];
-        [eL addLineToPoint:CGPointMake(d*0.33, d*0.585)];
+        [eL moveToPoint:CGPointMake(d*0.31, d*0.60)];
+        [eL addLineToPoint:CGPointMake(d*0.45, d*0.575)];
+        [eL addLineToPoint:CGPointMake(d*0.45, d*0.625)];
+        [eL addLineToPoint:CGPointMake(d*0.31, d*0.635)];
         [eL closePath];
         _eyeL.path = eL.CGPath;
         UIBezierPath *eR = [UIBezierPath bezierPath];
-        [eR moveToPoint:CGPointMake(d*0.67, d*0.56)];
-        [eR addLineToPoint:CGPointMake(d*0.54, d*0.535)];
-        [eR addLineToPoint:CGPointMake(d*0.67, d*0.585)];
+        [eR moveToPoint:CGPointMake(d*0.69, d*0.60)];
+        [eR addLineToPoint:CGPointMake(d*0.55, d*0.575)];
+        [eR addLineToPoint:CGPointMake(d*0.55, d*0.625)];
+        [eR addLineToPoint:CGPointMake(d*0.69, d*0.635)];
         [eR closePath];
         _eyeR.path = eR.CGPath;
-        // 浓眉（内低外高，压下来）
-        UIBezierPath *br = [UIBezierPath bezierPath];
-        [br moveToPoint:CGPointMake(d*0.30, d*0.505)];
-        [br addLineToPoint:CGPointMake(d*0.48, d*0.53)];
-        [br addLineToPoint:CGPointMake(d*0.47, d*0.50)];
-        [br addLineToPoint:CGPointMake(d*0.30, d*0.485)];
-        [br closePath];
-        UIBezierPath *br2 = [UIBezierPath bezierPath];
-        [br2 moveToPoint:CGPointMake(d*0.70, d*0.505)];
-        [br2 addLineToPoint:CGPointMake(d*0.52, d*0.53)];
-        [br2 addLineToPoint:CGPointMake(d*0.53, d*0.50)];
-        [br2 addLineToPoint:CGPointMake(d*0.70, d*0.485)];
-        [br2 closePath];
+        // 浓眉（内低外高，压低）
         UIBezierPath *brows = [UIBezierPath bezierPath];
-        [brows appendPath:br];
-        [brows appendPath:br2];
+        [brows moveToPoint:CGPointMake(d*0.29, d*0.545)];
+        [brows addLineToPoint:CGPointMake(d*0.47, d*0.565)];
+        [brows addLineToPoint:CGPointMake(d*0.46, d*0.535)];
+        [brows addLineToPoint:CGPointMake(d*0.29, d*0.52)];
+        [brows closePath];
+        [brows moveToPoint:CGPointMake(d*0.71, d*0.545)];
+        [brows addLineToPoint:CGPointMake(d*0.53, d*0.565)];
+        [brows addLineToPoint:CGPointMake(d*0.54, d*0.535)];
+        [brows addLineToPoint:CGPointMake(d*0.71, d*0.52)];
+        [brows closePath];
         _browL.path = brows.CGPath;
-        // 面部硬阴影：右下半边脸的赛璐璐暗面
+        // 右半脸硬阴影
         UIBezierPath *sh = [UIBezierPath bezierPath];
-        [sh moveToPoint:CGPointMake(d*0.50, d*0.36)];
-        [sh addLineToPoint:CGPointMake(d*0.76, d*0.40)];
-        [sh addLineToPoint:CGPointMake(d*0.70, d*0.80)];
-        [sh addLineToPoint:CGPointMake(d*0.50, d*0.84)];
+        [sh moveToPoint:CGPointMake(d*0.50, d*0.40)];
+        [sh addLineToPoint:CGPointMake(d*0.74, d*0.44)];
+        [sh addCurveToPoint:CGPointMake(d*0.50, d*0.86) controlPoint1:CGPointMake(d*0.74, d*0.68) controlPoint2:CGPointMake(d*0.66, d*0.86)];
         [sh closePath];
         _shade.path = sh.CGPath;
         _browL.hidden = NO;
         _shade.hidden = NO;
+        _smile.hidden = YES; // 赛亚人不笑，抿嘴
     } else {
-        _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.36, d*0.52, d*0.08, d*0.10)].CGPath;
-        _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.52, d*0.08, d*0.10)].CGPath;
+        // 常态：柔和大眼
+        _eyeL.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.35, d*0.55, d*0.09, d*0.12)].CGPath;
+        _eyeR.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.56, d*0.55, d*0.09, d*0.12)].CGPath;
         _browL.hidden = YES;
         _shade.hidden = YES;
+        _smile.hidden = NO;
     }
-    _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.485, d*0.63, d*0.03, d*0.028)].CGPath;
+    _nose.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(d*0.485, d*0.66, d*0.03, d*0.026)].CGPath;
 
     UIBezierPath *sm = [UIBezierPath bezierPath];
-    [sm moveToPoint:CGPointMake(d*0.40, d*0.69)];
-    [sm addQuadCurveToPoint:CGPointMake(d*0.60, d*0.69) controlPoint:CGPointMake(d*0.50, d*0.78)];
+    [sm moveToPoint:CGPointMake(d*0.42, d*0.72)];
+    [sm addQuadCurveToPoint:CGPointMake(d*0.58, d*0.72) controlPoint:CGPointMake(d*0.50, d*0.79)];
     _smile.path = sm.CGPath;
 
     UIBezierPath *b1 = [UIBezierPath bezierPath];
-    [b1 moveToPoint:CGPointMake(d*0.06, d*0.30)];
-    [b1 addLineToPoint:CGPointMake(d*0.17, d*0.24)];
-    [b1 addLineToPoint:CGPointMake(d*0.10, d*0.16)];
-    [b1 addLineToPoint:CGPointMake(d*0.22, d*0.10)];
+    [b1 moveToPoint:CGPointMake(d*0.04, d*0.30)];
+    [b1 addLineToPoint:CGPointMake(d*0.15, d*0.24)];
+    [b1 addLineToPoint:CGPointMake(d*0.08, d*0.16)];
+    [b1 addLineToPoint:CGPointMake(d*0.20, d*0.10)];
     _boltA.path = b1.CGPath;
     UIBezierPath *b2 = [UIBezierPath bezierPath];
-    [b2 moveToPoint:CGPointMake(d*0.94, d*0.36)];
-    [b2 addLineToPoint:CGPointMake(d*0.83, d*0.29)];
-    [b2 addLineToPoint:CGPointMake(d*0.90, d*0.21)];
-    [b2 addLineToPoint:CGPointMake(d*0.78, d*0.15)];
+    [b2 moveToPoint:CGPointMake(d*0.96, d*0.36)];
+    [b2 addLineToPoint:CGPointMake(d*0.85, d*0.29)];
+    [b2 addLineToPoint:CGPointMake(d*0.92, d*0.21)];
+    [b2 addLineToPoint:CGPointMake(d*0.80, d*0.15)];
     _boltB.path = b2.CGPath;
 
     _spark.hidden = YES;
@@ -595,15 +610,19 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     if (_ssj == on) return;
     _ssj = on;
     if (on) {
+        // 超级赛亚人：金发、青绿眼、金色火焰气焰、闪电
         _hair.fillColor = LCGold().CGColor;
+        _hair.strokeColor = [UIColor colorWithRed:0.75 green:0.55 blue:0.05 alpha:1.0].CGColor;
         _bg.fillColor = LCRed().CGColor;
-        _aura.fillColor = [UIColor colorWithRed:1.0 green:0.78 blue:0.12 alpha:0.42].CGColor;
-        _eyeL.fillColor = LCBlue().CGColor;
-        _eyeR.fillColor = LCBlue().CGColor;
+        _aura.fillColor = [UIColor colorWithRed:1.0 green:0.82 blue:0.18 alpha:0.45].CGColor;
+        _eyeL.fillColor = [UIColor colorWithRed:0.10 green:0.72 blue:0.66 alpha:1.0].CGColor;
+        _eyeR.fillColor = [UIColor colorWithRed:0.10 green:0.72 blue:0.66 alpha:1.0].CGColor;
         _boltA.hidden = NO;
         _boltB.hidden = NO;
     } else {
-        _hair.fillColor = LCGold().CGColor;
+        // 常态：黑发、黑眼、蓝气焰
+        _hair.fillColor = LCInk().CGColor;
+        _hair.strokeColor = [UIColor colorWithWhite:0.05 alpha:1.0].CGColor;
         _bg.fillColor = LCBlue().CGColor;
         _aura.fillColor = [UIColor colorWithRed:0.20 green:0.55 blue:0.88 alpha:0.22].CGColor;
         _eyeL.fillColor = LCInk().CGColor;
@@ -809,7 +828,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     self.view.backgroundColor = [UIColor clearColor];
     self.view.userInteractionEnabled = YES;
 
-    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 64, 150, 52, 40)];
+    _ball = [[LCAutoClickBall alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 78, 150, 64, 64)];
     _ball.running = NO;
     [self.view addSubview:_ball];
 }
@@ -890,6 +909,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
 - (void)scheduleNext:(NSString *)nextId after:(double)delay;
 - (void)handleSimpleNode:(NSMutableDictionary *)node inWindow:(UIWindow *)win;
 - (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win;
+- (void)processColorNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win;
 
 - (void)testNode:(NSString *)nodeId;
 - (void)hideCanvas;
@@ -945,7 +965,7 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
         self.rootVC = [LCAutoClickRootVC new];
         self.rootVC.view.frame = host.bounds;
         self.rootVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 28, 150);
+        self.rootVC.ball.center = CGPointMake(host.bounds.size.width - 40, 150);
         [host addSubview:self.rootVC.view];
         [self bringBallToFront];
         LCAutoClickLog(@"ball installed in %@ level=%.0f scenes=%lu bounds=%@", NSStringFromClass(host.class), host.windowLevel, (unsigned long)[UIApplication sharedApplication].connectedScenes.count, NSStringFromCGRect(host.bounds));
@@ -1132,6 +1152,19 @@ static BOOL LCClickAtPoint(UIWindow *window, CGPoint point) {
     if ([type isEqualToString:@"start"] || [type isEqualToString:@"tap"] || [type isEqualToString:@"wait"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self handleSimpleNode:node inWindow:[self targetWindow]];
+        });
+        return;
+    }
+    if ([type isEqualToString:@"color"]) {
+        self.busy = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIWindow *win = [self targetWindow];
+            if (!win) { self.busy = NO; return; }
+            UIImage *image = [self captureWindow:win];
+            if (!image) { self.busy = NO; return; }
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                [self processColorNode:node image:image window:win];
+            });
         });
         return;
     }
@@ -1473,6 +1506,71 @@ static CGRect LCRegionROI(NSString *region) {
                 LCAutoClickLog(@"battle ended by timeout");
             }
         }
+    });
+}
+
+// 颜色识别：在 ROI 内找与目标色相近的像素簇，取最大簇中心点击
+- (void)processColorNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win {
+    NSString *hex = node[@"colorHex"] ?: @"#FF0000";
+    hex = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    unsigned int rgb = 0;
+    if (hex.length >= 6) { NSScanner *sc = [NSScanner scannerWithString:hex]; [sc scanHexInt:&rgb]; }
+    CGFloat tr = ((rgb >> 16) & 0xFF) / 255.0;
+    CGFloat tg = ((rgb >> 8) & 0xFF) / 255.0;
+    CGFloat tb = (rgb & 0xFF) / 255.0;
+    CGFloat tol = MAX(0, MIN(100, [node[@"colorTolerance"] integerValue] ?: 25)) / 100.0;
+    NSString *region = node[@"region"] ?: @"full";
+    CGRect roi = LCRegionROI(region);
+
+    CGImageRef cg = image.CGImage;
+    if (!cg) { dispatch_async(dispatch_get_main_queue(), ^{ self.busy = NO; }); return; }
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    // 降采样到 ~80 宽做快速扫描
+    size_t sw = MIN((size_t)80, w), sh = MAX((size_t)1, h * sw / MAX((size_t)1, w));
+    unsigned char *buf = calloc(sw * sh * 4, 1);
+    if (!buf) { dispatch_async(dispatch_get_main_queue(), ^{ self.busy = NO; }); return; }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(buf, sw, sh, 8, sw * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, sw, sh), cg);
+    CGContextRelease(ctx); CGColorSpaceRelease(cs);
+
+    // ROI 转像素范围（Vision 坐标 y 向上，位图 y 向下）
+    size_t x0 = (size_t)(roi.origin.x * sw), x1 = (size_t)((roi.origin.x + roi.size.width) * sw);
+    size_t yTop = (size_t)((1.0 - roi.origin.y - roi.size.height) * sh), yBot = (size_t)((1.0 - roi.origin.y) * sh);
+    x1 = MIN(x1, sw); yBot = MIN(yBot, sh);
+    double sx = 0, sy = 0; long cnt = 0;
+    for (size_t y = yTop; y < yBot; y++) {
+        for (size_t x = x0; x < x1; x++) {
+            size_t i = (y * sw + x) * 4;
+            CGFloat pr = buf[i] / 255.0, pg = buf[i+1] / 255.0, pb = buf[i+2] / 255.0;
+            if (fabs(pr - tr) <= tol && fabs(pg - tg) <= tol && fabs(pb - tb) <= tol) {
+                sx += x; sy += y; cnt++;
+            }
+        }
+    }
+    free(buf);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.busy = NO;
+        if (cnt < (long)(sw * sh * 0.001)) {
+            LCAutoClickLog(@"color no match %@ region=%@ pixels=%ld", node[@"colorHex"], region, cnt);
+            return;
+        }
+        CGFloat px = (sx / cnt) / sw * image.size.width;
+        CGFloat py = (sy / cnt) / sh * image.size.height;
+        CGFloat scaleX = image.size.width / MAX(1.0, win.bounds.size.width);
+        CGFloat scaleY = image.size.height / MAX(1.0, win.bounds.size.height);
+        CGPoint p = CGPointMake(px / scaleX, py / scaleY);
+        BOOL sameNode = [self.lastClickedNodeId isEqualToString:node[@"id"]] && (CACurrentMediaTime() - self.lastClickedTime < 2.0);
+        BOOL clicked = YES;
+        if (!sameNode) {
+            clicked = LCClickAtPoint(win, p);
+            self.lastClickedNodeId = node[@"id"];
+            self.lastClickedTime = CACurrentMediaTime();
+        }
+        if (clicked) [self.rootVC.ball burstSuperSaiyan];
+        LCAutoClickLog(@"color hit %@ at %.0f,%.0f pixels=%ld", node[@"colorHex"], p.x, p.y, cnt);
+        double wait = [node[@"wait"] doubleValue] ?: 1.5;
+        [self scheduleNext:[self nextIdForNode:node] after:wait];
     });
 }
 

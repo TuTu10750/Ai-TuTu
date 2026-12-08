@@ -206,6 +206,7 @@ static NSString *LCNodeRegionText(NSString *r) {
 
 @interface LCAutoClickPointPicker : UIView
 @property (nonatomic, copy) void (^onPick)(CGFloat xPct, CGFloat yPct);
+@property (nonatomic, copy) void (^onCancel)(void);
 @property (nonatomic, strong) UILabel *hint;
 @end
 
@@ -217,17 +218,17 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.28];
     self.userInteractionEnabled = YES;
 
-    _hint = [[UILabel alloc] initWithFrame:CGRectMake(12, 60, frame.size.width - 24, 46)];
+    _hint = [[UILabel alloc] initWithFrame:CGRectMake(12, frame.size.height - 96, frame.size.width - 24, 52)];
     _hint.backgroundColor = LCInk();
     _hint.textColor = LCPaper();
     _hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     _hint.textAlignment = NSTextAlignmentCenter;
     _hint.numberOfLines = 2;
-    _hint.layer.cornerRadius = 10;
+    _hint.layer.cornerRadius = 12;
     _hint.layer.borderWidth = 2;
     _hint.layer.borderColor = LCGold().CGColor;
     _hint.layer.masksToBounds = YES;
-    _hint.text = @"点一下要按的位置\n点空白处取消";
+    _hint.text = @"点画面任意位置取点\n点此提示条取消";
     [self addSubview:_hint];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
@@ -237,7 +238,11 @@ static NSString *LCNodeRegionText(NSString *r) {
 
 - (void)tapped:(UITapGestureRecognizer *)g {
     CGPoint p = [g locationInView:self];
-    if (p.y < 110 && p.y > 60) { [self removeFromSuperview]; return; }
+    if (CGRectContainsPoint(self.hint.frame, p)) {
+        if (self.onCancel) self.onCancel();
+        [self removeFromSuperview];
+        return;
+    }
     CGFloat xp = MIN(1.0, MAX(0.0, p.x / MAX(1.0, self.bounds.size.width)));
     CGFloat yp = MIN(1.0, MAX(0.0, p.y / MAX(1.0, self.bounds.size.height)));
     if (self.onPick) self.onPick(xp, yp);
@@ -342,6 +347,9 @@ static NSString *LCNodeRegionText(NSString *r) {
 @property (nonatomic, strong) UITextField *waitField;
 @property (nonatomic, strong) UITextField *retryField;
 @property (nonatomic, strong) UITextField *orderField;
+@property (nonatomic, strong) UITextField *colorField;
+@property (nonatomic, strong) UITextField *toleranceField;
+@property (nonatomic, strong) UIView *colorRow;
 @property (nonatomic, strong) UIButton *nextButton;
 @property (nonatomic, strong) UIButton *failButton;
 @property (nonatomic, copy) NSArray *nextOptions;
@@ -361,104 +369,127 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.node = node;
     self.allNodes = allNodes;
 
-    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 46)];
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, 40)];
     bar.backgroundColor = LCInk();
     [self addSubview:bar];
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
-    back.frame = CGRectMake(6, 6, 64, 34);
+    back.frame = CGRectMake(4, 4, 58, 32);
     [back setTitle:@"‹ 画布" forState:UIControlStateNormal];
-    back.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    back.titleLabel.font = [UIFont boldSystemFontOfSize:12.5];
     [back setTitleColor:LCPaper() forState:UIControlStateNormal];
     [back addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:back];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(74, 8, frame.size.width - 140, 30)];
-    title.text = [NSString stringWithFormat:@"节点设置 · %@", node[@"title"] ?: @"新步骤"];
-    title.font = [UIFont boldSystemFontOfSize:15];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(66, 6, frame.size.width - 128, 28)];
+    title.text = [NSString stringWithFormat:@"节点 · %@", node[@"title"] ?: @"新步骤"];
+    title.font = [UIFont boldSystemFontOfSize:14];
     title.textColor = LCPaper();
     title.lineBreakMode = NSLineBreakByTruncatingTail;
     [bar addSubview:title];
 
-    _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 46, frame.size.width, frame.size.height - 46)];
+    _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 40, frame.size.width, frame.size.height - 40)];
     _scroll.alwaysBounceVertical = YES;
     [self addSubview:_scroll];
 
     _stack = [[UIStackView alloc] init];
     _stack.axis = UILayoutConstraintAxisVertical;
-    _stack.spacing = 7;
+    _stack.spacing = 5;
     _stack.translatesAutoresizingMaskIntoConstraints = NO;
     [_scroll addSubview:_stack];
     [NSLayoutConstraint activateConstraints:@[
-        [_stack.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor constant:10],
-        [_stack.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor constant:-10],
-        [_stack.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:10],
-        [_stack.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-12],
-        [_stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-20]
+        [_stack.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor constant:9],
+        [_stack.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor constant:-9],
+        [_stack.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:8],
+        [_stack.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-10],
+        [_stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-18]
     ]];
 
-    UILabel *aliasLabel = [self label:@"要找的字（多个用 / 分隔）"];
-    [_stack addArrangedSubview:aliasLabel];
+    // 识别词：单行紧凑输入
     _aliasView = [[UITextView alloc] init];
     _aliasView.backgroundColor = [UIColor whiteColor];
     _aliasView.textColor = LCInk();
-    _aliasView.font = [UIFont systemFontOfSize:13];
-    _aliasView.layer.cornerRadius = 9;
-    _aliasView.layer.borderWidth = 1.6;
+    _aliasView.font = [UIFont systemFontOfSize:12.5];
+    _aliasView.layer.cornerRadius = 8;
+    _aliasView.layer.borderWidth = 1.5;
     _aliasView.layer.borderColor = LCInkSoft().CGColor;
-    _aliasView.textContainerInset = UIEdgeInsetsMake(7, 5, 7, 5);
+    _aliasView.textContainerInset = UIEdgeInsetsMake(5, 5, 5, 5);
     NSArray *aliases = node[@"aliases"];
     _aliasView.text = [aliases isKindOfClass:NSArray.class] ? [aliases componentsJoinedByString:@" / "] : (node[@"title"] ?: @"");
-    [_aliasView.heightAnchor constraintEqualToConstant:50].active = YES;
+    [_aliasView.heightAnchor constraintEqualToConstant:38].active = YES;
+    [_stack addArrangedSubview:[self label:@"要找的字（/ 分隔）"]];
     [_stack addArrangedSubview:_aliasView];
 
-    [_stack addArrangedSubview:[self label:@"怎么认"]];
-    _matchSeg = [[UISegmentedControl alloc] initWithItems:@[@"完全一样", @"包含就行"]];
+    // 怎么认 + 在哪找 并排
+    UIStackView *row1 = [self hstack];
+    UIStackView *c1 = [self vstackWith:[self label:@"怎么认"]];
+    _matchSeg = [[UISegmentedControl alloc] initWithItems:@[@"完全", @"包含"]];
     _matchSeg.selectedSegmentIndex = [node[@"match"] isEqualToString:@"contains"] ? 1 : 0;
-    [_stack addArrangedSubview:_matchSeg];
-
-    [_stack addArrangedSubview:[self label:@"在哪找"]];
+    [_matchSeg.heightAnchor constraintEqualToConstant:28].active = YES;
+    [c1 addArrangedSubview:_matchSeg];
+    UIStackView *c2 = [self vstackWith:[self label:@"在哪找"]];
     _regionSeg = [[UISegmentedControl alloc] initWithItems:@[@"全屏", @"上", @"中", @"下"]];
     NSString *region = node[@"region"] ?: @"full";
     _regionSeg.selectedSegmentIndex = [region isEqualToString:@"top"] ? 1 : ([region isEqualToString:@"middle"] ? 2 : ([region isEqualToString:@"bottom"] ? 3 : 0));
-    [_stack addArrangedSubview:_regionSeg];
+    [_regionSeg.heightAnchor constraintEqualToConstant:28].active = YES;
+    [c2 addArrangedSubview:_regionSeg];
+    [row1 addArrangedSubview:c1];
+    [row1 addArrangedSubview:c2];
+    [_stack addArrangedSubview:row1];
 
+    // 动作：识别后点 / 直接点坐标 / 只等待 / 认颜色点
     [_stack addArrangedSubview:[self label:@"动作"]];
-    _actionSeg = [[UISegmentedControl alloc] initWithItems:@[@"识别后点", @"直接点坐标", @"只等待"]];
+    _actionSeg = [[UISegmentedControl alloc] initWithItems:@[@"识别点", @"点坐标", @"只等待", @"认颜色"]];
     NSString *type = node[@"type"] ?: @"find";
     if ([type isEqualToString:@"tap"]) _actionSeg.selectedSegmentIndex = 1;
     else if ([type isEqualToString:@"wait"]) _actionSeg.selectedSegmentIndex = 2;
+    else if ([type isEqualToString:@"color"]) _actionSeg.selectedSegmentIndex = 3;
     else _actionSeg.selectedSegmentIndex = 0;
+    [_actionSeg.heightAnchor constraintEqualToConstant:30].active = YES;
     [_actionSeg addTarget:self action:@selector(actionChanged) forControlEvents:UIControlEventValueChanged];
     [_stack addArrangedSubview:_actionSeg];
 
+    // 颜色行（认颜色时显示）：颜色值 + 容差 + 取色
+    _colorRow = [[UIView alloc] init];
+    UIStackView *cr = [self hstack];
+    _colorField = [[UITextField alloc] init];
+    _toleranceField = [[UITextField alloc] init];
+    UIStackView *cf = [self fieldStack:@"颜色 #RRGGBB" field:_colorField value:(node[@"colorHex"] ?: @"#FF0000")];
+    _colorField.keyboardType = UIKeyboardTypeASCIICapable;
+    _colorField.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+    UIStackView *tf = [self fieldStack:@"容差 0-100" field:_toleranceField value:[NSString stringWithFormat:@"%ld", (long)([node[@"colorTolerance"] integerValue] ?: 25)]];
+    [cr addArrangedSubview:cf];
+    [cr addArrangedSubview:tf];
+    [_colorRow addSubview:cr];
+    cr.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [cr.leadingAnchor constraintEqualToAnchor:_colorRow.leadingAnchor],
+        [cr.trailingAnchor constraintEqualToAnchor:_colorRow.trailingAnchor],
+        [cr.topAnchor constraintEqualToAnchor:_colorRow.topAnchor],
+        [cr.bottomAnchor constraintEqualToAnchor:_colorRow.bottomAnchor]
+    ]];
+    UIButton *pickColor = [self smallButton:@"从当前画面取颜色" action:@selector(pickColorTapped)];
+    UIStackView *colorCol = [self vstackWith:_colorRow];
+    [colorCol addArrangedSubview:pickColor];
+    [_stack addArrangedSubview:colorCol];
+    self.colorRow = colorCol;
+
+    // 第几步 + 等待 + 重试 一行三格
+    UIStackView *row2 = [self hstack];
     _orderField = [[UITextField alloc] init];
-    [_stack addArrangedSubview:[self fieldStack:@"这是第几步" field:_orderField value:[NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 1)]]];
-
-    UIStackView *xy = [[UIStackView alloc] init];
-    xy.axis = UILayoutConstraintAxisHorizontal;
-    xy.spacing = 8;
-    xy.distribution = UIStackViewDistributionFillEqually;
-    _xField = [[UITextField alloc] init];
-    _yField = [[UITextField alloc] init];
-    UIStackView *xf = [self fieldStack:@"X 百分比" field:_xField value:[NSString stringWithFormat:@"%.0f", [node[@"xpct"] doubleValue] * 100.0]];
-    UIStackView *yf = [self fieldStack:@"Y 百分比" field:_yField value:[NSString stringWithFormat:@"%.0f", [node[@"ypct"] doubleValue] * 100.0]];
-    [xy addArrangedSubview:xf];
-    [xy addArrangedSubview:yf];
-    [_stack addArrangedSubview:xy];
-
-    UIButton *pick = [self smallButton:@"从当前画面取点" action:@selector(pickTapped)];
-    [_stack addArrangedSubview:pick];
-
-    UIStackView *wr = [[UIStackView alloc] init];
-    wr.axis = UILayoutConstraintAxisHorizontal;
-    wr.spacing = 8;
-    wr.distribution = UIStackViewDistributionFillEqually;
     _waitField = [[UITextField alloc] init];
     _retryField = [[UITextField alloc] init];
-    UIStackView *wf = [self fieldStack:@"等多久(秒)" field:_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]];
-    UIStackView *rf = [self fieldStack:@"找不到重试" field:_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]];
-    [wr addArrangedSubview:wf];
-    [wr addArrangedSubview:rf];
-    [_stack addArrangedSubview:wr];
+    [row2 addArrangedSubview:[self fieldStack:@"第几步" field:_orderField value:[NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 1)]]];
+    [row2 addArrangedSubview:[self fieldStack:@"等(秒)" field:_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]]];
+    [row2 addArrangedSubview:[self fieldStack:@"重试" field:_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]]];
+    [_stack addArrangedSubview:row2];
+
+    // X/Y + 取点
+    UIStackView *row3 = [self hstack];
+    _xField = [[UITextField alloc] init];
+    _yField = [[UITextField alloc] init];
+    [row3 addArrangedSubview:[self fieldStack:@"X%" field:_xField value:[NSString stringWithFormat:@"%.0f", [node[@"xpct"] doubleValue] * 100.0]]];
+    [row3 addArrangedSubview:[self fieldStack:@"Y%" field:_yField value:[NSString stringWithFormat:@"%.0f", [node[@"ypct"] doubleValue] * 100.0]]];
+    [_stack addArrangedSubview:row3];
+    [_stack addArrangedSubview:[self smallButton:@"从当前画面取点" action:@selector(pickTapped)]];
 
     NSMutableArray *nextOptions = [NSMutableArray arrayWithObject:[NSNull null]];
     NSMutableArray *failOptions = [NSMutableArray arrayWithObject:[NSNull null]];
@@ -472,17 +503,18 @@ static NSString *LCNodeRegionText(NSString *r) {
     _nextIndex = [self indexOfId:node[@"next"] inOptions:nextOptions];
     _failIndex = [self indexOfId:node[@"failNext"] inOptions:failOptions];
 
-    [_stack addArrangedSubview:[self label:@"成功 → 下一步"]];
+    UIStackView *row4 = [self hstack];
+    UIStackView *nc = [self vstackWith:[self label:@"成功 →"]];
     _nextButton = [self smallButton:[self optionTitle:_nextIndex options:nextOptions] action:@selector(pickNext)];
-    [_stack addArrangedSubview:_nextButton];
-    [_stack addArrangedSubview:[self label:@"找不到 → 备用"]];
+    [nc addArrangedSubview:_nextButton];
+    UIStackView *fc = [self vstackWith:[self label:@"找不到 →"]];
     _failButton = [self smallButton:[self optionTitle:_failIndex options:failOptions] action:@selector(pickFail)];
-    [_stack addArrangedSubview:_failButton];
+    [fc addArrangedSubview:_failButton];
+    [row4 addArrangedSubview:nc];
+    [row4 addArrangedSubview:fc];
+    [_stack addArrangedSubview:row4];
 
-    UIStackView *buttons = [[UIStackView alloc] init];
-    buttons.axis = UILayoutConstraintAxisHorizontal;
-    buttons.spacing = 8;
-    buttons.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *buttons = [self hstack];
     [buttons addArrangedSubview:[self button:@"删除" color:LCRed() action:@selector(deleteTapped)]];
     [buttons addArrangedSubview:[self button:@"取消" color:LCMuted() action:@selector(cancelTapped)]];
     [buttons addArrangedSubview:[self button:@"保存" color:LCBlue() action:@selector(saveTapped)]];
@@ -490,6 +522,22 @@ static NSString *LCNodeRegionText(NSString *r) {
 
     [self actionChanged];
     return self;
+}
+
+- (UIStackView *)hstack {
+    UIStackView *s = [[UIStackView alloc] init];
+    s.axis = UILayoutConstraintAxisHorizontal;
+    s.spacing = 7;
+    s.distribution = UIStackViewDistributionFillEqually;
+    return s;
+}
+
+- (UIStackView *)vstackWith:(UIView *)first {
+    UIStackView *s = [[UIStackView alloc] init];
+    s.axis = UILayoutConstraintAxisVertical;
+    s.spacing = 3;
+    if (first) [s addArrangedSubview:first];
+    return s;
 }
 
 - (UILabel *)label:(NSString *)text {
@@ -544,13 +592,16 @@ static NSString *LCNodeRegionText(NSString *r) {
 }
 
 - (void)actionChanged {
-    BOOL find = self.actionSeg.selectedSegmentIndex == 0;
+    NSInteger idx = self.actionSeg.selectedSegmentIndex;
+    BOOL find = (idx == 0);
+    BOOL color = (idx == 3);
     self.aliasView.alpha = find ? 1.0 : 0.35;
     self.aliasView.userInteractionEnabled = find;
     self.matchSeg.enabled = find;
-    self.regionSeg.enabled = find;
-    self.xField.enabled = self.actionSeg.selectedSegmentIndex != 2;
-    self.yField.enabled = self.actionSeg.selectedSegmentIndex != 2;
+    self.regionSeg.enabled = (find || color);
+    self.xField.enabled = (idx != 2);
+    self.yField.enabled = (idx != 2);
+    self.colorRow.hidden = !color;
 }
 
 - (NSInteger)indexOfId:(NSString *)nid inOptions:(NSArray *)opts {
@@ -605,15 +656,45 @@ static NSString *LCNodeRegionText(NSString *r) {
     [self.failButton setTitle:[self optionTitle:self.failIndex options:self.failOptions] forState:UIControlStateNormal];
 }
 
+- (void)pickColorTapped {
+    // 预设色板：点选常用颜色填入，稳定零依赖
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选颜色" message:@"也可手动输入 #RRGGBB" preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *presets = @[
+        @[@"红 #FF3B30", @"#FF3B30"], @[@"绿 #34C759", @"#34C759"],
+        @[@"蓝 #007AFF", @"#007AFF"], @[@"黄 #FFCC00", @"#FFCC00"],
+        @[@"橙 #FF9500", @"#FF9500"], @[@"紫 #AF52DE", @"#AF52DE"],
+        @[@"白 #FFFFFF", @"#FFFFFF"], @[@"黑 #000000", @"#000000"]
+    ];
+    __weak typeof(self) ws = self;
+    for (NSArray *p in presets) {
+        [sheet addAction:[UIAlertAction actionWithTitle:p[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            ws.colorField.text = p[1];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *vc = self.window.rootViewController;
+    if (vc) {
+        sheet.popoverPresentationController.sourceView = self;
+        sheet.popoverPresentationController.sourceRect = self.bounds;
+        [vc presentViewController:sheet animated:YES completion:nil];
+    }
+}
+
 - (void)pickTapped {
     UIView *host = self.window ?: self.superview;
     if (!host) return;
+    // 取点时把整个设置面板隐藏，露出游戏画面让用户能看见并选点；取完/取消都恢复。
+    UIView *panel = self.superview ?: self;
+    BOOL wasHidden = panel.hidden;
+    panel.hidden = YES;
     LCAutoClickPointPicker *p = [[LCAutoClickPointPicker alloc] initWithFrame:host.bounds];
     __weak typeof(self) ws = self;
     p.onPick = ^(CGFloat xp, CGFloat yp) {
         ws.xField.text = [NSString stringWithFormat:@"%.0f", xp * 100];
         ws.yField.text = [NSString stringWithFormat:@"%.0f", yp * 100];
+        panel.hidden = wasHidden;
     };
+    p.onCancel = ^{ panel.hidden = wasHidden; };
     [host addSubview:p];
 }
 
@@ -635,8 +716,14 @@ static NSString *LCNodeRegionText(NSString *r) {
     NSString *region = self.regionSeg.selectedSegmentIndex == 1 ? @"top" : (self.regionSeg.selectedSegmentIndex == 2 ? @"middle" : (self.regionSeg.selectedSegmentIndex == 3 ? @"bottom" : @"full"));
     self.node[@"region"] = region;
     NSInteger act = self.actionSeg.selectedSegmentIndex;
-    self.node[@"type"] = (act == 1) ? @"tap" : ((act == 2) ? @"wait" : @"find");
-    self.node[@"action"] = (act == 1) ? @"fixed" : ((act == 2) ? @"wait" : @"text");
+    self.node[@"type"] = (act == 1) ? @"tap" : ((act == 2) ? @"wait" : ((act == 3) ? @"color" : @"find"));
+    self.node[@"action"] = (act == 1) ? @"fixed" : ((act == 2) ? @"wait" : ((act == 3) ? @"color" : @"text"));
+    if (act == 3) {
+        NSString *hex = self.colorField.text ?: @"#FF0000";
+        if (![hex hasPrefix:@"#"]) hex = [@"#" stringByAppendingString:hex];
+        self.node[@"colorHex"] = hex;
+        self.node[@"colorTolerance"] = @(MAX(0, MIN(100, [self.toleranceField.text integerValue])));
+    }
     self.node[@"order"] = @(MAX(1, [self.orderField.text integerValue]));
     self.node[@"xpct"] = @(MAX(0.0, MIN(1.0, [self.xField.text doubleValue] / 100.0)));
     self.node[@"ypct"] = @(MAX(0.0, MIN(1.0, [self.yField.text doubleValue] / 100.0)));
@@ -658,9 +745,13 @@ static NSString *LCNodeRegionText(NSString *r) {
 #pragma mark - Global words panel
 
 @interface LCAutoClickGlobalWordsPanel : UIView
-@property (nonatomic, strong) UITextView *battleView;
-@property (nonatomic, strong) UITextView *noclkView;
-@property (nonatomic, strong) UITextView *mustView;
+@property (nonatomic, strong) UIView *body;
+@property (nonatomic, strong) UIView *cardsBox;
+@property (nonatomic, strong) UIView *editorBox;
+@property (nonatomic, strong) UITextView *editorView;
+@property (nonatomic, strong) UILabel *editorTitle;
+@property (nonatomic, copy) NSString *editingCat;
+@property (nonatomic, strong) NSMutableDictionary *words;
 @property (nonatomic, copy) void (^onSave)(void);
 @end
 
@@ -668,104 +759,180 @@ static NSString *LCNodeRegionText(NSString *r) {
 
 static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
 
+- (NSMutableDictionary *)loadWords {
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:LCGWKey()];
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    for (NSString *k in @[@"battle", @"noclk", @"must"]) {
+        id v = saved[k];
+        m[k] = [v isKindOfClass:NSArray.class] ? [v mutableCopy] : [NSMutableArray array];
+    }
+    return m;
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return nil;
+    self.words = [self loadWords];
     self.backgroundColor = LCPaper();
-    self.layer.cornerRadius = 16;
+    self.layer.cornerRadius = 18;
     self.layer.borderWidth = 2.5;
     self.layer.borderColor = LCInk().CGColor;
     self.layer.shadowColor = LCInk().CGColor;
-    self.layer.shadowOpacity = 0.4;
-    self.layer.shadowRadius = 10;
-    self.layer.shadowOffset = CGSizeMake(0, 5);
+    self.layer.shadowOpacity = 0.45;
+    self.layer.shadowRadius = 12;
+    self.layer.shadowOffset = CGSizeMake(0, 6);
 
-    CGFloat w = frame.size.width;
-    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 42)];
+    CGFloat w = frame.size.width, h = frame.size.height;
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 44)];
     bar.backgroundColor = LCInk();
+    bar.layer.cornerRadius = 18;
+    bar.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     [self addSubview:bar];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, w - 70, 26)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, 9, w - 74, 26)];
     title.text = @"全局关键词";
-    title.font = [UIFont boldSystemFontOfSize:15];
+    title.font = [UIFont boldSystemFontOfSize:15.5];
     title.textColor = LCPaper();
     [bar addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    close.frame = CGRectMake(w - 52, 5, 46, 32);
+    close.frame = CGRectMake(w - 56, 6, 48, 32);
     [close setTitle:@"关闭" forState:UIControlStateNormal];
     [close setTitleColor:LCPaper() forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont boldSystemFontOfSize:12];
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [bar addSubview:close];
 
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 42, w, frame.size.height - 82)];
-    [self addSubview:scroll];
-    UIStackView *stack = [[UIStackView alloc] init];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 10;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:12],
-        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-12],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:10],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-10],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-24]
-    ]];
+    _body = [[UIView alloc] initWithFrame:CGRectMake(0, 44, w, h - 44)];
+    [self addSubview:_body];
 
-    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:LCGWKey()];
-    NSArray *(^words)(NSString *) = ^(NSString *k) {
-        id v = saved[k];
-        return [v isKindOfClass:NSArray.class] ? v : @[];
-    };
-
-    _battleView = [self section:@"战斗词" color:LCRed() hint:@"识别到 → 战斗中，暂停点击并降频扫描" words:words(@"battle")];
-    _noclkView = [self section:@"不点词" color:LCMuted() hint:@"识别到也绝不点，防误触" words:words(@"noclk")];
-    _mustView = [self section:@"必点词" color:LCGold() hint:@"识别到 → 最高优先级，立刻点" words:words(@"must")];
-    [stack addArrangedSubview:_battleView.superview];
-    [stack addArrangedSubview:_noclkView.superview];
-    [stack addArrangedSubview:_mustView.superview];
-
-    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
-    [save setTitle:@"保存" forState:UIControlStateNormal];
-    LCStyleButton(save, LCBlue(), 9);
-    [save.heightAnchor constraintEqualToConstant:34].active = YES;
-    [save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:save];
+    [self buildCards];
     return self;
 }
 
-- (UITextView *)section:(NSString *)name color:(UIColor *)color hint:(NSString *)hint words:(NSArray *)words {
-    UIView *box = [[UIView alloc] init];
-    box.backgroundColor = [UIColor whiteColor];
-    box.layer.cornerRadius = 10;
-    box.layer.borderWidth = 1.8;
-    box.layer.borderColor = LCInk().CGColor;
-    UIView *stripe = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 5, 76)];
-    stripe.backgroundColor = color;
-    [box addSubview:stripe];
-    UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(12, 6, 200, 20)];
-    h.text = name;
-    h.font = [UIFont boldSystemFontOfSize:13];
-    h.textColor = color;
-    [box addSubview:h];
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(12, 25, 240, 16)];
-    tip.text = hint;
-    tip.font = [UIFont systemFontOfSize:9.5];
-    tip.textColor = LCInkSoft();
-    [box addSubview:tip];
-    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(10, 44, 240, 28)];
-    tv.backgroundColor = [UIColor clearColor];
+- (void)buildCards {
+    for (UIView *v in self.body.subviews) [v removeFromSuperview];
+    self.editorBox = nil;
+    CGRect b = self.body.bounds;
+    CGFloat pad = 12, gap = 9;
+    CGFloat cardH = MIN(94, (b.size.height - pad * 2 - gap * 2) / 3.0);
+    NSArray *defs = @[
+        @[@"battle", @"战斗词", @"识别到 → 战斗中，暂停点击并降频扫描", LCRed()],
+        @[@"noclk",  @"不点词", @"识别到也绝不点，防误触", LCMuted()],
+        @[@"must",   @"必点词", @"识别到 → 最高优先级，立刻点", LCGold()]
+    ];
+    CGFloat y = pad;
+    for (NSArray *d in defs) {
+        NSString *cat = d[0];
+        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(pad, y, b.size.width - pad * 2, cardH)];
+        card.backgroundColor = [UIColor whiteColor];
+        card.layer.cornerRadius = 12;
+        card.layer.borderWidth = 2;
+        card.layer.borderColor = LCInk().CGColor;
+        card.tag = 100 + [@[@"battle", @"noclk", @"must"] indexOfObject:cat];
+        UIView *stripe = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 7, cardH)];
+        stripe.backgroundColor = d[3];
+        stripe.layer.cornerRadius = 4;
+        [card addSubview:stripe];
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(18, 9, 140, 20)];
+        name.text = d[1];
+        name.font = [UIFont boldSystemFontOfSize:14];
+        name.textColor = d[3];
+        [card addSubview:name];
+        UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(18, 29, card.frame.size.width - 60, 15)];
+        hint.text = d[2];
+        hint.font = [UIFont systemFontOfSize:9.5];
+        hint.textColor = LCInkSoft();
+        [card addSubview:hint];
+        NSArray *ws = self.words[cat];
+        UILabel *preview = [[UILabel alloc] initWithFrame:CGRectMake(18, 48, card.frame.size.width - 70, cardH - 54)];
+        preview.numberOfLines = 2;
+        preview.font = [UIFont systemFontOfSize:10.5];
+        preview.textColor = LCInk();
+        preview.text = ws.count ? [ws componentsJoinedByString:@" / "] : @"点此添加…";
+        if (!ws.count) preview.textColor = LCMuted();
+        [card addSubview:preview];
+        UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(card.frame.size.width - 42, 8, 34, 20)];
+        count.text = [NSString stringWithFormat:@"%lu", (unsigned long)ws.count];
+        count.textAlignment = NSTextAlignmentCenter;
+        count.font = [UIFont boldSystemFontOfSize:11];
+        count.textColor = LCPaper();
+        count.backgroundColor = d[3];
+        count.layer.cornerRadius = 9;
+        count.layer.masksToBounds = YES;
+        [card addSubview:count];
+        UIButton *enter = [UIButton buttonWithType:UIButtonTypeSystem];
+        enter.frame = CGRectMake(card.frame.size.width - 52, cardH - 32, 44, 24);
+        [enter setTitle:@"编辑 ›" forState:UIControlStateNormal];
+        [enter setTitleColor:LCInk() forState:UIControlStateNormal];
+        enter.titleLabel.font = [UIFont boldSystemFontOfSize:10];
+        enter.userInteractionEnabled = NO;
+        [card addSubview:enter];
+
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cardTapped:)];
+        [card addGestureRecognizer:tap];
+        card.userInteractionEnabled = YES;
+        [self.body addSubview:card];
+        y += cardH + gap;
+    }
+}
+
+- (void)cardTapped:(UITapGestureRecognizer *)g {
+    NSInteger idx = g.view.tag - 100;
+    NSArray *cats = @[@"battle", @"noclk", @"must"];
+    if (idx < 0 || idx >= 3) return;
+    [self openEditor:cats[idx]];
+}
+
+- (void)openEditor:(NSString *)cat {
+    for (UIView *v in self.body.subviews) [v removeFromSuperview];
+    CGRect b = self.body.bounds;
+    NSArray *meta = @{
+        @"battle": @[@"战斗词", LCRed()],
+        @"noclk":  @[@"不点词", LCMuted()],
+        @"must":   @[@"必点词", LCGold()]
+    }[cat];
+    self.editingCat = cat;
+
+    UIView *box = [[UIView alloc] initWithFrame:b];
+    self.editorBox = box;
+    [self.body addSubview:box];
+
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    back.frame = CGRectMake(10, 6, 54, 26);
+    [back setTitle:@"‹ 返回" forState:UIControlStateNormal];
+    [back setTitleColor:LCInk() forState:UIControlStateNormal];
+    back.titleLabel.font = [UIFont boldSystemFontOfSize:11.5];
+    [back addTarget:self action:@selector(backToCards) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:back];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(70, 6, b.size.width - 84, 26)];
+    t.text = [NSString stringWithFormat:@"%@ · 每行或 / 分隔", meta[0]];
+    t.font = [UIFont boldSystemFontOfSize:12.5];
+    t.textColor = meta[1];
+    [box addSubview:t];
+
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(12, 38, b.size.width - 24, b.size.height - 88)];
+    tv.backgroundColor = [UIColor whiteColor];
     tv.textColor = LCInk();
-    tv.font = [UIFont systemFontOfSize:11.5];
-    tv.text = [words componentsJoinedByString:@" / "];
+    tv.font = [UIFont systemFontOfSize:14];
+    tv.layer.cornerRadius = 10;
+    tv.layer.borderWidth = 1.8;
+    tv.layer.borderColor = LCInkSoft().CGColor;
+    tv.textContainerInset = UIEdgeInsetsMake(8, 8, 8, 8);
+    tv.text = [self.words[cat] componentsJoinedByString:@"\n"];
+    self.editorView = tv;
     [box addSubview:tv];
-    [tv.heightAnchor constraintEqualToConstant:30].active = YES;
-    [box.heightAnchor constraintEqualToConstant:80].active = YES;
-    return tv;
+
+    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
+    save.frame = CGRectMake(12, b.size.height - 44, b.size.width - 24, 34);
+    [save setTitle:@"保存到该分类" forState:UIControlStateNormal];
+    LCStyleButton(save, meta[1], 9);
+    [save setTitleColor:LCInk() forState:UIControlStateNormal];
+    [save addTarget:self action:@selector(saveEditor) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:save];
 }
 
 - (NSArray *)split:(NSString *)text {
-    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@"/,，\n"];
+    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@"/,，\n\r"];
     NSMutableArray *out = [NSMutableArray array];
     for (NSString *s in [text componentsSeparatedByCharactersInSet:sep]) {
         NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -774,18 +941,28 @@ static NSString *LCGWKey(void) { return @"LCAutoClickGlobalWords"; }
     return out;
 }
 
-- (void)saveTapped {
-    [[NSUserDefaults standardUserDefaults] setObject:@{
-        @"battle": [self split:self.battleView.text ?: @""],
-        @"noclk":  [self split:self.noclkView.text ?: @""],
-        @"must":   [self split:self.mustView.text ?: @""]
-    } forKey:LCGWKey()];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    if (self.onSave) self.onSave();
-    [self closeTapped];
+- (void)saveEditor {
+    if (!self.editingCat) return;
+    self.words[self.editingCat] = [[self split:self.editorView.text ?: @""] mutableCopy];
+    [self persist];
+    [self backToCards];
 }
 
-- (void)closeTapped { [self removeFromSuperview]; }
+- (void)backToCards {
+    [self.editorView resignFirstResponder];
+    [self buildCards];
+}
+
+- (void)persist {
+    [[NSUserDefaults standardUserDefaults] setObject:self.words forKey:LCGWKey()];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    if (self.onSave) self.onSave();
+}
+
+- (void)closeTapped {
+    [self persist];
+    [self removeFromSuperview];
+}
 @end
 
 #pragma mark - Plan panel
