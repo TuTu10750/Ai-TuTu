@@ -26,7 +26,8 @@ UICollectionView *BHRegisteredMineCollection(void);       // REV13 §1.8
 static NSString *R12PagResourceName(UIView *pagView);  // REV13 §1.5
 // REV16 §1.1：BHR15CallerTag 声明已删（函数体也已删），改用 gR16LastY + BHR16BacktraceTag
 static BOOL gR15DpProbed = NO;                          // 断点三步 ②③ 只记一次
-static void BHInstallSetAllSessionsSampler(void);   // REV16 §1.2
+static void BHInstallSetAllSessionsSampler(void);   // REV18.12 P-A
+static void BHInstallSyncTopHeaderProbe(void);      // REV18.2 probe(c)
 void BHR14InstallSoulmateGetters(void);                 // REV14 §1.7 (a) 独立单元
 void BHR14ProbeSoulmateState(void);                     // REV14 §1.7 (a) 只读探测
 BOOL BHChatHeaderContentEmpty(void);
@@ -175,12 +176,28 @@ static void BHSweepFixNearbyHeader(UIView *header) {
             for (UITableViewCell *vc in nested.visibleCells) {
                 if ([[nested indexPathForCell:vc] isEqual:rip]) { c = vc; break; }
             }
-            if (c && !c.hidden) sumH += (c.frame.size.height > 1.0 ? c.frame.size.height : nested.rowHeight);
-            else if (!c) sumH += nested.rowHeight;   // 未建好的按 rowHeight；hidden 行计 0
+            // REV18 §1.1 第 2 步：**选 (b)** —— rowHeight ≤ 0 是 UITableViewAutomaticDimension 的哨兵（-1.0），
+            // 不是高度，不许参与求和。REV17 真机：rowH=-1.0 + 4 个已塌到 1pt 的 cell 帧 → sumH=-4.0，
+            // 目标值被算成 1.0。现在：可见且未隐藏的 cell 只在帧高 >1 时才计入；帧高塌了或未建好的一律不计，
+            // 求和算不出来时由下面的守卫回落到 contentSize（宿主自己算的内容高，REV17 实测 67）。
+            // 理由：contentSize 在 pills 容器上是可信的（{440, 67}），而逐行修补在「cell 帧已塌」时不可信
+            //（自强化塌陷：frame 高被之前某轮写成 1.0）。所以在塌陷状态下直接信 contentSize 比逐行修补更稳。
+            if (c && !c.hidden) {
+                CGFloat hh = c.frame.size.height;
+                if (hh > 1.0) sumH += hh;   // 只有真实非塌陷帧高才计入
+            }
+            // 未建好的行不计（不取 rowHeight：自动高度时它是 -1.0 哨兵）
         }
     }
     CGFloat ch = sumH;
-    if (beforeCS.height > 1.0 && beforeCS.height < ch) ch = beforeCS.height;   // contentSize 更小就信它（如未建行）
+    // REV18 §1.1 第 1 步：守卫写反修正。原来是 `beforeCS.height < ch` 才信 contentSize——
+    // REV17 真机 ch=-4.0，contentSize=67 因为「67 < -4 为假」被漏掉，目标值成了 1.0。
+    // 现在：**ch 算坏（<1.0）时用 contentSize 兜底**，contentSize 也坏才 floor 到 1.0。
+    if (ch < 1.0 && beforeCS.height > 1.0) {
+        BHLog(@"[BHRemove] nearby ch fallback: sumH=%.1f -> contentSize %.1f (rowH=%.1f visible=%lu)",
+              sumH, beforeCS.height, nested.rowHeight, (unsigned long)nested.visibleCells.count);
+        ch = beforeCS.height;
+    }
     if (ch < 1.0) ch = 1.0;
 
     CGRect nf = nested.frame;
@@ -244,6 +261,10 @@ static void BHSweepFixNearbyHeader(UIView *header) {
                   NSStringFromClass([c class]), c.constant);
             c.constant = 0.0;
             yFixedByConstraint = YES;
+            // REV18 §1.12：约束修法成功时也更新 gR16LastWriteY（原来只在 frame 写回路径上更新，
+            // 导致下轮 probe 的 last-write 仍是旧值）
+            if (!gR16LastWriteY) gR16LastWriteY = [NSMapTable strongToStrongObjectsMapTable];
+            [gR16LastWriteY setObject:@(0.0) forKey:nested];
             break;
         }
     }
@@ -253,7 +274,14 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         nf.origin.y = 0.0;
         changed = YES;
     }
-    if (fabs(nf.size.height - ch) >= 1.0) { nf.size.height = ch; changed = YES; }
+    // REV18 §1.1 第 3 步：断掉自强化塌陷——写回嵌套表 frame 的高时，若算出的 ch 明显小于
+    // contentSize（contentSize>1 视为宿主算出的真实内容高），用 contentSize，绝不把 1.0 写进 frame 高
+    //（REV17 诊断里 nested.frame={{0,0},{440,1}} 就是被上一轮写坏的，反向放大 sumH 为负）。
+    CGFloat frameH = ch;
+    if (beforeCS.height > 1.0 && frameH < beforeCS.height) frameH = beforeCS.height;
+    if (fabs(nf.size.height - frameH) >= 1.0) { nf.size.height = frameH; changed = YES; }
+    if (fabs(frameH - ch) >= 1.0)
+        BHLog(@"[BHRemove] nearby frameH guard: ch=%.1f -> frameH=%.1f (contentSize=%.1f)", ch, frameH, beforeCS.height);
     if (changed) {
         nested.frame = nf;
         if (gR16LastWriteY) [gR16LastWriteY setObject:@(nf.origin.y) forKey:nested];   // REV16 §1.1：记我们写回的 y
@@ -300,6 +328,44 @@ static void BHSweepFixNearbyHeader(UIView *header) {
               NSStringFromCGSize(beforeCS), nested.rowHeight);
     }
 
+    // ===== REV18 §1.2 probe (b)：header 自身是不是 Auto Layout 驱动 =====
+    // 若 translatesMask=0 且存在高度约束，frame 写回先天粘不住（约束会把高度算回去）——这条是修法 (2) 的证据。
+    static NSMutableSet<NSValue *> *hdrProbed = nil;
+    if (!hdrProbed) hdrProbed = [NSMutableSet set];
+    NSValue *hk = [NSValue valueWithPointer:(__bridge const void *)header];
+    if (![hdrProbed containsObject:hk]) {
+        [hdrProbed addObject:hk];
+        BHLog(@"[BHRemove] nearby header meta: translatesMask=%d autoresizingMask=%lu headerH=%.1f",
+              header.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
+              (unsigned long)header.autoresizingMask, header.frame.size.height);
+        NSInteger ci = 0;
+        for (NSLayoutConstraint *c in header.constraints) {
+            if (ci++ >= 8) break;
+            BHLog(@"[BHRemove] nearby header constraint#%ld %@ first=%@ attr=%ld second=%@ attr=%ld const=%.1f active=%d",
+                  (long)ci, NSStringFromClass([c class]),
+                  c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil", (long)c.firstAttribute,
+                  c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil", (long)c.secondAttribute,
+                  c.constant, c.isActive ? 1 : 0);
+        }
+        // probe (c) 第一半：p_topHeight 只读调用（先核类型编码，不符不调）
+        Class tfCls = NSClassFromString(@"BDNearbyTopFixView");
+        SEL ptSel = NSSelectorFromString(@"p_topHeight");
+        Method ptM = tfCls ? class_getInstanceMethod(tfCls, ptSel) : NULL;
+        if (ptM) {
+            const char *enc = method_getTypeEncoding(ptM);
+            char rc = enc ? enc[0] : 0;
+            BHLog(@"[BHRemove] nearby p_topHeight enc=%s ret=%c", enc ? enc : "(null)", rc);
+            if (rc == 'd' || rc == 'f') {
+                if (rc == 'd') BHLog(@"[BHRemove] nearby p_topHeight ret=%.1f (headerH=%.1f)", ((double (*)(id, SEL))objc_msgSend)(topFix, ptSel), header.frame.size.height);
+                else BHLog(@"[BHRemove] nearby p_topHeight ret=%.1f (headerH=%.1f)", (double)((float (*)(id, SEL))objc_msgSend)(topFix, ptSel), header.frame.size.height);
+            } else {
+                BHLog(@"[BHRemove] nearby p_topHeight skip (return code '%c' not d/f)", rc);
+            }
+        } else {
+            BHLog(@"[BHRemove] nearby p_topHeight absent");
+        }
+    }
+
     // 外层表：tableHeaderView 高度收紧（1pt 容差幂等）
     UIView *p = header.superview;
     UITableView *outer = nil;
@@ -328,6 +394,34 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     hf.size.height = contentH;
     header.frame = hf;
     outer.tableHeaderView = header;
+
+    // ===== REV18 §1.2 probe (a) + 修法 (3)：写回后按 +0.5s/+2s/+5s 观测，慢了就再写 =====
+    // REV17 真机：写回 277→1.0 后 1–2 秒内被宿主推回 277（刷新重载/重布局期间），刷新结束后只粘约 1 秒。
+    // 本条：写回后采样三次；若读数 > 目标值 1pt 以上（被推回），且当前不在滚动中，再写一次（最多 3 轮），
+    // 每轮都记日志。**不在每次 sweep 都重写**（只在写回后的有限时间内补写，避免 073 定时扫描死路）。
+    __weak UIView *weakHeader = header;
+    __weak UITableView *weakOuter = outer;
+    CGFloat targetH = contentH;
+    for (NSInteger di = 0; di < 3; di++) {
+        double delay = (di == 0) ? 0.5 : (di == 1 ? 2.0 : 5.0);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            UIView *h2 = weakHeader;
+            UITableView *o2 = weakOuter;
+            if (!h2) return;
+            CGFloat nowH = h2.frame.size.height;
+            BOOL scrolling = o2 ? (o2.isTracking || o2.isDragging || o2.isDecelerating) : NO;
+            BHLog(@"[BHRemove] nearby header persist(+%.1fs): headerH=%.1f target=%.1f scrolling=%d",
+                  delay, nowH, targetH, scrolling ? 1 : 0);
+            if (nowH > targetH + 1.0 && !scrolling) {
+                CGRect f2 = h2.frame;
+                f2.size.height = targetH;
+                h2.frame = f2;
+                if (o2) o2.tableHeaderView = h2;
+                BHLog(@"[BHRemove] nearby header rewrite(+%.1fs): %.1f -> %.1f", delay, nowH, targetH);
+            }
+        });
+    }
 
     // REV14 §1.5：header 高度跳变后修正 contentOffset（首行被顶边裁掉半行的真因）——
     // 收高度时按差值往下推，让首行完整可见；只在非滚动时做，且只推一次（幂等：高度未变时不会进来）。
@@ -477,7 +571,8 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         // （在 sweepNow 的 walk 之后按当前顶层页面分流，没有定时器、没有 dispatch_after）。原注释声称的「按页分流」当初并不存在，已改正。
         dispatch_async(dispatch_get_main_queue(), ^{
             BHR14InstallSoulmateGetters();   // REV14 §1.7 (a)：(b) 路径的原理短板在这补
-            BHInstallSetAllSessionsSampler();   // REV16 §1.2 P-A 取样（只取样，不写过滤器）
+            BHInstallSetAllSessionsSampler();   // REV18 §1.12：调的是下线空实现（宏=0，不装取样）
+            BHInstallSyncTopHeaderProbe();      // REV18 §1.2 probe (c)：只记日志的透传钩子
             BHProbeMineHeaderM2();
             BHProbeMineVC();
             BHProbeAll();
@@ -602,7 +697,9 @@ static void BHSweepRouteProbes(UIView *host) {
         // 残留行恰恰是「已经不是目标、但缓存里还记着」的那些，只有每轮遍历才看得到。
         if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) {
             NSInteger purged = [BHRemove purgeResidual:sub];
+            // REV18 §1.9：purged==0 也要留一句明文，别再靠「调用路径必跑 + 0 行」推理
             if (purged > 0) BHLog(@"[BHRemove] walk purge residual %@ = %ld", cls, (long)purged);
+            else BHLog(@"[BHRemove] walk purge residual %@ = 0 (缓存为空)", cls);
         }
         BOOL hit = BHSweepClass(cls);
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
@@ -751,6 +848,48 @@ static void BHProbeMineHeaderM2(void) {
 }
 
 
+// ===================== REV18 §1.2 probe (c)：synchronizeTopHeaderWithHeight: 只记日志的透传钩子 =====================
+// 这是**定位手段，不是修法**：调 orig、记参数与时间戳、不改行为。
+// 装之前核 definesSelf + 类型编码（铁律 ①），不符不装。
+static IMP gR18OrigSyncTopHeader = NULL;
+static BOOL gInR18SyncTopHeader = NO;
+static void r18_syncTopHeaderWithHeight(id self, SEL _cmd, CGFloat h) {
+    if (gInR18SyncTopHeader) {
+        if (gR18OrigSyncTopHeader) ((void (*)(id, SEL, CGFloat))gR18OrigSyncTopHeader)(self, _cmd, h);
+        return;
+    }
+    gInR18SyncTopHeader = YES;
+    @try {
+    BHLog(@"[BHRemove] nearby syncTopHeader h=%.1f t=%.3f", h, CACurrentMediaTime());
+    if (gR18OrigSyncTopHeader) ((void (*)(id, SEL, CGFloat))gR18OrigSyncTopHeader)(self, _cmd, h);
+    } @finally { gInR18SyncTopHeader = NO; }
+}
+
+static void BHInstallSyncTopHeaderProbe(void) {
+    Class c = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
+    if (!c) { BHLog(@"[BHRemove] probe syncTopHeader: class absent, 不存在，不做"); return; }
+    SEL sel = NSSelectorFromString(@"synchronizeTopHeaderWithHeight:");
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) { BHLog(@"[BHRemove] probe syncTopHeader: absent, 不存在，不做"); return; }
+    unsigned int n = 0; BOOL owns = NO;
+    Method *ms = class_copyMethodList(c, &n);
+    for (unsigned int i = 0; i < n; i++) { if (method_getName(ms[i]) == sel) { owns = YES; break; } }
+    if (ms) free(ms);
+    if (!owns) { BHLog(@"[BHRemove] probe syncTopHeader: skip (definesSelf=0, 继承方法不钩)"); return; }
+    const char *enc = method_getTypeEncoding(m);
+    BHLog(@"[BHRemove] probe syncTopHeader enc=%s", enc ? enc : "(null)");
+    // 期望 v@:d（void、id、SEL、CGFloat）。返回码非 v 或参数形状不符就不装。
+    if (!enc || enc[0] != 'v' || enc[1] != '@' || enc[2] != ':' || enc[3] != 'd') {
+        BHLog(@"[BHRemove] probe syncTopHeader: skip (enc shape mismatch)");
+        return;
+    }
+    IMP cur = method_getImplementation(m);
+    if (cur == (IMP)r18_syncTopHeaderWithHeight) { BHLog(@"[BHRemove] probe syncTopHeader: already patched"); return; }
+    gR18OrigSyncTopHeader = cur;
+    method_setImplementation(m, (IMP)r18_syncTopHeaderWithHeight);
+    BHLog(@"[BHRemove] probe syncTopHeader: patched (log-only passthrough)");
+}
+
 // ===================== REV17 §1.1 P-A 取样器（**默认下线**）=====================
 // REV16 的取样器启动 3 秒闪退，.ips 定位到本函数 +147392：崩溃帧 objc_retain，
 // 因为 replacement 声明成 `NSArray *` 并 `return orig`，而真实 `-setAllSessions:` 返回 void，
@@ -761,6 +900,8 @@ static void BHProbeMineHeaderM2(void) {
 //   ② 源码保留为**降级版**（只记 entry、不做 KVC、不迭代数组），且签名按真实方法写成 void。
 //   ③ 装之前必须过两道校验：definesSelf（继承来的不钩）+ 类型编码**比对**（返回码必须是 v 才装）。
 //   ④ 编码确认后把 BH_ENABLE_PA_SAMPLER 改成 1 即可启用；改之前一行都不跑。
+// 铁律（恢复）：谓词必须由取样定，**不许写 sessionId==-1 或任何未取样的谓词**；
+// 取样器稳定运行（编码确认 + 参数形状比对通过）之前不许把下面的宏改成 1。
 #define BH_ENABLE_PA_SAMPLER 0
 
 #if BH_ENABLE_PA_SAMPLER
@@ -805,6 +946,16 @@ static void BHInstallSetAllSessionsSampler(void) {
     BHLog(@"[BHRemove] P-A install: typeEncoding=%s ret=%c", enc ? enc : "(null)", rc);
     if (rc != 'v') {
         BHLog(@"[BHRemove] P-A install: -setAllSessions: skip (return code '%c' != 'v')", rc);
+        return;
+    }
+    // REV18 §1.4：参数形状比对 `(id, SEL, NSArray *)` —— REV17 只比了返回码，参数段没比（两项校验只落实了一项半）。
+    // 逐项核：enc[1]=='@'（self）、enc[2]==':'（SEL）、enc[3]=='@'（一个对象参数）。
+    char p1 = enc && enc[1] ? enc[1] : 0;
+    char p2 = enc && enc[2] ? enc[2] : 0;
+    char p3 = enc && enc[3] ? enc[3] : 0;
+    BHLog(@"[BHRemove] P-A install: param shape self=%c sel=%c arg=%c (expect @:@)", p1, p2, p3);
+    if (!(p1 == '@' && p2 == ':' && p3 == '@')) {
+        BHLog(@"[BHRemove] P-A install: -setAllSessions: skip (param shape %c%c%c != @:@)", p1, p2, p3);
         return;
     }
     IMP cur = method_getImplementation(m);
