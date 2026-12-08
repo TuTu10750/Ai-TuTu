@@ -169,9 +169,9 @@ static CGFloat BHNestedTableContentHeight(UITableView *tv) {
                 NSIndexPath *ip = [NSIndexPath indexPathForRow:r inSection:s];
                 // REV11 §1.2：改走 visibleCells（不触发建 cell，绝不调 cellForRowAtIndexPath:）
                 UITableViewCell *cell = nil;
+                // REV13 §1.12 L-3：去掉多余的一次 indexPathForCell:（== 比较冗余，isEqual: 已够用）
                 for (UITableViewCell *vc in tv.visibleCells) {
-                    if ([tv indexPathForCell:vc] == ip ||
-                        [[tv indexPathForCell:vc] isEqual:ip]) { cell = vc; break; }
+                    if ([[tv indexPathForCell:vc] isEqual:ip]) { cell = vc; break; }
                 }
                 if (cell && !cell.hidden) h += cell.frame.size.height > 1.0 ? cell.frame.size.height : tv.rowHeight;
             }

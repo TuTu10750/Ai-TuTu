@@ -10,7 +10,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R12-20261208";
+static NSString *const kBHBuildTag = @"074R13-20261208";   // REV13 §3 旧 tag 清零
 
 // REV8 §1.3：供其它翻译单元取当前 build tag（替代写死的旧文案）
 NSString *BHCurrentBuildTag(void) { return kBHBuildTag; }
@@ -573,7 +573,13 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyNoCarousel, @"short": @"轮播" },
                @{ @"key": BHKeyNoNearbyListAd, @"short": @"列表" },
                @{ @"key": BHKeyNoVisitorAd, @"short": @"访客" },
-               @{ @"key": BHKeyCleanTabbar, @"short": @"底栏" }
+               @{ @"key": BHKeyCleanTabbar, @"short": @"底栏" },
+               // REV13 §1.7/§1.6：只加开关入口，不改面板结构（去广分类 9 项）
+               @{ @"key": BHKeyNoMineVip, @"short": @"我的VIP" },
+               @{ @"key": BHKeyNoMineService, @"short": @"我的服务" },
+               @{ @"key": BHKeyNoCallModule, @"short": @"通话" },
+               @{ @"key": BHKeyNoSessionCallCard, @"short": @"会话卡" },
+               @{ @"key": BHKeyNoChatHeart, @"short": @"爱心" }
            ] },
         @{ @"name": @"特权", @"full": @"特权", @"icon": @"crown",
            @"items": @[
@@ -959,7 +965,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
     NSInteger n = (NSInteger)items.count;
-    CGFloat radius = (n == 7) ? 110.0 : 100.0;
+    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // REV13：去广分类扩到 9 项，半径按 7 项以上走
     CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
 
     for (NSInteger i = 0; i < n; i++) {

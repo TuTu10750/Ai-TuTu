@@ -1,0 +1,10 @@
+Package: com.aitu.bluedhush
+Name: BluedHush
+Description: Blued 插件 v1（课程作业）：去广告、闪照转正常、本地 SVIP、强制保存
+Maintainer: Arue
+Author: Arue
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
+Architecture: iphoneos-arm64
+Version: 1.0.0-1
+Installed-Size: 244

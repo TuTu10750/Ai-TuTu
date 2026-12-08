@@ -55,9 +55,42 @@ static IMP BHOrigIMPForInstance(id obj, SEL sel) {
     return NULL;
 }
 
-static void BHStoreOrig(Class defCls, SEL sel, IMP imp) {
+// REV13 §1.3 F-2 根因修法：槽里已有值时**不许覆盖**——后装者若把先装者的 replacement IMP 写进 orig 槽，
+// 先装者查 orig 会查到自己 → 重入守卫触发 → 我的页 cell 全塌成 1×1pt（REV11 真机已证）。
+// 归属规则：谁先装谁拥有该「定义方类::selector」的 orig 槽，后装者只读不写。
+static BOOL BHStoreOrig(Class defCls, SEL sel, IMP imp) {
     if (!gBHOrigIMPs) gBHOrigIMPs = [NSMapTable strongToStrongObjectsMapTable];
-    [gBHOrigIMPs setObject:[NSValue valueWithPointer:imp] forKey:BHOrigKey(defCls, sel)];
+    NSString *k = BHOrigKey(defCls, sel);
+    NSValue *exist = [gBHOrigIMPs objectForKey:k];
+    if (exist) {
+        IMP cur = [exist pointerValue];
+        if (cur != imp) {
+            BHLog(@"[BHRemove] orig slot kept (skip overwrite) %@ 已存在=%p 新=%p", k, cur, imp);
+        }
+        return NO;
+    }
+    [gBHOrigIMPs setObject:[NSValue valueWithPointer:imp] forKey:k];
+    return YES;
+}
+
+// REV13 §1.8：我的页 collection 登记表。REV11 的探针从 keyWindow 往下找，Arue 就在我页上时 30 秒找不到、
+// 人走了反而在后台层级里找到 —— 那条路的容器判据不可靠。改成：-[UICollectionView setDelegate:] 钩子（本就在装）
+// 一旦看到 delegate 类名含 BDMine，就把这张 collection 登记下来；探针只读登记值，不再猜层级。
+static NSMutableArray<UICollectionView *> *gBHMineCollections = nil;
+void BHRegisterMineCollection(UICollectionView *cv) {
+    if (!cv) return;
+    if (!gBHMineCollections) gBHMineCollections = [NSMutableArray array];
+    if (![gBHMineCollections containsObject:cv]) [gBHMineCollections addObject:cv];
+    BHLog(@"[BHRemove] mine collection registered (#%lu) cls=%@ delegate=%@",
+          (unsigned long)gBHMineCollections.count, NSStringFromClass([cv class]),
+          cv.delegate ? NSStringFromClass([cv.delegate class]) : @"nil");
+}
+UICollectionView *BHRegisteredMineCollection(void) {
+    for (NSInteger i = (NSInteger)gBHMineCollections.count - 1; i >= 0; i--) {
+        UICollectionView *cv = gBHMineCollections[i];
+        if (cv && cv.window) return cv;
+    }
+    return gBHMineCollections.lastObject;
 }
 
 static BOOL BHHostPageClass(NSString *name) {
@@ -142,19 +175,8 @@ static void bh_coll_willDisplaySupp(id self, SEL _cmd, UICollectionView *cv, UIC
     } @finally { gIn_collWillDisplaySupp = NO; }
 }
 
-static BOOL gIn_sizeItem = NO;
-static CGSize bh_coll_sizeItem(id self, SEL _cmd, UICollectionView *cv, UICollectionViewLayout *layout, NSIndexPath *ip) {
-    if (gIn_sizeItem) { BHLog(@"[BHRemove] reentrancy blocked collectionView:sizeForItemAtIndexPath:"); return CGSizeMake(1.0, 1.0); }
-    gIn_sizeItem = YES;
-    IMP o = BHOrigIMPForInstance(self, _cmd);
-    // REV11 §1.2：REV9 遗留的 CGSizeZero 已删；目标项按 orig 尺寸走（扣减缓存见 M-3，本轮未实现）
-    CGSize sz = CGSizeMake(1, 1);
-    @try {
-        sz = o ? ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))o)(self, _cmd, cv, layout, ip)
-               : CGSizeMake(1, 1);
-    } @finally { gIn_sizeItem = NO; }
-    return sz;
-}
+// REV13 §1.3 方案 (a)：sweep 版 bh_coll_sizeItem 已整段删除（gIn_sizeItem 守卫一并删）。
+// sizeForItem 由 M-3 的 r12_sizeForItem 唯一接管 —— 全仓只有一处安装点，物理上不可能再双 patch。
 
 #pragma mark - 单个类的 patch（落点是定义方类，不改继承来的方法表）
 
@@ -171,7 +193,8 @@ static void BHPatchClass(Class cls) {
         { @selector(tableView:cellForRowAtIndexPath:), (IMP)bh_table_cellForRow, "@@:@@" },   // REV7：未实现时不补（见下）
         { @selector(collectionView:willDisplayCell:forItemAtIndexPath:), (IMP)bh_coll_willDisplay, "v@:@@@" },
         { @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:), (IMP)bh_coll_willDisplaySupp, "v@:@@@@" },
-        { @selector(collectionView:layout:sizeForItemAtIndexPath:), (IMP)bh_coll_sizeItem, "{CGSize=dd}@:@@@" },
+        // REV13 §1.3 方案 (a)：sizeForItem 由 M-3 的 r12_sizeForItem 唯一接管（BHInstallREV12MineService 安装），
+        // 本 specs[] 摘掉该项 —— 全仓 sizeForItem 安装点只剩一处。
     };
 
     for (size_t i = 0; i < sizeof(specs) / sizeof(specs[0]); i++) {
@@ -180,10 +203,10 @@ static void BHPatchClass(Class cls) {
         if (!m) {
             // REV7 §1.1：cellForRow 没实现时**不补**——给它补一个实现会把「宿主本来由 dataSource 提供的 cell」
             // 换成我们的 nil，UIKit 直接抛 NSInternalInconsistencyException。只补纯通知型（willDisplay 类）。
-            // REV11 §1.1 第4步：height / sizeForItem / numberOfItems 一律不补（崩溃放大器：宿主本来用默认行高）
-            if (sel == @selector(tableView:heightForRowAtIndexPath:) ||
-                sel == @selector(collectionView:layout:sizeForItemAtIndexPath:) ||
-                sel == @selector(collectionView:numberOfItemsInSection:)) {
+            // REV11 §1.1 第4步 + REV13 §1.12 L-3：height 未实现不补（崩溃放大器：宿主本来用默认行高）。
+            // numberOfItems 的 skip 比较是死代码（specs[] 里从来没有该项），已删——口径改「specs[] 无此项，从不尝试补实现」；
+            // sizeForItem 已于 §1.3 从 specs[] 摘掉（M-3 唯一接管），这里也不再列。
+            if (sel == @selector(tableView:heightForRowAtIndexPath:)) {
                 BHLog(@"[BHRemove] skip addMissing %@ on %@", NSStringFromSelector(sel), key);
                 continue;
             }
@@ -234,6 +257,10 @@ static void bh_setCollDelegate(id self, SEL _cmd, id delegate) {
     if (orig_setCollDelegate) orig_setCollDelegate(self, _cmd, delegate);
     if (!BHHostPageClass(NSStringFromClass([delegate class]))) return;
     BHPatchClass([delegate class]);
+    // REV13 §1.8：我的页 collection 在这里登记（唯一可信通道：delegate 类名就是 BDMineViewController2/3）
+    if ([NSStringFromClass([delegate class]) containsString:@"BDMine"] && [self isKindOfClass:[UICollectionView class]]) {
+        BHRegisterMineCollection((UICollectionView *)self);
+    }
 }
 
 // §2.3 REV7：聊天 header 高度 —— 带开关、可恢复、按定义方类替换、不丢参数。
@@ -418,27 +445,42 @@ static void BHRemoveDelegateInstall(void) {
 // 目标数字：implementation 后 +vipCardHeight 实测应为 0（基线 147.4），header 高度收到 247–252pt。
 static BOOL gR12MineVipOn(void) { return BHSwitchEnabled(BHKeyNoMineVip); }
 static BOOL gIn_r12ClassVip = NO;
+// §1.13 行号以 grep 实测为准。REV13 §1.2 F-3：
+//   ① 开关关 → 调 orig 原样返回（不许直接 return 0.0 冒充恢复）；orig 缺失 → 0.0 + 记一行缺失日志
+//   ② @try/@finally 成对，所有返回路径都经 @finally 清标志（REV12 标志置 YES 后永不清零是 F-3 本体）
 static CGFloat r12_classVipCardHeight(id self, SEL _cmd) {
     if (gIn_r12ClassVip) { BHLog(@"[BHRemove] reentrancy blocked M-2 +vipCardHeight"); return 0.0; }
     gIn_r12ClassVip = YES;
-
-    if (!gR12MineVipOn()) return 0.0;
+    @try {
     IMP o = BHOrigIMPForInstance((id)[self class], _cmd);
     if (!o) o = BHOrigIMPForInstance(self, _cmd);
+    if (!gR12MineVipOn()) {
+        if (!o) { BHLog(@"[BHRemove] M-2 +vipCardHeight orig missing (switch off) -> 0.0"); return 0.0; }
+        CGFloat r = ((CGFloat (*)(id, SEL))o)(self, _cmd);
+        BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f (switch off, restored)", r);
+        return r;
+    }
     CGFloat v = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
     BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v);
     return 0.0;
+    } @finally { gIn_r12ClassVip = NO; }
 }
 static BOOL gIn_r12InstVip = NO;
 static CGFloat r12_instVipCardHeight(id self, SEL _cmd) {
     if (gIn_r12InstVip) { BHLog(@"[BHRemove] reentrancy blocked M-2 -vipCardHeight"); return 0.0; }
     gIn_r12InstVip = YES;
-
+    @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    if (!gR12MineVipOn()) return o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
+    if (!gR12MineVipOn()) {
+        if (!o) { BHLog(@"[BHRemove] M-2 -vipCardHeight orig missing (switch off) -> 0.0"); return 0.0; }
+        CGFloat r = ((CGFloat (*)(id, SEL))o)(self, _cmd);
+        BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f (switch off, restored)", r);
+        return r;
+    }
     CGFloat v = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
     BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v);
     return 0.0;
+    } @finally { gIn_r12InstVip = NO; }
 }
 static BOOL gIn_r12UpdHidden = NO;
 static void r12_updateVipCardHidden(id self, SEL _cmd, BOOL hidden) {
@@ -493,8 +535,8 @@ static BOOL r12_shouldDisplayCallModule(id self, SEL _cmd) {
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
-    BOOL hit = BHSwitchEnabled(BHKeyNoDatingBanner);
-    BHLog(@"[BHRemove] M-4 entry: -%@ orig=%d -> %d", NSStringFromSelector(_cmd), orig, hit ? 0 : orig);
+    BOOL hit = BHSwitchEnabled(BHKeyNoCallModule);   // REV13 §1.6：独立 key（原借 no_dating_banner）
+    BHLog(@"[BHRemove] M-4 entry: -%@ orig=%d -> %d (key=BHSwitch_no_call_module)", NSStringFromSelector(_cmd), orig, hit ? 0 : orig);
     return hit ? NO : orig;
     } @finally { gIn_r12Call = NO; }
 }
@@ -505,8 +547,8 @@ static void r12_showNsnofyView(id self, SEL _cmd) {
     gIn_r12Nsnofy = YES;
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    BOOL hit = BHSwitchEnabled(BHKeyNoDatingBanner);
-    BHLog(@"[BHRemove] M-6 entry: -[%@ showNsnofyView] swallowed=%d", NSStringFromClass([self class]), hit);
+    BOOL hit = BHSwitchEnabled(BHKeyNoSessionCallCard);   // REV13 §1.6：独立 key
+    BHLog(@"[BHRemove] M-6 entry: -[%@ showNsnofyView] swallowed=%d (key=BHSwitch_no_session_call_card)", NSStringFromClass([self class]), hit);
     if (!hit && o) ((void (*)(id, SEL))o)(self, _cmd);
     } @finally { gIn_r12Nsnofy = NO; }
 }
@@ -517,7 +559,7 @@ static id r12_sessionCallLiveHeaderIfNeeded(id self, SEL _cmd) {
     gIn_r12SessHdr = YES;
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
-    BOOL hit = BHSwitchEnabled(BHKeyNoDatingBanner);
+    BOOL hit = BHSwitchEnabled(BHKeyNoSessionCallCard);   // REV13 §1.6：独立 key
     id v = hit ? nil : (o ? ((id (*)(id, SEL))o)(self, _cmd) : nil);
     BHLog(@"[BHRemove] M-5 entry: -p_sessionCallLiveHeaderIfNeeded hit=%d -> %@", hit, v ? @"view" : @"nil");
     return v;
@@ -529,10 +571,19 @@ static void BHInstallOne(Class c, NSString *selName, IMP imp, const char *types)
     SEL sel = NSSelectorFromString(selName);
     Method m = class_getInstanceMethod(c, sel);
     if (!m) { BHLog(@"[BHRemove] install %@: absent，不做", selName); return; }
+    // REV13 §1.3：already-patched 不能只比自己的 IMP——只要当前 IMP 已经在 orig 槽里（= 是我方某个 replacement），
+    // 或就是本次的 imp，都算已装，绝不再叠第二套。
     if (method_getImplementation(m) == imp) { BHLog(@"[BHRemove] install %@: already patched", selName); return; }
+    {
+        NSValue *v = gBHOrigIMPs ? [gBHOrigIMPs objectForKey:BHOrigKey(BHDefiningClass(c, sel), sel)] : nil;
+        if (v && [v pointerValue] == method_getImplementation(m)) {
+            BHLog(@"[BHRemove] install %@: already patched by previous installer (skip)", selName);
+            return;
+        }
+    }
     const char *enc = method_getTypeEncoding(m);
     Class defCls = BHDefiningClass(c, sel);
-    BHStoreOrig(defCls, sel, method_getImplementation(m));
+    BHStoreOrig(defCls, sel, method_getImplementation(m));   // 返回值忽略：槽里已有即为先装者的 orig
     if (defCls == c) {
         method_setImplementation(m, imp);
     } else {
@@ -594,13 +645,19 @@ static void BHInstallREV12Targets(void) {
 // 机制：numberOfItems 按「section→类名表」查，命中隐藏类返 0（不调 orig）；cellForItem 先调 orig 再登记 +
 //      把命中隐藏类的 cell 藏掉，并触发一次【唯一例外】的 reloadData（主队列 async + 一次性标志 + 只在命中隐藏类后）。
 //       sizeForItem 先调 orig，仅 section 0 且 VIP 高度缓存 > 0 时扣减缓存（宽度不变）——不许返 CGSizeZero。
-static NSMutableDictionary<NSNumber *, NSString *> *gR12SecClass = nil;   // section -> 最后一次见过的 cell 类名
+// REV13 §1.4：section -> 该 section 见过的**全部** hide 类名（REV12 只记首次见到的类名，同 section 第二个隐藏类永远进不来）
+static NSMutableDictionary<NSNumber *, NSMutableSet<NSString *> *> *gR12SecHideClasses = nil;
+// REV13 §1.4 方案 (a)：已重载过的 section 集合。武装状态只在「数据源数量变化」时重置——不靠 async 里重新武装，
+// 杜绝「命中→reload→重新建 cell→再命中→再 reload」的无限循环（REV12 :624 的重武装是死循环源）。
+static NSMutableSet<NSNumber *> *gR12ReloadedSections = nil;
+static NSMutableDictionary<NSNumber *, NSNumber *> *gR12LastItemCount = nil;
 static CGFloat gR12VipSavedHeight = 0.0;                                  // VC2 约束手术省下的高度（0.5pt 取整）
-static BOOL gR12ReloadArmed = YES;                                        // 一次性标志（可重新武装）
 
 static BOOL gR12MineServiceOn(void) { return BHSwitchEnabled(BHKeyNoMineService); }
 
-// 11 类名 -> 我方开关：本轮真机已确认的 8 个类名走 no_mine_service；其余 3 个同语义
+// 11 类名白名单。REV13 §1.12：无 3 后缀的 3 个（BDMineServiceCollectionCell / BDLiveServiceCollectionCell /
+// BDMineWalletCollectionCell）只来自 F 轴对照表，运行时存在性由 [BHRemove] cell class 探针逐条写日志；
+// 白名单里保留但**不声称存在**——只按字符串匹配，类不存在就匹配不到，零副作用。
 static BOOL gR12IsHiddenServiceClass(NSString *cls) {
     if (!cls.length) return NO;
     static NSArray *names = nil;
@@ -613,15 +670,18 @@ static BOOL gR12IsHiddenServiceClass(NSString *cls) {
     return [names containsObject:cls];
 }
 
-// 只在命中隐藏类 cell 后触发一次 reloadData（三护栏：主队列 async / 一次性标志 / 命中隐藏类后）
-static void gR12ScheduleOneShotReload(UICollectionView *cv) {
-    if (!cv || !gR12ReloadArmed) return;
-    gR12ReloadArmed = NO;
+// REV13 §1.4 方案 (a)：严格「每 section 每次数据加载只触发一次」。
+// 唯一例外的一处 reloadData：主队列 async + 只在命中隐藏类 cell 后 + 目标 section 未被重载过。
+// 重置条件：守护 -numberOfItemsInSection: 里发现该 section 的原始数量变化 → 视为一次新的数据加载，解除该 section 的已重载标记。
+static void gR12ScheduleOneShotReload(UICollectionView *cv, NSInteger section, NSString *cls) {
+    if (!cv) return;
+    if (!gR12ReloadedSections) gR12ReloadedSections = [NSMutableSet set];
+    if ([gR12ReloadedSections containsObject:@(section)]) return;   // 该 section 已经重载过：不再触发
+    [gR12ReloadedSections addObject:@(section)];
     UICollectionView *target = cv;
     dispatch_async(dispatch_get_main_queue(), ^{
-        BHLog(@"[BHRemove] M-3 reloadData (one-shot, hidden-class cell hit)");
+        BHLog(@"[BHRemove] M-3 reloadData (once per section, sec=%ld cls=%@)", (long)section, cls ?: @"?");
         [target reloadData];
-        gR12ReloadArmed = YES;   // 调完重新武装
     });
 }
 
@@ -631,16 +691,28 @@ static NSInteger r12_numberOfItems(id self, SEL _cmd, UICollectionView *cv, NSIn
     gIn_r12Num = YES;
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
+    NSInteger orig = o ? ((NSInteger (*)(id, SEL, UICollectionView *, NSInteger))o)(self, _cmd, cv, section) : 0;
+    // 数据加载周期判定：原始数量变了就解除该 section 的已重载标记（一次新的数据加载）
+    if (!gR12LastItemCount) gR12LastItemCount = [NSMutableDictionary dictionary];
+    NSNumber *prev = gR12LastItemCount[@(section)];
+    if (!prev || prev.integerValue != orig) {
+        gR12LastItemCount[@(section)] = @(orig);
+        [gR12ReloadedSections removeObject:@(section)];
+    }
     if (gR12MineServiceOn()) {
-        NSString *cls = gR12SecClass[@(section)];
-        if (cls && gR12IsHiddenServiceClass(cls)) {
-            BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld -> 0 (cls=%@)", (long)section, cls);
-            return 0;
+        NSSet<NSString *> *set = gR12SecHideClasses[@(section)];
+        for (NSString *cls in set) {
+            if (gR12IsHiddenServiceClass(cls)) {
+                BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld orig=%ld -> 0 (hit cls=%@)", (long)section, (long)orig, cls);
+                return 0;
+            }
         }
     }
-    return o ? ((NSInteger (*)(id, SEL, UICollectionView *, NSInteger))o)(self, _cmd, cv, section) : 0;
+    return orig;
     } @finally { gIn_r12Num = NO; }
 }
+void BHProbeAdsModel(id model, NSString *where);   // REV13 §1.10 P-H（BHRemoveSweep.m 定义）
+
 static BOOL gIn_r12Cell = NO;
 static id r12_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
     if (gIn_r12Cell) { BHLog(@"[BHRemove] reentrancy blocked M-3 -cellForItemAtIndexPath:"); return nil; }
@@ -650,12 +722,37 @@ static id r12_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
     id cell = o ? ((id (*)(id, SEL, UICollectionView *, NSIndexPath *))o)(self, _cmd, cv, ip) : nil;
     if (cell && ip) {
         NSString *cls = NSStringFromClass([cell class]);
-        if (!gR12SecClass) gR12SecClass = [NSMutableDictionary dictionary];
-        if (!gR12SecClass[@(ip.section)]) gR12SecClass[@(ip.section)] = cls;   // 只登记首次见到的类名
+        if (!gR12SecHideClasses) gR12SecHideClasses = [NSMutableDictionary dictionary];
+        if (!gR12IsHiddenServiceClass(cls) && [cell isKindOfClass:[UIView class]]) {
+            // §1.12：无 3 后缀的 3 个类名只来自 F 轴对照表 —— 宿主若把真身塞在 contentView 里，按首层子视图再判一次；
+            // 类不存在就匹配不到，零副作用。井号前缀标记探测来源，结果文件按日志逐条判定。
+            UIView *v = (UIView *)cell;
+            for (UIView *sv in v.subviews) {
+                NSString *sn = NSStringFromClass([sv class]);
+                if (gR12IsHiddenServiceClass(sn)) { cls = sn; BHLog(@"[BHRemove] M-3 cell class probe: %@<#%@>", NSStringFromClass([cell class]), sn); break; }
+            }
+        }
+        // REV13 §1.10 P-H：在模型实例上读 KVC 取值（不是存在性），逐字段记存在性 + 采样值 + 采样次数
+        if (gR12MineServiceOn() && [cell isKindOfClass:[UIView class]]) {
+            id model = nil;
+            @try { model = [cell valueForKey:@"model"]; } @catch (__unused NSException *e) {}
+            if (!model) { @try { model = [cell valueForKey:@"userModel"]; } @catch (__unused NSException *e) {} }
+            if (model) BHProbeAdsModel(model, cls);
+        }
+        BHLog(@"[BHRemove] M-3 cell class: %@ sec=%ld item=%ld size=%.1fx%.1f", cls, (long)ip.section, (long)ip.item,
+              [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.width : -1.0,
+              [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.height : -1.0);
+        // REV13 §1.4：登记该 section 见到的**每一个**类名（不再只记首次），同 section 第二个隐藏类也能触发
+        NSMutableSet<NSString *> *set = gR12SecHideClasses[@(ip.section)];
+        if (!set) { set = [NSMutableSet set]; gR12SecHideClasses[@(ip.section)] = set; }
+        [set addObject:cls];
         if (gR12MineServiceOn() && gR12IsHiddenServiceClass(cls)) {
             [cell setHidden:YES];
-            BHLog(@"[BHRemove] M-3 entry: cellForItem hid %@ at %ld/%ld", cls, (long)ip.section, (long)ip.item);
-            gR12ScheduleOneShotReload(cv);
+            BHLog(@"[BHRemove] M-3 entry: cellForItem hid %@ at %ld/%ld size=%.1fx%.1f",
+                  cls, (long)ip.section, (long)ip.item,
+                  [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.width : -1.0,
+                  [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.height : -1.0);
+            gR12ScheduleOneShotReload(cv, ip.section, cls);
         }
     }
     return cell;
@@ -669,8 +766,9 @@ static CGSize r12_sizeForItem(id self, SEL _cmd, UICollectionView *cv, UICollect
     IMP o = BHOrigIMPForInstance(self, _cmd);
     CGSize sz = o ? ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))o)(self, _cmd, cv, lay, ip)
                   : CGSizeMake(1.0, 1.0);
-    // 仅 section 0、VIP 开关开、缓存 > 0 时高度减缓存值；宽度不变。不许返 CGSizeZero。
-    if (ip && ip.section == 0 && BHSwitchEnabled(BHKeyNoMineVip) && gR12VipSavedHeight > 0.0) {
+    // REV13 §1.12：VC2 未证实活着 → gR12VipSavedHeight 恒 0，扣减分支永不触发（如实保留、不再声称会生效）。
+    // 全仓 sizeForItem 只有这一处安装；不许返 CGSizeZero。
+    if (ip && ip.section == 0 && gR12VipSavedHeight > 0.0 && BHSwitchEnabled(BHKeyNoMineVip)) {
         CGFloat nh = sz.height - gR12VipSavedHeight;
         if (nh < 1.0) nh = 1.0;
         BHLog(@"[BHRemove] M-3 entry: sizeForItem sec0 %.1f -> %.1f", sz.height, nh);

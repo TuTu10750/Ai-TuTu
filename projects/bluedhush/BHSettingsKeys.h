@@ -14,3 +14,8 @@
 #define BHKeyPrivilegeAll     @"BHSwitch_privilege_all"
 #define BHKeyAlbumSave        @"BHSwitch_album_save"
 #define BHKeyTouchTrail       @"BHSwitch_touch_trail"
+#define BHKeyNoMineVip        @"BHSwitch_no_mine_vip"     // REV13 §1.1 F-1：我的页 VIP 蓝卡
+#define BHKeyNoMineService    @"BHSwitch_no_mine_service" // REV13 §1.1 F-1：我的页服务 cell
+#define BHKeyNoCallModule      @"BHSwitch_no_call_module"     // REV13 §1.6：身边通话模块
+#define BHKeyNoSessionCallCard @"BHSwitch_no_session_call_card" // REV13 §1.6：聊天会话卡/SuperCall/M-5
+#define BHKeyNoChatHeart       @"BHSwitch_no_chat_heart"      // REV13 §1.6：聊天窗口爱心

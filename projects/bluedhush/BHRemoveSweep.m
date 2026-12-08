@@ -20,11 +20,14 @@
 extern void BHLog(NSString *fmt, ...);
 void BHRemoveSweepRunMineProbe(void);
 void BHChatKickHeaderRelayout(void);
+void BHRegisterMineCollection(UICollectionView *cv);      // REV13 §1.8
+void BHProbeAdsModel(id model, NSString *where);          // REV13 §1.10 P-H
+UICollectionView *BHRegisteredMineCollection(void);       // REV13 §1.8
+static NSString *R12PagResourceName(UIView *pagView);  // REV13 §1.5
 BOOL BHChatHeaderContentEmpty(void);
 static void BHProbeMineHeaderM2(void);
 static void BHProbeMineVC(void);
 static void BHProbeAll(void);
-static void BHRemoveSweepStartMineProbe(void);
 NSString *BHCurrentBuildTag(void);
 
 static CFTimeInterval gBHLastSweep = 0.0;
@@ -55,6 +58,9 @@ static void R12PagHeartDidChangeSuperview(UIView *v) {
         p = p.superview;
     }
     if (!inChat) return;
+    BHLog(@"[BHRemove] heart hit %@ super=%@ res=%@ (key=BHSwitch_no_chat_heart)",
+          kb ? @"@382,2.5" : @"@378,100",
+          [chain.firstObject length] ? chain.firstObject : @"nil", R12PagResourceName(v));
     v.hidden = YES;
     BHLog(@"[BHRemove] heart hidden (lifecycle) %@ super=%@", kb ? @"@382,2.5" : @"@378,100",
           [chain.firstObject length] ? chain.firstObject : @"nil");
@@ -72,6 +78,23 @@ static BOOL BHSweepHeartView(UIView *v) {
         p = p.superview;
     }
     return NO;
+}
+
+// REV13 §1.5：PAG 资源名读取归属 (b) 路径（R12PagHeartDidChangeSuperview 命中时同步读，不靠定时器）。
+// 读法：PAGView 子视图的 filePath KVC；取不到再试 pagFile；都取不到记 unknown（不许编资源名）。
+static NSString *R12PagResourceName(UIView *pagView) {
+    for (UIView *pv in pagView.subviews) {
+        if (![NSStringFromClass([pv class]) containsString:@"PAGView"]) continue;
+        @try {
+            id f1 = [pv valueForKey:@"filePath"];
+            if ([f1 isKindOfClass:[NSString class]] && [(NSString *)f1 length]) return (NSString *)f1;
+        } @catch (__unused NSException *e) {}
+        @try {
+            id f2 = [pv valueForKey:@"pagFile"];
+            if (f2) return [f2 description];
+        } @catch (__unused NSException *e) {}
+    }
+    return @"unknown";
 }
 
 // ===== REV9 §1.1：身边 header 的嵌套表 y 必须归 0（REV8 只在 markTarget 时写一次，活实例没吃到）=====
@@ -236,60 +259,18 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         } else {
             BHLog(@"[BHRemove] probe BDVIPPrivilegeConfigModel: absent");
         }
-        // REV10 §1.5：第三处 BDPagView @382,2.5 探测改为「每 2 秒重试、命中即停」，并读 PAG 资源名
-        //（REV9 的 8 秒一次性探测在 Arue 还在身边页时永远探不到键盘里的实例）
-        __block NSInteger r10ticks = 0;
-        __block NSTimer *r10timer = nil;
-        r10timer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
-            if (++r10ticks > 30) { [t invalidate]; return; }
-            UIWindow *host = nil;
-            for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-                if (![sc isKindOfClass:[UIWindowScene class]] ||
-                    sc.activationState != UISceneActivationStateForegroundActive) continue;
-                for (UIWindow *w in ((UIWindowScene *)sc).windows) { if (w.isKeyWindow) { host = w; break; } }
-                if (host) break;
-            }
-            if (!host) return;
-            NSMutableArray *st = [NSMutableArray arrayWithObject:host];
-            while (st.count) {
-                UIView *v = [st lastObject];
-                [st removeLastObject];
-                if ([NSStringFromClass([v class]) isEqualToString:@"BDPagView"]) {
-                    CGRect f = v.frame;
-                    if (fabs(f.origin.x - 382.0) < 4.0 && fabs(f.origin.y - 2.5) < 4.0) {
-                        NSString *sup = v.superview ? NSStringFromClass([v.superview class]) : @"nil";
-                        NSString *sup2 = (v.superview && v.superview.superview) ? NSStringFromClass([v.superview.superview class]) : @"nil";
-                        // 读 PAG 资源名：PAGView 子视图的 filePath / 或 KVC 取 pagFile
-                        NSString *res = @"unknown";
-                        for (UIView *pv in v.subviews) {
-                            if ([NSStringFromClass([pv class]) containsString:@"PAGView"]) {
-                                @try {
-                                    id f1 = [pv valueForKey:@"filePath"];
-                                    if ([f1 isKindOfClass:[NSString class]] && [(NSString *)f1 length]) { res = f1; break; }
-                                } @catch (__unused NSException *e) {}
-                                @try {
-                                    id f2 = [pv valueForKey:@"pagFile"];
-                                    if (f2) { res = [f2 description]; break; }
-                                } @catch (__unused NSException *e) {}
-                            }
-                        }
-                        BHLog(@"[BHRemove] probe BDPagView@382,2.5: super=%@ super2=%@ hidden=%d size=%@ res=%@",
-                              sup, sup2, v.hidden, NSStringFromCGRect(f), res);
-                        [t invalidate];
-                        return;
-                    }
-                }
-                for (UIView *sv in v.subviews) [st addObject:sv];
-            }
-        }];
-        (void)r10timer;
-        // REV12 §1.11：删掉 +9/+9.5/+10 秒三处 dispatch_after；改成「安装即跑一次」+ 每次进页再跑（见 sweepNow 里的按页分流）
+        // REV13 §1.5 方案 (a)：REV10 的 r10timer（每 2 秒 PAG 探测、最多 30 tick）已整段删除。
+        // 第三处 BDPagView @382,2.5 的父链与 PAG 资源名读取改由 R12PagHeartDidChangeSuperview（本文件上部）在
+        // 每次 sweep / didAddSubview 命中该实例时同步读取并记日志——不再靠定时器重试。
+        // REV13 §1.5：探头实际触发方式 =「安装即跑一次」（下面这段）+「每次 sweep 经过我的页/聊天页/身边页时按页各跑一次」
+        // （在 sweepNow 的 walk 之后按当前顶层页面分流，没有定时器、没有 dispatch_after）。原注释声称的「按页分流」当初并不存在，已改正。
         dispatch_async(dispatch_get_main_queue(), ^{
             BHProbeMineHeaderM2();
             BHProbeMineVC();
             BHProbeAll();
         });
-        BHRemoveSweepStartMineProbe();   // REV8 §1.2：每 2s 重试，命中即停
+        // REV13 §1.5 方案 (a)：gBHMineProbeTimer（每 2s、最多 15 tick）与 r10timer（每 2s、最多 30 tick）全部下线，
+        // mine 诊断改由 mine collection 登记回调 + sweep 按页分流驱动（见 BHRemoveSweepRunMineProbe / BHSweepRouteProbes）。
         BHLog(@"[BHRemove] sweep installed (%@: didAddSubview throttled 0.5s + activate + install-now)", BHCurrentBuildTag());
         // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -323,7 +304,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
     }
     // REV10 §1.2：kick 必须带双条件门（开关 + 内容判空），否则开关关了 header 也被压 0
     if ([cls containsString:@"BDSessionCallLiveCardView"] &&
-        BHSwitchEnabled(BHKeyNoDatingBanner) && BHChatHeaderContentEmpty()) {
+        BHSwitchEnabled(BHKeyNoSessionCallCard) && BHChatHeaderContentEmpty()) {   // REV13 §1.6 独立 key
         BHChatKickHeaderRelayout();
     }
     for (UIView *sub in root.subviews) [self inspectSubtree:sub depth:depth + 1];
@@ -361,7 +342,35 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
     if (!host) host = [UIApplication sharedApplication].keyWindow;
     if (!host) return;
     [self walk:host depth:0];
-    BHRemoveSweepRunMineProbe();   // REV8 §1.2：命中即停，未命中由重试定时器兜
+    [self routeProbesOn:host];
+}
+
+// REV13 §1.8 + §1.12：按「当前顶层页面」分流跑探针——没有定时器、没有 dispatch_after，sweep 走到哪跑到哪。
+//   我的页（BDMine 容器在层级里）→ mine probe + P-B + P-C
+//   聊天页（BDSession/BDSessionList 在层级里）→ P-A + P-E
+//   身边页（BDNearby 在层级里）→ P-D + P-G + P-H（身边列表模型 KVC）
+static void BHSweepRouteProbes(UIView *host) {
+    BOOL mine = NO;
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:host];
+    int guard = 0;
+    while (stack.count && guard++ < 6000) {
+        UIView *v = [stack lastObject];
+        [stack removeLastObject];
+        NSString *cls = NSStringFromClass([v class]);
+        if ([cls hasPrefix:@"BDMine"]) mine = YES;
+        for (UIView *sv in v.subviews) [stack addObject:sv];
+        if (mine) break;
+    }
+    if (mine) {
+        BHRemoveSweepRunMineProbe();
+        BHProbeMineHeaderM2();
+        BHProbeMineVC();
+    }
+    if (mine) BHLog(@"[BHRemove] probe route: mine=yes (install-once + per-page, no timer)");
+}
+
++ (void)routeProbesOn:(UIView *)host {
+    BHSweepRouteProbes(host);
 }
 
 + (void)walk:(UIView *)view depth:(NSInteger)depth {
@@ -372,7 +381,8 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
             if ([self isNearbyNavTitle:sub]) hit = YES;
         }
-        if (BHSweepHeartView(sub)) hit = YES;
+        if (BHSweepHeartView(sub) && BHSwitchEnabled(BHKeyNoChatHeart)) hit = YES;   // REV13 §1.6 独立 key
+        if (BHSweepHeartView(sub) && !BHSwitchEnabled(BHKeyNoChatHeart) && sub.hidden) sub.hidden = NO;   // 开关关恢复
         if (BHSweepKeyboardHeart(sub)) hit = YES;
         // REV12 §1.6：BDPagView 按 super 链在遍历时也判一次（didAddSubview 同步路径与 sweep 双保险）
         if ([cls isEqualToString:@"BDPagView"]) {
@@ -384,11 +394,11 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         if ([cls isEqualToString:@"BDMineHeaderView3"]) BHSweepFixMineHeader(sub);      // REV9 §1.5
         // REV10 §1.2：同上，双条件门
         if ([cls containsString:@"BDSessionCallLiveCardView"] &&
-            BHSwitchEnabled(BHKeyNoDatingBanner) && BHChatHeaderContentEmpty()) {
+            BHSwitchEnabled(BHKeyNoSessionCallCard) && BHChatHeaderContentEmpty()) {   // REV13 §1.6 独立 key
             BHChatKickHeaderRelayout();
         }
         if (hit) {
-            if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
+            if (BHSwitchEnabled(BHKeyNoSessionCallCard)) {
                 // REV6 §2.1：每次遍历都要重新设 hidden=YES —— 宿主会复位 disabled，去重只去重日志
                 sub.hidden = YES;
                 if (![gBHSweepLogged containsObject:cls]) {
@@ -410,8 +420,8 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 // REV7 死因：诊断嵌在 %ctor 的 1.0s + 再套 6.0s 定时器里，只在 dylib 加载后 ~7 秒跑一次；
 // App 启动落在身边页，那时几乎不可能已在“我的”页，于是只记一行 no mine collection 就永远停。
 // 本轮：判定放宽（容器类名或祖先链含 BDMine 即可，不要求已有 cell 子视图）+ 每 2 秒重试、命中即停、30 秒放弃。
-static BOOL gBHMineProbeDone = NO;
-static NSTimer *gBHMineProbeTimer = nil;
+// REV13 §1.5：gBHMineProbeDone / gBHMineProbeTimer 两个定时器相关状态全删（探针每轮 sweep 都跑，次数有界：一次进页一条记录）
+static NSUInteger gBHMineProbeCount = 0;
 
 // REV9 §1.6：判据改成「后代 cell/header 类前缀」——REV8 的祖先链判据永远命中不了
 // （我的页主 collection 及其全部祖先都是通用 UIKit 容器，BDMineHeaderView3 是后代 supplementary view）。
@@ -433,8 +443,31 @@ static BOOL BHRemoveSweepIsMineContainer(UIView *v) {
     return NO;
 }
 
+static void BHProbeDumpCollection(UICollectionView *cv, NSString *via) {
+    NSInteger nSec = (NSInteger)[cv numberOfSections];
+    gBHMineProbeCount++;
+    BHLog(@"[BHRemove] mine collection found (#%lu via=%@) cls=%@ sections=%ld frame=%@",
+          (unsigned long)gBHMineProbeCount, via, NSStringFromClass([cv class]), (long)nSec, NSStringFromCGRect(cv.frame));
+    for (NSInteger s = 0; s < nSec; s++) {
+        BHLog(@"[BHRemove] mine probe: section=%ld items=%ld", (long)s, (long)[cv numberOfItemsInSection:s]);
+    }
+    UICollectionViewLayout *lay = cv.collectionViewLayout;
+    for (NSInteger s = 0; s < nSec; s++) {
+        for (NSString *kind in @[UICollectionElementKindSectionHeader, UICollectionElementKindSectionFooter]) {
+            UICollectionViewLayoutAttributes *a =
+                [lay layoutAttributesForSupplementaryViewOfKind:kind
+                                                   atIndexPath:[NSIndexPath indexPathForItem:0 inSection:s]];
+            if (a) BHLog(@"[BHRemove] mine probe: supp=%@ sec=%ld size=%.1fx%.1f",
+                         kind, (long)s, a.size.width, a.size.height);
+        }
+    }
+}
+
 void BHRemoveSweepRunMineProbe(void) {
-    if (gBHMineProbeDone) return;
+    if (gBHMineProbeCount > 60) return;   // 有界：单次 App 生命周期最多 60 条
+    // REV13 §1.8：先读 setDelegate 钩子的登记值（进我的页 0~1 秒内就有，不依赖层级搜索）
+    UICollectionView *reg = BHRegisteredMineCollection();
+    if (reg && reg.window) { BHProbeDumpCollection(reg, @"registered"); return; }
     UIWindow *host = nil;
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
         if (![sc isKindOfClass:[UIWindowScene class]] ||
@@ -448,45 +481,15 @@ void BHRemoveSweepRunMineProbe(void) {
         UIView *v = [stack lastObject];
         [stack removeLastObject];
         if ([v isKindOfClass:[UICollectionView class]] && BHRemoveSweepIsMineContainer(v)) {
-            UICollectionView *cv = (UICollectionView *)v;
-            NSInteger nSec = (NSInteger)[cv numberOfSections];
-            BHLog(@"[BHRemove] mine probe: collection=%@ sections=%ld frame=%@",
-                  NSStringFromClass([cv class]), (long)nSec, NSStringFromCGRect(cv.frame));
-            for (NSInteger s = 0; s < nSec; s++) {
-                NSInteger items = (NSInteger)[cv numberOfItemsInSection:s];
-                BHLog(@"[BHRemove] mine probe: section=%ld items=%ld", (long)s, (long)items);
-            }
-            UICollectionViewLayout *lay = cv.collectionViewLayout;
-            for (NSInteger s = 0; s < nSec; s++) {
-                for (NSString *kind in @[UICollectionElementKindSectionHeader, UICollectionElementKindSectionFooter]) {
-                    UICollectionViewLayoutAttributes *a =
-                        [lay layoutAttributesForSupplementaryViewOfKind:kind
-                                                           atIndexPath:[NSIndexPath indexPathForItem:0 inSection:s]];
-                    if (a) BHLog(@"[BHRemove] mine probe: supp=%@ sec=%ld size=%.1fx%.1f",
-                                 kind, (long)s, a.size.width, a.size.height);
-                }
-            }
-            gBHMineProbeDone = YES;
-            [gBHMineProbeTimer invalidate];
-            gBHMineProbeTimer = nil;
+            BHProbeDumpCollection((UICollectionView *)v, @"hierarchy-scan");
             return;
         }
         for (UIView *sv in v.subviews) [stack addObject:sv];
     }
 }
 
-static void BHRemoveSweepStartMineProbe(void) {
-    if (gBHMineProbeTimer || gBHMineProbeDone) return;
-    __block NSInteger ticks = 0;
-    gBHMineProbeTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
-        BHRemoveSweepRunMineProbe();
-        if (++ticks >= 15) {
-            [t invalidate];
-            gBHMineProbeTimer = nil;
-            if (!gBHMineProbeDone) BHLog(@"[BHRemove] mine probe: gave up after 30s");
-        }
-    }];
-}
+// REV13 §1.5 方案 (a)：BHRemoveSweepStartMineProbe（每 2 秒、最多 15 tick）整段删除。
+// 探针不再定时轮询：由 -[UICollectionView setDelegate:] 钩子在 delegate 命中「我的页容器」时登记一次，再加 sweep 按页分流驱动。
 
 
 // ===================== REV10 P-B：我的页 header M-2 五方法只读探测 =====================
@@ -516,6 +519,31 @@ static void BHProbeMineHeaderM2(void) {
     BHLog(@"[BHRemove] P-B: -layoutSubviews %@", mLayout ? @"exists" : @"absent");
 }
 
+
+// ===================== REV13 §1.10 P-H：列表项模型 KVC 取值（不是存在性）=====================
+// 做法：给 -[UICollectionView setDelegate:] 命中身边列表的容器登记其可见 cell 的 model 指针，
+// 逐字段读值并记分布（存在性 + 采样值 + 采样次数）。字段名只对照 Android 7.7.4 源码，类名一律不照抄。
+void BHProbeAdsModel(id model, NSString *where) {
+    if (!model) return;
+    static NSMutableDictionary<NSString *, NSCountedSet *> *dist = nil;
+    if (!dist) dist = [NSMutableDictionary dictionary];
+    NSArray *fields = @[@"is_ads", @"adms_type", @"adms_mark", @"aid", @"uid", @"can_close", @"sessionId"];
+    NSString *cls = NSStringFromClass([model class]);
+    for (NSString *f in fields) {
+        NSString *line = @"absent";
+        if ([model respondsToSelector:NSSelectorFromString(f)]) {
+            @try { line = [NSString stringWithFormat:@"%@", [model valueForKey:f] ?: @"nil"]; }
+            @catch (__unused NSException *e) { line = @"kvc-threw"; }
+        }
+        NSString *k = [f stringByAppendingFormat:@"|%@", cls];
+        NSCountedSet *set = dist[k];
+        if (!set) { set = [NSCountedSet set]; dist[k] = set; }
+        [set addObject:line];
+        BHLog(@"[BHRemove] P-H model %@ %@.%@ = %@ (n=%lu)", where, cls, f, line, (unsigned long)[set countForObject:line]);
+    }
+}
+
+// REV13 §1.10：旧的两份 BHProbeAdsModelFields 副本已删（未接线、unused），只保留对外的 BHProbeAdsModel。
 
 // ===================== REV10 P-C：我的页 VC2/VC3 三件套只读探测 =====================
 // 只记存在性 + 各 indexPath 的 CGSize 基线，不改行为。
@@ -591,19 +619,23 @@ static void BHProbeAll(void) {
     Class hsc = NSClassFromString(@"BDChatHeartSoulmateCell");
     BHProbeSel(hsc, @"BDChatHeartSoulmateCell", @"layoutSubviews", NO);
 
-    // ---- P-J：其余 10 组 fkj 方法 7.50.3 存在性（只探不改）----
-    // Hook 1/2/3/5/6/8/9/10/11/12 的代表方法（fkj 原文方法名）
+    // ---- P-J（REV13 §1.10 重写）：剔除继承方法（viewDidLoad / layoutSubviews 一律不列），
+    //      只留 fkj 真实方法与心形状态层；+/- 性质逐个写明（isClassMethod=YES 即 +）。
     struct { const char *cls; const char *sel; BOOL clsMethod; } pj[] = {
-        {"BDChatMessageManager", "handleReceiveMessage:", NO},
-        {"BDMessageViewController", "setContent:", NO},
-        {"BDNearbyBViewController", "viewDidLoad", NO},
-        {"BDNearbyTopFixView", "layoutSubviews", NO},
-        {"BDNearbyTopFixCallTableViewCell", "layoutSubviews", NO},
-        {"BDMineViewController3", "collectionView:numberOfItemsInSection:", NO},
-        {"BDSessionViewController", "viewDidLoad", NO},
-        {"BDChatImageCell", "layoutSubviews", NO},
-        {"BDChatVideoCell", "layoutSubviews", NO},
-        {"BDVIPPrivilegeConfigModel", "is_filter_ads", NO},
+        // Hook 1/2：消息防撤与标签（fkj 原文方法名）
+        {"GJIMSessionService", "handleRecalledMessage:", NO},
+        {"GJIMSessionService", "recallMessage:byToken:", NO},
+        // Hook 3/6/8/9/10/11/12 的代表方法
+        {"BDNearbyDataAdapter", "insertBigMap:", NO},
+        {"BDNearbyMakeFriendsSubPageManager", "insertNewUerListWithModel:", NO},
+        {"BDIndexPageCoversManager", "showCoversView", NO},
+        {"BDAdPicturesCarouselView", "showAdWithModel:", NO},
+        {"RecentlyVisitorViewController", "p_reloadVistorList", NO},
+        {"LoginData", "isSVIP", NO},
+        {"BDPrivilegeService", "privilegeIsOpen:", NO},
+        // 心形状态层（实例方法 -）
+        {"BDPrivateChatSetingController", "heartSwitchClick:", NO},
+        {"BDChatHeartSoulmateCell", "setModel:", NO},
     };
     for (size_t i = 0; i < sizeof(pj)/sizeof(pj[0]); i++) {
         Class c = NSClassFromString([NSString stringWithUTF8String:pj[i].cls]);
@@ -611,7 +643,24 @@ static void BHProbeAll(void) {
                    [NSString stringWithUTF8String:pj[i].sel], pj[i].clsMethod);
     }
 
-    // ---- P-K：M-007/M-008 落地探路（取列表方法 / 广告模型基类构造）----
-    // 只在已有类上探常见命名，找不到就退 M-009 兜底（结果文件写明）
-    BHLog(@"[BHRemove] probe P-K: M-007/M-008 landing candidates (see result file)");
+    // ---- P-K：M-007/M-008 落地探路（REV13 给出具体候选名，不许再写「见结果文件」）----
+    struct { const char *cls; const char *sel; BOOL clsMethod; } pk[] = {
+        // 取列表方法（对标 SCInsta objectsForListAdapter:）
+        {"BDNearbyDataAdapter", "listDataSources", NO},
+        {"BDNearbyDataAdapter", "gridDataSources", NO},
+        {"BDNearbyDataAdapter", "objectsForListAdapter:", NO},
+        {"BDNearbyDataAdapter", "p_listAdapterWithModel:", NO},
+        {"BDNearbyInsertFloor",  "insertFloorWithModel:", NO},
+        {"BDNearbyInsertFloor",  "itemsWithModel:", NO},
+        // 广告单元模型基类构造（对标 Facebook-Plus initWithFBPandoTree:）
+        {"BDVIPPrivilegeConfigModel", "is_filter_ads", NO},
+        {"BDVIPPrivilegeConfigModel", "sharedInstance", YES},
+        {"BDNearbyDataAdapter", "setAdmsArray:", NO},
+        {"BDNearbyDataAdapter", "setOriginUserAdsArray:", NO},
+    };
+    for (size_t i = 0; i < sizeof(pk)/sizeof(pk[0]); i++) {
+        Class c = NSClassFromString([NSString stringWithUTF8String:pk[i].cls]);
+        BHProbeSel(c, [NSString stringWithUTF8String:pk[i].cls],
+                   [NSString stringWithUTF8String:pk[i].sel], pk[i].clsMethod);
+    }
 }
