@@ -16,10 +16,14 @@ typedef NS_ENUM(NSUInteger, BHGroupMask) {
     BHGroupNone = 0,
     BHGroupDatingBanner = 1 << 0,   // no_dating_banner
     BHGroupCarousel = 1 << 1,       // no_carousel
+    BHGroupNearbyAd = 1 << 2,       // REV15 §1.2：no_nearby_ad（身边三卡片，与 sweep 扫藏路径同一个 key）
+    BHGroupMineVip = 1 << 3,        // REV15 §1.2：no_mine_vip（我的页 VIP 蓝卡，与数据层/扫藏同一个 key）
 };
 
 // 容器 → { "section/row": @(BHGroupMask) }
 static NSMapTable<UIView *, NSMutableDictionary<NSString *, NSNumber *> *> *gBHTargetRows = nil;
+// REV15 §1.6：容器 → { "section/row": @(当时该 section 的 numberOfRows) }——残留行判定用
+static NSMapTable<UIView *, NSMutableDictionary<NSString *, NSNumber *> *> *gBHTargetRowsCount = nil;
 // 容器 → 上次触发重查时的目标行数量
 static NSMapTable<UIView *, NSNumber *> *gBHLastCount = nil;
 static NSMutableSet<NSString *> *gBHLogged = nil;
@@ -41,8 +45,12 @@ static NSString *BHIndexKey(NSIndexPath *ip) {
 // ---------- 目标类（18 类）→ 所属开关 ----------
 static BHGroupMask BHGroupForClass(NSString *cls) {
     if (!cls.length) return BHGroupNone;
-    if ([cls containsString:@"BDNearbySceneMatching"] ||
-        [cls isEqualToString:@"BDNearbyTopFixNowView"] ||
+    // REV15 §1.2：三卡片从 BHGroupDatingBanner 改映到 BHGroupNearbyAd（只动这一支；
+    // TopFixNowView / TopFixCallTableViewCell / TopFixAtTheMomentView_V2 三类无新证据，仍走横幅组，不顺手改）
+    if ([cls containsString:@"BDNearbySceneMatching"]) {
+        return BHGroupNearbyAd;
+    }
+    if ([cls isEqualToString:@"BDNearbyTopFixNowView"] ||
         [cls isEqualToString:@"BDNearbyTopFixCallTableViewCell"] ||
         [cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) {
         return BHGroupDatingBanner;
@@ -65,8 +73,12 @@ static BHGroupMask BHGroupForClass(NSString *cls) {
     if ([cls isEqualToString:@"BDMineVipCarouselCardView"] || [cls isEqualToString:@"BDCarouselView"]) {
         return BHGroupCarousel;
     }
+    // REV15 §1.2 第 3 点：蓝卡核对结论——isTargetIndexPath 全仓唯一调用点是 bh_table_heightRow
+    // （BHRemoveDelegatePatch.m:156，UITableView 行高路径）；我的页蓝卡在 UICollectionView 里，
+    // 走的是 bh_coll_sizeItem / M-3 那一套，不经过这条高度路径。这条映射实际永不命中，
+    // 但仍按功能对齐改成 BHGroupMineVip（与扫藏路径/data 层同一个 no_mine_vip key），避免将来接上时错配。
     if ([cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"]) {
-        return BHGroupDatingBanner;
+        return BHGroupMineVip;
     }
     // REV5 1.3：推广卡进目标表（主杀法仍是遍历，这里让目标表完整）
     if ([cls isEqualToString:@"BDSuperCallBannerView4"] || [cls hasSuffix:@"BDSuperCallBannerPhotoCell"]) {
@@ -76,10 +88,11 @@ static BHGroupMask BHGroupForClass(NSString *cls) {
 }
 
 static BOOL BHGroupSwitchOn(BHGroupMask g) {
-    BOOL dating = BHSwitchEnabled(BHKeyNoDatingBanner);
-    BOOL carousel = BHSwitchEnabled(BHKeyNoCarousel);
-    if ((g & BHGroupDatingBanner) && dating) return YES;
-    if ((g & BHGroupCarousel) && carousel) return YES;
+    // REV15 §1.2：每一组的 key 必须与 sweep 扫藏路径（BHSweepGatingKey）是同一个，两路一起开/关
+    if ((g & BHGroupDatingBanner) && BHSwitchEnabled(BHKeyNoDatingBanner)) return YES;
+    if ((g & BHGroupCarousel) && BHSwitchEnabled(BHKeyNoCarousel)) return YES;
+    if ((g & BHGroupNearbyAd) && BHSwitchEnabled(BHKeyNoNearbyAd)) return YES;   // 三卡片：与扫藏同 key
+    if ((g & BHGroupMineVip) && BHSwitchEnabled(BHKeyNoMineVip)) return YES;     // 蓝卡：与扫藏同 key
     return NO;
 }
 
@@ -241,6 +254,18 @@ static void BHShrinkNearbyHeader(UIView *container) {
     NSNumber *old = map[key];
     map[key] = @(group);
     BOOL isNew = (old == nil);
+    // REV15 §1.6：记下当时该 section 的行数，供残留行判定
+    if (!gBHTargetRowsCount) gBHTargetRowsCount = [NSMapTable strongToStrongObjectsMapTable];
+    NSMutableDictionary<NSString *, NSNumber *> *cnt = [gBHTargetRowsCount objectForKey:container];
+    if (!cnt) { cnt = [NSMutableDictionary dictionary]; [gBHTargetRowsCount setObject:cnt forKey:container]; }
+    NSInteger nowRows = -1;
+    if ([container isKindOfClass:[UITableView class]]) {
+        nowRows = (NSInteger)[(UITableView *)container numberOfRowsInSection:ip.section];
+    } else if ([container isKindOfClass:[UICollectionView class]]) {
+        nowRows = (NSInteger)[(UICollectionView *)container numberOfItemsInSection:ip.section];
+    }
+    cnt[key] = @(nowRows);
+    BHLog(@"[BHRemove] mark ip=%@ rows@mark=%ld mask=%lu", key, (long)nowRows, (unsigned long)group);
 
     NSString *cls = NSStringFromClass([cell class]);
     if (cls.length && ![gBHLogged containsObject:cls]) {
@@ -253,6 +278,37 @@ static void BHShrinkNearbyHeader(UIView *container) {
         BHKickRelayoutIfNeeded(container, map.count);
         BHShrinkNearbyHeader(container);
     }
+}
+
+// REV15 §1.6：残留行剔除——缓存里记的 indexPath 已经不在当前数据里（row >= 现在的 numberOfRows）就剔除，
+// 与「当前布局行」区分开：当前布局行（indexPath 还在数据里）不动，交给开关判定。
++ (NSInteger)purgeResidual:(UIView *)container {
+    NSMutableDictionary<NSString *, NSNumber *> *map = [gBHTargetRows objectForKey:container];
+    if (!map || !container) return 0;
+    NSMutableDictionary<NSString *, NSNumber *> *cnt = [gBHTargetRowsCount objectForKey:container];
+    NSArray *keys = [map.allKeys copy];
+    NSInteger purged = 0;
+    for (NSString *k in keys) {
+        NSArray *parts = [k componentsSeparatedByString:@"/"];
+        if (parts.count != 2) continue;
+        NSInteger sec = [parts[0] integerValue];
+        NSInteger row = [parts[1] integerValue];
+        NSInteger nowRows = -1;
+        if ([container isKindOfClass:[UITableView class]]) {
+            nowRows = (NSInteger)[(UITableView *)container numberOfRowsInSection:sec];
+        } else if ([container isKindOfClass:[UICollectionView class]]) {
+            nowRows = (NSInteger)[(UICollectionView *)container numberOfItemsInSection:sec];
+        }
+        NSInteger rowsAtMark = cnt[k] ? cnt[k].integerValue : -1;
+        if (nowRows >= 0 && row >= nowRows) {
+            [map removeObjectForKey:k];
+            [cnt removeObjectForKey:k];
+            purged++;
+            BHLog(@"[BHRemove] purge residual ip=%@ rows@mark=%ld rowsNow=%ld", k, (long)rowsAtMark, (long)nowRows);
+        }
+    }
+    if (purged > 0) BHLog(@"[BHRemove] purge residual total=%ld remain=%lu", (long)purged, (unsigned long)map.count);
+    return purged;
 }
 
 // 脏条目自我清理：该 indexPath 在缓存里但当前 cell 不是目标 → 剔除 + 有界重查
@@ -331,9 +387,18 @@ static void BHShrinkNearbyHeader(UIView *container) {
     return YES;
 }
 
+// REV15 §1.3：查这个 delegate 类是不是已经被我们 patch 过（BHPatchClass 只在 setDelegate: 时跑，
+// 插件加载前就设好的 delegate 永远没 patch——这条查询把「没 patch」这件事写进日志，不再凭猜）。
++ (BOOL)isDelegatePatched:(Class)cls {
+    if (!cls) return NO;
+    if (!gBHPatchedDelegateNames) return NO;
+    return [gBHPatchedDelegateNames containsObject:NSStringFromClass(cls)];
+}
+
 // 供以后开关切换时整体清缓存（本轮保留为 API）
 + (void)resetCache {
     [gBHTargetRows removeAllObjects];
+    [gBHTargetRowsCount removeAllObjects];
     [gBHLastCount removeAllObjects];
 }
 

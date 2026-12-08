@@ -10,7 +10,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R14-20261208";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074R15-20261208";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -489,6 +489,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
 
 #pragma mark - 自由漂浮面板
 
+@class BHOverlay;
 @interface BHPanel : UIView
 @property (nonatomic, copy) void (^onCloseAll)(void);
 - (instancetype)initWithFrame:(CGRect)frame entryCenter:(CGPoint)entryCenter fallback:(BOOL)fallback;
@@ -915,7 +916,10 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 
 #pragma mark 点按 / 开环
 
+// REV15 §1.4：BHPanel 的两个关闭入口转调 -=BHOverlay dropCloseShouldSkip:=（见 BHOverlay 实现体里的 shouldDropClose:）。
+
 - (void)backgroundTapped {
+    if ([BHOverlay dropCloseShouldSkip:@"background"]) return;
     if (_closingAll) return;
     if (_openGroup >= 0) {
         [self closeSubPanel];
@@ -925,6 +929,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 }
 
 - (void)ballTapped:(BHCategoryBall *)ball {
+    if ([BHOverlay dropCloseShouldSkip:@"category"]) return;
     if (_closingAll) return;
     NSInteger idx = ball.tag;
     if (_openGroup == idx) {
@@ -1138,6 +1143,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 @implementation BHOverlayWindow
 @end
 
+
 static BHOverlay *gBHOverlay = nil;
 static UIWindow *gBHWindow = nil;
 static UIWindow *gBHTrailWindow = nil;
@@ -1146,6 +1152,9 @@ static UIWindow *gBHTrailWindow = nil;
 @end
 
 @implementation BHOverlay {
+
+
+
     BHBallView *_ball;
     BHPanel *_panel;
     CGPoint _ballCenter;
@@ -1203,6 +1212,23 @@ static UIWindow *gBHTrailWindow = nil;
     BOOL _dumpDragging;
 #endif
 }
+
+// REV15 §1.4：防抖判定统一入口——present 后 0.5 秒内任何关闭动作都丢弃并记一行。
++ (BOOL)dropCloseShouldSkip:(NSString *)where {
+    return gBHOverlay ? [gBHOverlay shouldDropClose:where] : NO;
+}
+
+- (BOOL)shouldDropClose:(NSString *)where {
+    if (!_panelJustOpened || _lastPresentMs <= 0) return NO;
+    CFAbsoluteTime nowMs = CACurrentMediaTime();
+    if ((nowMs - _lastPresentMs) < 0.5) {
+        BHLog(@"close: debounced (%@ +%.3fs after present)", where, nowMs - _lastPresentMs);
+        return YES;
+    }
+    _panelJustOpened = NO;   // 过了防抖窗口，标志失效（只挡开面板后的头 0.5 秒）
+    return NO;
+}
+
 
 + (void)install {
     if (![NSThread isMainThread]) {
@@ -1616,11 +1642,7 @@ static UIWindow *gBHTrailWindow = nil;
 
 - (void)ballDoBounceAndOpen {
     // REV14 §1.6 防抖：present 后 0.5 秒内忽略重复切换（排队的关闭动作过期即丢）
-    CFAbsoluteTime nowMs = CACurrentMediaTime();
-    if (_panelJustOpened && _lastPresentMs > 0 && (nowMs - _lastPresentMs) < 0.5) {
-        BHLog(@"open: debounced (%.3fs after present)", nowMs - _lastPresentMs);
-        return;
-    }
+    if ([BHOverlay dropCloseShouldSkip:@"ball"]) return;   // REV15 §1.4：统一防抖入口
     if (_panel) {
         [self ballCancelPress];
         return;
@@ -1642,14 +1664,16 @@ static UIWindow *gBHTrailWindow = nil;
     [UIView animateWithDuration:0.45 animations:^{
         self->_ball.alpha = 1.0;
     }];
+    // REV15 §1.4：原先 present 串在 0.45s bounce 之后（bounce 结束才 openPanel），点按→现面板必然 >0.5s。
+    // 改成并行：present 立即走，bounce 只动球的 transform/alpha，不再阻塞。保留 _ballSpringing 供按压路径判断。
+    [self openPanel];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         BHOverlay *ss = weakSelf;
-        if (!ss || !ss->_ballSpringing) return;
+        if (!ss) return;
         ss->_ballSpringing = NO;
         [ss->_ball startBreathing];
-        [ss openPanel];
     });
 }
 

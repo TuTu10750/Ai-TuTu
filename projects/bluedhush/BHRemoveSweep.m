@@ -24,6 +24,8 @@ void BHRegisterMineCollection(UICollectionView *cv);      // REV13 §1.8
 void BHProbeAdsModel(id model, NSString *where);          // REV13 §1.10 P-H
 UICollectionView *BHRegisteredMineCollection(void);       // REV13 §1.8
 static NSString *R12PagResourceName(UIView *pagView);  // REV13 §1.5
+static BOOL gR15DpProbed = NO;                          // REV15 §1.3 断点三步只记一次
+static NSString *BHR15CallerTag(void);                  // REV15 §1.3 backtrace 取样
 void BHR14InstallSoulmateGetters(void);                 // REV14 §1.7 (a) 独立单元
 void BHR14ProbeSoulmateState(void);                     // REV14 §1.7 (a) 只读探测
 BOOL BHChatHeaderContentEmpty(void);
@@ -109,6 +111,20 @@ static NSString *R12PagResourceName(UIView *pagView) {
     return @"unknown";
 }
 
+// REV15 §1.3：backtrace 取样——看 y 归零那几帧是 sweep 自己在写，还是宿主布局/约束在写。
+static NSString *BHR15CallerTag(void) {
+    NSArray *sym = [NSThread callStackSymbols];
+    NSUInteger n = sym.count;
+    for (NSUInteger i = 1; i < n && i < 11; i++) {
+        NSString *s = sym[i];
+        if ([s containsString:@"BHSweepFixNearbyHeader"]) return @"sweep";
+        if ([s containsString:@"layoutSubviews"] || [s containsString:@"setFrame"] ||
+            [s containsString:@"LayoutEngine"] || [s containsString:@"NSLayoutConstraint"] ||
+            [s containsString:@"UIViewLayout"]) return @"hostLayout";
+    }
+    return @"other";
+}
+
 // ===== REV9 §1.1：身边 header 的嵌套表 y 必须归 0（REV8 只在 markTarget 时写一次，活实例没吃到）=====
 // 每次 sweep 经过 BDNearbyHeaderView 都校验：嵌套表 y != 0 就重写 y=0 + 高度收到内容高度，并重设 tableHeaderView。
 static void BHSweepFixNearbyHeader(UIView *header) {
@@ -154,6 +170,38 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     if (ch < 1.0) ch = 1.0;
 
     CGRect nf = nested.frame;
+    // ===== REV15 §1.3：y=109 约束调查（四项，每次逮到 y != 0 时记一次，每实例每轮只记一次）=====
+    static NSMutableSet<NSString *> *yProbed = nil;
+    if (!yProbed) yProbed = [NSMutableSet set];
+    NSString *yk = [NSString stringWithFormat:@"%p", nested];
+    if (fabs(nf.origin.y) >= 0.5 && ![yProbed containsObject:yk]) {
+        [yProbed addObject:yk];
+        // ① translatesAutoresizingMaskIntoConstraints
+        // ② autoresizingMask
+        // ③ constraints 清单（nested 与 topFix 各一份）
+        BHLog(@"[BHRemove] y109 probe: nested.autoresizingMask=%lu nested.translatesMask=%d topFix.translatesMask=%d y-before=%.1f",
+              (unsigned long)nested.autoresizingMask, nested.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
+              topFix.translatesAutoresizingMaskIntoConstraints ? 1 : 0, nf.origin.y);
+        NSInteger nidx = 0;
+        for (NSLayoutConstraint *c in nested.constraints) {
+            if (nidx++ >= 8) break;
+            BHLog(@"[BHRemove] y109 probe: nested.constraint#%ld %@ first=%@ attr=%ld second=%@ attr=%ld const=%.1f active=%d",
+                  (long)nidx, NSStringFromClass([c class]),
+                  c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil", (long)c.firstAttribute,
+                  c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil", (long)c.secondAttribute,
+                  c.constant, c.isActive ? 1 : 0);
+        }
+        nidx = 0;
+        for (NSLayoutConstraint *c in topFix.constraints) {
+            if (nidx++ >= 8) break;
+            BHLog(@"[BHRemove] y109 probe: topFix.constraint#%ld %@ first=%@ attr=%ld second=%@ attr=%ld const=%.1f active=%d",
+                  (long)nidx, NSStringFromClass([c class]),
+                  c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil", (long)c.firstAttribute,
+                  c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil", (long)c.secondAttribute,
+                  c.constant, c.isActive ? 1 : 0);
+        }
+        BHLog(@"[BHRemove] y109 probe: caller=%@", BHR15CallerTag());
+    }
     BOOL changed = NO;
     if (fabs(nf.origin.y) >= 0.5) { nf.origin.y = 0.0; changed = YES; }
     if (fabs(nf.size.height - ch) >= 1.0) { nf.size.height = ch; changed = YES; }
@@ -169,6 +217,16 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     if (contentH <= 1.0) return;
     CGRect tf = topFix.frame;
     if (fabs(tf.size.height - contentH) >= 1.0) { tf.size.height = contentH; topFix.frame = tf; }
+
+    // ===== REV15 §1.3 断点三步：② delegate 是否在插件 patch 表里；③ 藏行前后 contentSize =====
+    if (!gR15DpProbed) {
+        gR15DpProbed = YES;
+        Class dcls = nested.delegate ? [nested.delegate class] : Nil;
+        BOOL patched = [BHRemove isDelegatePatched:dcls];
+        BHLog(@"[BHRemove] nearby breakpoint: delegate=%@ patchedByUs=%d contentSize.before=%@ rowH=%.1f",
+              dcls ? NSStringFromClass(dcls) : @"nil", patched ? 1 : 0,
+              NSStringFromCGSize(beforeCS), nested.rowHeight);
+    }
 
     // 外层表：tableHeaderView 高度收紧（1pt 容差幂等）
     UIView *p = header.superview;
@@ -252,6 +310,8 @@ static NSString *BHSweepGatingKey(NSString *cls, BOOL heartHit, BOOL navTitle) {
     if (!cls.length) return BHKeyNoSessionCallCard;
     if ([cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"]) return BHKeyNoMineVip;
     if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return BHKeyNoNearbyAd;
+    // REV15 §1.2：三卡片（在线匹配/语音交友/社交测试）走「身边」开关——与高度路径 BHGroupNearbyAd 同一个 key
+    if ([cls isEqualToString:@"BDNearbySceneMatchingTableViewCell"]) return BHKeyNoNearbyAd;
     if (navTitle) return BHKeyNoNearbyAd;
     return BHKeyNoSessionCallCard;
 }
@@ -586,6 +646,21 @@ static void BHProbeMineHeaderM2(void) {
 }
 
 
+// ===================== REV15 §1.6 深圳入口数据层探测 =====================
+// 目标：BDNewNavigationView 的标题数组。先探数据来源方法（不编类名）：按方法名模式筛
+// setTitleArray: / setTitles: / p_setTitles: / updateTitles: / setNavTitles:，存在才记「已证实」，
+// 不存在记「不存在，不做」并保留 sweep 的 hidden=1 兜底（不是去除）。
+static void BHProbeShenzhenSource(void) {
+    Class c = NSClassFromString(@"BDNewNavigationView");
+    if (!c) { BHLog(@"[BHRemove] §1.6 probe BDNewNavigationView: class absent, 不存在，不做"); return; }
+    NSString *names[] = {@"setTitleArray:", @"setTitles:", @"p_setTitles:", @"updateTitles:", @"setNavTitles:"};
+    for (size_t i = 0; i < sizeof(names)/sizeof(names[0]); i++) {
+        SEL sel = NSSelectorFromString(names[i]);
+        Method m = class_getInstanceMethod(c, sel);
+        BHLog(@"[BHRemove] §1.6 probe BDNewNavigationView -%@: %@", names[i], m ? @"exists" : @"absent");
+    }
+}
+
 // ===================== REV14 §1.7 爱心 (a) 状态层 =====================
 // 打法 (b) 原理上赢不了首帧（视图必须先加进层级再藏），想首帧无粉色只能让状态本身报“无心形”，
 // 宿主根本不建 PAG。这里只动 state getter（-soulmate_enable / -soulmate_stage1 / -soulmate_stage2），
@@ -694,6 +769,7 @@ static void BHProbeAll(void) {
 
     BHLog(@"[BHRemove] probe P-J: pj[] 11 items (9 fkj + 2 heart); pk[] 10 items");
     BHProbeSoulmateState();   // REV14 §1.7 爱心 (a) 状态层存在性
+    BHProbeShenzhenSource();  // REV15 §1.6 深圳入口数据层
     // ---- P-J（REV13 §1.10 重写）：剔除继承方法（viewDidLoad / layoutSubviews 一律不列），
     //      只留 fkj 真实方法与心形状态层；+/- 性质逐个写明（isClassMethod=YES 即 +）。
     struct { const char *cls; const char *sel; BOOL clsMethod; } pj[] = {

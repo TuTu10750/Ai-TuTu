@@ -28,6 +28,8 @@ void BHChatKickHeaderRelayout(void);
 + (void)markTarget:(UIView *)cell group:(BHGroupType)group container:(UIView *)container indexPath:(NSIndexPath *)ip;
 + (void)purgeIfDirty:(NSIndexPath *)ip container:(UIView *)container;
 + (void)resetCache;
++ (BOOL)isDelegatePatched:(Class)cls;   // REV15 §1.3
++ (NSInteger)purgeResidual:(UIView *)container;   // REV15 §1.6
 
 + (void)noteDelegatePatched:(Class)cls;
 + (void)noteSkipped:(NSString *)clsName sel:(NSString *)selName;

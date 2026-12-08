@@ -1,4 +1,4 @@
-// BHRev14Soulmate.m — REV14 §1.7 爱心 (a) 状态层（独立补丁模块）
+// BHRev14Soulmate.m — REV14 §1.7 爱心 (a) 状态层（独立补丁模块），REV15 §1.1 修返回类型
 //
 // 为什么需要：打法 (b)（BDPagView 生命周期钩子）在原理上永远赢不了首帧——视图必须先加进层级、
 // 至少渲染一帧，钩子才能命中，所以「闪一下」消除不掉（REV13 真机 Arue 肉眼确认）。
@@ -7,8 +7,14 @@
 // 红线（Arue 2026-12-08 13:42 立规）：原工程 Enhancer 的 soulmate 替换函数体一律不抄；
 // 行为目标只有两条 —— 开关开时状态报 0、开关关时原样返回 orig。实现是本项目自己的机制。
 //
-// 与 (b) 的分工：(a) 管状态 getter（本文件 3 个），(b) 管 BDPagView 视图生命周期（BHRemoveSweep.m），
-// 两边方法不重叠，同一方法只装一套钩子；(b) 保留作兜底（宿主若仍建 PAG，(b) 同秒藏）。
+// REV15 §1.1（修 REV14 致命 F-1）：
+//   ① 三个 getter 的值类型一律按 **int** 处理（REV14 把值当对象处理，原方法若返回 int，
+//      开关开且有真实灵魂伴侣时 orig 的 1 会被当作对象指针解引用 → EXC_BAD_ACCESS；
+//      且把包装对象指针返回给期望 int 的调用方，抑制静默失效）。
+//   ② 安装前用 method_getTypeEncoding 核对返回类型，只装返回类型为整型的方法，类型对不上记日志跳过。
+//   ③ 安装前查 definesSelf，继承来的方法只探不钩（method_setImplementation 会改到超类，影响全部子类）。
+//   ④ 原工程钩的是 GJIMChatSessionModel 的同三个 getter；本轮一并探测，存在且自实现且是整型就装
+//      （独立替换函数、独立 flag、独立 orig 槽，与 UserBasic 的完全分开）。
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import <objc/runtime.h>
@@ -18,56 +24,122 @@ extern void BHLog(NSString *fmt, ...);
 static BOOL BHR14SoulmateStateOn(void) { return BHSwitchEnabled(BHKeyNoChatHeart); }
 
 // 原 IMP 在安装前抓一份存这里。getter 里绝不能用 class_getMethodImplementation(object_getClass(self), _cmd)——
-// 那个 API 会查到我们自己刚装上去的 IMP，一调就自递归。
-static IMP gR14OrigEnable = NULL;
-static IMP gR14OrigStage1 = NULL;
-static IMP gR14OrigStage2 = NULL;
+// 那个 API 会查到我们自己刚装上去的 IMP，一调就自递归（方法库 M-006）。
+static IMP gR14OrigUBEnable = NULL, gR14OrigUBStage1 = NULL, gR14OrigUBStage2 = NULL;
+static IMP gR14OrigGSEnable = NULL, gR14OrigGSStage1 = NULL, gR14OrigGSStage2 = NULL;
 
-static BOOL gInR14Enable = NO;
-static id BHR14_soulmate_enable(id self, SEL _cmd) {
-    if (gInR14Enable) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_enable"); return @(0); }
-    gInR14Enable = YES;
+// ---------------- UserBasic ----------------
+static BOOL gInR14UBEnable = NO;
+static int BHR14_ub_enable(id self, SEL _cmd) {
+    if (gInR14UBEnable) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_enable(UserBasic)"); return 0; }
+    gInR14UBEnable = YES;
     @try {
-    id v = nil;
-    if (gR14OrigEnable && gR14OrigEnable != (IMP)BHR14_soulmate_enable) v = ((id (*)(id, SEL))gR14OrigEnable)(self, _cmd);
-    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_enable orig=%@ (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a -soulmate_enable orig=%@ -> 0 (key=BHSwitch_no_chat_heart)", v);
-    return [v isKindOfClass:[NSNumber class]] ? @(0) : v;
-    } @finally { gInR14Enable = NO; }
+    int v = 0;
+    if (gR14OrigUBEnable) v = ((int (*)(id, SEL))gR14OrigUBEnable)(self, _cmd);
+    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_enable orig=%d (switch off, restored)", v); return v; }
+    BHLog(@"[BHRemove] §1.7a -soulmate_enable orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    return 0;
+    } @finally { gInR14UBEnable = NO; }
+}
+static BOOL gInR14UBStage1 = NO;
+static int BHR14_ub_stage1(id self, SEL _cmd) {
+    if (gInR14UBStage1) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_stage1(UserBasic)"); return 0; }
+    gInR14UBStage1 = YES;
+    @try {
+    int v = 0;
+    if (gR14OrigUBStage1) v = ((int (*)(id, SEL))gR14OrigUBStage1)(self, _cmd);
+    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_stage1 orig=%d (switch off, restored)", v); return v; }
+    BHLog(@"[BHRemove] §1.7a -soulmate_stage1 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    return 0;
+    } @finally { gInR14UBStage1 = NO; }
+}
+static BOOL gInR14UBStage2 = NO;
+static int BHR14_ub_stage2(id self, SEL _cmd) {
+    if (gInR14UBStage2) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_stage2(UserBasic)"); return 0; }
+    gInR14UBStage2 = YES;
+    @try {
+    int v = 0;
+    if (gR14OrigUBStage2) v = ((int (*)(id, SEL))gR14OrigUBStage2)(self, _cmd);
+    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_stage2 orig=%d (switch off, restored)", v); return v; }
+    BHLog(@"[BHRemove] §1.7a -soulmate_stage2 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    return 0;
+    } @finally { gInR14UBStage2 = NO; }
 }
 
-static BOOL gInR14Stage1 = NO;
-static id BHR14_soulmate_stage1(id self, SEL _cmd) {
-    if (gInR14Stage1) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_stage1"); return @(0); }
-    gInR14Stage1 = YES;
+// ---------------- GJIMChatSessionModel（原工程钩的类，独立替换 + 独立 flag + 独立 orig 槽）----------------
+static BOOL gInR14GSEnable = NO;
+static int BHR14_gs_enable(id self, SEL _cmd) {
+    if (gInR14GSEnable) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_enable(GJIMChatSessionModel)"); return 0; }
+    gInR14GSEnable = YES;
     @try {
-    id v = nil;
-    if (gR14OrigStage1 && gR14OrigStage1 != (IMP)BHR14_soulmate_stage1) v = ((id (*)(id, SEL))gR14OrigStage1)(self, _cmd);
-    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_stage1 orig=%@ (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a -soulmate_stage1 orig=%@ -> 0 (key=BHSwitch_no_chat_heart)", v);
-    return [v isKindOfClass:[NSNumber class]] ? @(0) : v;
-    } @finally { gInR14Stage1 = NO; }
+    int v = 0;
+    if (gR14OrigGSEnable) v = ((int (*)(id, SEL))gR14OrigGSEnable)(self, _cmd);
+    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a GS -soulmate_enable orig=%d (switch off, restored)", v); return v; }
+    BHLog(@"[BHRemove] §1.7a GS -soulmate_enable orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    return 0;
+    } @finally { gInR14GSEnable = NO; }
+}
+static BOOL gInR14GSStage1 = NO;
+static int BHR14_gs_stage1(id self, SEL _cmd) {
+    if (gInR14GSStage1) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_stage1(GJIMChatSessionModel)"); return 0; }
+    gInR14GSStage1 = YES;
+    @try {
+    int v = 0;
+    if (gR14OrigGSStage1) v = ((int (*)(id, SEL))gR14OrigGSStage1)(self, _cmd);
+    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a GS -soulmate_stage1 orig=%d (switch off, restored)", v); return v; }
+    BHLog(@"[BHRemove] §1.7a GS -soulmate_stage1 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    return 0;
+    } @finally { gInR14GSStage1 = NO; }
+}
+static BOOL gInR14GSStage2 = NO;
+static int BHR14_gs_stage2(id self, SEL _cmd) {
+    if (gInR14GSStage2) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_stage2(GJIMChatSessionModel)"); return 0; }
+    gInR14GSStage2 = YES;
+    @try {
+    int v = 0;
+    if (gR14OrigGSStage2) v = ((int (*)(id, SEL))gR14OrigGSStage2)(self, _cmd);
+    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a GS -soulmate_stage2 orig=%d (switch off, restored)", v); return v; }
+    BHLog(@"[BHRemove] §1.7a GS -soulmate_stage2 orig=%d -> 0 (key=BHSwitch_no_chat_heart)", v);
+    return 0;
+    } @finally { gInR14GSStage2 = NO; }
 }
 
-static BOOL gInR14Stage2 = NO;
-static id BHR14_soulmate_stage2(id self, SEL _cmd) {
-    if (gInR14Stage2) { BHLog(@"[BHRemove] reentrancy blocked §1.7a -soulmate_stage2"); return @(0); }
-    gInR14Stage2 = YES;
-    @try {
-    id v = nil;
-    if (gR14OrigStage2 && gR14OrigStage2 != (IMP)BHR14_soulmate_stage2) v = ((id (*)(id, SEL))gR14OrigStage2)(self, _cmd);
-    if (!BHR14SoulmateStateOn()) { BHLog(@"[BHRemove] §1.7a -soulmate_stage2 orig=%@ (switch off, restored)", v); return v; }
-    BHLog(@"[BHRemove] §1.7a -soulmate_stage2 orig=%@ -> 0 (key=BHSwitch_no_chat_heart)", v);
-    return [v isKindOfClass:[NSNumber class]] ? @(0) : v;
-    } @finally { gInR14Stage2 = NO; }
+// ---- 共用判定：该类自己是否实现了该方法（继承来的不钩）----
+static BOOL BHR15DefinesSelf(Class c, SEL sel) {
+    unsigned int n = 0;
+    BOOL owns = NO;
+    Method *ms = class_copyMethodList(c, &n);
+    for (unsigned int k = 0; k < n; k++) { if (method_getName(ms[k]) == sel) { owns = YES; break; } }
+    if (ms) free(ms);
+    return owns;
 }
 
-// 存在性先探后钩：类不在 / 方法不在就写「不存在，不做」，绝不补实现（§3 铁律）
+// ---- 共用判定：返回类型是否整型（method_getTypeEncoding 第一段）----
+// REV15 §1.1：返回 int 的原方法编码形如 "i16@0:8"；BOOL 是 "B16@"；NSNumber* 是 "@16@"。
+// 只接受 i / I / s / S / l / L / q / Q / c / C / B（各种整型），其它一律不装。
+static BOOL BHR15IntegerReturn(const char *enc, char *outChar) {
+    if (!enc) return NO;
+    char c0 = enc[0];
+    if (outChar) *outChar = c0;
+    switch (c0) {
+        case 'i': case 'I': case 's': case 'S': case 'l': case 'L':
+        case 'q': case 'Q': case 'c': case 'C': case 'B':
+            return YES;
+        default:
+            return NO;
+    }
+    (void)outChar;
+}
+
+// 存在性 + definesSelf + typeEncoding 三档逐条记（REV15 §1.1 第 5 点）
 void BHR14ProbeSoulmateState(void) {
     struct { const char *cls; const char *sel; } rows[] = {
         {"UserBasic", "soulmate_enable"},
         {"UserBasic", "soulmate_stage1"},
         {"UserBasic", "soulmate_stage2"},
+        {"GJIMChatSessionModel", "soulmate_enable"},
+        {"GJIMChatSessionModel", "soulmate_stage1"},
+        {"GJIMChatSessionModel", "soulmate_stage2"},
         {"GJIMSessionService", "setSoulmate_enable:soulmate_stage1:soulmate_stage2:soulmate_type:byToken:"},
     };
     for (size_t i = 0; i < sizeof(rows)/sizeof(rows[0]); i++) {
@@ -76,20 +148,23 @@ void BHR14ProbeSoulmateState(void) {
         SEL sel = sel_registerName(rows[i].sel);
         Method m = class_getInstanceMethod(c, sel);
         if (!m) { BHLog(@"[BHRemove] §1.7a probe %s -%s: absent, 不存在，不做", rows[i].cls, rows[i].sel); continue; }
-        unsigned int n = 0;
-        BOOL owns = NO;
-        Method *ms = class_copyMethodList(c, &n);
-        for (unsigned int k = 0; k < n; k++) { if (method_getName(ms[k]) == sel) { owns = YES; break; } }
-        if (ms) free(ms);
-        BHLog(@"[BHRemove] §1.7a probe %s -%s: exists (definesSelf=%d)", rows[i].cls, rows[i].sel, owns);
+        BOOL owns = BHR15DefinesSelf(c, sel);
+        const char *enc = method_getTypeEncoding(m);
+        BHLog(@"[BHRemove] §1.7a probe %s -%s: exists definesSelf=%d typeEncoding=%s",
+              rows[i].cls, rows[i].sel, owns ? 1 : 0, enc ? enc : "(null)");
     }
 }
 
+// 安装：类 + 方法存在 → definesSelf → typeEncoding 整型 → 抓原 IMP → 装。
+// 任一关不过就记日志跳过，绝不凭推测装（§3「新 replacement 写之前先核类型编码」）。
 void BHR14InstallSoulmateGetters(void) {
     struct { const char *cls; const char *sel; IMP imp; int slot; } rows[] = {
-        {"UserBasic", "soulmate_enable", (IMP)BHR14_soulmate_enable, 0},
-        {"UserBasic", "soulmate_stage1", (IMP)BHR14_soulmate_stage1, 1},
-        {"UserBasic", "soulmate_stage2", (IMP)BHR14_soulmate_stage2, 2},
+        {"UserBasic", "soulmate_enable", (IMP)BHR14_ub_enable, 0},
+        {"UserBasic", "soulmate_stage1", (IMP)BHR14_ub_stage1, 1},
+        {"UserBasic", "soulmate_stage2", (IMP)BHR14_ub_stage2, 2},
+        {"GJIMChatSessionModel", "soulmate_enable", (IMP)BHR14_gs_enable, 3},
+        {"GJIMChatSessionModel", "soulmate_stage1", (IMP)BHR14_gs_stage1, 4},
+        {"GJIMChatSessionModel", "soulmate_stage2", (IMP)BHR14_gs_stage2, 5},
     };
     for (size_t i = 0; i < sizeof(rows)/sizeof(rows[0]); i++) {
         Class c = NSClassFromString([NSString stringWithUTF8String:rows[i].cls]);
@@ -97,12 +172,29 @@ void BHR14InstallSoulmateGetters(void) {
         SEL sel = sel_registerName(rows[i].sel);
         Method m = class_getInstanceMethod(c, sel);
         if (!m) { BHLog(@"[BHRemove] §1.7a install %s -%s: absent, 不存在，不做", rows[i].cls, rows[i].sel); continue; }
+        if (!BHR15DefinesSelf(c, sel)) {
+            BHLog(@"[BHRemove] §1.7a install %s -%s: skip (definesSelf=0, 继承方法不钩)", rows[i].cls, rows[i].sel);
+            continue;
+        }
+        const char *enc = method_getTypeEncoding(m);
+        char retChar = 0;
+        if (!BHR15IntegerReturn(enc, &retChar)) {
+            BHLog(@"[BHRemove] §1.7a install %s -%s: skip (return type '%c' not integer, typeEncoding=%s)",
+                  rows[i].cls, rows[i].sel, retChar, enc ? enc : "(null)");
+            continue;
+        }
         IMP cur = method_getImplementation(m);
         if (cur == rows[i].imp) { BHLog(@"[BHRemove] §1.7a install %s -%s: already patched", rows[i].cls, rows[i].sel); continue; }
-        if (rows[i].slot == 0) gR14OrigEnable = cur;
-        else if (rows[i].slot == 1) gR14OrigStage1 = cur;
-        else gR14OrigStage2 = cur;
+        switch (rows[i].slot) {
+            case 0: gR14OrigUBEnable = cur; break;
+            case 1: gR14OrigUBStage1 = cur; break;
+            case 2: gR14OrigUBStage2 = cur; break;
+            case 3: gR14OrigGSEnable = cur; break;
+            case 4: gR14OrigGSStage1 = cur; break;
+            default: gR14OrigGSStage2 = cur; break;
+        }
         method_setImplementation(m, rows[i].imp);
-        BHLog(@"[BHRemove] §1.7a install %s -%s (switch=BHSwitch_no_chat_heart)", rows[i].cls, rows[i].sel);
+        BHLog(@"[BHRemove] §1.7a install %s -%s (ret '%c', switch=BHSwitch_no_chat_heart)",
+              rows[i].cls, rows[i].sel, retChar);
     }
 }
