@@ -1296,7 +1296,6 @@ static NSInteger LCGlobalWordRank(NSString *cat, NSString *normalizedText) {
         if (!n.length) continue;
         if ([normalizedText isEqualToString:n]) return i;
         if (n.length >= 2 && [normalizedText containsString:n]) return i;
-        if (normalizedText.length >= 3 && n.length >= 3 && [n containsString:normalizedText]) return i;
     }
     return -1;
 }
