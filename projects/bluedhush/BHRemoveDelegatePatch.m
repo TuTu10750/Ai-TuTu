@@ -61,7 +61,19 @@ static IMP BHOrigIMPForInstance(id obj, SEL sel) {
 static BOOL BHStoreOrig(Class defCls, SEL sel, IMP imp) {
     if (!gBHOrigIMPs) gBHOrigIMPs = [NSMapTable strongToStrongObjectsMapTable];
     NSString *k = BHOrigKey(defCls, sel);
+    // REV14 §1.10：imp 为 NULL 时不占槽（addMissing 路径 :219 存 NULL，会把后来的真 orig 挡在门外）
+    if (!imp) {
+        if ([gBHOrigIMPs objectForKey:k]) return NO;
+        BHLog(@"[BHRemove] orig slot skipped (NULL imp, not occupying) %@", k);
+        return NO;
+    }
     NSValue *exist = [gBHOrigIMPs objectForKey:k];
+    if (exist && ![exist pointerValue]) {
+        // 槽里是 NULL 占位：允许真 orig 覆盖（旧版本留下的 NULL 占位不再拦路）
+        [gBHOrigIMPs setObject:[NSValue valueWithPointer:imp] forKey:k];
+        BHLog(@"[BHRemove] orig slot filled (was NULL) %@", k);
+        return YES;
+    }
     if (exist) {
         IMP cur = [exist pointerValue];
         if (cur != imp) {
@@ -528,17 +540,33 @@ static void r12_layoutSubviews(id self, SEL _cmd) {
     } @finally { gIn_r12Layout = NO; }
 }
 // ---------- §1.5 M-4：身边通话模块两个 BOOL（行为目标：开关开返 NO）----------
-static BOOL gIn_r12Call = NO;
+// REV14 §1.4：两方法各用独立 replacement + 独立 flag。REV13 把两方法装进同一个 replacement、
+// 共用同一守卫 gIn_r12Call —— 宿主 orig 里嵌套调到另一方法时被当成重入拦下（真机 132 次误拦），
+// 与 REV10「height 调 cellForRow 死循环」是同类错误：共享守卫 + 宿主嵌套调用 = 必误拦。
+// 行为目标（取自原版对照，不抄实现）：各返 NO、各调各的 orig、门控同为 BHKeyNoCallModule。
+static BOOL gIn_r12CallDisplay = NO;
 static BOOL r12_shouldDisplayCallModule(id self, SEL _cmd) {
-    if (gIn_r12Call) { BHLog(@"[BHRemove] reentrancy blocked M-4 -shouldDisplayCallModule"); return NO; }
-    gIn_r12Call = YES;
+    if (gIn_r12CallDisplay) { BHLog(@"[BHRemove] reentrancy blocked M-4 -p_shouldDisplayCallModule"); return NO; }
+    gIn_r12CallDisplay = YES;
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
     BOOL hit = BHSwitchEnabled(BHKeyNoCallModule);   // REV13 §1.6：独立 key（原借 no_dating_banner）
-    BHLog(@"[BHRemove] M-4 entry: -%@ orig=%d -> %d (key=BHSwitch_no_call_module)", NSStringFromSelector(_cmd), orig, hit ? 0 : orig);
+    BHLog(@"[BHRemove] M-4 entry: -p_shouldDisplayCallModule orig=%d -> %d (key=BHSwitch_no_call_module)", orig, hit ? 0 : orig);
     return hit ? NO : orig;
-    } @finally { gIn_r12Call = NO; }
+    } @finally { gIn_r12CallDisplay = NO; }
+}
+static BOOL gIn_r12CallShow = NO;
+static BOOL r12_shouldShowCallModule(id self, SEL _cmd) {
+    if (gIn_r12CallShow) { BHLog(@"[BHRemove] reentrancy blocked M-4 -p_shouldShowCallModule"); return NO; }
+    gIn_r12CallShow = YES;
+    @try {
+    IMP o = BHOrigIMPForInstance(self, _cmd);
+    BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
+    BOOL hit = BHSwitchEnabled(BHKeyNoCallModule);
+    BHLog(@"[BHRemove] M-4 entry: -p_shouldShowCallModule orig=%d -> %d (key=BHSwitch_no_call_module)", orig, hit ? 0 : orig);
+    return hit ? NO : orig;
+    } @finally { gIn_r12CallShow = NO; }
 }
 // ---------- §1.5 M-6：SuperCall banner showNsnofyView 直接吞掉（行为目标：开关开不调 orig）----------
 static BOOL gIn_r12Nsnofy = NO;
@@ -620,10 +648,10 @@ static void BHInstallREV12Targets(void) {
         BHInstallOne(mineHeader, @"updateVipCard", (IMP)r12_updateVipCard, "v@:");
         BHInstallOne(mineHeader, @"layoutSubviews", (IMP)r12_layoutSubviews, "v@:");
 
-        // M-4（两方法共用同一 replacement 语义：开关开返 NO）
+        // M-4（REV14 §1.4：两方法各装各的 replacement，各用各的 flag，不许共用）
         Class topFix = NSClassFromString(@"BDNearbyTopFixView");
         BHInstallOne(topFix, @"p_shouldDisplayCallModule", (IMP)r12_shouldDisplayCallModule, "B@:");
-        BHInstallOne(topFix, @"p_shouldShowCallModule", (IMP)r12_shouldDisplayCallModule, "B@:");
+        BHInstallOne(topFix, @"p_shouldShowCallModule", (IMP)r12_shouldShowCallModule, "B@:");
 
         // M-6
         Class v4 = NSClassFromString(@"BDSuperCallBannerView4");
@@ -673,14 +701,37 @@ static BOOL gR12IsHiddenServiceClass(NSString *cls) {
 // REV13 §1.4 方案 (a)：严格「每 section 每次数据加载只触发一次」。
 // 唯一例外的一处 reloadData：主队列 async + 只在命中隐藏类 cell 后 + 目标 section 未被重载过。
 // 重置条件：守护 -numberOfItemsInSection: 里发现该 section 的原始数量变化 → 视为一次新的数据加载，解除该 section 的已重载标记。
+// REV14 §1.3：断桥根因——REV13 只靠 r12_cellForItem 命中隐藏类 cell 才调度（:755），
+// 我的页 8 个服务 cell 在本轮日志窗口外就建好了，窗口内 cellForItem 只跑到 sec=0，
+// 于是 reloadData 全程 0 次、collection 从未重排（视图层仍是遮挡）。本轮把调度点挪到 r12_numberOfItems
+// 首次返 0 的分支（布局一定会问它），并加采样背调区分调用方。cellForItem 里不再有调度点。
+static NSString *BHR12CallerTag(void) {
+    NSArray *sym = [NSThread callStackSymbols];
+    NSUInteger n = sym.count;
+    for (NSUInteger i = 1; i < n && i < 12; i++) {
+        NSString *s = sym[i];
+        if ([s containsString:@"BHSweepRouteProbes"] || [s containsString:@"BHProbeMine"] ||
+            [s containsString:@"mine probe"]) return @"probe";
+        if ([s containsString:@"UICollectionView"] || [s containsString:@"_UICollectionView"] ||
+            [s containsString:@"layoutAttributes"] || [s containsString:@"reloadData"] ||
+            [s containsString:@"prepareLayout"] || [s containsString:@"layoutSubviews"]) return @"layout";
+    }
+    return @"other";
+}
+
 static void gR12ScheduleOneShotReload(UICollectionView *cv, NSInteger section, NSString *cls) {
     if (!cv) return;
     if (!gR12ReloadedSections) gR12ReloadedSections = [NSMutableSet set];
-    if ([gR12ReloadedSections containsObject:@(section)]) return;   // 该 section 已经重载过：不再触发
+    if ([gR12ReloadedSections containsObject:@(section)]) {
+        // REV14 §1.3：跳过时也要留一行（REV13 静默 return，分不清“没触发”与“被抑制”）
+        BHLog(@"[BHRemove] M-3 reloadData skipped (sec=%ld already reloaded this data cycle)", (long)section);
+        return;
+    }
     [gR12ReloadedSections addObject:@(section)];
+    NSString *caller = BHR12CallerTag();
     UICollectionView *target = cv;
     dispatch_async(dispatch_get_main_queue(), ^{
-        BHLog(@"[BHRemove] M-3 reloadData (once per section, sec=%ld cls=%@)", (long)section, cls ?: @"?");
+        BHLog(@"[BHRemove] M-3 reloadData (once per section, sec=%ld cls=%@ caller=%@)", (long)section, cls ?: @"?", caller);
         [target reloadData];
     });
 }
@@ -703,7 +754,16 @@ static NSInteger r12_numberOfItems(id self, SEL _cmd, UICollectionView *cv, NSIn
         NSSet<NSString *> *set = gR12SecHideClasses[@(section)];
         for (NSString *cls in set) {
             if (gR12IsHiddenServiceClass(cls)) {
-                BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld orig=%ld -> 0 (hit cls=%@)", (long)section, (long)orig, cls);
+                // REV14 §1.3 采样背调：每 section 前 3 次记调用方（probe / layout），超了不再记
+                static NSMutableDictionary<NSNumber *, NSNumber *> *numSamples = nil;
+                if (!numSamples) numSamples = [NSMutableDictionary dictionary];
+                NSNumber *c = numSamples[@(section)];
+                NSInteger cnt = c ? c.integerValue : 0;
+                NSString *caller = @"(sampled-out)";
+                if (cnt < 3) { caller = BHR12CallerTag(); numSamples[@(section)] = @(cnt + 1); }
+                BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld orig=%ld -> 0 (hit cls=%@ caller=%@)",
+                      (long)section, (long)orig, cls, caller);
+                gR12ScheduleOneShotReload(cv, section, cls);   // §1.3 触发器移到这里
                 return 0;
             }
         }
@@ -752,7 +812,7 @@ static id r12_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
                   cls, (long)ip.section, (long)ip.item,
                   [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.width : -1.0,
                   [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.height : -1.0);
-            gR12ScheduleOneShotReload(cv, ip.section, cls);
+            // REV14 §1.3：触发器只许一处（numberOfItems），cellForItem 不再调度。
         }
     }
     return cell;

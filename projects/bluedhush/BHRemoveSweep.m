@@ -24,6 +24,8 @@ void BHRegisterMineCollection(UICollectionView *cv);      // REV13 §1.8
 void BHProbeAdsModel(id model, NSString *where);          // REV13 §1.10 P-H
 UICollectionView *BHRegisteredMineCollection(void);       // REV13 §1.8
 static NSString *R12PagResourceName(UIView *pagView);  // REV13 §1.5
+void BHR14InstallSoulmateGetters(void);                 // REV14 §1.7 (a) 独立单元
+void BHR14ProbeSoulmateState(void);                     // REV14 §1.7 (a) 只读探测
 BOOL BHChatHeaderContentEmpty(void);
 static void BHProbeMineHeaderM2(void);
 static void BHProbeMineVC(void);
@@ -44,7 +46,8 @@ static void R12PagHeartDidChangeSuperview(UIView *v) {
     BOOL top = fabs(f.origin.x - 378.0) < 6.0 && fabs(f.origin.y - 100.0) < 6.0;
     BOOL kb  = fabs(f.origin.x - 382.0) < 4.0 && fabs(f.origin.y - 2.5) < 4.0;
     if (!top && !kb) return;
-    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) return;
+    // REV14 §1.1：门控从「横幅」key 改成「爱心」key —— 与下面日志写的 key 必须是同一个
+    if (!BHSwitchEnabled(BHKeyNoChatHeart)) return;
     // super 链限定，避免误伤身边 6 处装饰 PAG
     NSMutableArray *chain = [NSMutableArray array];
     UIView *p = v.superview;
@@ -93,6 +96,15 @@ static NSString *R12PagResourceName(UIView *pagView) {
             id f2 = [pv valueForKey:@"pagFile"];
             if (f2) return [f2 description];
         } @catch (__unused NSException *e) {}
+        // REV14 §1.11：KVC 全空时走 ivar（REV13 真机 res=unknown 22/22）
+        for (NSString *ivn in @[@"_pagFile", @"pag", @"_filePath", @"_pag"]) {
+            Ivar iv = class_getInstanceVariable(object_getClass(pv), ivn.UTF8String);
+            if (!iv) continue;
+            @try {
+                id val = object_getIvar(pv, iv);
+                if (val) return [NSString stringWithFormat:@"ivar%@=%@", ivn, [val description]];
+            } @catch (__unused NSException *e) {}
+        }
     }
     return @"unknown";
 }
@@ -114,27 +126,36 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     if (!nested) return;
     if (nested.isTracking || nested.isDragging || nested.isDecelerating) return;
 
-    // 嵌套表：y 归 0，高度收到 contentSize（兜底未隐藏 cell 行高之和）
-    CGFloat ch = nested.contentSize.height;
-    if (ch <= 1.0) {
-        ch = 0.0;
-        for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
-            for (NSInteger r = 0; r < (NSInteger)[nested numberOfRowsInSection:s]; r++) {
-                // REV11 §1.2：改走 visibleCells（不触发建 cell）
-                NSIndexPath *rip = [NSIndexPath indexPathForRow:r inSection:s];
-                UITableViewCell *c = nil;
-                for (UITableViewCell *vc in nested.visibleCells) {
-                    if ([[nested indexPathForCell:vc] isEqual:rip]) { c = vc; break; }
-                }
-                if (c && !c.hidden) ch += (c.frame.size.height > 1.0 ? c.frame.size.height : nested.rowHeight);
-                else if (!c) ch += nested.rowHeight;   // REV12 §1.7：仅未建好的按 rowHeight；hidden 行计 0
+    // REV14 §1.5：先量后写——写 frame 之前把**实测值**记下来。REV13 是先写 frame 再在日志里读 nested.frame，
+    // 读到的永远是自己刚写进去的值（dump 里仍是 y=109，日志却写 y=0），这是自证式测量，本轮改成先读后写。
+    CGRect beforeFrame = nested.frame;
+    CGFloat beforeY = beforeFrame.origin.y;
+    CGSize beforeCS = nested.contentSize;
+    CGFloat beforeOff = nested.contentOffset.y;
+
+    // REV14 §1.5：真因——宿主刷新重建后 contentSize 直接就是 168（三卡片行），
+    // 旧逻辑「只在 contentSize<=1 时才求和」直接绕过求和分支，于是藏行后高度钉死在 168。
+    // 现在**每次都求和**（只计未隐藏行；未建好的按 rowHeight），再与 contentSize 取小——
+    // 藏掉的行立刻从高度里扣掉，contentSize 不再能钉住高度。
+    CGFloat sumH = 0.0;
+    for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
+        for (NSInteger r = 0; r < (NSInteger)[nested numberOfRowsInSection:s]; r++) {
+            NSIndexPath *rip = [NSIndexPath indexPathForRow:r inSection:s];
+            UITableViewCell *c = nil;
+            for (UITableViewCell *vc in nested.visibleCells) {
+                if ([[nested indexPathForCell:vc] isEqual:rip]) { c = vc; break; }
             }
+            if (c && !c.hidden) sumH += (c.frame.size.height > 1.0 ? c.frame.size.height : nested.rowHeight);
+            else if (!c) sumH += nested.rowHeight;   // 未建好的按 rowHeight；hidden 行计 0
         }
     }
+    CGFloat ch = sumH;
+    if (beforeCS.height > 1.0 && beforeCS.height < ch) ch = beforeCS.height;   // contentSize 更小就信它（如未建行）
     if (ch < 1.0) ch = 1.0;
+
     CGRect nf = nested.frame;
     BOOL changed = NO;
-    if (fabs(nf.origin.y) >= 1.0) { nf.origin.y = 0.0; changed = YES; }
+    if (fabs(nf.origin.y) >= 0.5) { nf.origin.y = 0.0; changed = YES; }
     if (fabs(nf.size.height - ch) >= 1.0) { nf.size.height = ch; changed = YES; }
     if (changed) nested.frame = nf;
 
@@ -161,13 +182,29 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     if (!outer) return;
     if (outer.isTracking || outer.isDragging || outer.isDecelerating) return;
     CGRect hf = header.frame;
+    CGFloat oldHeaderH = hf.size.height;
     if (fabs(hf.size.height - contentH) < 1.0) return;
     hf.size.height = contentH;
     header.frame = hf;
     outer.tableHeaderView = header;
-    // REV12 §1.7：记实测值（不是计算值），把 67 的构成算清楚
-    BHLog(@"[BHRemove] nearby header fixed: nestedH=%.1f headerH=%.1f rowH=%.1f contentSize=%@ nested.frame=%@",
-          ch, contentH, nested.rowHeight, NSStringFromCGSize(nested.contentSize), NSStringFromCGRect(nested.frame));
+
+    // REV14 §1.5：header 高度跳变后修正 contentOffset（首行被顶边裁掉半行的真因）——
+    // 收高度时按差值往下推，让首行完整可见；只在非滚动时做，且只推一次（幂等：高度未变时不会进来）。
+    CGFloat dH = oldHeaderH - contentH;
+    if (dH > 0.5) {
+        CGPoint off = outer.contentOffset;
+        CGFloat beforeOffOuter = off.y;
+        off.y = MAX(-outer.contentInset.top, off.y - dH);
+        if (fabs(off.y - beforeOffOuter) > 0.5) outer.contentOffset = off;
+        BHLog(@"[BHRemove] nearby contentOffset: before=%.1f after=%.1f (dH=%.1f)",
+              beforeOffOuter, outer.contentOffset.y, dH);
+    }
+
+    BHLog(@"[BHRemove] nearby header fixed: nestedH=%.1f headerH=%.1f rowH=%.1f nested.y=%.1f->%.1f contentSize=%@ before=%@",
+          ch, contentH, nested.rowHeight, beforeY, nested.frame.origin.y,
+          NSStringFromCGSize(nested.contentSize),
+          NSStringFromCGSize(beforeCS));
+    BHLog(@"[BHRemove] nearby nested offsets: before=%.1f after=%.1f", beforeOff, nested.contentOffset.y);
 }
 
 // ===== REV9 §1.5：我的页 header 收缩 =====
@@ -198,8 +235,25 @@ static BOOL BHSweepClass(NSString *cls) {
            [cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"] ||
            [cls isEqualToString:@"BDSuperCallBannerView4"] ||
            [cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"] ||
+           [cls isEqualToString:@"BDNearbySceneMatchingTableViewCell"] ||   // REV14 §1.5：身边三卡片
            [cls hasSuffix:@"BDSuperCallBannerPhotoCell"] ||
            [cls isEqualToString:@"NewKeyBoard"];
+}
+
+// REV14 §1.2：通用藏块按类分 key。REV13 用一个 key 一刀切（REV12 挂横幅、REV13 挂会话卡），
+// 蓝卡/身边元素/会话卡各挂错的 key，开关语义全乱。现在按类走各自功能的 key：
+//   蓝卡 BDMineVipPurchasePrivilegeCardView        → no_mine_vip（我的页 VIP，与 M-2 同一个开关）
+//   身边元素 BDNearbyTopFixAtTheMomentView_V2      → no_nearby_ad（身边广告同 key：它就是身边页的广告位元素）
+//   会话卡/通话横幅 BDSessionCallLive*、BDSuperCallBannerView4、...PhotoCell → no_session_call_card
+//   心形（BHSweepHeartView / BHSweepKeyboardHeart 命中）          → no_chat_heart
+//   深圳标题 BDNewNavigationTitleView + isNearbyNavTitle          → no_nearby_ad（它属于身边页顶部）
+static NSString *BHSweepGatingKey(NSString *cls, BOOL heartHit, BOOL navTitle) {
+    if (heartHit) return BHKeyNoChatHeart;
+    if (!cls.length) return BHKeyNoSessionCallCard;
+    if ([cls isEqualToString:@"BDMineVipPurchasePrivilegeCardView"]) return BHKeyNoMineVip;
+    if ([cls isEqualToString:@"BDNearbyTopFixAtTheMomentView_V2"]) return BHKeyNoNearbyAd;
+    if (navTitle) return BHKeyNoNearbyAd;
+    return BHKeyNoSessionCallCard;
 }
 
 // 输入栏心形按钮：NewKeyBoard 内第 4 个 UIButton（x≈301.5,y≈59）——按位置兜底，不按类杀整个键盘
@@ -265,6 +319,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         // REV13 §1.5：探头实际触发方式 =「安装即跑一次」（下面这段）+「每次 sweep 经过我的页/聊天页/身边页时按页各跑一次」
         // （在 sweepNow 的 walk 之后按当前顶层页面分流，没有定时器、没有 dispatch_after）。原注释声称的「按页分流」当初并不存在，已改正。
         dispatch_async(dispatch_get_main_queue(), ^{
+            BHR14InstallSoulmateGetters();   // REV14 §1.7 (a)：(b) 路径的原理短板在这补
             BHProbeMineHeaderM2();
             BHProbeMineVC();
             BHProbeAll();
@@ -290,12 +345,19 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
     // NewKeyBoard 自身不藏（会连输入栏一起消失），只藏它里面的心形按钮
     if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
     if (hit) {
-        if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
+        // REV14 §1.2：按类走各自功能的 key（不再一刀切）
+        NSString *gkey = BHSweepGatingKey(cls, BHSweepHeartView(root) || BHSweepKeyboardHeart(root),
+                                          [cls isEqualToString:@"BDNewNavigationTitleView"]);
+        if (BHSwitchEnabled(gkey)) {
             root.hidden = YES;   // 同上：每次都设，不做动作去重
             if (![gBHSweepLogged containsObject:cls]) {
                 [gBHSweepLogged addObject:cls];
-                BHLog(@"[BHRemove] removed %@", cls);
+                BHLog(@"[BHRemove] removed %@ (key=%@)", cls, gkey);
             }
+        } else if (root.hidden && (BHSweepHeartView(root) || BHSweepKeyboardHeart(root))) {
+            // REV14 §1.1 恢复对等分支：开关关时被 (b) 路径藏掉的心形要能恢复（只恢复心形，不碰蓝卡/会话卡）
+            root.hidden = NO;
+            BHLog(@"[BHRemove] heart restored (key=%@)", gkey);
         }
     }
     if (BHSweepHeartView(root) && root.hidden && ![gBHSweepLogged containsObject:@"BDPagView-heart-sync"]) {
@@ -383,7 +445,7 @@ static void BHSweepRouteProbes(UIView *host) {
         }
         if (BHSweepHeartView(sub) && BHSwitchEnabled(BHKeyNoChatHeart)) hit = YES;   // REV13 §1.6 独立 key
         if (BHSweepHeartView(sub) && !BHSwitchEnabled(BHKeyNoChatHeart) && sub.hidden) sub.hidden = NO;   // 开关关恢复
-        if (BHSweepKeyboardHeart(sub)) hit = YES;
+        if (BHSweepKeyboardHeart(sub) && BHSwitchEnabled(BHKeyNoChatHeart)) hit = YES;   // REV14 §1.1 爱心 key
         // REV12 §1.6：BDPagView 按 super 链在遍历时也判一次（didAddSubview 同步路径与 sweep 双保险）
         if ([cls isEqualToString:@"BDPagView"]) {
             R12PagHeartDidChangeSuperview(sub);
@@ -398,12 +460,15 @@ static void BHSweepRouteProbes(UIView *host) {
             BHChatKickHeaderRelayout();
         }
         if (hit) {
-            if (BHSwitchEnabled(BHKeyNoSessionCallCard)) {
+            // REV14 §1.2：按类走各自功能的 key
+            NSString *gkey = BHSweepGatingKey(cls, BHSweepHeartView(sub) || BHSweepKeyboardHeart(sub),
+                                              [cls isEqualToString:@"BDNewNavigationTitleView"]);
+            if (BHSwitchEnabled(gkey)) {
                 // REV6 §2.1：每次遍历都要重新设 hidden=YES —— 宿主会复位 disabled，去重只去重日志
                 sub.hidden = YES;
                 if (![gBHSweepLogged containsObject:cls]) {
                     [gBHSweepLogged addObject:cls];
-                    BHLog(@"[BHRemove] removed %@", cls);
+                    BHLog(@"[BHRemove] removed %@ (key=%@)", cls, gkey);
                 }
             } else if (sub.hidden) {
                 sub.hidden = NO;
@@ -419,7 +484,8 @@ static void BHSweepRouteProbes(UIView *host) {
 // ======================= REV8 §1.2 我的页结构诊断 =======================
 // REV7 死因：诊断嵌在 %ctor 的 1.0s + 再套 6.0s 定时器里，只在 dylib 加载后 ~7 秒跑一次；
 // App 启动落在身边页，那时几乎不可能已在“我的”页，于是只记一行 no mine collection 就永远停。
-// 本轮：判定放宽（容器类名或祖先链含 BDMine 即可，不要求已有 cell 子视图）+ 每 2 秒重试、命中即停、30 秒放弃。
+// REV14 §1.12：定时器时代已结束（REV13 已删）——探针实际是「安装即跑一次 + 每轮 sweep 走到我的页再跑」，
+// 次数有界：gBHMineProbeCount > 60 即停（见下方 BHRemoveSweepRunMineProbe 首行）。
 // REV13 §1.5：gBHMineProbeDone / gBHMineProbeTimer 两个定时器相关状态全删（探针每轮 sweep 都跑，次数有界：一次进页一条记录）
 static NSUInteger gBHMineProbeCount = 0;
 
@@ -520,6 +586,16 @@ static void BHProbeMineHeaderM2(void) {
 }
 
 
+// ===================== REV14 §1.7 爱心 (a) 状态层 =====================
+// 打法 (b) 原理上赢不了首帧（视图必须先加进层级再藏），想首帧无粉色只能让状态本身报“无心形”，
+// 宿主根本不建 PAG。这里只动 state getter（-soulmate_enable / -soulmate_stage1 / -soulmate_stage2），
+// 不碰任何 BDPagView 视图逻辑；(b) 路径保留作兜底。原版 F 轴函数体一律不抄。
+// REV14 §1.7(a)：状态 getter 的替换与安装搬到独立编译单元 BHRev14Soulmate.m（独立补丁模块）。
+// 这里只留只读探测（写 replacement 前先核存在性，符合 §3「先探后钩」）。
+static void BHProbeSoulmateState(void) {
+    BHR14ProbeSoulmateState();
+}
+
 // ===================== REV13 §1.10 P-H：列表项模型 KVC 取值（不是存在性）=====================
 // 做法：给 -[UICollectionView setDelegate:] 命中身边列表的容器登记其可见 cell 的 model 指针，
 // 逐字段读值并记分布（存在性 + 采样值 + 采样次数）。字段名只对照 Android 7.7.4 源码，类名一律不照抄。
@@ -613,12 +689,11 @@ static void BHProbeAll(void) {
     BHProbeSel(ub, @"UserBasic", @"soulmate_enable", NO);
     BHProbeSel(ub, @"UserBasic", @"soulmate_stage1", NO);
     BHProbeSel(ub, @"UserBasic", @"soulmate_stage2", NO);
-    Class pcs = NSClassFromString(@"BDPrivateChatSetingController");
-    BHProbeSel(pcs, @"BDPrivateChatSetingController", @"heartSwitchClick:", NO);
-    BHProbeSel(pcs, @"BDPrivateChatSetingController", @"viewDidAppear:", NO);
-    Class hsc = NSClassFromString(@"BDChatHeartSoulmateCell");
-    BHProbeSel(hsc, @"BDChatHeartSoulmateCell", @"layoutSubviews", NO);
+    // REV14 §1.9：这里原来还有 heartSwitchClick:（与 pj[] 重复）、viewDidAppear:、layoutSubviews 三行旧探测，
+    // 已删——心形状态层统一走 pj[]（11 项：9 个 fkj 代表 + 2 个心形）。
 
+    BHLog(@"[BHRemove] probe P-J: pj[] 11 items (9 fkj + 2 heart); pk[] 10 items");
+    BHProbeSoulmateState();   // REV14 §1.7 爱心 (a) 状态层存在性
     // ---- P-J（REV13 §1.10 重写）：剔除继承方法（viewDidLoad / layoutSubviews 一律不列），
     //      只留 fkj 真实方法与心形状态层；+/- 性质逐个写明（isClassMethod=YES 即 +）。
     struct { const char *cls; const char *sel; BOOL clsMethod; } pj[] = {

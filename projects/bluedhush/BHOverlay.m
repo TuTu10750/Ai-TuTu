@@ -10,7 +10,9 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R13-20261208";   // REV13 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074R14-20261208";   // REV14 §3 旧 tag 清零
+// REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
+#define BH_ENABLE_DUMP_BALL 1
 
 // REV8 §1.3：供其它翻译单元取当前 build tag（替代写死的旧文案）
 NSString *BHCurrentBuildTag(void) { return kBHBuildTag; }
@@ -574,7 +576,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyNoNearbyListAd, @"short": @"列表" },
                @{ @"key": BHKeyNoVisitorAd, @"short": @"访客" },
                @{ @"key": BHKeyCleanTabbar, @"short": @"底栏" },
-               // REV13 §1.7/§1.6：只加开关入口，不改面板结构（去广分类 9 项）
+               // REV13 §1.7/§1.6 + REV14 §1.2：只加开关入口，不改面板结构（去广分类 12 项：
+               // 开屏/身边/横幅/轮播/列表/访客/底栏/我的VIP/我的服务/通话/会话卡/爱心）
                @{ @"key": BHKeyNoMineVip, @"short": @"我的VIP" },
                @{ @"key": BHKeyNoMineService, @"short": @"我的服务" },
                @{ @"key": BHKeyNoCallModule, @"short": @"通话" },
@@ -965,7 +968,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
     NSInteger n = (NSInteger)items.count;
-    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // REV13：去广分类扩到 9 项，半径按 7 项以上走
+    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // REV13/REV14：去广分类 12 项，半径按 7 项以上走
     CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
 
     for (NSInteger i = 0; i < n; i++) {
@@ -1185,11 +1188,20 @@ static UIWindow *gBHTrailWindow = nil;
     // 071：关面板后 watchdog 不许复活 + 三击计数
     BOOL _panelClosedByUser;
     NSUInteger _panelGen;
-    NSUInteger _ballTapCount;
-    NSTimeInterval _ballTapLastTime;
-    NSTimeInterval _ballTapWindow;
-    NSTimeInterval _ballOpenDelay;
-    BOOL _ballOpenPending;
+    // REV14 §1.6：三击仲裁已删（_ballTapCount / _ballTapLastTime / _ballTapWindow / _ballOpenDelay / _ballOpenPending 全删）
+    CFAbsoluteTime _lastBallTapMs;      // REV14 §1.6 毫秒时间戳：上次点球
+    CFAbsoluteTime _lastPresentMs;      // 上次面板 present
+    CFAbsoluteTime _lastCloseMs;        // 上次面板 close
+    CFAbsoluteTime _panelOpenBeginMs;    // REV14 §1.6 openPanel 开始时刻（算 begin->ok 用）
+    BOOL _panelJustOpened;              // REV14 §1.6 防抖：present 后 0.5s 内忽略关闭动作
+#if BH_ENABLE_DUMP_BALL
+    // REV14 §1.13：独立取证球（调试脚手架，不是用户功能）——与主球完全独立
+    UIWindow *_dumpWindow;
+    UIView *_dumpBall;
+    UILabel *_dumpLabel;
+    CGPoint _dumpCenter;
+    BOOL _dumpDragging;
+#endif
 }
 
 + (void)install {
@@ -1256,6 +1268,10 @@ static UIWindow *gBHTrailWindow = nil;
     [host addSubview:_ball];
     [_ball startBreathing];
 
+#if BH_ENABLE_DUMP_BALL
+    [self setupDumpBallInScene:scene fallbackHost:host usingWindow:usingWindow];
+#endif
+
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     // 068：默认参数会扣住 UIControl 的 touchesBegan，且不允许与轨迹 LP0 同时识别（球拖不动）
     pan.cancelsTouchesInView = NO;
@@ -1266,10 +1282,8 @@ static UIWindow *gBHTrailWindow = nil;
     // 070：三击入口球 → 视图层级 dump（面板关闭时），与点按/按压/拖动不冲突
     // 072：三击改“延迟开面板”仲裁——第 1 下不立刻开面板，等 0.35s 窗口；
     // 窗口内累计 ≥3 下 → 直接 dump（面板一次都不开）；只 1 下 → 窗口结束再开面板。
-    _ballTapCount = 0;
-    _ballTapLastTime = 0.0;
-    _ballTapWindow = 1.5;      // 三击容限：1.5 秒内累计 3 下都算
-    _ballOpenDelay = 0.35;     // 单下点球：延迟 0.35s 才开面板（手感基本无感）
+    // REV14 §1.6：三击仲裁（1.5s 窗口 + 0.35s 延迟）已删——单击即开/关，不再等仲裁；
+    // 真机实测：点球到 present 1.85s（0.35 + 1.5 窗口）是延迟主因，删后走 ballDoBounceAndOpen 的 0.45s 回弹。
     [_ball addTarget:self action:@selector(ballTouchDown:) forControlEvents:UIControlEventTouchDown];
     [_ball addTarget:self action:@selector(ballTouchUpInside:) forControlEvents:UIControlEventTouchUpInside];
     [_ball addTarget:self action:@selector(ballTouchUpOutside:) forControlEvents:UIControlEventTouchUpOutside];
@@ -1304,6 +1318,11 @@ static UIWindow *gBHTrailWindow = nil;
     [BHRemove install];
     [BHRemoveSweep install];   // 074 REV4：第二种杀法（普通 UIView 目标，有界遍历）
 
+#if BH_ENABLE_DUMP_BALL
+    BHLog(@"dumpball: frame=%@ center=%@ (main ball center=%@, distance=%.1f)",
+          _dumpWindow ? NSStringFromCGRect(_dumpWindow.frame) : @"nil", NSStringFromCGPoint(_dumpCenter),
+          NSStringFromCGPoint(_ballCenter), hypot(_dumpCenter.x - _ballCenter.x, _dumpCenter.y - _ballCenter.y));
+#endif
     BHLog(@"build=%@", kBHBuildTag);
     BHLog(@"log=%@", BHLogFilePath());
 }
@@ -1407,6 +1426,101 @@ static UIWindow *gBHTrailWindow = nil;
 // ============================================================
 // 070：视图层级 dump（三击入口球，面板关闭时）——只为去广拿类名证据
 // ============================================================
+#if BH_ENABLE_DUMP_BALL
+// REV14 §1.13：独立取证球 —— 红色 40pt 圆 + 下方「取证」小标签，默认右下角，单击立即 dump。
+// 与主球完全独立：独立窗口、独立位置 key（BHDumpBallCenterX/Y）、独立手势、独立 tap 处理；
+// 不进面板球阵、不开面板、不触发 watchdog；开关全关时仍可导 dump。
+- (void)setupDumpBallInScene:(UIWindowScene *)scene fallbackHost:(UIView *)host usingWindow:(BOOL)usingWindow {
+    CGRect screen = [UIScreen mainScreen].bounds;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    CGFloat dx = [defaults doubleForKey:@"BHDumpBallCenterX"];
+    CGFloat dy = [defaults doubleForKey:@"BHDumpBallCenterY"];
+    if (dx <= 0.0 || dy <= 0.0) {
+        dx = CGRectGetWidth(screen) - 72.0;      // 默认右下角，与主球默认位置（x=W-38, y=0.42H+28）错开
+        dy = CGRectGetHeight(screen) - 74.0;
+    }
+    _dumpCenter = CGPointMake(MIN(MAX(dx, 24.0), CGRectGetWidth(screen) - 24.0),
+                              MIN(MAX(dy, 24.0), CGRectGetHeight(screen) - 24.0));
+
+    UIView *hostView = nil;
+    if (scene) {
+        UIWindow *w = [[UIWindow alloc] initWithWindowScene:scene];
+        w.frame = CGRectMake(_dumpCenter.x - 20.0, _dumpCenter.y - 20.0, 40.0, 40.0);
+        w.windowLevel = UIWindowLevelAlert + 2.0;      // 比主球窗口高一层，永远点得到
+        w.backgroundColor = [UIColor clearColor];
+        w.rootViewController = [[UIViewController alloc] init];
+        w.rootViewController.view.backgroundColor = [UIColor clearColor];
+        [w setHidden:NO];
+        _dumpWindow = w;
+        hostView = w.rootViewController.view;
+    } else {
+        hostView = usingWindow ? gBHWindow.rootViewController.view : host;
+    }
+    if (!hostView) return;
+
+    _dumpBall = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 40, 40)];
+    _dumpBall.backgroundColor = [UIColor colorWithRed:0.86 green:0.15 blue:0.15 alpha:0.92];
+    _dumpBall.layer.cornerRadius = 20.0;
+    _dumpBall.layer.borderWidth = 2.0;
+    _dumpBall.layer.borderColor = [UIColor whiteColor].CGColor;
+    _dumpBall.accessibilityLabel = @"BluedHush 取证球";
+    _dumpBall.userInteractionEnabled = YES;
+    if (_dumpWindow) _dumpBall.center = CGPointMake(20.0, 20.0);
+    else _dumpBall.center = _dumpCenter;
+    [hostView addSubview:_dumpBall];
+
+    // 「取证」小标签挂在球下方
+    _dumpLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 40.0, 40.0, 14.0)];
+    _dumpLabel.text = @"取证";
+    _dumpLabel.font = [UIFont boldSystemFontOfSize:9.0];
+    _dumpLabel.textColor = [UIColor whiteColor];
+    _dumpLabel.textAlignment = NSTextAlignmentCenter;
+    _dumpLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    _dumpLabel.layer.cornerRadius = 4.0;
+    _dumpLabel.layer.masksToBounds = YES;
+    _dumpLabel.userInteractionEnabled = NO;
+    [_dumpBall addSubview:_dumpLabel];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dumpBallTapped:)];
+    tap.numberOfTapsRequired = 1;
+    [_dumpBall addGestureRecognizer:tap];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dumpBallPan:)];
+    pan.cancelsTouchesInView = NO;
+    pan.delaysTouchesBegan = NO;
+    [_dumpBall addGestureRecognizer:pan];
+    [tap requireGestureRecognizerToFail:pan];   // 拖动优先，不让 tap 抢走
+}
+
+- (void)dumpBallTapped:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    BHLog(@"dumpball: tapped -> dump");
+    [self dumpViewHierarchy];
+}
+
+- (void)dumpBallPan:(UIPanGestureRecognizer *)pan {
+    UIView *ref = _dumpWindow ? _dumpWindow : _dumpBall.superview;
+    if (!ref) return;
+    if (pan.state == UIGestureRecognizerStateBegan) { _dumpDragging = YES; }
+    CGPoint t = [pan translationInView:ref];
+    [pan setTranslation:CGPointZero inView:ref];
+    CGPoint base = _dumpWindow ? _dumpWindow.center : _dumpBall.center;
+    CGPoint nc = CGPointMake(base.x + t.x, base.y + t.y);
+    CGRect screen = [UIScreen mainScreen].bounds;
+    nc.x = MIN(MAX(nc.x, 24.0), CGRectGetWidth(screen) - 24.0);
+    nc.y = MIN(MAX(nc.y, 24.0), CGRectGetHeight(screen) - 24.0);
+    _dumpCenter = nc;
+    if (_dumpWindow) _dumpWindow.center = nc; else _dumpBall.center = nc;
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        _dumpDragging = NO;
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        [defaults setDouble:_dumpCenter.x forKey:@"BHDumpBallCenterX"];   // 独立 key，不碰主球
+        [defaults setDouble:_dumpCenter.y forKey:@"BHDumpBallCenterY"];
+        [defaults synchronize];
+        BHLog(@"dumpball: moved to %@ (main ball %@ 未动)", NSStringFromCGPoint(_dumpCenter), NSStringFromCGPoint(_ballCenter));
+    }
+}
+#endif
+
 - (NSString *)viewDumpPath {
     NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *dir = docs.firstObject;
@@ -1429,7 +1543,6 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)dumpViewHierarchy {
-    _ballOpenPending = NO; // 072：三击已命中，取消任何排队的开面板
     if (_panel) {
         BHLog(@"dump: panel open, closing before dump");
         [_panel closeAll];
@@ -1475,53 +1588,12 @@ static UIWindow *gBHTrailWindow = nil;
     _ballPressed = NO;
     _pressing = NO;
 
-    // 072：tap 仲裁——回弹照旧，但“开面板”延后到窗口落定后再决定
-    NSTimeInterval now = CACurrentMediaTime();
-    if (now - _ballTapLastTime > _ballTapWindow) _ballTapCount = 0;
-    _ballTapLastTime = now;
-    _ballTapCount += 1;
-    NSUInteger count = _ballTapCount;
-    BHLog(@"ball tap count=%lu panel=%@", (unsigned long)count, _panel ? @"yes" : @"no");
-
-    // 回弹动画立即播（手感不变）
+    // REV14 §1.6/§1.13：三击仲裁与三击取证全部删除——单击直通，不再等任何窗口。
+    // 取证的活全给独立取证球（§1.13），主球上不再有任何取证路径。
+    _lastBallTapMs = CACurrentMediaTime();
+    BHLog(@"ball tap t=%.3f panel=%@", _lastBallTapMs, _panel ? @"yes" : @"no");
     [self ballPlayBounce:NO];
-
-    if (count >= 3) {
-        _ballTapCount = 0;
-        _ballOpenPending = NO;
-        BHLog(@"ball triple tap -> dump");
-        [self dumpViewHierarchy];
-        return;
-    }
-    if (_ballOpenPending) return; // 已排队，等窗口结束
-    _ballOpenPending = YES;
-    NSUInteger token = _panelGen; // 用世代号兼作 token（不参与面板创建，仅用于识别过期排队）
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_ballOpenDelay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        BHOverlay *ss = weakSelf;
-        if (!ss) return;
-        if (!ss->_ballOpenPending) return;
-        if (ss->_ballTapCount >= 3) return;
-        // 窗口内又来了第 2/3 下：等 tap 窗口（1.5s）结束后再判定
-        NSTimeInterval left = ss->_ballTapWindow - (CACurrentMediaTime() - ss->_ballTapLastTime);
-        if (left > 0.02) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(left * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                BHOverlay *s2 = weakSelf;
-                if (!s2 || !s2->_ballOpenPending) return;
-                s2->_ballOpenPending = NO;
-                if (s2->_ballTapCount >= 3) return;
-                s2->_ballTapCount = 0;
-                [s2 ballDoBounceAndOpen];
-            });
-            return;
-        }
-        ss->_ballOpenPending = NO;
-        ss->_ballTapCount = 0;
-        [ss ballDoBounceAndOpen];
-        (void)token;
-    });
+    [self ballDoBounceAndOpen];
 }
 
 // 072：只播回弹（不开面板），供 tap 仲裁复用
@@ -1543,6 +1615,12 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)ballDoBounceAndOpen {
+    // REV14 §1.6 防抖：present 后 0.5 秒内忽略重复切换（排队的关闭动作过期即丢）
+    CFAbsoluteTime nowMs = CACurrentMediaTime();
+    if (_panelJustOpened && _lastPresentMs > 0 && (nowMs - _lastPresentMs) < 0.5) {
+        BHLog(@"open: debounced (%.3fs after present)", nowMs - _lastPresentMs);
+        return;
+    }
     if (_panel) {
         [self ballCancelPress];
         return;
@@ -1735,7 +1813,11 @@ static UIWindow *gBHTrailWindow = nil;
 
 - (void)openPanel {
     if (_panel) return; // 067：单一打开路径守卫，一次点按只执行一次
-    [self logCandidates];
+#if DEBUG
+    [self logCandidates];   // REV14 §1.6：10 个 window 的枚举日志只在 DEBUG 记，release 不再每开一次刷一行
+#endif
+    _panelOpenBeginMs = CACurrentMediaTime();
+    BHLog(@"present: begin t=%.3f (tap->open %.3fs)", _panelOpenBeginMs, _lastBallTapMs > 0 ? (_panelOpenBeginMs - _lastBallTapMs) : -1.0);
     UIWindow *host = [self bhHostWindow];
     [self refreshTrailHostObservers:host];
     if (host) {
@@ -1788,15 +1870,15 @@ static UIWindow *gBHTrailWindow = nil;
         [self abortPanelAndMaybeFallback];
         return;
     }
+    _lastPresentMs = CACurrentMediaTime();
+    _panelJustOpened = YES;
+    BHLog(@"present: ok t=%.3f (begin->ok %.3fs)", _lastPresentMs, _lastPresentMs - _panelOpenBeginMs);
 
     __weak typeof(self) weakSelf2 = self;
+    // REV14 §1.6：原 +0.3s recheck 与 +0.5s log 两次 dispatch 合并为一次（保留 recheck，log 并进 recheck 行）
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [weakSelf2 recheckPanelAfterDelay:gen];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [weakSelf2 logPanelState:@"+0.5s"];
     });
 }
 
@@ -1893,7 +1975,10 @@ static UIWindow *gBHTrailWindow = nil;
     BOOL frameOK = !_usingWindow || CGRectEqualToRect(gBHWindow.frame,
         CGRectMake(_ballCenter.x - 28.0, _ballCenter.y - 28.0, 56.0, 56.0));
     if (_panel == nil && _panel.superview == nil && frameOK) {
-        BHLog(@"closed: ok");
+        _lastCloseMs = CACurrentMediaTime();
+        _panelJustOpened = NO;
+        BHLog(@"closed: ok t=%.3f (present->close %.3fs)", _lastCloseMs,
+              _lastPresentMs > 0 ? (_lastCloseMs - _lastPresentMs) : -1.0);
     } else {
         BHLog(@"closed: INCOMPLETE panel=%@ superview=%@ frame=%@",
               _panel ? @"yes" : @"nil",
