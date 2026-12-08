@@ -33,6 +33,33 @@ static NSMutableSet<NSString *> *gBHSweepLogged = nil;
 
 // REV6 §4.1：粉色心形所在 BDPagView —— 必须「父链里有聊天窗口根视图」+ 位置 (378,100)，不许全窗杀 BDPagView
 // （同窗口另有 BDPagView @382,2.5，位置不同，不会误杀）
+// REV12 §1.6 打法 (b)：在 BDPagView 加进层级的瞬间按 super 链判断并藏（不等任何定时器）。
+// 只认两处：顶栏容器里的 @378,100 与输入框 HPGrowingTextView 里的 @382,2.5。
+static void R12PagHeartDidChangeSuperview(UIView *v) {
+    if (!v) return;
+    CGRect f = v.frame;
+    BOOL top = fabs(f.origin.x - 378.0) < 6.0 && fabs(f.origin.y - 100.0) < 6.0;
+    BOOL kb  = fabs(f.origin.x - 382.0) < 4.0 && fabs(f.origin.y - 2.5) < 4.0;
+    if (!top && !kb) return;
+    if (!BHSwitchEnabled(BHKeyNoDatingBanner)) return;
+    // super 链限定，避免误伤身边 6 处装饰 PAG
+    NSMutableArray *chain = [NSMutableArray array];
+    UIView *p = v.superview;
+    int guard = 0;
+    BOOL inChat = NO;
+    while (p && guard++ < 30) {
+        NSString *cls = NSStringFromClass([p class]);
+        [chain addObject:cls];
+        if (kb && [cls containsString:@"HPGrowingTextView"]) inChat = YES;
+        if (top && ([cls hasPrefix:@"BDChat"] || [cls isEqualToString:@"BDSecurityView"] || [cls isEqualToString:@"BDMessageTableView"])) inChat = YES;
+        p = p.superview;
+    }
+    if (!inChat) return;
+    v.hidden = YES;
+    BHLog(@"[BHRemove] heart hidden (lifecycle) %@ super=%@", kb ? @"@382,2.5" : @"@378,100",
+          [chain.firstObject length] ? chain.firstObject : @"nil");
+}
+
 static BOOL BHSweepHeartView(UIView *v) {
     if (![NSStringFromClass([v class]) isEqualToString:@"BDPagView"]) return NO;
     CGRect f = v.frame;
@@ -77,7 +104,7 @@ static void BHSweepFixNearbyHeader(UIView *header) {
                     if ([[nested indexPathForCell:vc] isEqual:rip]) { c = vc; break; }
                 }
                 if (c && !c.hidden) ch += (c.frame.size.height > 1.0 ? c.frame.size.height : nested.rowHeight);
-                else ch += nested.rowHeight;   // 未建好的按默认行高计
+                else if (!c) ch += nested.rowHeight;   // REV12 §1.7：仅未建好的按 rowHeight；hidden 行计 0
             }
         }
     }
@@ -115,7 +142,9 @@ static void BHSweepFixNearbyHeader(UIView *header) {
     hf.size.height = contentH;
     header.frame = hf;
     outer.tableHeaderView = header;
-    BHLog(@"[BHRemove] nearby header fixed: nestedY=0 nestedH=%.1f headerH=%.1f", ch, contentH);
+    // REV12 §1.7：记实测值（不是计算值），把 67 的构成算清楚
+    BHLog(@"[BHRemove] nearby header fixed: nestedH=%.1f headerH=%.1f rowH=%.1f contentSize=%@ nested.frame=%@",
+          ch, contentH, nested.rowHeight, NSStringFromCGSize(nested.contentSize), NSStringFromCGRect(nested.frame));
 }
 
 // ===== REV9 §1.5：我的页 header 收缩 =====
@@ -254,12 +283,12 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
             }
         }];
         (void)r10timer;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ BHProbeMineHeaderM2(); });   // REV10 §1.3 P-B
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ BHProbeMineVC(); });         // REV10 §1.4 P-C
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ BHProbeAll(); });            // REV10 §1.6–1.12
+        // REV12 §1.11：删掉 +9/+9.5/+10 秒三处 dispatch_after；改成「安装即跑一次」+ 每次进页再跑（见 sweepNow 里的按页分流）
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BHProbeMineHeaderM2();
+            BHProbeMineVC();
+            BHProbeAll();
+        });
         BHRemoveSweepStartMineProbe();   // REV8 §1.2：每 2s 重试，命中即停
         BHLog(@"[BHRemove] sweep installed (%@: didAddSubview throttled 0.5s + activate + install-now)", BHCurrentBuildTag());
         // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
@@ -345,6 +374,11 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         }
         if (BHSweepHeartView(sub)) hit = YES;
         if (BHSweepKeyboardHeart(sub)) hit = YES;
+        // REV12 §1.6：BDPagView 按 super 链在遍历时也判一次（didAddSubview 同步路径与 sweep 双保险）
+        if ([cls isEqualToString:@"BDPagView"]) {
+            R12PagHeartDidChangeSuperview(sub);
+            if (sub.hidden) hit = NO;   // 已被生命周期判定藏掉，不用走通用开关
+        }
         if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
         if ([cls isEqualToString:@"BDNearbyHeaderView"]) BHSweepFixNearbyHeader(sub);   // REV9 §1.1
         if ([cls isEqualToString:@"BDMineHeaderView3"]) BHSweepFixMineHeader(sub);      // REV9 §1.5
@@ -463,17 +497,8 @@ static void BHProbeMineHeaderM2(void) {
     if (!c) { BHLog(@"[BHRemove] P-B: BDMineHeaderView3 absent"); return; }
     BHLog(@"[BHRemove] P-B: BDMineHeaderView3 exists");
 
-    SEL sClassHeight = NSSelectorFromString(@"vipCardHeight");
-    Method mClassHeight = class_getClassMethod(c, sClassHeight);
-    BHLog(@"[BHRemove] P-B: +vipCardHeight %@", mClassHeight ? @"exists" : @"absent");
-    if (mClassHeight) {
-        @try {
-            IMP imp = method_getImplementation(mClassHeight);
-            CGFloat v = ((CGFloat (*)(id, SEL))imp)((id)c, sClassHeight);
-            BHLog(@"[BHRemove] P-B: +vipCardHeight baseline=%.1f", v);
-        } @catch (__unused NSException *e) { BHLog(@"[BHRemove] P-B: +vipCardHeight call threw"); }
-    }
-
+    // REV12 §1.11 L-h：+vipCardHeight 的直接 IMP 调用已删（@try 防不住 EXC_BAD_ACCESS）；
+    // 基线改由 M-2 的 hook 后入口日志采（见 BHRemoveDelegatePatch.m 的 M-2 entry 行）。
     SEL sInstHeight = NSSelectorFromString(@"vipCardHeight");
     Method mInstHeight = class_getInstanceMethod(c, sInstHeight);
     BHLog(@"[BHRemove] P-B: -vipCardHeight %@", mInstHeight ? @"exists" : @"absent");
