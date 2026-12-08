@@ -203,7 +203,7 @@ static void bh_setCollDelegate(id self, SEL _cmd, id delegate) {
 // REV9 §1.3：判据改成“header 内除菜单/提示外只剩目标卡” —— 不依赖卡片瞬时 hidden（宿主会重建、hidden 会翻转）。
 // 只要 header 存在、且它的直接子视图里除 BDTipViewContainer / BDSessionListMenuView 之外，
 // 剩下的可见内容全部属于目标卡类（BDSessionCallLiveCardView / ItemCell），就算“内容为空”。
-static BOOL BHChatHeaderContentEmpty(void) {
+BOOL BHChatHeaderContentEmpty(void) {
     UIWindow *host = nil;
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
         if (![sc isKindOfClass:[UIWindowScene class]] ||
