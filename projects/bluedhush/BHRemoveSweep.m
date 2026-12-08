@@ -20,6 +20,10 @@
 extern void BHLog(NSString *fmt, ...);
 void BHRemoveSweepRunMineProbe(void);
 void BHChatKickHeaderRelayout(void);
+BOOL BHChatHeaderContentEmpty(void);
+static void BHProbeMineHeaderM2(void);
+static void BHProbeMineVC(void);
+static void BHProbeAll(void);
 static void BHRemoveSweepStartMineProbe(void);
 NSString *BHCurrentBuildTag(void);
 
@@ -197,9 +201,12 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         } else {
             BHLog(@"[BHRemove] probe BDVIPPrivilegeConfigModel: absent");
         }
-        // REV9 §1.8：只读探测第三处 BDPagView @382,2.5（HPGrowingTextView 输入框内），不改隐藏逻辑
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
+        // REV10 §1.5：第三处 BDPagView @382,2.5 探测改为「每 2 秒重试、命中即停」，并读 PAG 资源名
+        //（REV9 的 8 秒一次性探测在 Arue 还在身边页时永远探不到键盘里的实例）
+        __block NSInteger r10ticks = 0;
+        __block NSTimer *r10timer = nil;
+        r10timer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+            if (++r10ticks > 30) { [t invalidate]; return; }
             UIWindow *host = nil;
             for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
                 if (![sc isKindOfClass:[UIWindowScene class]] ||
@@ -217,13 +224,36 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
                     if (fabs(f.origin.x - 382.0) < 4.0 && fabs(f.origin.y - 2.5) < 4.0) {
                         NSString *sup = v.superview ? NSStringFromClass([v.superview class]) : @"nil";
                         NSString *sup2 = (v.superview && v.superview.superview) ? NSStringFromClass([v.superview.superview class]) : @"nil";
-                        BHLog(@"[BHRemove] probe BDPagView@382,2.5: super=%@ super2=%@ hidden=%d size=%@",
-                              sup, sup2, v.hidden, NSStringFromCGRect(f));
+                        // 读 PAG 资源名：PAGView 子视图的 filePath / 或 KVC 取 pagFile
+                        NSString *res = @"unknown";
+                        for (UIView *pv in v.subviews) {
+                            if ([NSStringFromClass([pv class]) containsString:@"PAGView"]) {
+                                @try {
+                                    id f1 = [pv valueForKey:@"filePath"];
+                                    if ([f1 isKindOfClass:[NSString class]] && [(NSString *)f1 length]) { res = f1; break; }
+                                } @catch (__unused NSException *e) {}
+                                @try {
+                                    id f2 = [pv valueForKey:@"pagFile"];
+                                    if (f2) { res = [f2 description]; break; }
+                                } @catch (__unused NSException *e) {}
+                            }
+                        }
+                        BHLog(@"[BHRemove] probe BDPagView@382,2.5: super=%@ super2=%@ hidden=%d size=%@ res=%@",
+                              sup, sup2, v.hidden, NSStringFromCGRect(f), res);
+                        [t invalidate];
+                        return;
                     }
                 }
-                for (UIView *s in v.subviews) [st addObject:s];
+                for (UIView *sv in v.subviews) [st addObject:sv];
             }
-        });
+        }];
+        (void)r10timer;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ BHProbeMineHeaderM2(); });   // REV10 §1.3 P-B
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ BHProbeMineVC(); });         // REV10 §1.4 P-C
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ BHProbeAll(); });            // REV10 §1.6–1.12
         BHRemoveSweepStartMineProbe();   // REV8 §1.2：每 2s 重试，命中即停
         BHLog(@"[BHRemove] sweep installed (%@: didAddSubview throttled 0.5s + activate + install-now)", BHCurrentBuildTag());
         // REV6 §3.1：安装时立即全量遍历一次，不等 didAddSubview/activate 通知（深圳冷启动闪、切页闪现都是第一轮遍历太晚）
@@ -256,7 +286,11 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         [gBHSweepLogged addObject:@"BDPagView-heart-sync"];
         BHLog(@"[BHRemove] removed BDPagView (heart, sync on didAddSubview)");   // REV9 §1.7 首帧同步藏的证据行
     }
-    if ([cls containsString:@"BDSessionCallLiveCardView"]) BHChatKickHeaderRelayout();   // REV9 §1.3/1.4
+    // REV10 §1.2：kick 必须带双条件门（开关 + 内容判空），否则开关关了 header 也被压 0
+    if ([cls containsString:@"BDSessionCallLiveCardView"] &&
+        BHSwitchEnabled(BHKeyNoDatingBanner) && BHChatHeaderContentEmpty()) {
+        BHChatKickHeaderRelayout();
+    }
     for (UIView *sub in root.subviews) [self inspectSubtree:sub depth:depth + 1];
 }
 
@@ -308,7 +342,11 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
         if ([cls isEqualToString:@"NewKeyBoard"]) hit = NO;
         if ([cls isEqualToString:@"BDNearbyHeaderView"]) BHSweepFixNearbyHeader(sub);   // REV9 §1.1
         if ([cls isEqualToString:@"BDMineHeaderView3"]) BHSweepFixMineHeader(sub);      // REV9 §1.5
-        if ([cls containsString:@"BDSessionCallLiveCardView"]) BHChatKickHeaderRelayout();   // REV9 §1.3
+        // REV10 §1.2：同上，双条件门
+        if ([cls containsString:@"BDSessionCallLiveCardView"] &&
+            BHSwitchEnabled(BHKeyNoDatingBanner) && BHChatHeaderContentEmpty()) {
+            BHChatKickHeaderRelayout();
+        }
         if (hit) {
             if (BHSwitchEnabled(BHKeyNoDatingBanner)) {
                 // REV6 §2.1：每次遍历都要重新设 hidden=YES —— 宿主会复位 disabled，去重只去重日志
@@ -408,4 +446,141 @@ static void BHRemoveSweepStartMineProbe(void) {
             if (!gBHMineProbeDone) BHLog(@"[BHRemove] mine probe: gave up after 30s");
         }
     }];
+}
+
+
+// ===================== REV10 P-B：我的页 header M-2 五方法只读探测 =====================
+// 只记存在性 + 返回值基线 + hidden 变化，不改行为。存在性三档写进结果文件；
+// 存在才在下一轮按 F 轴行为实现（vipCardHeight 返 0.0 / updateVipCardHidden 参数改写 / updateVipCard 藏 vipHeaderView）。
+static void BHProbeMineHeaderM2(void) {
+    Class c = NSClassFromString(@"BDMineHeaderView3");
+    if (!c) { BHLog(@"[BHRemove] P-B: BDMineHeaderView3 absent"); return; }
+    BHLog(@"[BHRemove] P-B: BDMineHeaderView3 exists");
+
+    SEL sClassHeight = NSSelectorFromString(@"vipCardHeight");
+    Method mClassHeight = class_getClassMethod(c, sClassHeight);
+    BHLog(@"[BHRemove] P-B: +vipCardHeight %@", mClassHeight ? @"exists" : @"absent");
+    if (mClassHeight) {
+        @try {
+            IMP imp = method_getImplementation(mClassHeight);
+            CGFloat v = ((CGFloat (*)(id, SEL))imp)((id)c, sClassHeight);
+            BHLog(@"[BHRemove] P-B: +vipCardHeight baseline=%.1f", v);
+        } @catch (__unused NSException *e) { BHLog(@"[BHRemove] P-B: +vipCardHeight call threw"); }
+    }
+
+    SEL sInstHeight = NSSelectorFromString(@"vipCardHeight");
+    Method mInstHeight = class_getInstanceMethod(c, sInstHeight);
+    BHLog(@"[BHRemove] P-B: -vipCardHeight %@", mInstHeight ? @"exists" : @"absent");
+
+    SEL sUpdHidden = NSSelectorFromString(@"updateVipCardHidden:");
+    Method mUpdHidden = class_getInstanceMethod(c, sUpdHidden);
+    BHLog(@"[BHRemove] P-B: -updateVipCardHidden: %@", mUpdHidden ? @"exists" : @"absent");
+
+    SEL sUpdCard = NSSelectorFromString(@"updateVipCard");
+    Method mUpdCard = class_getInstanceMethod(c, sUpdCard);
+    BHLog(@"[BHRemove] P-B: -updateVipCard %@", mUpdCard ? @"exists" : @"absent");
+
+    SEL sLayout = NSSelectorFromString(@"layoutSubviews");
+    Method mLayout = class_getInstanceMethod(c, sLayout);
+    BHLog(@"[BHRemove] P-B: -layoutSubviews %@", mLayout ? @"exists" : @"absent");
+}
+
+
+// ===================== REV10 P-C：我的页 VC2/VC3 三件套只读探测 =====================
+// 只记存在性 + 各 indexPath 的 CGSize 基线，不改行为。
+static void BHProbeMineVC(void) {
+    NSArray *names = @[@"BDMineViewController2", @"BDMineViewController3"];
+    for (NSString *n in names) {
+        Class c = NSClassFromString(n);
+        if (!c) { BHLog(@"[BHRemove] P-C: %@ absent", n); continue; }
+        BHLog(@"[BHRemove] P-C: %@ exists", n);
+        SEL sSize = NSSelectorFromString(@"collectionView:layout:sizeForItemAtIndexPath:");
+        SEL sNum  = NSSelectorFromString(@"collectionView:numberOfItemsInSection:");
+        SEL sCell = NSSelectorFromString(@"collectionView:cellForItemAtIndexPath:");
+        BHLog(@"[BHRemove] P-C: %@ sizeForItem=%@ numberOfItems=%@ cellForItem=%@",
+              n,
+              class_getInstanceMethod(c, sSize) ? @"exists" : @"absent",
+              class_getInstanceMethod(c, sNum)  ? @"exists" : @"absent",
+              class_getInstanceMethod(c, sCell) ? @"exists" : @"absent");
+    }
+}
+
+
+// ===================== REV10 P-A..P-K 只读探测（全部只记存在性 / 返回值，不改行为）=====================
+static void BHProbeSel(Class c, NSString *clsName, NSString *selName, BOOL isClassMethod) {
+    if (!c) { BHLog(@"[BHRemove] probe %@: class absent", clsName); return; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = isClassMethod ? class_getClassMethod(c, sel) : class_getInstanceMethod(c, sel);
+    BHLog(@"[BHRemove] probe %@ %@: %@", clsName, selName, m ? @"exists" : @"absent");
+}
+
+static void BHProbeAll(void) {
+    // ---- P-A：M-1 聊天卡数据层 ----
+    Class svc = NSClassFromString(@"BDSessionViewController");
+    BHProbeSel(svc, @"BDSessionViewController", @"setAllSessions:", NO);
+    Class anyCls = NSClassFromString(@"BDSessionViewController");
+    BHProbeSel(anyCls, @"BDSessionViewController", @"p_insertRecommendUserModelsIfNeeded", NO);
+    BHProbeSel(anyCls, @"BDSessionViewController", @"p_insertRecommendUserModelIfNeeded", NO);
+
+    // ---- P-D：M-4 身边 TopFixCall 门控 ----
+    Class topFix = NSClassFromString(@"BDNearbyTopFixView");
+    BHProbeSel(topFix, @"BDNearbyTopFixView", @"p_shouldDisplayCallModule", NO);
+    BHProbeSel(topFix, @"BDNearbyTopFixView", @"p_shouldShowCallModule", NO);
+
+    // ---- P-E：M-5 聊天 header 第二组 ----
+    Class hdr = NSClassFromString(@"BDSessionListHeader1");
+    BHProbeSel(hdr, @"BDSessionListHeader1", @"preferredHeight", YES);
+    BHProbeSel(hdr, @"BDSessionListHeader1", @"preferredHeightForCallSection:liveSection:items:", YES);
+    BHProbeSel(hdr, @"BDSessionListHeader1", @"p_contentHeight", NO);
+    BHProbeSel(hdr, @"BDSessionListHeader1", @"p_baseHeaderHeight", NO);
+    BHProbeSel(svc, @"BDSessionViewController", @"p_sessionCallLiveHeaderIfNeeded", NO);
+
+    // ---- P-F：M-6 SuperCall 展示入口 ----
+    Class v4 = NSClassFromString(@"BDSuperCallBannerView4");
+    BHProbeSel(v4, @"BDSuperCallBannerView4", @"showNsnofyView", NO);
+    Class v3 = NSClassFromString(@"_TtC5Blued22BDSuperCallBannerView3");
+    BHProbeSel(v3, @"BDSuperCallBannerView3", @"showNsnofyView", NO);
+
+    // ---- P-G：§1.1 备选（执行器先于取值器）----
+    Class ctl = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
+    BHProbeSel(ctl, @"BDNearbyMakeFriendsSubPageController", @"synchronizeTopHeaderWithHeight:", NO);
+    BHProbeSel(topFix, @"BDNearbyTopFixView", @"p_topHeight", NO);
+
+    // ---- P-I：soulmate 状态层（只探不实现）----
+    Class gjim = NSClassFromString(@"GJIMSessionService");
+    BHProbeSel(gjim, @"GJIMSessionService",
+               @"setSoulmate_enable:soulmate_stage1:soulmate_stage2:soulmate_type:byToken:", NO);
+    Class ub = NSClassFromString(@"UserBasic");
+    BHProbeSel(ub, @"UserBasic", @"soulmate_enable", NO);
+    BHProbeSel(ub, @"UserBasic", @"soulmate_stage1", NO);
+    BHProbeSel(ub, @"UserBasic", @"soulmate_stage2", NO);
+    Class pcs = NSClassFromString(@"BDPrivateChatSetingController");
+    BHProbeSel(pcs, @"BDPrivateChatSetingController", @"heartSwitchClick:", NO);
+    BHProbeSel(pcs, @"BDPrivateChatSetingController", @"viewDidAppear:", NO);
+    Class hsc = NSClassFromString(@"BDChatHeartSoulmateCell");
+    BHProbeSel(hsc, @"BDChatHeartSoulmateCell", @"layoutSubviews", NO);
+
+    // ---- P-J：其余 10 组 fkj 方法 7.50.3 存在性（只探不改）----
+    // Hook 1/2/3/5/6/8/9/10/11/12 的代表方法（fkj 原文方法名）
+    struct { const char *cls; const char *sel; BOOL clsMethod; } pj[] = {
+        {"BDChatMessageManager", "handleReceiveMessage:", NO},
+        {"BDMessageViewController", "setContent:", NO},
+        {"BDNearbyBViewController", "viewDidLoad", NO},
+        {"BDNearbyTopFixView", "layoutSubviews", NO},
+        {"BDNearbyTopFixCallTableViewCell", "layoutSubviews", NO},
+        {"BDMineViewController3", "collectionView:numberOfItemsInSection:", NO},
+        {"BDSessionViewController", "viewDidLoad", NO},
+        {"BDChatImageCell", "layoutSubviews", NO},
+        {"BDChatVideoCell", "layoutSubviews", NO},
+        {"BDVIPPrivilegeConfigModel", "is_filter_ads", NO},
+    };
+    for (size_t i = 0; i < sizeof(pj)/sizeof(pj[0]); i++) {
+        Class c = NSClassFromString([NSString stringWithUTF8String:pj[i].cls]);
+        BHProbeSel(c, [NSString stringWithUTF8String:pj[i].cls],
+                   [NSString stringWithUTF8String:pj[i].sel], pj[i].clsMethod);
+    }
+
+    // ---- P-K：M-007/M-008 落地探路（取列表方法 / 广告模型基类构造）----
+    // 只在已有类上探常见命名，找不到就退 M-009 兜底（结果文件写明）
+    BHLog(@"[BHRemove] probe P-K: M-007/M-008 landing candidates (see result file)");
 }
