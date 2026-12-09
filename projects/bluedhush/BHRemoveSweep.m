@@ -434,8 +434,17 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         for (NSInteger s = 0; s < (NSInteger)nested.numberOfSections; s++) {
             totalRows += (NSInteger)[nested numberOfRowsInSection:s];
         }
-        // 卡片行：本轮数据层来源未知，保守按「存在」处理（除非后续找到数据层移除路径）
-        cardRowPresent = YES;
+        // REV21 §1：卡片行数据层来源已定位 = BDNearbyTopFixView -p_shouldShowRecommendModule。
+        // 只有「开关开 + 钩子安装成功」才算已移除（宿主 numberOfRows 自然减一，高度跟着走）。
+        // 安装失败或开关关 → 仍按「存在」处理，绝不把 header 压到 176 去盖真实行。
+        {
+            extern BOOL BHRev21RecommendHookInstalled(void);
+            BOOL cardHook = BHRev21RecommendHookInstalled();
+            BOOL cardSwitch = BHSwitchEnabled(BHKeyNoNearbyAd);
+            cardRowPresent = !(cardHook && cardSwitch);
+            BHLog(@"[BHRemove] nearby rows: total=%ld cardHook=%d cardSwitch=%d -> cardRowPresent=%d",
+                  (long)totalRows, cardHook ? 1 : 0, cardSwitch ? 1 : 0, cardRowPresent ? 1 : 0);
+        }
         // 通话行：M-4 已把 p_shouldDisplayCallModule/p_shouldShowCallModule 返 NO；开关开=已移除
         callRowPresent = !BHSwitchEnabled(BHKeyNoCallModule);
         (void)totalRows;
