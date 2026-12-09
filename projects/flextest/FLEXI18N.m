@@ -29,13 +29,10 @@ static NSDictionary<NSString *, NSString *> *BHFTDict(void) {
 // ㊀：只有“纯界面词”才允许匹配；含代码/路径/数值特征的串一律拒
 static BOOL BHFTIsPlainUILabel(NSString *s) {
     if (!s || s.length == 0 || s.length > 60) return NO;
+    // ㊀ 与任务书一致：只拒 . ( ) : / { } 这七个字符（L-4 补齐 ")"，不再额外拒双空格/纯数字）
     static NSCharacterSet *bad = nil;
-    if (!bad) bad = [NSCharacterSet characterSetWithCharactersInString:@".(:/{}%<>|\\@#^~`'\""];
+    if (!bad) bad = [NSCharacterSet characterSetWithCharactersInString:@".():/{}"];
     if ([s rangeOfCharacterFromSet:bad].location != NSNotFound) return NO;
-    if ([s rangeOfString:@"  "].location != NSNotFound) return NO;
-    // 纯数字/单位
-    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
-    if ([[s stringByTrimmingCharactersInSet:digits] length] == 0) return NO;
     return YES;
 }
 
@@ -145,6 +142,10 @@ void FLEXI18NStart(UIWindow *explorerWindow) {
     gRoot = explorerWindow;
     if (gTimer) { [gTimer invalidate]; gTimer = nil; }
     BHFTScanNow();
+    // 守卫自检：词典 key 必须全部过守卫（L-4 补字符后回归确认）
+    long rejected = 0;
+    for (NSString *k in BHFTDict().allKeys) { if (!BHFTIsPlainUILabel(k)) rejected++; }
+    BHFTLog(@"[BHFlexTest] i18n guard selfcheck rejected=%ld dict=%d", rejected, kFLEXI18NPairCount);
     gTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
         if (!gRoot) { [t invalidate]; return; }
         BHFTScanNow();

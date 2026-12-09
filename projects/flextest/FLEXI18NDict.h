@@ -1,5 +1,5 @@
 // 由 gen_i18n_dict.py 从 i18n-zh.tsv 生成，勿手改
-// 条目数: 343
+// 条目数: 363
 static const struct { const char *en; const char *zh; } kFLEXI18NPairs[] = {
     { "menu", "菜单" },
     { "views", "视图" },
@@ -270,7 +270,6 @@ static const struct { const char *en; const char *zh; } kFLEXI18NPairs[] = {
     { "ARE YOU SURE?", "确定吗？" },
     { "APNS Device Token", "推送设备令牌" },
     { "APNS capture disabled", "推送抓取已关闭" },
-    { "Adjust This Window's Level", "调整此窗口层级" },
     { "Affect", "影响" },
     { "Album", "相册" },
     { "Arbitrary Binary", "任意二进制" },
@@ -344,5 +343,26 @@ static const struct { const char *en; const char *zh; } kFLEXI18NPairs[] = {
     { "URL", "地址" },
     { "UTC", "UTC" },
     { "Firebase", "Firebase" },
+    { "📡  Network History", "📡  网络记录" },
+    { "🎟  App Delegate", "🎟  App 代理" },
+    { "🔑  Key Window", "🔑  主窗口" },
+    { "🌴  Root View Controller", "🌴  根视图控制器" },
+    { "💾  Preferences", "💾  偏好设置" },
+    { "🍪  Cookies", "🍪  Cookie" },
+    { "💩  Heap Objects", "💩  堆对象" },
+    { "🔎  Address Explorer", "🔎  地址查看器" },
+    { "📌  Push Notifications", "📌  推送通知" },
+    { "⚠️  System Log", "⚠️  系统日志" },
+    { "📁  Browse Bundle Directory", "📁  浏览 Bundle 目录" },
+    { "📁  Browse Container Directory", "📁  浏览沙盒目录" },
+    { "📚  Runtime Browser", "📚  运行时浏览器" },
+    { "🔑  Keychain", "🔑  钥匙串" },
+    { "Adding methods…", "添加方法…" },
+    { "Adding ivars…", "添加成员变量…" },
+    { "Adding properties…", "添加属性…" },
+    { "Adding class-to-protocol conformances…", "添加类到协议的遵循…" },
+    { "Adding protocol-to-protocol conformances…", "添加协议到协议的遵循…" },
+    { "Adding loaded images…", "添加已加载图像…" },
+    { "Save As…", "另存为…" },
 };
-static const int kFLEXI18NPairCount = 343;
+static const int kFLEXI18NPairCount = 363;
