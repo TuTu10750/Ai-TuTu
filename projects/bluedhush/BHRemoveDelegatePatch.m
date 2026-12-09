@@ -385,9 +385,11 @@ void BHChatKickHeaderRelayout(void) {
                 if (tv.isTracking || tv.isDragging || tv.isDecelerating) return;
                 CGRect f = h.frame;
                 if (f.size.height < 1.0) return;   // 已归零，不重复写
+                BHLog(@"[BHProbeBundle] probe chatHeaderFrame before={{%.1f, %.1f}, {%.1f, %.1f}}", f.origin.x, f.origin.y, f.size.width, f.size.height);
                 f.size.height = 0.0;
                 h.frame = f;
                 tv.tableHeaderView = h;
+                BHLog(@"[BHProbeBundle] probe chatHeaderFrame after={{%.1f, %.1f}, {%.1f, %.1f}}", h.frame.origin.x, h.frame.origin.y, h.frame.size.width, h.frame.size.height);
                 BHLog(@"[BHRemove] chat header relayout: headerH -> 0");
                 return;
             }
