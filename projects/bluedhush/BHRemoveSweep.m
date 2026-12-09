@@ -11,7 +11,6 @@
 //   ① UIView -didAddSubview: 被调用时做一次「0.5 秒节流」的检查（瞬时卡如 BDSuperCallBannerView4 加入即命中）；
 //   ② UIApplicationDidBecomeActive / UIWindowDidBecomeKey 各做一次。
 #import "BHRemove.h"
-#import "BHProbeP1.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import <objc/runtime.h>
@@ -167,7 +166,6 @@ static void BHSweepFixNearbyHeader(UIView *header) {
         BHLog(@"[BHRemove] sweep skip: in cell creation (BHSweepFixNearbyHeader entry)");
         return;
     }
-    BHProbeP1OnNearbySweep(header);   // REV21-P1：唯一新增调用点（只读，不改判定/目标/写回）
     // REV16 §1.1 第 1 步：早返分支必须留痕——REV15 真机 65 秒 0 条 nearby header fixed，
     // 无法区分「sweep 没跑到」与「跑到了但早返/静默」。每个 return 前面一行日志。
     UIView *topFix = nil;
