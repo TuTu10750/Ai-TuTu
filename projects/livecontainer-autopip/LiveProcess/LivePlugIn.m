@@ -21,12 +21,21 @@
 
 @end
 
+@protocol LCBgAppProbe <NSObject>
+@property (nonatomic, readonly) NSTimeInterval backgroundTimeRemaining;
+@end
+
 static BOOL LCGuestCapturing = NO;
 static dispatch_source_t LCGuestMirrorTimer = NULL;
 static BOOL LCGuestMirrorBusy = NO;
 static UIBackgroundTaskIdentifier LCGuestMirrorTask = 0;
 static BOOL LCGuestMirrorActive = NO;
 static NSUInteger LCGuestMirrorTick = 0;
+
+// 常驻保活：宿主进后台就给 guest 扩展申请后台任务并定时续期，
+// 不再依赖「画中画镜像」是否开启，避免切后台被系统概率性挂起/杀掉。
+static UIBackgroundTaskIdentifier LCKeepAliveTask = 0;
+static dispatch_source_t LCKeepAliveTimer = NULL;
 
 // LiveProcess is an app extension target, where +sharedApplication is marked
 // unavailable. The guest app really does run its own UIApplication here, so look
@@ -157,6 +166,48 @@ static void LCStopGuestMirror(void) {
     if (app && LCGuestMirrorTask != 0) {
         [app endBackgroundTask:LCGuestMirrorTask];
         LCGuestMirrorTask = 0;
+    }
+}
+
+static void LCStartKeepAlive(void) {
+    UIApplication *app = LCGuestApplication();
+    if (!app) return;
+    if (LCKeepAliveTask == 0) {
+        LCKeepAliveTask = [app beginBackgroundTaskWithName:@"LCKeepAlive" expirationHandler:^{
+            NSLog(@"[LiveContainer] keepalive expiring, renew");
+            UIApplication *a = LCGuestApplication();
+            if (a && LCKeepAliveTask != 0) { [a endBackgroundTask:LCKeepAliveTask]; }
+            LCKeepAliveTask = 0;
+            dispatch_async(dispatch_get_main_queue(), ^{ LCStartKeepAlive(); });
+        }];
+        NSLog(@"[LiveContainer] keepalive begin task=%lu remaining=%.0f", (unsigned long)LCKeepAliveTask, [(id<LCBgAppProbe>)app backgroundTimeRemaining]);
+    }
+    if (!LCKeepAliveTimer) {
+        dispatch_queue_t q = dispatch_queue_create("com.kdt.livecontainer.keepalive", DISPATCH_QUEUE_SERIAL);
+        LCKeepAliveTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        dispatch_source_set_timer(LCKeepAliveTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15*NSEC_PER_SEC)), (int64_t)(15*NSEC_PER_SEC), (int64_t)(2*NSEC_PER_SEC));
+        dispatch_source_set_event_handler(LCKeepAliveTimer, ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIApplication *a = LCGuestApplication();
+                if (!a) return;
+                NSTimeInterval rem = [(id<LCBgAppProbe>)a backgroundTimeRemaining];
+                if (rem < 10) {
+                    if (LCKeepAliveTask != 0) { [a endBackgroundTask:LCKeepAliveTask]; LCKeepAliveTask = 0; }
+                    LCStartKeepAlive();
+                }
+            });
+        });
+        dispatch_resume(LCKeepAliveTimer);
+    }
+}
+
+static void LCStopKeepAlive(void) {
+    if (LCKeepAliveTimer) { dispatch_source_cancel(LCKeepAliveTimer); LCKeepAliveTimer = NULL; }
+    UIApplication *app = LCGuestApplication();
+    if (app && LCKeepAliveTask != 0) {
+        [app endBackgroundTask:LCKeepAliveTask];
+        LCKeepAliveTask = 0;
+        NSLog(@"[LiveContainer] keepalive end");
     }
 }
 
@@ -398,6 +449,19 @@ static void LCInstallMirrorObserver(void) {
     if ([defaults boolForKey:@"LCMirrorOn"] && hostConnection) {
         LCStartGuestMirror(hostConnection);
     }
+    // 常驻保活：宿主进后台 -> 申请后台任务；回前台 -> 释放
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"NSExtensionHostDidEnterBackgroundNotification"
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) { LCStartKeepAlive(); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"NSExtensionHostWillEnterForegroundNotification"
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) { LCStopKeepAlive(); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"UIApplicationDidEnterBackgroundNotification"
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) { LCStartKeepAlive(); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"UIApplicationWillEnterForegroundNotification"
+                                                      object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) { LCStopKeepAlive(); }];
 }
 
 extern NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]);
@@ -415,6 +479,7 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
     // posts a Darwin notification; we start pushing frames on our own connection.
     LCInstallMirrorObserver();
     LCStartFlagPolling();
+    LCStartKeepAlive();   // 启动即持有后台任务，回前台会自动释放
 
     configError = LCRunGuestExtension(appInfo, argc, argv, envp, apple);
     
