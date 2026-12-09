@@ -415,7 +415,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
 @end
 
 @interface BHFuncButton : UIControl
-@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *key;      // 单开关球（非去广分类）
+@property (nonatomic, copy) NSArray<NSString *> *keys;   // 页面球：整组 key（PANEL-REGROUP）
 @property (nonatomic, copy) NSString *shortTitle;
 @property (nonatomic, assign) BOOL on;
 - (void)bump;
@@ -570,23 +571,15 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyMsgRecall, @"short": @"防撤" },
                @{ @"key": BHKeyMsgLabel, @"short": @"标签" }
            ] },
+        // PANEL-REGROUP：去广按页合并——13 个单开关 → 6 个页面球（底层 key 一个没动）
         @{ @"name": @"去广", @"full": @"广告净化", @"icon": @"sparkles",
            @"items": @[
-               @{ @"key": BHKeyNoSplash, @"short": @"开屏" },
-               @{ @"key": BHKeyNoNearbyAd, @"short": @"身边" },
-               @{ @"key": BHKeyNoDatingBanner, @"short": @"横幅" },
-               @{ @"key": BHKeyNoCarousel, @"short": @"轮播" },
-               @{ @"key": BHKeyNoNearbyListAd, @"short": @"列表" },
-               @{ @"key": BHKeyNoVisitorAd, @"short": @"访客" },
-               @{ @"key": BHKeyCleanTabbar, @"short": @"底栏" },
-               // REV13 §1.7/§1.6 + REV14 §1.2：只加开关入口，不改面板结构（去广分类 13 项：
-               // 开屏/身边/横幅/轮播/列表/访客/底栏/我的VIP/我的服务/通话/会话卡/爱心）
-               @{ @"key": BHKeyNoMineVip, @"short": @"我的VIP" },
-               @{ @"key": BHKeyNoMineService, @"short": @"我的服务" },
-               @{ @"key": BHKeyNoCallModule, @"short": @"通话" },
-               @{ @"key": BHKeyNoSessionCallCard, @"short": @"会话卡" },
-               @{ @"key": BHKeyNoChatHeart, @"short": @"爱心" },
-               @{ @"key": BHKeyNoOfficialAcct, @"short": @"官方号" }   // REV16 §1.2
+               @{ @"short": @"身边", @"keys": @[ BHKeyNoNearbyAd, BHKeyNoDatingBanner, BHKeyNoCarousel, BHKeyNoNearbyListAd ] },
+               @{ @"short": @"聊天", @"keys": @[ BHKeyNoOfficialAcct, BHKeyNoCallModule, BHKeyNoSessionCallCard, BHKeyNoChatHeart ] },
+               @{ @"short": @"我的", @"keys": @[ BHKeyNoMineVip, BHKeyNoMineService ] },
+               @{ @"short": @"访客", @"keys": @[ BHKeyNoVisitorAd ] },
+               @{ @"short": @"开屏", @"keys": @[ BHKeyNoSplash ] },
+               @{ @"short": @"底栏", @"keys": @[ BHKeyCleanTabbar ] }
            ] },
         @{ @"name": @"特权", @"full": @"特权", @"icon": @"crown",
            @"items": @[
@@ -977,15 +970,23 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     NSDictionary *g = _groups[idx];
     NSArray *items = g[@"items"];
     NSInteger n = (NSInteger)items.count;
-    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // REV13/REV14：去广分类 13 项，半径按 7 项以上走
+    CGFloat radius = (n >= 7) ? 110.0 : 100.0;   // PANEL-REGROUP：去广 6 个页面球，走 n<7 的 100pt 分支（半径本身未改）
     CGFloat W = CGRectGetWidth(self.bounds), H = CGRectGetHeight(self.bounds);
 
     for (NSInteger i = 0; i < n; i++) {
         NSDictionary *item = items[i];
         BHFuncButton *btn = [[BHFuncButton alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
         btn.key = item[@"key"];
+        btn.keys = item[@"keys"];
         btn.shortTitle = item[@"short"];
-        btn.on = BHSwitchEnabled(item[@"key"]);
+        if (btn.keys.count > 0) {
+            // 页面球状态 = 该组是否全开（不许半开态）
+            BOOL allOn = YES;
+            for (NSString *k in btn.keys) { if (!BHSwitchEnabled(k)) { allOn = NO; break; } }
+            btn.on = allOn;
+        } else {
+            btn.on = BHSwitchEnabled(item[@"key"]);
+        }
         btn.center = ball.center;
         btn.transform = CGAffineTransformMakeScale(0.25, 0.25);
         btn.alpha = 0.0;
@@ -1048,6 +1049,17 @@ static CGFloat BHEaseOutBack(CGFloat t) {
 
 - (void)funcTapped:(BHFuncButton *)btn {
     if (_closingSub || _closingAll) return;
+    if (btn.keys.count > 0) {
+        // PANEL-REGROUP：页面球——整组一起开/关（未全开→全开；已全开→全关），只此一处实现
+        BOOL allOn = YES;
+        for (NSString *k in btn.keys) { if (!BHSwitchEnabled(k)) { allOn = NO; break; } }
+        BOOL now = !allOn;
+        for (NSString *k in btn.keys) BHSetSwitch(k, now);
+        btn.on = now;
+        [btn bump];
+        BHLog(@"panel: page-ball %@ -> %@ (n=%lu)", btn.shortTitle, now ? @"on" : @"off", (unsigned long)btn.keys.count);
+        return;
+    }
     BOOL now = !BHSwitchEnabled(btn.key);
     BHSetSwitch(btn.key, now);
     btn.on = now;
