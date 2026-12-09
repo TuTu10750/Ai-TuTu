@@ -2,7 +2,7 @@ Package: com.aitu.bluedhush.flextest
 Name: FLEXTest
 Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: FLEX Stage 1 真机验证用测试包（只验 libFLEX 能否 dlopen + showExplorer），测完即卸载，不含任何 BluedHush 功能
+Description: FLEX Stage 1 修复验证用测试包（修法 A 窗口全屏 + 修法 B 玻璃降级），测完即卸载，不含任何 BluedHush 功能
 Maintainer: Arue
 Author: Arue
 Section: Tweaks
