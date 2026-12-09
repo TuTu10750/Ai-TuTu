@@ -1,5 +1,5 @@
 ARCHS = arm64
-PACKAGE_VERSION = 1.0.0-2
+PACKAGE_VERSION = 1.0.0-3
 TARGET := iphone:clang:latest:7.0
 INSTALL_TARGET_PROCESSES = Blued
 THEOS_PACKAGE_SCHEME = rootless
@@ -16,7 +16,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = FLEXTest
 
-FLEXTest_FILES = Tweak.xm
+FLEXTest_FILES = Tweak.xm FLEXI18N.m
 FLEXTest_CFLAGS = -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations
 FLEXTest_FRAMEWORKS = UIKit Foundation CoreGraphics
 

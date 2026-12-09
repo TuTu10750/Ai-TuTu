@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import "FLEXI18N.h"
 
 #pragma mark - 日志
 
@@ -18,7 +19,10 @@ static NSString *BHFTLogPath(void) {
     return p;
 }
 
-static void BHFTLog(NSString *fmt, ...) {
+#ifdef __cplusplus
+extern "C"
+#endif
+void BHFTLog(NSString *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -305,6 +309,10 @@ static void BHFTShow(void) {
         BHFTFixGlass(m, @"post-show+0.3s");
     });
 
+    // 汉化：show 成功后启动（0.5s 复扫）；窗口没成全屏就当没成功，不启动
+    if (full && ewAfter) FLEXI18NStart(ewAfter);
+    else FLEXI18NStop();
+
     // 以实际状态为准：窗口不全是全屏 → 视为 show 未成功，下次点按重试
     gFTShown = full;
 }
@@ -316,6 +324,7 @@ static void BHFTHide(void) {
     BHFTLog(@"[BHFlexTest] hideExplorer called");
     @try { ((void (*)(id, SEL))objc_msgSend)(mgr, @selector(hideExplorer)); }
     @catch (NSException *e) { BHFTLog(@"[BHFlexTest] hideExplorer exception %@", e.reason ?: @"(nil)"); }
+    FLEXI18NStop();
     gFTShown = NO;
 }
 

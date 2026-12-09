@@ -1,0 +1,269 @@
+# FLEX 界面汉化词典（en<TAB>zh）
+# 只收 FLEX 自己的界面 chrome；代码标识/路径/值一律不收（精确全串匹配 + 字符过滤双保险）
+# 生成物 FLEXI18NDict.h 由 gen_i18n_dict.py 从此文件生成
+menu	菜单
+views	视图
+select	点选
+move	移动
+close	关闭
+Globals	全局对象
+Miscellaneous	其他
+Process and Events	进程与事件
+App Shortcuts	应用快捷入口
+Shortcuts	快捷入口
+View Hierarchy Tree	视图层级树
+Filter	筛选
+Search	搜索
+Cancel	取消
+Done	完成
+Save	保存
+Delete	删除
+Share	分享
+Copy	复制
+Edit	编辑
+Back	返回
+Clear	清除
+Clear All	全部清除
+Reset	重置
+Rename	重命名
+Sort	排序
+Start	开始
+Stop	停止
+Dismiss	收起
+Close All	全部关闭
+Close Selected	关闭选中项
+Remove Selected	移除选中项
+Add	添加
+Add a New Row	新增一行
+Add to Bookmarks	加入书签
+Add Keychain Item	新增钥匙串条目
+Keep Changes	保留修改
+Keep Changes and Dismiss	保留修改并收起
+Revert Changes	撤销修改
+Confirm Deletion	确认删除
+Delete All Rows	删除全部行
+Are You Sure?	确定吗？
+Network History	网络记录
+Requests	请求
+Request	请求
+Response	响应
+Request Headers	请求头
+Response Headers	响应头
+Request Body	请求体
+Response Body	响应体
+Request URL	请求地址
+Request Method	请求方法
+Status Code	状态码
+Status	状态
+Latency	延迟
+Total Duration	总耗时
+Enable Capture	开启抓包
+Disable Capture	关闭抓包
+Enable persistent logging	开启持久日志
+Disable persistent logging	关闭持久日志
+Clear All Recorded Requests?	清除全部已记录请求？
+Clear Filtered Requests?	清除已筛选请求？
+System Log	系统日志
+System Log Settings	系统日志设置
+Settings	设置
+Heap Objects	堆对象
+Find Live Instances	查找活动实例
+Address Explorer	地址查看器
+Runtime Browser	运行时浏览器
+Browse Bundle Directory	浏览 Bundle 目录
+Browse Container Directory	浏览沙盒目录
+Preferences	偏好设置
+Keychain	钥匙串
+Push Notifications	推送通知
+Cookies	Cookie
+Key Window	主窗口
+Root View Controller	根视图控制器
+App Delegate	App 代理
+Windows	窗口
+Windows and Scenes	窗口与场景
+View Controllers	视图控制器
+Class Hierarchy	类层级
+Classes	类
+Methods	方法
+Properties	属性
+Ivars	成员变量
+Protocols	协议
+Conformances	遵循协议
+Metadata	元数据
+Attributes	属性列表
+Declaration	声明
+Selector	选择器
+Signature String	签名串
+Type Encoding	类型编码
+Return Type	返回类型
+Return Size	返回大小
+Instance Size	实例大小
+Class Name	类名
+Image Name	图像名
+Value	值
+Value Address	值地址
+Value Preview	值预览
+Variable Previews	变量预览
+Text	文本
+Description	描述
+Password	密码
+Path or Name Too Short	路径或名称过短
+File Not Found	文件不存在
+Empty File	空文件
+File Removed	文件已移除
+Image Saved	图像已保存
+Copied to Clipboard	已复制到剪贴板
+Column Copied to Clipboard	列已复制到剪贴板
+Copy Path	复制路径
+Copy URL	复制地址
+Copy curl	复制 curl
+Copy as CSV	复制为 CSV
+Copy Password	复制密码
+Copy Service	复制服务
+Copy Account	复制账户
+Copy Address	复制地址
+Copy Description	复制描述
+Save Image	保存图像
+View Image	查看图像
+Preview Image	预览图像
+Dynamically Open Library	动态打开库
+Explore	查看
+Explore Bundle for Class	查看该类所属 Bundle
+Explore Metadata	查看元数据
+Explore Object at Address	查看地址处的对象
+Focus on Row	定位到该行
+Full Hierarchy	完整层级
+Hide	隐藏
+Hide selected view	隐藏选中视图
+Show	显示
+Move selected view left	左移选中视图
+Move selected view right	右移选中视图
+View Controllers at Tap	点击时的视图控制器
+Views at Tap	点击时的视图
+Toggle FLEX toolbar	切换 FLEX 工具栏
+Toggle FLEX globals menu	切换 FLEX 全局菜单
+Toggle view hierarchy menu	切换视图层级菜单
+Toggle network history view	切换网络记录视图
+Toggle file browser menu	切换文件浏览菜单
+Toggle select tool	切换点选工具
+Toggle move tool	切换移动工具
+Toggle outlines	切换描边
+Toggle headers	切换请求/响应头
+Adjust FLEX Window Level	调整 FLEX 窗口层级
+Set as FLEX Window Scene	设为 FLEX 窗口场景
+Already the FLEX window scene	已是 FLEX 窗口场景
+Main Menu	主菜单
+Choose from Bookmarks	从书签中选择
+Could Not Push View Controller	无法打开视图控制器
+In use, cannot push	使用中，无法打开
+Cannot Push View Controller	无法打开视图控制器
+Unable to View Response	无法查看响应
+Unable to View HTTP Body	无法查看 HTTP 体
+Cannot View HTTP Body Data	无法查看 HTTP 体数据
+Empty HTTP Body	空 HTTP 体
+Invalid URL	无效地址
+Error	错误
+Failed	失败
+Finished	已完成
+Entries	条目
+Entry	条目
+General	通用
+Appearance	外观
+Animation Speed	动画速度
+Change Animation Speed	修改动画速度
+Color	颜色
+Font	字体
+Size	尺寸
+Type	类型
+Count	数量
+Name	名称
+Class	类
+Image	图像
+File	文件
+Files	文件
+Page	页面
+Pages	页面
+Message	消息
+Items	项目
+Item	项目
+Actions	操作
+Preview	预览
+Execute an SQL query	执行 SQL 查询
+Edit Query	编辑查询
+Edit Default	编辑默认值
+Get	读取
+Set	写入
+Setter	设值方法
+Getter	取值方法
+Run	运行
+Insert	插入
+Unattached	未附加
+Unavailable with empty bounds	空 bounds 不可用
+Awaiting Response	等待响应
+Receiving Data	接收数据
+Yes	是
+No	否
+YES	是
+NO	否
+Turn On	开启
+Connected Scenes	已连接场景
+Supported	支持
+GLOBALS	全局对象
+MISCELLANEOUS	其他
+PROCESS AND EVENTS	进程与事件
+APP SHORTCUTS	应用快捷入口
+SHORTCUTS	快捷入口
+Active	活跃
+Inactive	未激活
+Account	账户
+Address	地址
+Call	调用
+Cell	单元格
+Host	主机
+Options	选项
+Row	行
+Section	分区
+Version	版本
+Width	宽度
+Height	高度
+Object	对象
+Property	属性
+Localized	本地化
+Static	静态
+Path	路径
+Directory	目录
+Date	日期
+Time	时间
+Default	默认
+Custom	自定义
+Editable	可编辑
+Enabled	已启用
+Disabled	已停用
+Categories	分类
+Category	分类
+Title	标题
+Subtitle	副标题
+Identifier	标识符
+Signature	签名
+Arbitrary	任意
+Algorithm	算法
+Capacity	容量
+Bounds	边界
+Frame	框架
+Center	中心
+Origin	原点
+Alpha	透明度
+Hidden	隐藏
+Opaque	不透明
+Layer	图层
+Superview	父视图
+Subviews	子视图
+Window	窗口
+Scene	场景
+Application	应用
+Delegate	代理
+Bundle	Bundle
+Container	沙盒
+Document	文稿
+Downloads	下载
+Folder	文件夹
