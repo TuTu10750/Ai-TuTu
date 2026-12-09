@@ -25,6 +25,14 @@ static void BHRegisterSwitchDefaults(void) {
         defaults[key] = @YES;
     }
     [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
+
+    // REV22：FLEX 调试开关单独注册为 @NO。BHAllKeys() 里每一个 key 都是 @YES，
+    // 且 BHSwitchEnabled 在取不到值时返回 YES；所以这个 key 绝不能进 BHAllKeys()。
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{ BHKeyFlexDebug: @NO }];
+
+    // REV22 §1④：启动时强制关掉 FLEX 的网络监听（防止历史设置把它打开）
+    [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"flex_networkObserverEnabled"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 BOOL BHSwitchEnabled(NSString *key) {

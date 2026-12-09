@@ -17,7 +17,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = BluedHush
 
-BluedHush_FILES = Tweak.xm BHSettings.m BHOverlay.m BHRemove.m BHRemoveDelegatePatch.m BHRemoveSweep.m BHRev14Soulmate.m
+BluedHush_FILES = Tweak.xm BHSettings.m BHOverlay.m BHRemove.m BHRemoveDelegatePatch.m BHRemoveSweep.m BHRev14Soulmate.m BHFlex.m FLEXI18N.m
 BluedHush_CFLAGS = -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations
 BluedHush_FRAMEWORKS = UIKit QuartzCore CoreGraphics Foundation
 
@@ -26,3 +26,10 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 clean::
 	@echo -e "\033[31m==>\033[0m Cleaning packages…"
 	@rm -rf .theos $(THEOS_PACKAGE_DIR)
+
+# REV22：FLEX 融合——libFLEX 与主 dylib 同目录（候选 A 的 dladdr 拼路径），7 份 LICENSE 附包
+before-package::
+	mkdir -p "$(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries"
+	cp vendor/libFLEX.dylib "$(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/libFLEX.dylib"
+	mkdir -p "$(THEOS_STAGING_DIR)/usr/share/doc/com.aitu.bluedhush"
+	cp vendor/licenses/* "$(THEOS_STAGING_DIR)/usr/share/doc/com.aitu.bluedhush/"

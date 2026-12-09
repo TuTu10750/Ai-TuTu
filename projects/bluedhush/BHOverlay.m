@@ -4,13 +4,14 @@
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import "BHRemove.h"
+#import "BHFlex.h"
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <stdarg.h>
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R20-20261209";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074R22-20261209";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -599,7 +600,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
            @"items": @[
-               @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" }
+               @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" },
+               @{ @"key": BHKeyFlexDebug, @"short": @"调试" }   // REV22：FLEX 调试球开关（默认关）
            ] }
     ];
 }
@@ -1053,6 +1055,10 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     if ([btn.key isEqualToString:BHKeyTouchTrail]) {
         BHLog(@"trail: switch=%@", now ? @"on" : @"off");
     }
+    if ([btn.key isEqualToString:BHKeyFlexDebug]) {
+        BHLog(@"flex: switch=%@", now ? @"on" : @"off");
+        BHFlexSetEnabled(now);
+    }
 }
 
 - (void)closeSubPanel {
@@ -1151,6 +1157,7 @@ static UIWindow *gBHWindow = nil;
 static UIWindow *gBHTrailWindow = nil;
 
 @interface BHOverlay () <UIGestureRecognizerDelegate>
+- (void)bhCollapsePanelForFLEX;   // REV22：供 FLEX 球点按时收起面板
 @end
 
 @implementation BHOverlay {
@@ -1232,6 +1239,17 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 
+// REV22：与"点空白收起"同一条路径
+static void BHCollapsePanelForFLEX(void) {
+    if (gBHOverlay) [gBHOverlay bhCollapsePanelForFLEX];
+}
+
+- (void)bhCollapsePanelForFLEX {
+    if (!_panel) return;
+    [_panel closeSubPanel];
+    [_panel closeAll];
+}
+
 + (void)install {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1241,7 +1259,9 @@ static UIWindow *gBHTrailWindow = nil;
     }
     if (gBHOverlay) return;
     gBHOverlay = [[BHOverlay alloc] init];
+    BHFlexSetPanelCollapseFunction(BHCollapsePanelForFLEX);   // REV22：点 FLEX 球前先收面板
     [gBHOverlay setup];
+    BHFlexRestoreIfEnabled();                                 // REV22：开关持久化为开则恢复建球（不 dlopen）
 }
 
 - (void)setup {
@@ -1612,6 +1632,11 @@ static UIWindow *gBHTrailWindow = nil;
 }
 
 - (void)ballTouchUpInside:(BHBallView *)ball {
+    if (BHFlexIsShown()) {   // REV22：FLEX 开着时点主球 = 收起 FLEX（面板会被 FLEX 盖住）
+        BHLog(@"flex: main ball -> hideExplorer");
+        BHFlexHide();
+        return;
+    }
     if (!_ballPressed) return;
     _ballPressed = NO;
     _pressing = NO;
