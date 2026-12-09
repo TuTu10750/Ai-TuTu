@@ -586,29 +586,6 @@ static BOOL r12_shouldShowCallModule(id self, SEL _cmd) {
     return hit ? NO : orig;
     } @finally { gIn_r12CallShow = NO; }
 }
-// ---------- REV21 §1：身边三卡片行的数据层来源 ----------
-// 证据：076 类表 BDNearbyTopFixView 实现 tableView:numberOfRowsInSection: / cellForRowAtIndexPath: /
-//      heightForRowAtIndexPath: / willDisplayCell:forRowAtIndexPath:，且有 p_shouldShowRecommendModule B@: 与 refresh_recommend_UI；
-//      dump BHViewDump-20261207-234124:1679 起：嵌套表三行 = 普通 UITableViewCell + BDNearbyTopFixCallTableViewCell(hidden=1)
-//      + BDNearbySceneMatchingTableViewCell(hidden=1)。通话行已由 M-4 数据层拔掉；
-//      卡片行此前只靠 hidden，行高仍占 101pt → 白块。
-// 行为目标：开关开返 NO（宿主自己不建这一行），开关关走 orig。
-static BOOL gIn_r21Recommend = NO;
-static BOOL r21_shouldShowRecommendModule(id self, SEL _cmd) {
-    if (gIn_r21Recommend) { BHLog(@"[BHRemove] reentrancy blocked R21 -p_shouldShowRecommendModule"); return NO; }
-    gIn_r21Recommend = YES;
-    @try {
-    IMP o = BHOrigIMPForInstance(self, _cmd);
-    BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
-    BOOL hit = BHSwitchEnabled(BHKeyNoNearbyAd);
-    BHLog(@"[BHRemove] R21 entry: -p_shouldShowRecommendModule orig=%d -> %d (key=BHSwitch_no_nearby_ad)", orig, hit ? 0 : orig);
-    return hit ? NO : orig;
-    } @finally { gIn_r21Recommend = NO; }
-}
-// 安装成功标志：没装上就不允许 sweep 假设卡片行已移除（否则会把 header 压到 176 盖住真实行）
-static BOOL gR21RecommendHooked = NO;
-BOOL BHRev21RecommendHookInstalled(void) { return gR21RecommendHooked; }
-
 // ---------- §1.5 M-6：SuperCall banner showNsnofyView 直接吞掉（行为目标：开关开不调 orig）----------
 static BOOL gIn_r12Nsnofy = NO;
 static void r12_showNsnofyView(id self, SEL _cmd) {
@@ -693,15 +670,6 @@ static void BHInstallREV12Targets(void) {
         Class topFix = NSClassFromString(@"BDNearbyTopFixView");
         BHInstallOne(topFix, @"p_shouldDisplayCallModule", (IMP)r12_shouldDisplayCallModule, "B@:");
         BHInstallOne(topFix, @"p_shouldShowCallModule", (IMP)r12_shouldShowCallModule, "B@:");
-
-        // REV21 §1：卡片行数据层（p_shouldShowRecommendModule）——与 M-4 同类，各装各的 replacement/各用各的 flag
-        BHInstallOne(topFix, @"p_shouldShowRecommendModule", (IMP)r21_shouldShowRecommendModule, "B@:");
-        {
-            SEL s21 = NSSelectorFromString(@"p_shouldShowRecommendModule");
-            Method m21 = topFix ? class_getInstanceMethod(topFix, s21) : NULL;
-            gR21RecommendHooked = (m21 != NULL && method_getImplementation(m21) == (IMP)r21_shouldShowRecommendModule);
-            BHLog(@"[BHRemove] R21 recommend hook installed=%d (class=%@)", gR21RecommendHooked ? 1 : 0, topFix ? @"BDNearbyTopFixView" : @"absent");
-        }
 
         // M-6
         Class v4 = NSClassFromString(@"BDSuperCallBannerView4");
