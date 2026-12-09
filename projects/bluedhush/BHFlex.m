@@ -226,6 +226,11 @@ static NSString *BHFTLegacyPath(void) {
     return @"/Library/Application Support/FLEXLoader/libFLEX.dylib";
 }
 
+// 候选 C（S2F2 新增）：deb 实际落盘处（DynamicLibraries）
+static NSString *BHFTJBPath(void) {
+    return @"/var/jb/Library/MobileSubstrate/DynamicLibraries/libFLEX.dylib";
+}
+
 #pragma mark - toggle（以实际状态为准）
 
 static BOOL BHFTExplorerIsFullscreen(UIWindow *ew) {
@@ -239,6 +244,7 @@ static void BHFTShow(void) {
         NSString *pA = BHFTNeighborPath();
         if (pA) { if (BHFTTryDlopen(pA)) gFTLoaded = YES; }
         else BHFTLog(@"[BHFlexTest] dlopen fail dladdr() 未取到自身路径（候选 A 不可用）");
+        if (!gFTLoaded) { if (BHFTTryDlopen(BHFTJBPath())) gFTLoaded = YES; }   // 候选 C：deb 落盘处
         if (!gFTLoaded) { if (BHFTTryDlopen(BHFTLegacyPath())) gFTLoaded = YES; }
     }
     Class fm = objc_getClass("FLEXManager");
