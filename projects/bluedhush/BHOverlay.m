@@ -11,7 +11,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R22-20261209";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074R21P2-20261210";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -33,38 +33,40 @@ static NSString *BHLogFilePath(void) {
     return gBHLogPath;
 }
 
-static void BHLogWriteLine(NSString *line, BOOL allowFallback) {
+// PROBE-BUNDLE §1：日志可靠性修法（只动写盘）
+static void BHLogArchivePreviousIfNeeded(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *path = BHLogFilePath();
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *a = [fm attributesOfItemAtPath:path error:nil];
+        if (a && [a fileSize] > 0) {
+            NSDateFormatter *df = [[NSDateFormatter alloc] init];
+            df.dateFormat = @"yyyyMMdd-HHmmss";
+            NSString *dst = [[path stringByDeletingLastPathComponent]
+                             stringByAppendingPathComponent:[NSString stringWithFormat:@"BHOverlay-%@.log", [df stringFromDate:[NSDate date]]]];
+            [fm moveItemAtPath:path toPath:dst error:nil];
+        }
+        [[NSData data] writeToFile:path atomically:YES];
+    });
+}
+
+static void BHLogWriteLine(NSString *line) {
     static NSLock *lock = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ lock = [[NSLock alloc] init]; });
     [lock lock];
-
+    BHLogArchivePreviousIfNeeded();
     NSString *path = BHLogFilePath();
     NSFileManager *fm = [NSFileManager defaultManager];
-    @try {
-        if (![fm fileExistsAtPath:path]) {
-            [[NSData data] writeToFile:path atomically:YES];
-        }
-        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
-        unsigned long long size = [attrs fileSize];
-        if (size > 200 * 1024) {
-            NSFileHandle *rf = [NSFileHandle fileHandleForReadingAtPath:path];
-            [rf seekToFileOffset:size - 100 * 1024];
-            NSData *tail = [rf readDataToEndOfFile];
-            [rf closeFile];
-            [tail writeToFile:path atomically:YES];
-        }
-        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-        [fh seekToEndOfFile];
-        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        [fh closeFile];
-    } @catch (NSException *e) {
-        NSLog(@"[BHOverlay] log write failed: %@", e);
-        if (allowFallback) {
-            NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-            gBHLogPath = [caches stringByAppendingPathComponent:@"BHOverlay.log"];
-            [[line dataUsingEncoding:NSUTF8StringEncoding] writeToFile:gBHLogPath atomically:YES];
-        }
+    if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:[NSData data] attributes:nil];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (fh) {
+        @try {
+            [fh seekToEndOfFile];
+            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            [fh synchronizeFile];
+        } @finally { [fh closeFile]; }
     }
     [lock unlock];
 }
@@ -84,7 +86,12 @@ void BHLog(NSString *fmt, ...) {   // 074：去 static，给 BHRemove.m 用
         df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
     });
     NSString *stamp = [df stringFromDate:[NSDate date]];
-    BHLogWriteLine([NSString stringWithFormat:@"[%@] %@\n", stamp, msg], YES);
+    static dispatch_once_t bootOnce;
+    dispatch_once(&bootOnce, ^{
+        NSString *boot = [NSString stringWithFormat:@"[%@] probe log boot build=%@ base=a7102a2 injected=1\n", stamp, kBHBuildTag];
+        BHLogWriteLine(boot);
+    });
+    BHLogWriteLine([NSString stringWithFormat:@"[%@] %@\n", stamp, msg]);
 }
 
 #pragma mark - 外观
