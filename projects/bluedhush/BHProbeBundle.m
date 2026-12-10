@@ -35,7 +35,8 @@ static BOOL BHPBEncOK(Method m, NSString *expect, const char **encOut) {
     const char *enc = method_getTypeEncoding(m);
     if (encOut) *encOut = enc;
     NSString *norm = BHPBNorm(enc);
-    if (!norm || ![norm isEqualToString:expect]) return NO;
+    NSString *expectNorm = BHPBNorm([expect UTF8String]);   // F1-3：expect 同样归一化
+    if (!norm || !expectNorm || ![norm isEqualToString:expectNorm]) return NO;
     char *rt = method_copyReturnType(m);
     if (!rt) return NO;
     BOOL ok = (rt[0] == [expect characterAtIndex:0]);
@@ -111,6 +112,7 @@ static double a9_totalHeight(id self, SEL _cmd) {
         if ([self respondsToSelector:s1]) st = ((double (*)(id, SEL))objc_msgSend)(self, s1);
         if ([self respondsToSelector:s2]) fh = ((double (*)(id, SEL))objc_msgSend)(self, s2);
         if ([self respondsToSelector:s3]) th = ((double (*)(id, SEL))objc_msgSend)(self, s3);
+        // 缺失 getter 记 -1.0（%.1f 哨兵；= -1.0 表示该 getter 不存在/不可调用）
         BHLog(@"[BHProbeBundle] probe A9 p_totalHeight ret=%.1f switchTop=%.1f footer=%.1f top=%.1f sum=%.1f match=%d",
               r, st, fh, th, st + fh + th,
               (fabs(r - (st + fh + th)) < 0.01) ? 1 : 0);
@@ -206,8 +208,8 @@ void BHProbeBundleInstall(void) {
     BHPBInstallOne(topFix, @"p_totalHeight", NO, @"d@:", (IMP)a9_totalHeight, (IMP *)&gA9_totalHeight, @"A9.p_totalHeight");
     BHPBInstallOne(topFix, @"switchTopHeight", NO, @"d@:", (IMP)a9_switchTopHeight, (IMP *)&gA9_switchTopHeight, @"A9.switchTopHeight");
     BHPBInstallOne(topFix, @"p_footerHeight", NO, @"d@:", (IMP)a9_footerH, (IMP *)&gA9_footerH, @"A9.p_footerHeight");
-    BHPBInstallFiltered(topFix, @"heightForHeaderInSection:", @"d@:@q", (IMP)a9_hfHeader, (IMP *)&gA9_HeaderH, @"A9.heightForHeader", @"BDNearbyTopFixView");
-    BHPBInstallFiltered(topFix, @"heightForFooterInSection:", @"d@:@q", (IMP)a9_hfFooter, (IMP *)&gA9_FooterH, @"A9.heightForFooter", @"BDNearbyTopFixView");
+    BHPBInstallFiltered(topFix, @"tableView:heightForHeaderInSection:", @"d@:@q", (IMP)a9_hfHeader, (IMP *)&gA9_HeaderH, @"A9.heightForHeader", @"BDNearbyTopFixView");
+    BHPBInstallFiltered(topFix, @"tableView:heightForFooterInSection:", @"d@:@q", (IMP)a9_hfFooter, (IMP *)&gA9_FooterH, @"A9.heightForFooter", @"BDNearbyTopFixView");
 
     BHPBInstallOne(topFix, @"p_rowForData:", NO, @"q@:@", (IMP)a10_rowForData, (IMP *)&gA10_RowForData, @"A10.p_rowForData");
     BOOL present = NO;
@@ -215,7 +217,7 @@ void BHProbeBundleInstall(void) {
     BHLog(@"[BHProbeBundle] probe A10 modelArrayGetter present=%d (BDNearbyTopFixView -> nearbySceneMatchingModelArray, 076 L23213)", present ? 1 : 0);
 
     // B4：initWithCoder: 定义在父类，父类安装 + 类名过滤
-    BHPBInstallFiltered(topFix ? topFix : NSClassFromString(@"UIView"), @"initWithCoder:", @"@24@0:8@16", (IMP)b4_initWithCoder, (IMP *)&gB4_Coder, @"B4.initWithCoder(all)", @"BDNearbyScrollView|BDDynamicADTopView|BDNewPartSliderView");
+    BHPBInstallFiltered(topFix ? topFix : NSClassFromString(@"UIView"), @"initWithCoder:", @"@@:@", (IMP)b4_initWithCoder, (IMP *)&gB4_Coder, @"B4.initWithCoder(all)", @"BDNearbyScrollView|BDDynamicADTopView|BDNewPartSliderView");
 
     // B3：MJRefreshComponent beginRefreshing（下拉刷新统一入口，只记数）
     Class mj = NSClassFromString(@"MJRefreshComponent");
