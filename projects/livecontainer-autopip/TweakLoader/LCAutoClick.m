@@ -735,6 +735,7 @@ static UIImage *LCBallImage(NSString *b64) {
 @property (nonatomic, strong) LCAutoClickCanvasPanel *canvasPanel;
 @property (nonatomic, strong) UIWindow *cachedHostWindow;
 @property (nonatomic, assign) BOOL userStarted;
+@property (nonatomic, assign) BOOL pausedInBackground;
 @property (nonatomic, assign) CFTimeInterval nextScanAt;
 @property (nonatomic, assign) CGFloat scanBackoff;
 @property (nonatomic, assign) unsigned long lastFrameHash;
@@ -927,15 +928,33 @@ static UIImage *LCBallImage(NSString *b64) {
     if (self.enabled) {
         [self installBall];
     }
-    // 不因前台通知停引擎：用户主动启动时它一直在跑（画中画场景）
+    if (self.pausedInBackground) {
+        self.pausedInBackground = NO;
+        if (self.userStarted) {
+            LCAutoClickLog(@"foreground resume engine after background pause");
+            [self start];
+        }
+    }
 }
 
 - (void)onBackground {
-    if (self.userStarted && self.timer) {
-        LCAutoClickLog(@"background with running engine, keep (userStarted=1 mirror=%d)", LCAutoClickMirrorActive());
+    // 只有画中画镜像活跃时才继续扫（PiP 期间画面在推流，需要识别）
+    if (self.userStarted && self.timer && LCAutoClickMirrorActive()) {
+        LCAutoClickLog(@"background with PiP mirror, keep engine");
         return;
     }
-    [self stop];
+    if (self.timer) {
+        // 后台且没有画中画：彻底暂停扫描，不 OCR、不截图、不占 CPU/内存。
+        // 后台持续全屏识别是 guest 被系统收走的主要诱因之一。
+        [self.timer invalidate];
+        self.timer = nil;
+        self.busy = NO;
+        self.lastImage = nil;
+        self.pausedInBackground = YES;
+        LCAutoClickLog(@"background pause engine (no PiP), resume on foreground");
+        return;
+    }
+    self.lastImage = nil;
 }
 
 - (UIWindow *)targetWindow {
