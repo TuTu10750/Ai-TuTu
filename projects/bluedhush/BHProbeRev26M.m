@@ -546,20 +546,6 @@ static NSInteger h1_rowForData(id self, SEL _cmd, id data) {
     return r;
 }
 
-static NSInteger (*gH1_numRows)(id, SEL, UITableView *, NSInteger) = NULL;
-static NSInteger h1_numRows(id self, SEL _cmd, UITableView *tv, NSInteger sec) {
-    if (gR26InProbe) return gH1_numRows ? gH1_numRows(self, _cmd, tv, sec) : -1;
-    gR26InProbe = YES;
-    NSInteger r = gH1_numRows ? gH1_numRows(self, _cmd, tv, sec) : -1;
-    @try {
-        NSArray<NSString *> *sym = [NSThread callStackSymbols];
-        BHLog(@"[BHProbeBundle] probe NEARBY-HEADER H1-CARD numberOfRows sec=%ld ret=%ld caller0=%@ tv=%p",
-              (long)sec, (long)r, R26Caller(1, sym), (__bridge void *)tv);
-    } @catch (__unused NSException *e) {}
-    gR26InProbe = NO;
-    return r;
-}
-
 static id (*gH1_cellForRow)(id, SEL, UITableView *, NSIndexPath *) = NULL;
 static id h1_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     if (gR26InProbe) return gH1_cellForRow ? gH1_cellForRow(self, _cmd, tv, ip) : nil;
@@ -686,7 +672,7 @@ void BHProbeRev26MInstall(void) {
     R26Install(topFix, @"nearbySceneMatchingModelArray", NO, @"@16@0:8", (IMP)h1_sceneArray, (IMP *)&gH1_arr, @"NEARBY-HEADER", @"H1-CARD.sceneMatchingArray");
     R26Install(topFix, @"nearbySceneMatchingModelArray", NO, @"@:", (IMP)h1_sceneArray, (IMP *)&gH1_arr, @"NEARBY-HEADER", @"H1-CARD.sceneMatchingArray(alt)");
     R26Install(topFix, @"p_rowForData:", NO, @"q@:@", (IMP)h1_rowForData, (IMP *)&gH1_rowForData, @"NEARBY-HEADER", @"H1-CARD.p_rowForData");
-    R26Install(topFix, @"tableView:numberOfRowsInSection:", NO, @"q@:@q", (IMP)h1_numRows, (IMP *)&gH1_numRows, @"NEARBY-HEADER", @"H1-CARD.numberOfRows");
+    // H1-CARD.numberOfRows：已由 BHProbeP1 P-1c 单钩子安装（同方法只许一套 hook），此处不再装。
     R26Install(topFix, @"tableView:cellForRowAtIndexPath:", NO, @"@@:@@", (IMP)h1_cellForRow, (IMP *)&gH1_cellForRow, @"NEARBY-HEADER", @"H1-CARD.cellForRow");
     R26Install(topFix, @"tableView:willDisplayCell:forRowAtIndexPath:", NO, @"v@:@@@", (IMP)h1_willDisplay, (IMP *)&gH1_willDisplay, @"NEARBY-HEADER", @"H1-CARD.willDisplayCell");
 

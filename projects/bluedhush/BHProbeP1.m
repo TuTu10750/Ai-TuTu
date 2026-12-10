@@ -144,7 +144,9 @@ static NSInteger (*gOrigNumberOfRows)(id, SEL, UITableView *, NSInteger) = NULL;
 static NSInteger p1c_numberOfRows(id self, SEL _cmd, UITableView *tv, NSInteger sec) {
     NSInteger r = gOrigNumberOfRows ? gOrigNumberOfRows(self, _cmd, tv, sec) : 0;
     @try {
-        BHLog(@"[BHProbeP1] probe numberOfRows sec=%ld ret=%ld", (long)sec, (long)r);
+        NSArray<NSString *> *nrSym = [NSThread callStackSymbols];
+        NSString *nrC0 = nrSym.count > 1 ? nrSym[1] : @"(none)";
+        BHLog(@"[BHProbeP1] probe numberOfRows sec=%ld ret=%ld caller0=%@", (long)sec, (long)r, nrC0);
         gP1cCalls++;
         if (sec == 0) gP1cSec0 = (long)r;
         else if (sec == 1) gP1cSec1 = (long)r;
