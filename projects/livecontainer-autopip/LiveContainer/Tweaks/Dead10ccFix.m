@@ -21,6 +21,8 @@
 @interface Dead10ccFix : NSObject
 @property(nonatomic) BOOL methodInited;
 @property(nonatomic) int deboundeToken;
+@property(nonatomic) NSUInteger lcKeepAliveTask;
+@property(nonatomic, strong) NSTimer *lcKeepAliveTimer;
 - (void)handleAppDidEnterBackground:(NSNotification *)notification;
 - (void)_handleTaskCompletionAndTerminate:(id)arg1;
 @end
@@ -28,6 +30,8 @@
 @property (nonatomic, readonly) NSTimeInterval backgroundTimeRemaining;
 + (instancetype)sharedApplication;
 - (int)applicationState;
+- (NSUInteger)beginBackgroundTaskWithName:(NSString *)name expirationHandler:(void (^)(void))handler;
+- (void)endBackgroundTask:(NSUInteger)identifier;
 @end
 
 Dead10ccFix* fix = nil;
@@ -40,6 +44,7 @@ void initDead10ccFix(void) {
     } else if (NSUserDefaults.isSharedApp){
         fix = [[Dead10ccFix alloc] init];
         [NSNotificationCenter.defaultCenter addObserver:fix selector:@selector(handleAppDidEnterBackground:) name:@"UIApplicationDidEnterBackgroundNotification" object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:fix selector:@selector(handleAppWillEnterForeground:) name:@"UIApplicationWillEnterForegroundNotification" object:nil];
     }
 }
 
@@ -195,7 +200,55 @@ void initDead10ccFix(void) {
     return lockedFilePaths;
 }
 
+- (void)lc_startKeepAlive {
+    if (!NSUserDefaults.isSharedApp) return;   // 只在宿主进程做，guest 的 UIApplication 是同一实例，绝不能在 guest 里申请/释放
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return;
+    if (self.lcKeepAliveTask == 0) {
+        __weak typeof(self) ws = self;
+        self.lcKeepAliveTask = [app beginBackgroundTaskWithName:@"LCAppKeepAlive" expirationHandler:^{
+            [ws lc_renewKeepAlive];
+        }];
+        NSLog(@"[LC] host keepalive begin task=%lu remain=%.0f", (unsigned long)self.lcKeepAliveTask, app.backgroundTimeRemaining);
+    }
+    if (!self.lcKeepAliveTimer) {
+        __weak typeof(self) ws = self;
+        self.lcKeepAliveTimer = [NSTimer timerWithTimeInterval:20.0 repeats:YES block:^(NSTimer *t) { [ws lc_checkKeepAlive]; }];
+        [[NSRunLoop mainRunLoop] addTimer:self.lcKeepAliveTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)lc_checkKeepAlive {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return;
+    if (app.backgroundTimeRemaining < 12) [self lc_renewKeepAlive];
+}
+
+- (void)lc_renewKeepAlive {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (app && self.lcKeepAliveTask != 0) {
+        [app endBackgroundTask:self.lcKeepAliveTask];
+        self.lcKeepAliveTask = 0;
+    }
+    [self lc_startKeepAlive];
+}
+
+- (void)lc_stopKeepAlive {
+    if (self.lcKeepAliveTimer) { [self.lcKeepAliveTimer invalidate]; self.lcKeepAliveTimer = nil; }
+    UIApplication *app = [UIApplication sharedApplication];
+    if (app && self.lcKeepAliveTask != 0) {
+        [app endBackgroundTask:self.lcKeepAliveTask];
+        self.lcKeepAliveTask = 0;
+        NSLog(@"[LC] host keepalive end");
+    }
+}
+
+- (void)handleAppWillEnterForeground:(NSNotification *)notification {
+    [self lc_stopKeepAlive];
+}
+
 - (void)handleAppDidEnterBackground:(NSNotification *)notification {
+    if (NSUserDefaults.isSharedApp) [self lc_startKeepAlive];   // 先占住后台任务，避免计数归零被 terminate
     if(!_methodInited) {
         _methodInited = YES;
         // hack: steal -[UIApplication _handleTaskCompletionAndTerminate:]
