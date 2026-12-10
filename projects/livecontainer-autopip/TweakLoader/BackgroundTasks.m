@@ -151,7 +151,12 @@ static BOOL hook_isPermissibleIdentifier(id self, SEL selector, NSString *identi
 
 __attribute__((constructor))
 static void BackgroundTasksGuestHooksInit(void) {
-    if (!NSUserDefaults.lcGuestAppId || ![NSUserDefaults.guestAppInfo[@"fixBackgroundTaskIdentifiers"] boolValue]) return;
+    if (!NSUserDefaults.lcGuestAppId) return;
+    // 默认开启：guest 自己注册的后台任务标识符在 LiveContainer 里会因包身份变化被判非法，
+    // dasd 会直接 SIGKILL 进程——这是「挂几分钟忽然被杀」的常见原因之一。用户可在 App 设置里关掉。
+    NSNumber *fixIds = NSUserDefaults.guestAppInfo[@"fixBackgroundTaskIdentifiers"];
+    BOOL fixEnabled = (fixIds == nil) ? YES : fixIds.boolValue;
+    if (!fixEnabled) return;
     if (@available(iOS 26.0, *)) {
         NSString *guestBundleIdentifier = NSUserDefaults.lcGuestAppId;
         NSBundle *hostBundle = NSUserDefaults.lcMainBundle;
