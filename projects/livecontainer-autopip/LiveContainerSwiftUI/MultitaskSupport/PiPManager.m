@@ -405,7 +405,7 @@ static PiPManager* sharedInstance = nil;
     return windows;
 }
 
-- (void)attachLiveViews {
+- (NSInteger)attachLiveViews {
     UIView *host = [self autoHostView];
     if (!host || !self.autoContainer) return;
     if (!self.autoAttachedViews) self.autoAttachedViews = [NSMutableArray array];
@@ -438,7 +438,11 @@ static PiPManager* sharedInstance = nil;
                                              CGRectGetMinY(rect) + rect.size.height * anchor.y);
         moved++;
     }
-    LCPiPLog(@"live views attached: %ld", (long)moved);
+    NSInteger hidden = 0;
+    for (UIView *v in host.subviews) if (v.hidden) hidden++;
+    LCPiPLog(@"live views attached: %ld (host subviews=%lu hidden=%ld autoContainer=%d)",
+             (long)moved, (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil);
+    return moved;
 }
 
 - (void)detachLiveViews {
@@ -991,7 +995,20 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode) {
         self.autoPendingStart = NO;
         self.autoTransitionStarted = NO;
-        if (self.autoLiveViews) [self attachLiveViews];
+        if (self.autoLiveViews) {
+            NSInteger moved = [self attachLiveViews];
+            if (moved == 0) {
+                __weak typeof(self) ws = self;
+                NSArray *delays = @[@0.45, @1.2];
+                for (NSNumber *d in delays) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (!ws.autoPipMode) return;
+                        NSInteger again = [ws attachLiveViews];
+                        LCPiPLog(@"attach retry %.1fs -> %ld", d.doubleValue, (long)again);
+                    });
+                }
+            }
+        }
         [self applyAutoContainerScale];
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
