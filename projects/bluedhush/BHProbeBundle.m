@@ -100,22 +100,41 @@ static double a9_##NAME(id self, SEL _cmd) { \
     return r; \
 }
 
-// B1（REV23）：p_totalHeight 返回值 + 同刻采样 switchTopHeight / p_footerHeight / p_topHeight（只读）
+// A-1（REV24）：p_totalHeight 同刻采样全部候选（只读；缺 getter 记 -1.0 哨兵）
 static double (*gA9_totalHeight)(id, SEL) = NULL;
+static double bhpv_d(id o, NSString *sel) {
+    SEL s = NSSelectorFromString(sel);
+    if (!o || ![o respondsToSelector:s]) return -1.0;
+    return ((double (*)(id, SEL))objc_msgSend)(o, s);
+}
+static double bhpv_h(id o, NSString *sel) {
+    SEL s = NSSelectorFromString(sel);
+    if (!o || ![o respondsToSelector:s]) return -1.0;
+    id v = ((id (*)(id, SEL))objc_msgSend)(o, s);
+    if (![v isKindOfClass:[UIView class]]) return -1.0;
+    return ((UIView *)v).frame.size.height;
+}
 static double a9_totalHeight(id self, SEL _cmd) {
     double r = gA9_totalHeight ? gA9_totalHeight(self, _cmd) : -1.0;
     @try {
-        double st = -1.0, fh = -1.0, th = -1.0;
-        SEL s1 = NSSelectorFromString(@"switchTopHeight");
-        SEL s2 = NSSelectorFromString(@"p_footerHeight");
-        SEL s3 = NSSelectorFromString(@"p_topHeight");
-        if ([self respondsToSelector:s1]) st = ((double (*)(id, SEL))objc_msgSend)(self, s1);
-        if ([self respondsToSelector:s2]) fh = ((double (*)(id, SEL))objc_msgSend)(self, s2);
-        if ([self respondsToSelector:s3]) th = ((double (*)(id, SEL))objc_msgSend)(self, s3);
-        // 缺失 getter 记 -1.0（%.1f 哨兵；= -1.0 表示该 getter 不存在/不可调用）
-        BHLog(@"[BHProbeBundle] probe A9 p_totalHeight ret=%.1f switchTop=%.1f footer=%.1f top=%.1f sum=%.1f match=%d",
-              r, st, fh, th, st + fh + th,
-              (fabs(r - (st + fh + th)) < 0.01) ? 1 : 0);
+        double st   = bhpv_d(self, @"switchTopHeight");
+        double fh   = bhpv_d(self, @"p_footerHeight");
+        double th   = bhpv_d(self, @"p_topHeight");
+        double tot  = bhpv_d(self, @"totalHeight");
+        double atT  = bhpv_d(self, @"getAtTheMomentViewTopToSuper");
+        double atL  = bhpv_d(self, @"getAtTheMomentViewLeftToSuper");
+        double hv   = bhpv_h(self, @"headerView");
+        double fv   = bhpv_h(self, @"footerView");
+        double fcv  = bhpv_h(self, @"footerContentView");
+        double mv   = bhpv_h(self, @"menuView");
+        double tsv  = bhpv_h(self, @"tabSwitchView");
+        double ntsv = bhpv_h(self, @"nowTabSwitchView");
+        double nv   = bhpv_h(self, @"nowView");
+        double sbv  = bhpv_h(self, @"searchBarView");
+        double sum  = st + fh + th;
+        BHLog(@"[BHProbeBundle] probe B1 p_totalHeight ret=%.1f total=%.1f atTop=%.1f atLeft=%.1f hv=%.1f fv=%.1f fcv=%.1f mv=%.1f tsv=%.1f ntsv=%.1f nv=%.1f sbv=%.1f sum=%.1f match=%d",
+              r, tot, atT, atL, hv, fv, fcv, mv, tsv, ntsv, nv, sbv, sum, (fabs(r - sum) < 0.01) ? 1 : 0);
+        BHLog(@"[BHProbeBundle] probe B1 verdict ret-footer=%.1f ret-top=%.1f ret-total=%.1f", r - fh, r - th, r - tot);
     } @catch (__unused NSException *e) {}
     return r;
 }
@@ -140,6 +159,19 @@ static double a9_hfFooter(id self, SEL _cmd, UITableView *tv, NSInteger sec) {
     } @catch (__unused NSException *e) {}
     return r;
 }
+
+
+// A-1（REV24）：totalHeight / getAtTheMomentViewTopToSuper / getAtTheMomentViewLeftToSuper 只读探针
+#define BHPB_D_PROBE2(NAME, METHOD) \
+static double (*gA21_##NAME)(id, SEL) = NULL; \
+static double a21_##NAME(id self, SEL _cmd) { \
+    double r = gA21_##NAME ? gA21_##NAME(self, _cmd) : -1.0; \
+    @try { BHLog(@"[BHProbeBundle] probe A1 " METHOD " ret=%.1f", r); } @catch (__unused NSException *e) {} \
+    return r; \
+}
+BHPB_D_PROBE2(totalHeight, "totalHeight")
+BHPB_D_PROBE2(atTop, "getAtTheMomentViewTopToSuper")
+BHPB_D_PROBE2(atLeft, "getAtTheMomentViewLeftToSuper")
 
 #pragma mark - A10
 
@@ -182,11 +214,22 @@ static id d1_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
         NSString *kind = @"nil";
         if (cell) {
             NSArray *kindKeys = @[@"sessionModel", @"model", @"data", @"session", @"dataModel"];
+            NSArray *kindSubKeys = @[@"title", @"name", @"sessionName", @"uid", @"targetId"];
             for (NSString *kk in kindKeys) {
                 @try {
                     id m = [cell valueForKey:kk];
                     if (m && ![m isKindOfClass:[NSNull class]]) {
                         kind = [NSString stringWithFormat:@"%@:%@", kk, NSStringFromClass([m class])];
+                        // C-1：再取区分度更高的文本/ID 键
+                        for (NSString *sk in kindSubKeys) {
+                            @try {
+                                id sv = [m valueForKeyPath:sk];
+                                if (sv && ![sv isKindOfClass:[NSNull class]] && [sv description].length > 0) {
+                                    kind = [kind stringByAppendingFormat:@"|%@=%@", sk, [sv description]];
+                                    break;
+                                }
+                            } @catch (__unused NSException *e) {}
+                        }
                         break;
                     }
                 } @catch (__unused NSException *e) {}
@@ -211,6 +254,9 @@ void BHProbeBundleInstall(void) {
     BHPBInstallFiltered(topFix, @"tableView:heightForHeaderInSection:", @"d@:@q", (IMP)a9_hfHeader, (IMP *)&gA9_HeaderH, @"A9.heightForHeader", @"BDNearbyTopFixView");
     BHPBInstallFiltered(topFix, @"tableView:heightForFooterInSection:", @"d@:@q", (IMP)a9_hfFooter, (IMP *)&gA9_FooterH, @"A9.heightForFooter", @"BDNearbyTopFixView");
 
+    BHPBInstallOne(topFix, @"totalHeight", NO, @"d@:", (IMP)a21_totalHeight, (IMP *)&gA21_totalHeight, @"A1.totalHeight");
+    BHPBInstallOne(topFix, @"getAtTheMomentViewTopToSuper", NO, @"d@:", (IMP)a21_atTop, (IMP *)&gA21_atTop, @"A1.atTheMomentTop");
+    BHPBInstallOne(topFix, @"getAtTheMomentViewLeftToSuper", NO, @"d@:", (IMP)a21_atLeft, (IMP *)&gA21_atLeft, @"A1.atTheMomentLeft");
     BHPBInstallOne(topFix, @"p_rowForData:", NO, @"q@:@", (IMP)a10_rowForData, (IMP *)&gA10_RowForData, @"A10.p_rowForData");
     BOOL present = NO;
     @try { present = [topFix instancesRespondToSelector:NSSelectorFromString(@"nearbySceneMatchingModelArray")]; } @catch (__unused NSException *e) {}
