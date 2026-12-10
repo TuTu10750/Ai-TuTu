@@ -43,12 +43,8 @@ static BOOL BHProbeEncOK(Class cls, SEL sel, BOOL classMethod, NSString *expect,
     if (mOut) *mOut = m;
     NSString *norm = BHProbeNormEnc(enc);
     if (!norm || ![norm isEqualToString:expect]) return NO;
-    // 二次核：参数个数（含 self/_cmd）必须与 expect 的冒号数 + 2 一致
-    NSUInteger colons = 0;
-    for (NSUInteger i = 0; i < expect.length; i++) {
-        if ([expect characterAtIndex:i] == ':') colons++;
-    }
-    if (method_getNumberOfArguments(m) != colons + 2) return NO;
+    // PROBE-FIX：去掉“冒号数+2”的错误参数个数核（d@: 只有 2 个参数，原式要求 3 个 → 全挂）
+    // 归一化整串比对已覆盖 self/_cmd/显式参数的类型，保留归一化比对 + 返回类型首字符即可
     char *rt = method_copyReturnType(m);
     if (!rt) return NO;
     BOOL rtOK = (rt[0] == [expect characterAtIndex:0]);
