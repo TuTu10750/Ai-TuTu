@@ -31,7 +31,8 @@ static void BHCFInstall(Class cls, NSString *selName, BOOL classMethod, NSString
     Method m = classMethod ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel);
     const char *enc = m ? method_getTypeEncoding(m) : NULL;
     NSString *norm = BHCFNorm(enc);
-    if (!m || !norm || ![norm isEqualToString:expect]) {
+    NSString *expectNorm = BHCFNorm([expect UTF8String]);   // F1-1：expect 同样归一化后再比
+    if (!m || !norm || !expectNorm || ![norm isEqualToString:expectNorm]) {
         BHLog(@"[BHChatFix] %@ installed=0 reason=expected=%@ actual=%@", label, expect, enc ? @(enc) : @"(null)");
         return;
     }
@@ -99,7 +100,7 @@ static void cf_layoutSubviews(id self, SEL _cmd) {
 void BHChatLiveFixInstall(void) {
     Class cls = NSClassFromString(@"BDSessionCallLiveHeader");
     BHLog(@"[BHChatFix] install begin cls=%@", cls ? @"ok" : @"absent");
-    BHCFInstall(cls, @"initWithFrame:", NO, @"@48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", (IMP)cf_initWithFrame, (IMP *)&gCF_initWithFrame, @"A1.initWithFrame");
+    BHCFInstall(cls, @"initWithFrame:", NO, @"@@:{CGRect={CGPoint=dd}{CGSize=dd}}", (IMP)cf_initWithFrame, (IMP *)&gCF_initWithFrame, @"A1.initWithFrame");
     BHCFInstall(cls, @"preferredHeight", YES, @"d@:", (IMP)cf_preferredHeight, (IMP *)&gCF_preferredHeight, @"A2.preferredHeight");
     BHCFInstall(cls, @"p_contentHeight", NO, @"d@:", (IMP)cf_contentHeight, (IMP *)&gCF_contentHeight, @"A3.p_contentHeight");
     BHCFInstall(cls, @"p_baseHeaderHeight", NO, @"d@:", (IMP)cf_baseHeaderHeight, (IMP *)&gCF_baseHeaderHeight, @"A4.p_baseHeaderHeight");
