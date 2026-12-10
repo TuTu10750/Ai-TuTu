@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 #import "BHProbeP1.h"
 #import "BHProbeBundle.h"
+#import "BHProbeRev26M.h"
 #import "BHChatLiveFix.h"
 #import <objc/runtime.h>
 #import "BHSettings.h"
@@ -807,6 +808,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         [BHOverlay install];
         BHProbeP1Install();
         BHProbeBundleInstall();
+        BHProbeRev26MInstall();
         BHChatLiveFixInstall();
     });
 }

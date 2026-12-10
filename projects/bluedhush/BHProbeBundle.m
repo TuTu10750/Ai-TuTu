@@ -86,60 +86,8 @@ static void BHPBInstallFiltered(Class lookupCls, NSString *selName, NSString *ex
 
 #pragma mark - A9：U-2 候选方法只读
 
-#define BHPB_D_PROBE(NAME, METHOD) \
-static double (*gA9_##NAME)(id, SEL) = NULL; \
-static double a9_##NAME(id self, SEL _cmd) { \
-    double r = gA9_##NAME ? gA9_##NAME(self, _cmd) : -1.0; \
-    @try { \
-        NSArray<NSString *> *sym = [NSThread callStackSymbols]; \
-        NSString *c0 = sym.count > 1 ? sym[1] : @"(none)"; \
-        NSString *c1 = sym.count > 2 ? sym[2] : @"(none)"; \
-        NSString *c2 = sym.count > 3 ? sym[3] : @"(none)"; \
-        BHLog(@"[BHProbeBundle] probe A9 " METHOD " ret=%.1f caller0=%@ caller1=%@ caller2=%@", r, c0, c1, c2); \
-    } @catch (__unused NSException *e) {} \
-    return r; \
-}
-
-// A-1（REV24）：p_totalHeight 同刻采样全部候选（只读；缺 getter 记 -1.0 哨兵）
-static double (*gA9_totalHeight)(id, SEL) = NULL;
-static double bhpv_d(id o, NSString *sel) {
-    SEL s = NSSelectorFromString(sel);
-    if (!o || ![o respondsToSelector:s]) return -1.0;
-    return ((double (*)(id, SEL))objc_msgSend)(o, s);
-}
-static double bhpv_h(id o, NSString *sel) {
-    SEL s = NSSelectorFromString(sel);
-    if (!o || ![o respondsToSelector:s]) return -1.0;
-    id v = ((id (*)(id, SEL))objc_msgSend)(o, s);
-    if (![v isKindOfClass:[UIView class]]) return -1.0;
-    return ((UIView *)v).frame.size.height;
-}
-static double a9_totalHeight(id self, SEL _cmd) {
-    double r = gA9_totalHeight ? gA9_totalHeight(self, _cmd) : -1.0;
-    @try {
-        double st   = bhpv_d(self, @"switchTopHeight");
-        double fh   = bhpv_d(self, @"p_footerHeight");
-        double th   = bhpv_d(self, @"p_topHeight");
-        double tot  = bhpv_d(self, @"totalHeight");
-        double atT  = bhpv_d(self, @"getAtTheMomentViewTopToSuper");
-        double atL  = bhpv_d(self, @"getAtTheMomentViewLeftToSuper");
-        double hv   = bhpv_h(self, @"headerView");
-        double fv   = bhpv_h(self, @"footerView");
-        double fcv  = bhpv_h(self, @"footerContentView");
-        double mv   = bhpv_h(self, @"menuView");
-        double tsv  = bhpv_h(self, @"tabSwitchView");
-        double ntsv = bhpv_h(self, @"nowTabSwitchView");
-        double nv   = bhpv_h(self, @"nowView");
-        double sbv  = bhpv_h(self, @"searchBarView");
-        double sum  = st + fh + th;
-        BHLog(@"[BHProbeBundle] probe B1 p_totalHeight ret=%.1f total=%.1f atTop=%.1f atLeft=%.1f hv=%.1f fv=%.1f fcv=%.1f mv=%.1f tsv=%.1f ntsv=%.1f nv=%.1f sbv=%.1f sum=%.1f match=%d",
-              r, tot, atT, atL, hv, fv, fcv, mv, tsv, ntsv, nv, sbv, sum, (fabs(r - sum) < 0.01) ? 1 : 0);
-        BHLog(@"[BHProbeBundle] probe B1 verdict ret-footer=%.1f ret-top=%.1f ret-total=%.1f", r - fh, r - th, r - tot);
-    } @catch (__unused NSException *e) {}
-    return r;
-}
-BHPB_D_PROBE(switchTopHeight, "switchTopHeight")
-BHPB_D_PROBE(footerH, "p_footerHeight")
+// REV26M1：REV24 的 A9.p_totalHeight / switchTopHeight / p_footerHeight、A1.totalHeight/atTop/atLeft、
+// A10.p_rowForData 已整体移交 BHProbeRev26M.m（同一方法只允许一套 hook），此处不再安装。
 
 static double (*gA9_HeaderH)(id, SEL, UITableView *, NSInteger) = NULL;
 static double a9_hfHeader(id self, SEL _cmd, UITableView *tv, NSInteger sec) {
@@ -161,26 +109,9 @@ static double a9_hfFooter(id self, SEL _cmd, UITableView *tv, NSInteger sec) {
 }
 
 
-// A-1（REV24）：totalHeight / getAtTheMomentViewTopToSuper / getAtTheMomentViewLeftToSuper 只读探针
-#define BHPB_D_PROBE2(NAME, METHOD) \
-static double (*gA21_##NAME)(id, SEL) = NULL; \
-static double a21_##NAME(id self, SEL _cmd) { \
-    double r = gA21_##NAME ? gA21_##NAME(self, _cmd) : -1.0; \
-    @try { BHLog(@"[BHProbeBundle] probe A1 " METHOD " ret=%.1f", r); } @catch (__unused NSException *e) {} \
-    return r; \
-}
-BHPB_D_PROBE2(totalHeight, "totalHeight")
-BHPB_D_PROBE2(atTop, "getAtTheMomentViewTopToSuper")
-BHPB_D_PROBE2(atLeft, "getAtTheMomentViewLeftToSuper")
+// REV26M1：totalHeight / atTop / atLeft 探针移至 BHProbeRev26M.m（NEARBY-HEADER H-PROD）。
 
-#pragma mark - A10
-
-static NSInteger (*gA10_RowForData)(id, SEL, id) = NULL;
-static NSInteger a10_rowForData(id self, SEL _cmd, id data) {
-    NSInteger r = gA10_RowForData ? gA10_RowForData(self, _cmd, data) : -1;
-    @try { BHLog(@"[BHProbeBundle] probe A10 rowForData ret=%ld dataCls=%@", (long)r, data ? NSStringFromClass([data class]) : @"nil"); } @catch (__unused NSException *e) {}
-    return r;
-}
+#pragma mark - A10（已移交 BHProbeRev26M.m 的 H1-CARD.p_rowForData）
 
 #pragma mark - B4
 
@@ -248,19 +179,14 @@ void BHProbeBundleInstall(void) {
     Class topFix = NSClassFromString(@"BDNearbyTopFixView");
     BHLog(@"[BHProbeBundle] bundle install begin topFix=%@", topFix ? @"ok" : @"absent");
 
-    BHPBInstallOne(topFix, @"p_totalHeight", NO, @"d@:", (IMP)a9_totalHeight, (IMP *)&gA9_totalHeight, @"A9.p_totalHeight");
-    BHPBInstallOne(topFix, @"switchTopHeight", NO, @"d@:", (IMP)a9_switchTopHeight, (IMP *)&gA9_switchTopHeight, @"A9.switchTopHeight");
-    BHPBInstallOne(topFix, @"p_footerHeight", NO, @"d@:", (IMP)a9_footerH, (IMP *)&gA9_footerH, @"A9.p_footerHeight");
     BHPBInstallFiltered(topFix, @"tableView:heightForHeaderInSection:", @"d@:@q", (IMP)a9_hfHeader, (IMP *)&gA9_HeaderH, @"A9.heightForHeader", @"BDNearbyTopFixView");
     BHPBInstallFiltered(topFix, @"tableView:heightForFooterInSection:", @"d@:@q", (IMP)a9_hfFooter, (IMP *)&gA9_FooterH, @"A9.heightForFooter", @"BDNearbyTopFixView");
 
-    BHPBInstallOne(topFix, @"totalHeight", NO, @"d@:", (IMP)a21_totalHeight, (IMP *)&gA21_totalHeight, @"A1.totalHeight");
-    BHPBInstallOne(topFix, @"getAtTheMomentViewTopToSuper", NO, @"d@:", (IMP)a21_atTop, (IMP *)&gA21_atTop, @"A1.atTheMomentTop");
-    BHPBInstallOne(topFix, @"getAtTheMomentViewLeftToSuper", NO, @"d@:", (IMP)a21_atLeft, (IMP *)&gA21_atLeft, @"A1.atTheMomentLeft");
-    BHPBInstallOne(topFix, @"p_rowForData:", NO, @"q@:@", (IMP)a10_rowForData, (IMP *)&gA10_RowForData, @"A10.p_rowForData");
+    // REV26M1：A9.p_totalHeight / switchTopHeight / p_footerHeight、A1.totalHeight/atTop/atLeft、A10.p_rowForData
+    // 已移交 BHProbeRev26M.m（NEARBY-HEADER），此处不再安装，避免同一方法两套 hook。
     BOOL present = NO;
     @try { present = [topFix instancesRespondToSelector:NSSelectorFromString(@"nearbySceneMatchingModelArray")]; } @catch (__unused NSException *e) {}
-    BHLog(@"[BHProbeBundle] probe A10 modelArrayGetter present=%d (BDNearbyTopFixView -> nearbySceneMatchingModelArray, 076 L23213)", present ? 1 : 0);
+    BHLog(@"[BHProbeBundle] probe A10 modelArrayGetter present=%d (BDNearbyTopFixView -> nearbySceneMatchingModelArray, 076 L23213; 读值探针在 BHProbeRev26M H1-CARD)", present ? 1 : 0);
 
     // B4：initWithCoder: 定义在父类，父类安装 + 类名过滤
     BHPBInstallFiltered(topFix ? topFix : NSClassFromString(@"UIView"), @"initWithCoder:", @"@@:@", (IMP)b4_initWithCoder, (IMP *)&gB4_Coder, @"B4.initWithCoder(all)", @"BDNearbyScrollView|BDDynamicADTopView|BDNewPartSliderView");

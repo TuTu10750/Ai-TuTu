@@ -17,7 +17,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = BluedHush
 
-BluedHush_FILES = Tweak.xm BHSettings.m BHOverlay.m BHRemove.m BHRemoveDelegatePatch.m BHRemoveSweep.m BHRev14Soulmate.m BHFlex.m FLEXI18N.m BHProbeP1.m BHProbeBundle.m BHChatLiveFix.m
+BluedHush_FILES = Tweak.xm BHSettings.m BHOverlay.m BHRemove.m BHRemoveDelegatePatch.m BHRemoveSweep.m BHRev14Soulmate.m BHFlex.m FLEXI18N.m BHProbeP1.m BHProbeBundle.m BHChatLiveFix.m BHProbeRev26M.m
 BluedHush_CFLAGS = -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations
 BluedHush_FRAMEWORKS = UIKit QuartzCore CoreGraphics Foundation
 

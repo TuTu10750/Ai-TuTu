@@ -11,7 +11,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R24-20261210";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074R26M1";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -88,7 +88,7 @@ void BHLog(NSString *fmt, ...) {   // 074：去 static，给 BHRemove.m 用
     NSString *stamp = [df stringFromDate:[NSDate date]];
     static dispatch_once_t bootOnce;
     dispatch_once(&bootOnce, ^{
-        NSString *boot = [NSString stringWithFormat:@"[%@] probe log boot build=%@ base=a7102a2 injected=1\n", stamp, kBHBuildTag];
+        NSString *boot = [NSString stringWithFormat:@"[%@] probe log boot build=%@ base=7e111ecf4def33cf7abbe83417a17dba6eac83cf injected=1\n", stamp, kBHBuildTag];
         BHLogWriteLine(boot);
     });
     BHLogWriteLine([NSString stringWithFormat:@"[%@] %@\n", stamp, msg]);
