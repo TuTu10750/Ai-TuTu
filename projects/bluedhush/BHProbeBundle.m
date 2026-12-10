@@ -5,6 +5,7 @@
 //
 #import "BHProbeBundle.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 extern void BHLog(NSString *fmt, ...);
 
@@ -98,7 +99,24 @@ static double a9_##NAME(id self, SEL _cmd) { \
     return r; \
 }
 
-BHPB_D_PROBE(totalHeight, "p_totalHeight")
+// B1（REV23）：p_totalHeight 返回值 + 同刻采样 switchTopHeight / p_footerHeight / p_topHeight（只读）
+static double (*gA9_totalHeight)(id, SEL) = NULL;
+static double a9_totalHeight(id self, SEL _cmd) {
+    double r = gA9_totalHeight ? gA9_totalHeight(self, _cmd) : -1.0;
+    @try {
+        double st = -1.0, fh = -1.0, th = -1.0;
+        SEL s1 = NSSelectorFromString(@"switchTopHeight");
+        SEL s2 = NSSelectorFromString(@"p_footerHeight");
+        SEL s3 = NSSelectorFromString(@"p_topHeight");
+        if ([self respondsToSelector:s1]) st = ((double (*)(id, SEL))objc_msgSend)(self, s1);
+        if ([self respondsToSelector:s2]) fh = ((double (*)(id, SEL))objc_msgSend)(self, s2);
+        if ([self respondsToSelector:s3]) th = ((double (*)(id, SEL))objc_msgSend)(self, s3);
+        BHLog(@"[BHProbeBundle] probe A9 p_totalHeight ret=%.1f switchTop=%.1f footer=%.1f top=%.1f sum=%.1f match=%d",
+              r, st, fh, th, st + fh + th,
+              (fabs(r - (st + fh + th)) < 0.01) ? 1 : 0);
+    } @catch (__unused NSException *e) {}
+    return r;
+}
 BHPB_D_PROBE(switchTopHeight, "switchTopHeight")
 BHPB_D_PROBE(footerH, "p_footerHeight")
 
@@ -144,6 +162,15 @@ static id b4_initWithCoder(id self, SEL _cmd, NSCoder *coder) {
     return r;
 }
 
+
+#pragma mark - B3：刷新事件只读探针
+
+static void (*gRefreshBegin)(id, SEL) = NULL;
+static void b3_beginRefreshing(id self, SEL _cmd) {
+    if (gRefreshBegin) gRefreshBegin(self, _cmd);
+    @try { BHLog(@"[BHProbeBundle] refresh event=1 cls=%@", NSStringFromClass([self class])); } @catch (__unused NSException *e) {}
+}
+
 #pragma mark - D1
 
 static id (*gD1_CellForRow)(id, SEL, UITableView *, NSIndexPath *) = NULL;
@@ -152,11 +179,16 @@ static id d1_cellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     @try {
         NSString *kind = @"nil";
         if (cell) {
-            @try {
-                id m = [cell valueForKey:@"model"];
-                if (!m) m = [cell valueForKey:@"sessionModel"];
-                if (m) kind = NSStringFromClass([m class]);
-            } @catch (__unused NSException *e) {}
+            NSArray *kindKeys = @[@"sessionModel", @"model", @"data", @"session", @"dataModel"];
+            for (NSString *kk in kindKeys) {
+                @try {
+                    id m = [cell valueForKey:kk];
+                    if (m && ![m isKindOfClass:[NSNull class]]) {
+                        kind = [NSString stringWithFormat:@"%@:%@", kk, NSStringFromClass([m class])];
+                        break;
+                    }
+                } @catch (__unused NSException *e) {}
+            }
         }
         BHLog(@"[BHProbeBundle] probe sessionRow cls=%@ kind=%@ sec=%ld row=%ld",
               cell ? NSStringFromClass([cell class]) : @"nil", kind,
@@ -184,6 +216,10 @@ void BHProbeBundleInstall(void) {
 
     // B4：initWithCoder: 定义在父类，父类安装 + 类名过滤
     BHPBInstallFiltered(topFix ? topFix : NSClassFromString(@"UIView"), @"initWithCoder:", @"@24@0:8@16", (IMP)b4_initWithCoder, (IMP *)&gB4_Coder, @"B4.initWithCoder(all)", @"BDNearbyScrollView|BDDynamicADTopView|BDNewPartSliderView");
+
+    // B3：MJRefreshComponent beginRefreshing（下拉刷新统一入口，只记数）
+    Class mj = NSClassFromString(@"MJRefreshComponent");
+    BHPBInstallOne(mj, @"beginRefreshing", NO, @"v@:", (IMP)b3_beginRefreshing, (IMP *)&gRefreshBegin, @"B3.beginRefreshing");
 
     Class svc = NSClassFromString(@"BDSessionViewController");
     BHPBInstallOne(svc, @"tableView:cellForRowAtIndexPath:", NO, @"@@:@@", (IMP)d1_cellForRow, (IMP *)&gD1_CellForRow, @"D1.BDSessionViewController.cellForRow");
