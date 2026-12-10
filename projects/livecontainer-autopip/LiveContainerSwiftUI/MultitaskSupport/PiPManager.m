@@ -407,7 +407,7 @@ static PiPManager* sharedInstance = nil;
 
 - (NSInteger)attachLiveViews {
     UIView *host = [self autoHostView];
-    if (!host || !self.autoContainer) return;
+    if (!host || !self.autoContainer) return 0;
     if (!self.autoAttachedViews) self.autoAttachedViews = [NSMutableArray array];
     NSInteger moved = 0;
     for (UIView *view in host.subviews) {
