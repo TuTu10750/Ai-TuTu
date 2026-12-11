@@ -1,5 +1,5 @@
 //
-//  BHProbeRev28F1.m — REV28-1-FIX1（build 074R28A1F1）
+//  BHProbeRev28F1.m — REV28-1-FIX2（build 074R28A1F2）
 //
 //  只装两处，独立安装入口，不挂在 P1-B 的安装路径上：
 //    R28.SYNC      -[BDNearbyMakeFriendsSubPageController synchronizeTopHeaderWithHeight:]
@@ -17,6 +17,9 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <pthread.h>
+#import <dlfcn.h>
+#import <mach-o/dyld.h>
+#import <string.h>
 #import <stdlib.h>
 
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
@@ -34,10 +37,36 @@ static NSString *P2F1Norm(const char *enc) {
     return s;
 }
 
-static long long P2F1SlideOf(IMP imp) {
-    // 运行时 IMP 与静态 __TEXT 基址 0x100000000 的差 = slide（仅用于把运行时地址换算成静态偏移）
+// REV28A1F2 (M1)：slide 归一化修正。
+// 旧实现 `imp - 0x100000000` 不是 slide，ASLR 下 static_imp_match 永假 —— 作废，不得再引用旧值。
+// 新实现：取 Blued 主镜像的 vmaddr slide（_dyld_get_image_vmaddr_slide），归一化地址 = imp - slide。
+static BOOL P2F1MainImageSlide(uintptr_t *slideOut, const char **pathOut) {
+    if (slideOut) *slideOut = 0;
+    if (pathOut) *pathOut = "(none)";
+    char mainPath[1024] = {0};
+    uint32_t len = sizeof(mainPath);
+    if (_dyld_get_image_name(0) && _dyld_get_image_header(0)) {
+        const char *p0 = _dyld_get_image_name(0);
+        if (p0) {
+            strncpy(mainPath, p0, sizeof(mainPath) - 1);
+        }
+        uintptr_t sl = (uintptr_t)_dyld_get_image_vmaddr_slide(0);
+        if (slideOut) *slideOut = sl;
+        if (pathOut) *pathOut = mainPath[0] ? mainPath : "(index0)";
+        return (strstr(mainPath, "Blued") != NULL) ? YES : NO;   // 主镜像是否确实是 Blued
+    }
+    (void)len;
+    return NO;
+}
+
+static long long P2F1NormIMP(IMP imp, BOOL *ok) {
+    if (ok) *ok = NO;
     if (!imp) return -1;
-    return (long long)(uintptr_t)imp - 0x100000000LL;
+    uintptr_t slide = 0; const char *path = NULL;
+    BOOL isMain = P2F1MainImageSlide(&slide, &path);
+    if (!isMain) return -1;      // 主镜像确认不了 -> 不可确认，不用旧算法兜底
+    if (ok) *ok = YES;
+    return (long long)((uintptr_t)imp - slide);
 }
 
 #pragma mark - SYNC 窗口状态（F2）
@@ -135,8 +164,15 @@ static BOOL P2F1InstallOwn(Class cls, NSString *selName, NSString *expect, IMP r
     Method own = NULL;
     BOOL defines = P2F1DefinesSelf(cls, sel, &own);
     IMP cur = method_getImplementation(m);
-    BHLog(@"[BHProbeR28] install %@ resolved_imp=%p slide_offset=0x%llx enc=%s definesSelf=%d method_impl=%p",
-          label, (void *)cur, P2F1SlideOf(cur), enc, defines ? 1 : 0, (void *)method_getImplementation(m));
+    {
+        uintptr_t sl = 0; const char *mp = NULL;
+        BOOL mainOK = P2F1MainImageSlide(&sl, &mp);
+        BOOL normOK = NO; long long norm = P2F1NormIMP(cur, &normOK);
+        BHLog(@"[BHProbeR28] install %@ resolved_imp=%p slide=0x%llx main_image=%@ slide_ok=%d norm_addr=0x%llx norm_ok=%d static_imp_match=%d enc=%s definesSelf=%d",
+              label, (void *)cur, (unsigned long long)sl, (mp ? [NSString stringWithUTF8String:mp] : @"(none)"),
+              mainOK ? 1 : 0, (unsigned long long)(normOK ? norm : 0), normOK ? 1 : 0,
+              (normOK && (uintptr_t)norm == 0x10192cfacULL) ? 1 : 0, enc, defines ? 1 : 0);
+    }
     if (!defines) {
         // 继承来的：必须 class_addMethod 在本类加（严禁对继承 Method 做 setImplementation）
         if (class_addMethod(cls, sel, repl, enc)) {
@@ -157,7 +193,7 @@ static BOOL P2F1InstallOwn(Class cls, NSString *selName, NSString *expect, IMP r
 void BHProbeRev28F1Install(void) {
     Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
     Class hdr = NSClassFromString(@"BDNearbyHeaderView");
-    BHLog(@"[BHProbeR28] probe install begin build=074R28A1F1 subVC=%@ hdr=%@", subVC ? @"ok" : @"absent",
+    BHLog(@"[BHProbeR28] probe install begin build=074R28A1F2 subVC=%@ hdr=%@", subVC ? @"ok" : @"absent",
           hdr ? @"ok" : @"absent");
 
     // ---- SYNC ----
@@ -173,13 +209,23 @@ void BHProbeRev28F1Install(void) {
         const char *enc = resolved ? method_getTypeEncoding(resolved) : NULL;
         Method own = NULL;
         BOOL defines = P2F1DefinesSelf(hdr, sel, &own);
-        BHLog(@"[BHProbeR28] probe SETHEIGHT resolve class=BDNearbyHeaderView sel=setHeight: resolved_imp=%p slide_offset=0x%llx enc=string(%s) definesSelf=%d",
-              (void *)imp, P2F1SlideOf(imp), enc ? enc : "(null)", defines ? 1 : 0);
+        {
+            uintptr_t sl = 0; const char *mp = NULL;
+            BOOL mainOK = P2F1MainImageSlide(&sl, &mp);
+            BOOL normOK = NO; long long norm = P2F1NormIMP(imp, &normOK);
+            BHLog(@"[BHProbeR28] probe SETHEIGHT resolve class=BDNearbyHeaderView sel=setHeight: resolved_imp=%p slide=0x%llx main_image=%@ slide_ok=%d norm_addr=0x%llx norm_ok=%d static_imp_match=%d enc=string(%s) definesSelf=%d",
+                  (void *)imp, (unsigned long long)sl, (mp ? [NSString stringWithUTF8String:mp] : @"(none)"),
+                  mainOK ? 1 : 0, (unsigned long long)(normOK ? norm : 0), normOK ? 1 : 0,
+                  (normOK && (uintptr_t)norm == 0x10192cfacULL) ? 1 : 0, enc ? enc : "(null)", defines ? 1 : 0);
+        }
         NSString *na = P2F1Norm(enc), *ne = P2F1Norm("v@:d");
         BOOL sim = (na && ne && [na isEqualToString:ne]);
         BHLog(@"[BHProbeR28] probe SETHEIGHT expect=v@:d actual=%@ sim_match=%d", enc ? @(enc) : @"(null)", sim ? 1 : 0);
-        if (imp && (uintptr_t)imp == 0x10192cfac) {
-            BHLog(@"[BHProbeR28] probe SETHEIGHT static_imp_match=1 (resolved IMP == ImageCorner 的 0x10192cfac)");
+        {
+            BOOL normOK = NO; long long norm = P2F1NormIMP(imp, &normOK);
+            BHLog(@"[BHProbeR28] probe SETHEIGHT static_imp_match_note norm_ok=%d norm_addr=0x%llx vs_static=0x10192cfac result=%d",
+                  normOK ? 1 : 0, (unsigned long long)(normOK ? norm : 0),
+                  (normOK && (uintptr_t)norm == 0x10192cfacULL) ? 1 : 0);
         }
         if (!resolved || !sim) {
             BHLog(@"[BHProbeR28] install R28.SETHEIGHT installed=0 reason=resolve/encoding failed -> STOPPED (no fallback class)");
@@ -202,5 +248,5 @@ void BHProbeRev28F1Install(void) {
     // ---- bd_setFrame: 继续停装（§3.2）：不装、不改、不探测 ----
     BHLog(@"[BHProbeR28] probe BDSETFRAME installed=0 reason=STOPPED per task 3.1(a)/6(6) - owner would be a generic class; owner_probe NOT run this round, no raw log line exists");
 
-    BHLog(@"[BHProbeR28] probe install end build=074R28A1F1 active={R28.SYNC, R28.SETHEIGHT}");
+    BHLog(@"[BHProbeR28] probe install end build=074R28A1F2 active={R28.SYNC, R28.SETHEIGHT}");
 }
