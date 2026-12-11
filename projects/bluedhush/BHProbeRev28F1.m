@@ -1,5 +1,5 @@
 //
-//  BHProbeRev28F1.m — REV28-1-FIX2（build 074R28A1F2）
+//  BHProbeRev28F1.m — REV28-1-FIX2（build 074R28A1F3）
 //
 //  只装两处，独立安装入口，不挂在 P1-B 的安装路径上：
 //    R28.SYNC      -[BDNearbyMakeFriendsSubPageController synchronizeTopHeaderWithHeight:]
@@ -40,22 +40,24 @@ static NSString *P2F1Norm(const char *enc) {
 // REV28A1F2 (M1)：slide 归一化修正。
 // 旧实现 `imp - 0x100000000` 不是 slide，ASLR 下 static_imp_match 永假 —— 作废，不得再引用旧值。
 // 新实现：取 Blued 主镜像的 vmaddr slide（_dyld_get_image_vmaddr_slide），归一化地址 = imp - slide。
+// REV28A1F3（新 M1）：消除悬垂栈指针 —— 路径不再存局部数组。
+// 改法①：把主镜像路径拷进 static 缓冲（进程常驻），pathOut 指向它；缓冲生命周期 = 进程生命周期。
+static char gF1MainImagePath[1024] = {0};
+
 static BOOL P2F1MainImageSlide(uintptr_t *slideOut, const char **pathOut) {
     if (slideOut) *slideOut = 0;
     if (pathOut) *pathOut = "(none)";
-    char mainPath[1024] = {0};
-    uint32_t len = sizeof(mainPath);
-    if (_dyld_get_image_name(0) && _dyld_get_image_header(0)) {
-        const char *p0 = _dyld_get_image_name(0);
-        if (p0) {
-            strncpy(mainPath, p0, sizeof(mainPath) - 1);
-        }
+    const char *p0 = _dyld_get_image_name(0);
+    if (p0 && _dyld_get_image_header(0)) {
+        size_t n = strlen(p0);
+        if (n >= sizeof(gF1MainImagePath)) n = sizeof(gF1MainImagePath) - 1;
+        memcpy(gF1MainImagePath, p0, n);
+        gF1MainImagePath[n] = '\0';
         uintptr_t sl = (uintptr_t)_dyld_get_image_vmaddr_slide(0);
         if (slideOut) *slideOut = sl;
-        if (pathOut) *pathOut = mainPath[0] ? mainPath : "(index0)";
-        return (strstr(mainPath, "Blued") != NULL) ? YES : NO;   // 主镜像是否确实是 Blued
+        if (pathOut) *pathOut = gF1MainImagePath[0] ? gF1MainImagePath : "(index0)";
+        return (strstr(gF1MainImagePath, "Blued") != NULL) ? YES : NO;   // 主镜像是否确实是 Blued
     }
-    (void)len;
     return NO;
 }
 
@@ -193,7 +195,7 @@ static BOOL P2F1InstallOwn(Class cls, NSString *selName, NSString *expect, IMP r
 void BHProbeRev28F1Install(void) {
     Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
     Class hdr = NSClassFromString(@"BDNearbyHeaderView");
-    BHLog(@"[BHProbeR28] probe install begin build=074R28A1F2 subVC=%@ hdr=%@", subVC ? @"ok" : @"absent",
+    BHLog(@"[BHProbeR28] probe install begin build=074R28A1F3 subVC=%@ hdr=%@", subVC ? @"ok" : @"absent",
           hdr ? @"ok" : @"absent");
 
     // ---- SYNC ----
@@ -248,5 +250,5 @@ void BHProbeRev28F1Install(void) {
     // ---- bd_setFrame: 继续停装（§3.2）：不装、不改、不探测 ----
     BHLog(@"[BHProbeR28] probe BDSETFRAME installed=0 reason=STOPPED per task 3.1(a)/6(6) - owner would be a generic class; owner_probe NOT run this round, no raw log line exists");
 
-    BHLog(@"[BHProbeR28] probe install end build=074R28A1F2 active={R28.SYNC, R28.SETHEIGHT}");
+    BHLog(@"[BHProbeR28] probe install end build=074R28A1F3 active={R28.SYNC, R28.SETHEIGHT}");
 }
