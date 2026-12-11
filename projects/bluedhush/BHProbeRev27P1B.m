@@ -14,6 +14,9 @@
 //  * 一次性 printf 风格日志，全部走 BHLog；不改任何宿主/插件方法行为。
 //
 #import "BHProbeRev27P1B.h"
+
+// REV28A1F1：P1-B 旧探针整体停用（hook 不再安装），由 BHProbeRev28F1 独立安装入口代替。
+#if 0  // REV28A1F1
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <string.h>
@@ -466,4 +469,10 @@ static void BHProbeR28A1InstallAppChain(void) {
     }
     BHLog(@"[BHProbeR28] probe BDSETFRAME hook-NotInstalled reason=owner is generic class UIView (owner_probe above); per task 3.1 (a) 影响面不可控 -> 未安装");
     BHLog(@"[BHProbeR28] probe appchain install done");
+}
+#endif  // REV28A1F1
+
+extern void BHLog(NSString *fmt, ...);
+void BHProbeRev27P1BInstall(void) {
+    BHLog(@"[BHProbeP1B] probe inactive build=074R28A1F1 (all P1-B hooks disabled; superseded by BHProbeRev28F1)");
 }
