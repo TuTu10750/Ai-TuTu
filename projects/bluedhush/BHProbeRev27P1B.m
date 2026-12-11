@@ -367,7 +367,7 @@ void BHProbeRev27P1BInstall(void) {
     Class mgr = NSClassFromString(@"BDNearybyMakeFriendsManager");
     Class netAgent = NSClassFromString(@"BDNetworkAgent");
     Class mfCtrl = NSClassFromString(@"BDNearbyMakeFriendsController");
-    BHLog(@"[BHProbeP1B] probe install begin build=074R28A1F2 topFix=%@ uiDefine=%@ callMgr=%@ chatReq=%@ mgr=%@ netAgent=%@ mfCtrl=%@",
+    BHLog(@"[BHProbeP1B] probe install begin build=074R28A1F3 topFix=%@ uiDefine=%@ callMgr=%@ chatReq=%@ mgr=%@ netAgent=%@ mfCtrl=%@",
           topFix ? @"ok" : @"absent", uiDefine ? @"ok" : @"absent", callMgr ? @"ok" : @"absent", chatReq ? @"ok" : @"absent",
           mgr ? @"ok" : @"absent", netAgent ? @"ok" : @"absent", mfCtrl ? @"ok" : @"absent");
     if (!topFix) { BHLog(@"[BHProbeP1B] install aborted: BDNearbyTopFixView absent"); return; }
@@ -474,5 +474,5 @@ static void BHProbeR28A1InstallAppChain(void) {
 
 extern void BHLog(NSString *fmt, ...);
 void BHProbeRev27P1BInstall(void) {
-    BHLog(@"[BHProbeP1B] probe inactive build=074R28A1F2 (all P1-B hooks disabled; superseded by BHProbeRev28F1)");
+    BHLog(@"[BHProbeP1B] probe inactive build=074R28A1F3 (all P1-B hooks disabled; superseded by BHProbeRev28F1)");
 }
