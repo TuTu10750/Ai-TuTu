@@ -7,6 +7,11 @@
 //          不做全局 UIView setFrame: hook；bd_setFrame: 只按 BDNearbyHeaderView 实例过滤后记录。
 //
 #import "BHProbeRev26M.h"
+
+// REV27P1B：本模块的 H-PROD / H-APPLY / H-SWITCH-WRITE / H1 采样已整体移交
+// BHProbeRev27P1B（同一方法只允许一套 hook，且本轮只采 §3.1 指定量）。
+// 文件保留以便追溯，实现体在本轮构建中不参与编译。
+#if 0  // REV27P1B
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <string.h>
@@ -378,6 +383,8 @@ static void R26LogCReads(R26Ctx c, NSString *state, double ret, double total, do
     } @catch (__unused NSException *e) {}
 }
 
+// REV27P1B folded (single hook in BHProbeRev27P1B)
+#if 0
 static double hp_pTotalHeight(id self, SEL _cmd) {
     if (gR26InProbe) return gHP_pTotal ? gHP_pTotal(self, _cmd) : -1.0;
     gR26InProbe = YES;
@@ -418,6 +425,7 @@ static double hp_pTotalHeight(id self, SEL _cmd) {
     gR26InProbe = NO;
     return r;
 }
+#endif
 
 static double hp_totalHeight(id self, SEL _cmd) {
     if (gR26InProbe) return gHP_total ? gHP_total(self, _cmd) : -1.0;
@@ -449,8 +457,8 @@ static double NAME(id self, SEL _cmd) { \
     return r; \
 }
 
-R26_D_PROBE(hp_pTop, "p_topHeight", top)
-R26_D_PROBE(hp_pFooter, "p_footerHeight", footer)
+// REV27P1B folded: R26_D_PROBE(hp_pTop, "p_topHeight", top)
+// REV27P1B folded: R26_D_PROBE(hp_pFooter, "p_footerHeight", footer)
 R26_D_PROBE(hp_switchTop, "switchTopHeight", switchTop)
 R26_D_PROBE(hp_atTop, "getAtTheMomentViewTopToSuper", atTop)
 R26_D_PROBE(hp_atLeft, "getAtTheMomentViewLeftToSuper", atLeft)
@@ -638,10 +646,13 @@ void BHProbeRev26MInstall(void) {
                @"CITY-GATE", @"CG-1c.viewDidDisappear");
 
     // ---- NEARBY-HEADER / H-PROD ----
-    R26Install(topFix, @"p_totalHeight", NO, @"d@:", (IMP)hp_pTotalHeight, (IMP *)&gHP_pTotal, @"NEARBY-HEADER", @"H-PROD.p_totalHeight");
+    // REV27P1B: 同一方法只允许一套 hook，已移交 BHProbeRev27P1B
+    // R26Install(topFix, @"p_totalHeight", NO, @"d@:", (IMP)hp_pTotalHeight, (IMP *)&gHP_pTotal, @"NEARBY-HEADER", @"H-PROD.p_totalHeight");
     R26Install(topFix, @"totalHeight", NO, @"d@:", (IMP)hp_totalHeight, (IMP *)&gHP_total, @"NEARBY-HEADER", @"H-PROD.totalHeight");
-    R26Install(topFix, @"p_topHeight", NO, @"d@:", (IMP)hp_pTop, (IMP *)&gHP_top, @"NEARBY-HEADER", @"H-PROD.p_topHeight");
-    R26Install(topFix, @"p_footerHeight", NO, @"d@:", (IMP)hp_pFooter, (IMP *)&gHP_footer, @"NEARBY-HEADER", @"H-PROD.p_footerHeight");
+    // REV27P1B: 同一方法只允许一套 hook，已移交 BHProbeRev27P1B
+    // R26Install(topFix, @"p_topHeight", NO, @"d@:", (IMP)hp_pTop, (IMP *)&gHP_top, @"NEARBY-HEADER", @"H-PROD.p_topHeight");
+    // REV27P1B: 同一方法只允许一套 hook，已移交 BHProbeRev27P1B
+    // R26Install(topFix, @"p_footerHeight", NO, @"d@:", (IMP)hp_pFooter, (IMP *)&gHP_footer, @"NEARBY-HEADER", @"H-PROD.p_footerHeight");
     R26Install(topFix, @"switchTopHeight", NO, @"d@:", (IMP)hp_switchTop, (IMP *)&gHP_switchTop, @"NEARBY-HEADER", @"H-PROD.switchTopHeight");
     R26Install(topFix, @"getAtTheMomentViewTopToSuper", NO, @"d@:", (IMP)hp_atTop, (IMP *)&gHP_atTop, @"NEARBY-HEADER", @"H-PROD.atTheMomentTop");
     R26Install(topFix, @"getAtTheMomentViewLeftToSuper", NO, @"d@:", (IMP)hp_atLeft, (IMP *)&gHP_atLeft, @"NEARBY-HEADER", @"H-PROD.atTheMomentLeft");
@@ -661,7 +672,8 @@ void BHProbeRev26MInstall(void) {
         R26Install(topFix, @"setTabSwitchView:", NO, @"v@:@", (IMP)w_tab, (IMP *)&gW_tab, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.setTabSwitchView");
         R26Install(topFix, @"setNowTabSwitchView:", NO, @"v@:@", (IMP)w_nowTab, (IMP *)&gW_nowTab, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.setNowTabSwitchView");
         R26Install(topFix, @"layoutSubviews", NO, @"v@:", (IMP)w_layout, (IMP *)&gW_layout, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.layoutSubviews");
-        R26Install(topFix, @"refreshUI", NO, @"v@:", (IMP)w_refreshUI, (IMP *)&gW_refreshUI, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.refreshUI");
+    // REV27P1B: 同一方法只允许一套 hook，已移交 BHProbeRev27P1B
+    // R26Install(topFix, @"refreshUI", NO, @"v@:", (IMP)w_refreshUI, (IMP *)&gW_refreshUI, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.refreshUI");
         R26Install(topFix, @"p_setupDisplayData", NO, @"v@:", (IMP)w_setupData, (IMP *)&gW_setupData, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.p_setupDisplayData");
         R26Install(topFix, @"p_processFooterPoisition", NO, @"v@:", (IMP)w_footerPos, (IMP *)&gW_footerPos, @"NEARBY-HEADER", @"H-SWITCH-WRITE.writer.p_processFooterPoisition");
     } else {
@@ -683,4 +695,11 @@ void BHProbeRev26MInstall(void) {
     } @catch (__unused NSException *e) {}
 
     BHLog(@"[BHProbeBundle] probe REV26M install end");
+}
+#endif  // REV27P1B
+
+// 本轮不启用 REV26M1 探针（由 BHProbeRev27P1B 代替），保留空实现以维持 Tweak.xm 调用点。
+extern void BHLog(NSString *fmt, ...);
+void BHProbeRev26MInstall(void) {
+    BHLog(@"[BHProbeBundle] probe REV26M-inactive build=074R27P1B (superseded by BHProbeRev27P1B; no hooks installed)");
 }
