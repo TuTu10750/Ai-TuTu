@@ -354,6 +354,8 @@ static void P1BInstall(Class lookup, NSString *selName, BOOL classMethod, NSStri
           NSStringFromClass(lookup));
 }
 
+static void BHProbeR28A1InstallAppChain(void);
+
 void BHProbeRev27P1BInstall(void) {
     Class topFix = NSClassFromString(@"BDNearbyTopFixView");
     Class uiDefine = NSClassFromString(@"BDUIDefine");
@@ -362,7 +364,7 @@ void BHProbeRev27P1BInstall(void) {
     Class mgr = NSClassFromString(@"BDNearybyMakeFriendsManager");
     Class netAgent = NSClassFromString(@"BDNetworkAgent");
     Class mfCtrl = NSClassFromString(@"BDNearbyMakeFriendsController");
-    BHLog(@"[BHProbeP1B] probe install begin build=074R27P1B topFix=%@ uiDefine=%@ callMgr=%@ chatReq=%@ mgr=%@ netAgent=%@ mfCtrl=%@",
+    BHLog(@"[BHProbeP1B] probe install begin build=074R28A1 topFix=%@ uiDefine=%@ callMgr=%@ chatReq=%@ mgr=%@ netAgent=%@ mfCtrl=%@",
           topFix ? @"ok" : @"absent", uiDefine ? @"ok" : @"absent", callMgr ? @"ok" : @"absent", chatReq ? @"ok" : @"absent",
           mgr ? @"ok" : @"absent", netAgent ? @"ok" : @"absent", mfCtrl ? @"ok" : @"absent");
     if (!topFix) { BHLog(@"[BHProbeP1B] install aborted: BDNearbyTopFixView absent"); return; }
@@ -410,5 +412,58 @@ void BHProbeRev27P1BInstall(void) {
     P1BInstall(mfCtrl, @"p_refreshUIWithFetchingCallChatUsers:", NO, @"v@:B", (IMP)p1b_refreshUIWithFetching,
                (IMP *)&gP1B_refreshUIWithFetching, @"EDGE.RELAY.p_refreshUIWithFetching");
 
+    BHProbeR28A1InstallAppChain();
     BHLog(@"[BHProbeP1B] probe install end");
+}
+
+
+#pragma mark - REV28A1 应用链三步（synchronize -> setHeight: -> bd_setFrame:）
+
+static void (*gR28_synchronize)(id, SEL, double) = NULL;
+static NSInteger gR28_seq = 0;
+static NSInteger gR28_chainSeq = 0;      // 当前 synchronize 周期 ID
+static id      gR28_ctrl = nil;
+
+static void r28_synchronize(id self, SEL _cmd, double h) {
+    gR28_seq++;
+    gR28_chainSeq = gR28_seq;
+    gR28_ctrl = self;
+    BHLog(@"[BHProbeR28] probe SYNC enter seq=%ld self=%p h=%.3f thread=%s", (long)gR28_seq, (__bridge void *)self, h,
+          ([[NSThread currentThread] isMainThread] ? "main" : "bg"));
+    if (gR28_synchronize) gR28_synchronize(self, _cmd, h);
+    BHLog(@"[BHProbeR28] probe SYNC exit seq=%ld self=%p", (long)gR28_seq, (__bridge void *)self);
+}
+
+static void (*gR28_setHeight)(id, SEL, double) = NULL;
+static void r28_setHeight(id self, SEL _cmd, double h) {
+    NSInteger chain = gR28_chainSeq;
+    int inside = (chain > 0 && gR28_ctrl != nil);
+    BHLog(@"[BHProbeR28] probe SETHEIGHT enter seq=%ld recv=%p cls=%s h=%.3f insideChain=%d",
+          (long)chain, (__bridge void *)self, [NSStringFromClass([self class]) UTF8String], h, inside);
+    if (gR28_setHeight) gR28_setHeight(self, _cmd, h);
+    BHLog(@"[BHProbeR28] probe SETHEIGHT exit seq=%ld recv=%p", (long)chain, (__bridge void *)self);
+}
+
+// （bd_setFrame: hook 按任务书 §3.1 裁决 (a) 停止安装：owner 为通用类 UIView，影响面不可控）
+
+static void BHProbeR28A1InstallAppChain(void) {
+    Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
+    Class hdr = NSClassFromString(@"BDNearbyHeaderView");
+    Class uiView = NSClassFromString(@"UIView");
+    Class catImg = NSClassFromString(@"UIImageView");
+    // synchronize
+    P1BInstall(subVC, @"synchronizeTopHeaderWithHeight:", NO, @"v@:d", (IMP)r28_synchronize, (IMP *)&gR28_synchronize, @"R28.SYNC");
+    // setHeight: 装在 ImageCorner 分类所扩展的实际类（运行时看谁实现）——先按 receive 类不存在则按 UIView
+    Class sbOwner = NSClassFromString(@"UIView");
+    P1BInstall(sbOwner, @"setHeight:", NO, @"v@:d", (IMP)r28_setHeight, (IMP *)&gR28_setHeight, @"R28.SETHEIGHT(UIView)");
+    (void)hdr; (void)catImg;
+    // bd_setFrame:：通用类，装前先看 owner 与影响面（§3.1 裁决 (a)）
+    if (uiView) {
+        SEL s = NSSelectorFromString(@"bd_setFrame:");
+        Method m = class_getInstanceMethod(uiView, s);
+        BHLog(@"[BHProbeR28] probe BDSETFRAME owner_probe UIView_responds=%@ sel=%@ enc=%@ (通用类；安装后将覆盖所有 UIView 实例)",
+              (m ? @"YES" : @"NO"), NSStringFromSelector(s), (m ? @(method_getTypeEncoding(m)) : @"(none)"));
+    }
+    BHLog(@"[BHProbeR28] probe BDSETFRAME hook-NotInstalled reason=owner is generic class UIView (owner_probe above); per task 3.1 (a) 影响面不可控 -> 未安装");
+    BHLog(@"[BHProbeR28] probe appchain install done");
 }
