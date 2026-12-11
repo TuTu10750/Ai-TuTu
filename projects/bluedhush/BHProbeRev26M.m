@@ -701,5 +701,5 @@ void BHProbeRev26MInstall(void) {
 // 本轮不启用 REV26M1 探针（由 BHProbeRev27P1B 代替），保留空实现以维持 Tweak.xm 调用点。
 extern void BHLog(NSString *fmt, ...);
 void BHProbeRev26MInstall(void) {
-    BHLog(@"[BHProbeBundle] probe REV26M-inactive build=074R27P1B (superseded by BHProbeRev27P1B; no hooks installed)");
+    BHLog(@"[BHProbeBundle] probe REV26M-inactive build=074R28A1 (superseded by BHProbeRev27P1B; no hooks installed)");
 }
