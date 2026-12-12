@@ -57,6 +57,9 @@ def main():
     if len(audio) > 2 * fade:
         audio[:fade] *= np.linspace(0, 1, fade, dtype=np.float32)
         audio[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+    odir = os.path.dirname(os.path.abspath(a.out))
+    if odir:
+        os.makedirs(odir, exist_ok=True)
     sf.write(a.out, audio, sr, subtype="PCM_16")
     dur = len(audio) / sr
     print("saved: %s  sr=%d dur=%.2fs size=%d" % (a.out, sr, dur, os.path.getsize(a.out)))
