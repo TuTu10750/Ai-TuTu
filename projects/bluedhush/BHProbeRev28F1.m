@@ -195,7 +195,7 @@ static BOOL P2F1InstallOwn(Class cls, NSString *selName, NSString *expect, IMP r
 void BHProbeRev28F1Install(void) {
     Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
     Class hdr = NSClassFromString(@"BDNearbyHeaderView");
-    BHLog(@"[BHProbeR28] probe install begin build=074R28A1F3 subVC=%@ hdr=%@", subVC ? @"ok" : @"absent",
+    BHLog(@"[BHProbeR28] probe install begin F1-INACTIVE subVC=%@ hdr=%@", subVC ? @"ok" : @"absent",
           hdr ? @"ok" : @"absent");
 
     // ---- SYNC ----
@@ -250,5 +250,5 @@ void BHProbeRev28F1Install(void) {
     // ---- bd_setFrame: 继续停装（§3.2）：不装、不改、不探测 ----
     BHLog(@"[BHProbeR28] probe BDSETFRAME installed=0 reason=STOPPED per task 3.1(a)/6(6) - owner would be a generic class; owner_probe NOT run this round, no raw log line exists");
 
-    BHLog(@"[BHProbeR28] probe install end build=074R28A1F3 active={R28.SYNC, R28.SETHEIGHT}");
+    BHLog(@"[BHProbeR28] probe install end F1-INACTIVE active={R28.SYNC, R28.SETHEIGHT}");
 }
