@@ -36,12 +36,21 @@ jobs:
       - name: Patch Theos iphone.mk (LEGACYFLAGS leading tab)
         run: |
           cd theos
-          # 上游 master(49752d39, 2026-12-13) 的 iphone.mk:117 行是 "	LEGACYFLAGS := ..."（前导 TAB），
-          # 该行落在 before-all:: 规则之后、ifeq 条件块内，会被 make 当作 before-all 的 recipe 执行
-          # （macOS runner 的 make 4.4 复现："LEGACYFLAGS :=  -Xlinker -no_data_const" 后紧跟
-          #  "make: LEGACYFLAGS: No such file or directory"）。去掉前导 TAB 即为普通变量赋值。
-          sed -i 's/^[[:space:]]*LEGACYFLAGS := \$(LEGACYFLAGS) -Xlinker -no_data_const/LEGACYFLAGS := $(LEGACYFLAGS) -Xlinker -no_data_const/' makefiles/targets/_common/iphone.mk
-          grep -n 'no_data_const' makefiles/targets/_common/iphone.mk
+          # 上游 master(49752d39, 2026-12-13) iphone.mk 的 LEGACYFLAGS 赋值行带前导 TAB，落在 before-all:: 之后
+          # 的 ifeq 块内，会被 make 当作 before-all 的 recipe 执行（"make: LEGACYFLAGS: No such file or directory"）。
+          # 用 python 精确改行（runner 的 BSD sed 不支持 "sed -i 's/.../.../ file'" 省略 -e）。
+          python3 - <<'EOF'
+          import io, os
+          p = "makefiles/targets/_common/iphone.mk"
+          src = io.open(p, encoding="utf-8").read()
+          fixed = src.replace("\n\tLEGACYFLAGS := $(LEGACYFLAGS) -Xlinker -no_data_const",
+                              "\nLEGACYFLAGS := $(LEGACYFLAGS) -Xlinker -no_data_const")
+          assert fixed != src, "pattern not found"
+          io.open(p, "w", encoding="utf-8").write(fixed)
+          for i, ln in enumerate(fixed.splitlines(), 1):
+              if "no_data_const" in ln:
+                  print("%d:%r" % (i, ln))
+          EOF
 
       - name: Fetch iPhoneOS16.5 SDK (sparse)
         run: |
