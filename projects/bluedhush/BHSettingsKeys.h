@@ -1,7 +1,6 @@
 // BHSettingsKeys.h — 内部 key 常量（不对外导出）
 #import <Foundation/Foundation.h>
 
-#define BHKeyWhite109Fix      @"BHSwitch_white109_fix"   // 074W109EXP1 白块减109（默认开）
 #define BHKeyMsgRecall        @"BHSwitch_msg_recall"
 #define BHKeyMsgLabel         @"BHSwitch_msg_label"
 #define BHKeyNoSplash         @"BHSwitch_no_splash"
