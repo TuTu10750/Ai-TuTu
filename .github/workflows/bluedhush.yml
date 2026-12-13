@@ -45,10 +45,10 @@ jobs:
       - name: Build package
         run: |
           cd projects/bluedhush
-          # REV28-2 探针构建：Theos/make 在 macOS runner 上把 LEGACYFLAGS 赋值当作独立 recipe 执行
-          #（"make: LEGACYFLAGS: No such file or directory"），此处显式置空以跳过该分支。
-          export LEGACYFLAGS=
-          make package FINALPACKAGE=1
+          # REV28-2 探针构建：Theos 的 before-all 在 macOS runner 上输出 `LEGACYFLAGS := ...`，
+          # 被 make 当作独立 recipe 执行（"make: LEGACYFLAGS: No such file or directory"）。
+          # 从命令行传入同名变量，使该输出降级为变量赋值，避免 before-all 中断。
+          make package FINALPACKAGE=1 LEGACYFLAGS=
 
       - name: Collect outputs
         run: |
