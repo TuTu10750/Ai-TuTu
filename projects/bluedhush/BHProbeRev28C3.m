@@ -1,5 +1,5 @@
 //
-//  BHProbeRev28C3.m — REV28-3 同城隔离只读探针（build 074R28C3）
+//  BHProbeRev28C3.m — REV28-3 同城隔离只读探针（build 074R28C3-历史）
 //
 //  目的：回答「同城页（x=440）是否走高度生产链/应用链、同城页 header 高度是否独立于该链」
 //  只读：不改返回值、不改参数、不改调用顺序、不改布局；无目标高度字面量。
@@ -318,7 +318,7 @@ void BHProbeRev28C3Install(void) {
     Class bvc = NSClassFromString(@"BDNearbyBViewController");
     Class uiv = NSClassFromString(@"UIView");
 
-    BHLog(@"[BHProbeC3] probe install begin build=074R28C3 hooks=10 writeRows=1 markers=2 topFix=%@ bvc=%@",
+    BHLog(@"[BHProbeC3] probe install begin C3-INACTIVE hooks=10 writeRows=1 markers=2 topFix=%@ bvc=%@",
           topFix ? @"ok" : @"absent", bvc ? @"ok" : @"absent");
 
     // 生产链 4
@@ -378,5 +378,5 @@ void BHProbeRev28C3Install(void) {
         [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:YES block:^(NSTimer *t) { C3Heartbeat(); C3PageTransitionCheck(); }];
     });
 
-    BHLog(@"[BHProbeC3] probe install end build=074R28C3 hooks=10 writeRows=1 markers=2 heartbeat=5s");
+    BHLog(@"[BHProbeC3] probe install end C3-INACTIVE hooks=10 writeRows=1 markers=2 heartbeat=5s");
 }

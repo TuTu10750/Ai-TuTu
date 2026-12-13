@@ -474,5 +474,5 @@ static void BHProbeR28A1InstallAppChain(void) {
 
 extern void BHLog(NSString *fmt, ...);
 void BHProbeRev27P1BInstall(void) {
-    BHLog(@"[BHProbeP1B] probe inactive build=074R28C3(inactive) (all P1-B hooks disabled; superseded by BHProbeRev28F1)");
+    BHLog(@"[BHProbeP1B] probe inactive build=074R28-4(inactive) (all P1-B hooks disabled; superseded by BHProbeRev28F1)");
 }
