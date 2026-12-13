@@ -11,6 +11,7 @@
 #import "BHProbeRev27P1B.h"
 #import "BHProbeRev28F1.h"
 #import "BHProbeRev28G2.h"
+#import "BHProbeRev28C3.h"
 #import "BHChatLiveFix.h"
 #import <objc/runtime.h>
 #import "BHSettings.h"
@@ -813,8 +814,11 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         BHProbeBundleInstall();
         BHProbeRev26MInstall();
         BHProbeRev27P1BInstall();
-        BHProbeRev28F1Install();
-        BHProbeRev28G2Install();
+        // REV28C3 单 hook：F1 入口停用（文件保留）
+        // BHProbeRev28F1Install();
+        // REV28C3 单 hook：G2 入口停用（文件保留）
+        // BHProbeRev28G2Install();
+        BHProbeRev28C3Install();
         BHChatLiveFixInstall();
     });
 }

@@ -359,7 +359,7 @@ void BHProbeRev28G2Install(void) {
     Class subPage = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
     Class uivc = NSClassFromString(@"UIViewController");
 
-    BHLog(@"[BHProbeG2] probe install begin build=074R28G2 topFix=%@ uiDefine=%@ nearbyCtrl=%@ subPage=%@ hooks=10 writeRows=1",
+    BHLog(@"[BHProbeG2] probe install begin G2-INACTIVE topFix=%@ uiDefine=%@ nearbyCtrl=%@ subPage=%@ hooks=10 writeRows=1",
           topFix ? @"ok" : @"absent", uiDefine ? @"ok" : @"absent", nearbyCtrl ? @"ok" : @"absent", subPage ? @"ok" : @"absent");
 
     // 生产链 4
@@ -385,5 +385,5 @@ void BHProbeRev28G2Install(void) {
     G2Install(uivc, @"viewDidAppear:", NO, @"v@:B", (IMP)g2_viewDidAppear, (IMP *)&gG2_viewDidAppear, @"R28G2.PAGE.viewDidAppear");
     G2Install(uivc, @"viewDidDisappear:", NO, @"v@:B", (IMP)g2_viewDidDisappear, (IMP *)&gG2_viewDidDisappear, @"R28G2.PAGE.viewDidDisappear");
 
-    BHLog(@"[BHProbeG2] probe install end build=074R28G2 hooks=10 writeRows=1 pageMarkers=2");
+    BHLog(@"[BHProbeG2] probe install end G2-INACTIVE hooks=10 writeRows=1 pageMarkers=2");
 }
