@@ -352,8 +352,8 @@ void BHProbeRev28P4Install(void) {
     Class uiScroll = NSClassFromString(@"UIScrollView");
 
     P4LogPath();
-    BHLog(@"[BHProbeP4] probe install begin build=074R28-4 locks=4 hooks=5 markers=4 heartbeat=10s log=Documents/BHProbeP4.log");
-    P4LogWrite(@"[P4] BOOT build=074R28-4 mono_start=0", NULL);
+    BHLog(@"[BHProbeP4] probe install begin build=W109-INACTIVE locks=4 hooks=5 markers=4 heartbeat=10s log=Documents/BHProbeP4.log");
+    P4LogWrite(@"[P4] BOOT build=W109-INACTIVE mono_start=0", NULL);
 
     // 生产链 4
     P4Install(topFix, @"p_totalHeight", NO, @"d@:", (IMP)p4_pTotalHeight, (IMP *)&gP4_pTotal, @"P4.PROD.p_totalHeight");
@@ -379,6 +379,6 @@ void BHProbeRev28P4Install(void) {
         P4Heartbeat();
     });
 
-    P4LogWrite([NSString stringWithFormat:@"[P4] INSTALL-END build=074R28-4 scrollClass=%@", scrollCls ? @"ok" : @"absent"], NULL);
-    BHLog(@"[BHProbeP4] probe install end build=074R28-4");
+    P4LogWrite([NSString stringWithFormat:@"[P4] INSTALL-END build=W109-INACTIVE scrollClass=%@", scrollCls ? @"ok" : @"absent"], NULL);
+    BHLog(@"[BHProbeP4] probe install end build=W109-INACTIVE");
 }

@@ -13,7 +13,8 @@ static NSArray<NSString *> *BHAllKeys(void) {
         BHKeyTouchTrail,
         BHKeyNoMineVip, BHKeyNoMineService,
         BHKeyNoCallModule, BHKeyNoSessionCallCard, BHKeyNoChatHeart,   // REV13 §1.6
-        BHKeyNoOfficialAcct                                            // REV16 §1.2
+        BHKeyNoOfficialAcct,                                           // REV16 §1.2
+        BHKeyWhite109Fix                                               // 074W109EXP1 白块减109
 
     ];
 }
