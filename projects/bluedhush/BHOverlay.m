@@ -11,7 +11,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074R28-4";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"074W109EXP1";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -587,6 +587,10 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"short": @"访客", @"keys": @[ BHKeyNoVisitorAd ] },
                @{ @"short": @"开屏", @"keys": @[ BHKeyNoSplash ] },
                @{ @"short": @"底栏", @"keys": @[ BHKeyCleanTabbar ] }
+           ] },
+        @{ @"name": @"实验", @"full": @"实验", @"icon": @"flask",
+           @"items": @[
+               @{ @"key": BHKeyWhite109Fix, @"short": @"白块-109" }
            ] },
         @{ @"name": @"特权", @"full": @"特权", @"icon": @"crown",
            @"items": @[
