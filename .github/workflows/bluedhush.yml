@@ -33,6 +33,16 @@ jobs:
       - name: Clone Theos
         run: git clone --recursive https://github.com/theos/theos.git theos
 
+      - name: Patch Theos iphone.mk (LEGACYFLAGS leading tab)
+        run: |
+          cd theos
+          # 上游 master(49752d39, 2026-12-13) 的 iphone.mk:117 行是 "	LEGACYFLAGS := ..."（前导 TAB），
+          # 该行落在 before-all:: 规则之后、ifeq 条件块内，会被 make 当作 before-all 的 recipe 执行
+          # （macOS runner 的 make 4.4 复现："LEGACYFLAGS :=  -Xlinker -no_data_const" 后紧跟
+          #  "make: LEGACYFLAGS: No such file or directory"）。去掉前导 TAB 即为普通变量赋值。
+          sed -i 's/^[[:space:]]*LEGACYFLAGS := \$(LEGACYFLAGS) -Xlinker -no_data_const/LEGACYFLAGS := $(LEGACYFLAGS) -Xlinker -no_data_const/' makefiles/targets/_common/iphone.mk
+          grep -n 'no_data_const' makefiles/targets/_common/iphone.mk
+
       - name: Fetch iPhoneOS16.5 SDK (sparse)
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/theos/sdks.git sdks-tmp
@@ -45,11 +55,7 @@ jobs:
       - name: Build package
         run: |
           cd projects/bluedhush
-          # REV28-2 探针构建：Theos 的 before-all 在 macOS runner 上输出 `LEGACYFLAGS := ...`，
-          # 被 make 当作独立 recipe 执行（"make: LEGACYFLAGS: No such file or directory"）。
-          # 从命令行传入同名变量（值加引号，避免空值被 GNU make 4.4+ 解析为语法错误），
-          # 使该输出降级为变量赋值，避免 before-all 中断。
-          make package FINALPACKAGE=1 "LEGACYFLAGS="
+          make package FINALPACKAGE=1
 
       - name: Collect outputs
         run: |
