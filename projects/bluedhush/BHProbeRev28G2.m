@@ -67,6 +67,9 @@ static NSTimeInterval G2Now(void) { return [NSDate timeIntervalSinceReferenceDat
 #pragma mark - 页面阶段自动标记
 
 static NSInteger gG2PageSeq = 0;
+
+// 页面序号自增（G2PageEnter/G2PageExit 共用；必须先声明再用）
+static NSInteger G2NewPage(void) { return ++gG2PageSeq; }
 static NSInteger gG2CurPage = 0;
 static NSString *gG2CurPageRole = @"none";
 static NSInteger gG2CurPageHit = 0;   // 该页内已记录的调用条数
