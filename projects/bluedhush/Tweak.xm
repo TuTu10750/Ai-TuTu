@@ -14,6 +14,7 @@
 #import "BHProbeRev28C3.h"
 #import "BHProbeRev28P4.h"
 #import "BHWhite109Fix.h"
+#import "BHCityAlbum.h"
 #import "BHChatLiveFix.h"
 #import <objc/runtime.h>
 #import "BHSettings.h"
@@ -826,6 +827,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         // BHProbeRev28P4Install();
         BHWhite109FixInstall();
         BHChatLiveFixInstall();
+        BHCityAlbumInstall();
     });
 }
 
