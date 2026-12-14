@@ -1,12 +1,17 @@
 //
-//  BHWhite109Fix.m — 白块 v3：筛选行真身定位与锚定（build 074W109EXP4）
+//  BHWhite109Fix.m — 白块 EXP5：header 本体钉死 + 筛选钉 header（build 074W109EXP5）
 //
-//  EXP2 真机结论：menuView y 13→67 已改，但「距离/在线」筛选行仍不可见 → menuView 不是筛选行本体。
-//  v3 做法：
-//    1) p_totalHeight 277.0 → 168.0（保留，门控 = BHSwitch_no_nearby_ad 去广开关）
-//    2) refreshUI 后 dump TopFix + emptyHeader 完整子视图树（前 3 次），找含「距离/在线」的真实视图
-//    3) 锚定：去广开时把真实筛选行放到「标题下方窗口可见区」；关时还原
-//  只动身边页 TopFix 相关视图；不碰 bd_statusBar_H / 聊天 / 同城。
+//  EXP4 真机结论：p_totalHeight 277→168 生效、sync 钳 168 生效、筛选 reparent 到 TopFix y=132 成功；
+//  但刷动时 BDNearbyHeaderView 本体随滚动上移/收缩，钉在 TopFix 里的筛选跟着走 → 仍被白块挡。
+//
+//  EXP5 做法（门控 = BHSwitch_no_nearby_ad 去广开关，开=修，关=全透传）：
+//    1) p_totalHeight 277.0 → 168.0（保留）
+//    2) synchronizeTopHeaderWithHeight: 恒钳 168.0（保留）
+//    3) BDNearbyHeaderView setFrame: 恒 {0,0,宽,168}（静态核实：本类无自有 setFrame:，
+//       继承自 UIView → 必须 class_addMethod 只在本类加，绝不动 UIView）
+//    4) 筛选行 BDTabSwitchView reparent 到 header 本体，frame {15,132,425,27} bringToFront，
+//       每次 refreshUI 校验复位；header setFrame 后也补一次
+//    5) 删树 dump，保留 pin/sync/header 日志
 //
 #import "BHWhite109Fix.h"
 #import <objc/runtime.h>
@@ -19,15 +24,11 @@ extern BOOL BHSwitchEnabled(NSString *key);
 #define WHITE_BLOCK_277     277.0
 #define WHITE_BLOCK_TARGET  (WHITE_BLOCK_277 - WHITE_BLOCK_109)   // 168.0
 
-// 目标窗口带（任务书 §1.3：约 y 110–150 屏幕坐标）
-#define W3_BAND_TOP     110.0
-#define W3_BAND_BOTTOM  150.0
-
 static NSString *const kSwitchKey = @"BHSwitch_no_nearby_ad";
 
-static BOOL W3SwitchOn(void) { return BHSwitchEnabled(kSwitchKey); }
+static BOOL W5SwitchOn(void) { return BHSwitchEnabled(kSwitchKey); }
 
-static NSString *W3Norm(const char *enc) {
+static NSString *W5Norm(const char *enc) {
     if (!enc) return nil;
     NSMutableString *s = [NSMutableString string];
     for (const char *p = enc; *p; p++) {
@@ -38,188 +39,167 @@ static NSString *W3Norm(const char *enc) {
     return s;
 }
 
-static id W3Obj(id o, NSString *name) {
+static id W5Obj(id o, NSString *name) {
     if (!o) return nil;
     SEL s = NSSelectorFromString(name);
     if (![o respondsToSelector:s]) return nil;
     @try { return ((id (*)(id, SEL))objc_msgSend)(o, s); } @catch (__unused NSException *e) { return nil; }
 }
 
-static NSString *W3Fstr(UIView *v) {
+static NSString *W5Fstr(UIView *v) {
     if (!v) return @"(nil)";
     CGRect f = v.frame;
     return [NSString stringWithFormat:@"{%.1f,%.1f,%.1f,%.1f}", f.origin.x, f.origin.y, f.size.width, f.size.height];
 }
 
-static NSString *W3WStr(UIView *v) {
+static NSString *W5WStr(UIView *v) {
     if (!v || !v.window) return @"(no-window)";
     CGRect w = [v.superview convertRect:v.frame toView:v.window];
     return [NSString stringWithFormat:@"{%.1f,%.1f,%.1f,%.1f}", w.origin.x, w.origin.y, w.size.width, w.size.height];
 }
 
-#pragma mark - 1) p_totalHeight
+#pragma mark - 1) p_totalHeight 277 -> 168
 
-static double (*gW3_pTotalOrig)(id, SEL) = NULL;
-static unsigned long gW3Hit = 0, gW3Pass = 0;
+static double (*gW5_pTotalOrig)(id, SEL) = NULL;
+static unsigned long gW5Hit = 0, gW5Pass = 0;
 
-static double w3_pTotalHeight(id self, SEL _cmd) {
-    double ret = gW3_pTotalOrig ? gW3_pTotalOrig(self, _cmd) : -1.0;
-    BOOL sw = W3SwitchOn();
+static double w5_pTotalHeight(id self, SEL _cmd) {
+    double ret = gW5_pTotalOrig ? gW5_pTotalOrig(self, _cmd) : -1.0;
+    BOOL sw = W5SwitchOn();
     double out = ret;
     if (sw && fabs(ret - WHITE_BLOCK_277) < 0.01) {
         out = WHITE_BLOCK_TARGET;
-        gW3Hit++;
-        BHLog(@"[BHWhite109] hit tag=074W109EXP4 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
-              (__bridge void *)self, ret, out, ret - out, (unsigned long)gW3Hit);
+        gW5Hit++;
+        BHLog(@"[BHWhite109] hit tag=074W109EXP5 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
+              (__bridge void *)self, ret, out, ret - out, (unsigned long)gW5Hit);
     } else {
-        gW3Pass++;
-        if (gW3Pass <= 20) {
-            BHLog(@"[BHWhite109] pass tag=074W109EXP4 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
-                  (__bridge void *)self, ret, out, sw ? 1 : 0, (unsigned long)gW3Pass);
+        gW5Pass++;
+        if (gW5Pass <= 20) {
+            BHLog(@"[BHWhite109] pass tag=074W109EXP5 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
+                  (__bridge void *)self, ret, out, sw ? 1 : 0, (unsigned long)gW5Pass);
         }
     }
     return out;
 }
 
-#pragma mark - 树 dump（前 3 次 refreshUI）
+#pragma mark - 2) synchronizeTopHeaderWithHeight: 恒钳 168
 
-static int gW3DumpCount = 0;
+static void (*gW5_syncOrig)(id, SEL, double) = NULL;
+static int gW5_syncLog = 0;
 
-static void W3DumpTree(UIView *root, NSString *role, int depth, int *budget) {
-    if (!root || *budget <= 0) return;
-    *budget -= 1;
-    NSString *cls = NSStringFromClass([root class]);
-    // 识别可能的筛选行信号：类名/title/label 文本含“距离/在线/交友/筛选”
-    NSMutableString *sig = [NSMutableString string];
-    @try {
-        if ([root isKindOfClass:[UILabel class]]) {
-            NSString *t = ((UILabel *)root).text;
-            if (t.length) [sig appendFormat:@" text=%@", t];
-        }
-        if ([root isKindOfClass:[UIButton class]]) {
-            NSString *t = [((UIButton *)root) titleForState:UIControlStateNormal];
-            if (t.length) [sig appendFormat:@" title=%@", t];
-        }
-        if (sig.length == 0) {
-            // 遍历一层找 UILabel 文本（容器类按钮）
-            for (UIView *s in root.subviews) {
-                if ([s isKindOfClass:[UILabel class]] && ((UILabel *)s).text.length) {
-                    [sig appendFormat:@" lbl=%@", ((UILabel *)s).text];
-                    break;
-                }
-            }
-        }
-    } @catch (__unused NSException *e) {}
-    BHLog(@"[BHWhite109] tree tag=074W109EXP4 role=%@ d=%d cls=%@ frame=%@ win=%@ hidden=%d alpha=%.2f super=%@%@",
-          role, depth, cls, W3Fstr(root), W3WStr(root), root.hidden ? 1 : 0, (double)root.alpha,
-          root.superview ? NSStringFromClass([root.superview class]) : @"(nil)", sig);
-    for (UIView *s in root.subviews) {
-        W3DumpTree(s, role, depth + 1, budget);
+static void w5_syncTopHeader(id self, SEL _cmd, double h) {
+    double pass = h;
+    BOOL sw = W5SwitchOn();
+    if (sw) pass = WHITE_BLOCK_TARGET;   // 168.0，杀变大变小
+    if (gW5_syncLog < 20) {
+        gW5_syncLog++;
+        BHLog(@"[BHWhite109] sync tag=074W109EXP5 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW5_syncLog, sw ? @"on" : @"off", h, pass);
     }
+    if (gW5_syncOrig) gW5_syncOrig(self, _cmd, pass);
 }
 
-#pragma mark - 3) 锚定真实筛选行
+#pragma mark - 3) 筛选行钉到 header 本体
 
-static void (*gW3_refreshUIOrig)(id, SEL) = NULL;
-static BOOL gW3InFix = NO;
+static __weak UIView *gW5Row = nil;
 
-#pragma mark - 3) 筛选行钉死（BDTabSwitchView 固定 {15,132,425,27}）
-
-// 递归找 BDTabSwitchView（类名精确匹配，含 Swift 名 _TtC5Blued21BDNearByTabSwitchView）
-static UIView *W4FindTabSwitch(UIView *root, int depth) {
+static UIView *W5FindRow(UIView *root, int depth) {
     if (!root || depth > 8) return nil;
     NSString *cn = NSStringFromClass([root class]);
     if ([cn containsString:@"TabSwitchView"] || [cn containsString:@"TabSwitch"]) return root;
     for (UIView *s in root.subviews) {
-        UIView *r = W4FindTabSwitch(s, depth + 1);
+        UIView *r = W5FindRow(s, depth + 1);
         if (r) return r;
     }
     return nil;
 }
 
-// 任务书 §1.3：定位 BDTabSwitchView，父不是 TopFix 则 reparent，frame 钉死 {15,132,425,27}，置顶；每次 refreshUI 校验漂移即复位
-static void w4_pinFilterRow(id self, UIView *topFix) {
+// 门控开：reparent 到 header 本体 + frame 钉死 {15,132,425,27} + bringToFront
+// logIt=YES 时打 pin 行（refreshUI 校验用），NO 时静默（header setFrame 补偿用）
+static void W5PinRow(UIView *header, UIView *topFix, BOOL logIt) {
     @try {
-        if (!topFix) return;
-        BOOL sw = W3SwitchOn();
-        UIView *tab = W4FindTabSwitch(topFix, 0);
-        if (!tab) {
-            BHLog(@"[BHWhite109] pin tag=074W109EXP4 row=(not-found) nearAd=%@ — 等待树 dump", sw ? @"on" : @"off");
+        if (!header) return;
+        BOOL sw = W5SwitchOn();
+        UIView *row = gW5Row;
+        if (!row || ![row isDescendantOfView:header]) {
+            row = W5FindRow(header, 0);
+            if (!row) row = W5FindRow(topFix, 0);
+            gW5Row = row;
+        }
+        if (!row) {
+            if (logIt) BHLog(@"[BHWhite109] pin tag=074W109EXP5 row=(not-found) nearAd=%@ header=%@", sw ? @"on" : @"off", W5Fstr(header));
             return;
         }
-        NSString *cls = NSStringFromClass([tab class]);
-        NSString *winBefore = W3WStr(tab);
-        NSString *fBefore = W3Fstr(tab);
+        NSString *cls = NSStringFromClass([row class]);
+        NSString *fBefore = W5Fstr(row);
+        NSString *wBefore = W5WStr(row);
         if (!sw) {
-            // 关：不钉（宿主重建恢复），只记录
-            BHLog(@"[BHWhite109] pin tag=074W109EXP4 row=%@ nearAd=off frame=%@ win=%@ (host layout passthrough)",
-                  cls, fBefore, winBefore);
+            if (logIt) BHLog(@"[BHWhite109] pin tag=074W109EXP5 row=%@ nearAd=off frame=%@ win=%@ (passthrough)",
+                             cls, fBefore, wBefore);
             return;
         }
-        // 开：父不是 topFix 就 reparent
         BOOL reparented = NO;
-        if (tab.superview != topFix) {
-            gW3InFix = YES;
-            [tab removeFromSuperview];
-            [topFix addSubview:tab];
-            gW3InFix = NO;
+        if (row.superview != header) {
+            [row removeFromSuperview];
+            [header addSubview:row];
             reparented = YES;
         }
         CGRect target = CGRectMake(15.0, 132.0, 425.0, 27.0);
-        BOOL moved = !CGRectEqualToRect(tab.frame, target);
-        if (moved) {
-            gW3InFix = YES;
-            tab.frame = target;
-            gW3InFix = NO;
+        BOOL moved = !CGRectEqualToRect(row.frame, target);
+        if (moved) row.frame = target;
+        [header bringSubviewToFront:row];
+        if (logIt || reparented || moved) {
+            BHLog(@"[BHWhite109] pin tag=074W109EXP5 row=%@ nearAd=on reparented=%d moved=%d frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@ header=%@",
+                  cls, reparented ? 1 : 0, moved ? 1 : 0, fBefore, W5Fstr(row), wBefore, W5WStr(row), W5Fstr(header));
         }
-        [topFix bringSubviewToFront:tab];
-        BHLog(@"[BHWhite109] pin tag=074W109EXP4 row=%@ nearAd=on reparented=%d moved=%d frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@",
-              cls, reparented ? 1 : 0, moved ? 1 : 0, fBefore, W3Fstr(tab), winBefore, W3WStr(tab));
     } @catch (__unused NSException *e) {}
 }
 
-#pragma mark - 2) synchronizeTopHeaderWithHeight: 钳死 168
+#pragma mark - 4) BDNearbyHeaderView setFrame: 恒 {0,0,宽,168}
 
-static void (*gW4_syncOrig)(id, SEL, double) = NULL;
-static int gW4_syncLog = 0;
+static void (*gW5_setFrameOrig)(id, SEL, CGRect) = NULL;
+static int gW5_frameLog = 0;
+static BOOL gW5_inSetFrame = NO;
 
-static void w4_syncTopHeader(id self, SEL _cmd, double h) {
-    double pass = h;
-    BOOL sw = W3SwitchOn();
-    if (sw) pass = WHITE_BLOCK_TARGET;   // 168.0，杀变大变小
-    if (gW4_syncLog < 20) {
-        gW4_syncLog++;
-        BHLog(@"[BHWhite109] sync tag=074W109EXP4 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW4_syncLog, sw ? @"on" : @"off", h, pass);
+static void w5_headerSetFrame(UIView *self, SEL _cmd, CGRect r) {
+    CGRect out = r;
+    BOOL sw = W5SwitchOn();
+    if (sw) {
+        CGFloat w = r.size.width;
+        if (w <= 0.5) w = self.superview ? self.superview.bounds.size.width : 0.0;
+        out = CGRectMake(0.0, 0.0, w, WHITE_BLOCK_TARGET);
     }
-    if (gW4_syncOrig) gW4_syncOrig(self, _cmd, pass);
+    if (gW5_frameLog < 20) {
+        gW5_frameLog++;
+        BHLog(@"[BHWhite109] header tag=074W109EXP5 n=%d nearAd=%@ orig=%@ pass=%@",
+              gW5_frameLog, sw ? @"on" : @"off", W5Fstr((UIView *)self), [NSString stringWithFormat:@"{%.1f,%.1f,%.1f,%.1f}", out.origin.x, out.origin.y, out.size.width, out.size.height]);
+    }
+    if (gW5_setFrameOrig) ((void (*)(id, SEL, CGRect))gW5_setFrameOrig)(self, _cmd, out);
+    if (sw && !gW5_inSetFrame) {
+        gW5_inSetFrame = YES;
+        W5PinRow(self, self.superview, NO);
+        gW5_inSetFrame = NO;
+    }
 }
 
-static void w3_refreshUI(id self, SEL _cmd) {
-    if (gW3InFix) { if (gW3_refreshUIOrig) gW3_refreshUIOrig(self, _cmd); return; }
-    if (gW3_refreshUIOrig) gW3_refreshUIOrig(self, _cmd);
-    UIView *tf = (UIView *)self;
-    if (gW3DumpCount < 3) {
-        gW3DumpCount++;
-        int budget = 90;
-        UIView *hdr = (UIView *)W3Obj(self, @"emptyHeader");
-        BHLog(@"[BHWhite109] tree begin tag=074W109EXP4 n=%d nearAd=%@ topFix=%@ hdrH=%.1f win=%@",
-              gW3DumpCount, W3SwitchOn() ? @"on" : @"off", W3Fstr(tf),
-              hdr ? hdr.frame.size.height : -1.0, W3WStr(tf));
-        if (tf) W3DumpTree(tf, @"topfix", 0, &budget);
-        if (hdr) { budget = 40; W3DumpTree(hdr, @"header", 0, &budget); }
-        BHLog(@"[BHWhite109] tree end tag=074W109EXP4 n=%d", gW3DumpCount);
-    }
-    w4_pinFilterRow(self, tf);
+#pragma mark - 5) refreshUI：校验筛选位置
+
+static void (*gW5_refreshOrig)(id, SEL) = NULL;
+
+static void w5_refreshUI(id self, SEL _cmd) {
+    if (gW5_refreshOrig) gW5_refreshOrig(self, _cmd);
+    UIView *topFix = (UIView *)self;
+    UIView *hdr = (UIView *)W5Obj(self, @"emptyHeader");
+    W5PinRow(hdr, topFix, YES);
 }
 
 #pragma mark - 安装
 
-static void W3Install(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
+static void W5Install(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
     if (!cls) { BHLog(@"[BHWhite109] install %@ installed=0 reason=class absent", label); return; }
     SEL sel = NSSelectorFromString(selName);
     Method m = class_getInstanceMethod(cls, sel);
     const char *enc = m ? method_getTypeEncoding(m) : NULL;
-    NSString *na = W3Norm(enc), *ne = W3Norm([expect UTF8String]);
+    NSString *na = W5Norm(enc), *ne = W5Norm([expect UTF8String]);
     BOOL sim = (na && ne && [na isEqualToString:ne]);
     if (!m || !sim) {
         BHLog(@"[BHWhite109] install %@ expected=%@ actual=%@ sim_match=0 installed=0 (STOP)", label, expect,
@@ -232,14 +212,51 @@ static void W3Install(Class cls, NSString *selName, NSString *expect, IMP repl, 
     BHLog(@"[BHWhite109] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
 }
 
+// header 的 setFrame: 是 UIView 继承来的：只在本类 class_addMethod，绝不动 UIView 的 Method
+static void W5InstallHeaderSetFrame(Class headerCls) {
+    if (!headerCls) { BHLog(@"[BHWhite109] install header.setFrame installed=0 reason=class absent"); return; }
+    SEL sel = @selector(setFrame:);
+    const char *expect = "v@:{CGRect={CGPoint=dd}{CGSize=dd}}";
+    Method inherited = class_getInstanceMethod(headerCls, sel);
+    const char *enc = inherited ? method_getTypeEncoding(inherited) : NULL;
+    NSString *na = W5Norm(enc), *ne = W5Norm(expect);
+    BOOL sim = (na && ne && [na isEqualToString:ne]);
+    if (!inherited || !sim) {
+        BHLog(@"[BHWhite109] install header.setFrame expected=%@ actual=%@ sim_match=0 installed=0 (STOP)", @(expect),
+              enc ? @(enc) : @"(null)");
+        return;
+    }
+    IMP orig = method_getImplementation(inherited);
+    gW5_setFrameOrig = (void (*)(id, SEL, CGRect))orig;
+    BOOL defined = NO;
+    unsigned int cnt = 0;
+    Method *list = class_copyMethodList(headerCls, &cnt);
+    for (unsigned int i = 0; i < cnt; i++) {
+        if (method_getName(list[i]) == sel) { defined = YES; break; }
+    }
+    if (list) free(list);
+    BOOL ok = NO;
+    if (defined) {
+        method_setImplementation(inherited, (IMP)w5_headerSetFrame);
+        ok = YES;
+    } else {
+        ok = class_addMethod(headerCls, sel, (IMP)w5_headerSetFrame, enc);
+    }
+    BHLog(@"[BHWhite109] install header.setFrame actual=%s sim_match=1 definedSelf=%d addMethod=%d installed=%d orig=%p super=%@",
+          enc, defined ? 1 : 0, defined ? 0 : 1, ok ? 1 : 0, (void *)orig,
+          NSStringFromClass(class_getSuperclass(headerCls)) ?: @"(nil)");
+}
+
 void BHWhite109FixInstall(void) {
     Class topFix = NSClassFromString(@"BDNearbyTopFixView");
     if (!topFix) { BHLog(@"[BHWhite109] install aborted: BDNearbyTopFixView absent"); return; }
-    BHLog(@"[BHWhite109] install begin build=074W109EXP4 switch=%@ band=[%.0f,%.0f] dumpFirstN=3",
-          kSwitchKey, W3_BAND_TOP, W3_BAND_BOTTOM);
-    W3Install(topFix, @"p_totalHeight", @"d@:", (IMP)w3_pTotalHeight, (IMP *)&gW3_pTotalOrig, @"W109EXP4.p_totalHeight");
-    W3Install(topFix, @"refreshUI", @"v@:", (IMP)w3_refreshUI, (IMP *)&gW3_refreshUIOrig, @"W109EXP4.refreshUI(dump+pin)");
+    BHLog(@"[BHWhite109] install begin build=074W109EXP5 switch=%@ target=%.1f row={15,132,425,27}",
+          kSwitchKey, WHITE_BLOCK_TARGET);
+    W5Install(topFix, @"p_totalHeight", @"d@:", (IMP)w5_pTotalHeight, (IMP *)&gW5_pTotalOrig, @"W109EXP5.p_totalHeight");
+    W5Install(topFix, @"refreshUI", @"v@:", (IMP)w5_refreshUI, (IMP *)&gW5_refreshOrig, @"W109EXP5.refreshUI(pin)");
     Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
-    W3Install(subVC, @"synchronizeTopHeaderWithHeight:", @"v@:d", (IMP)w4_syncTopHeader, (IMP *)&gW4_syncOrig, @"W109EXP4.synchronizeTopHeaderWithHeight");
-    BHLog(@"[BHWhite109] install end tag=074W109EXP4 target=%.1f", WHITE_BLOCK_TARGET);
+    W5Install(subVC, @"synchronizeTopHeaderWithHeight:", @"v@:d", (IMP)w5_syncTopHeader, (IMP *)&gW5_syncOrig, @"W109EXP5.synchronizeTopHeaderWithHeight");
+    Class headerCls = NSClassFromString(@"BDNearbyHeaderView");
+    W5InstallHeaderSetFrame(headerCls);
+    BHLog(@"[BHWhite109] install end tag=074W109EXP5 target=%.1f", WHITE_BLOCK_TARGET);
 }
