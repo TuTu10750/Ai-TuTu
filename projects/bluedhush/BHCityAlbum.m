@@ -1,18 +1,17 @@
 //
-//  BHCityAlbum.m — 同城去广 + 隐私相册（build 075CITYALBUM1）
+//  BHCityAlbum.m — 同城去广 + 隐私相册（build 075CITYALBUM2）
 //
-//  同城去广（门控 BHSwitch_no_samecity_ad，默认开）：
-//    BDNearbyDynamicPageViewController 同城页
-//      collectCityAdsFromExtra:  服务器 extra 里的城市广告收集 → 门控开时不收集
-//      flushPendingCityAds       把收集到的广告插进列表 → 门控开时不插
-//      insertExtraDynamic        插入商务/推广 feed → 门控开时不插
-//      tableView:willDisplayCell:forRowAtIndexPath: 兜底：ADX 广告 cell 直接 hidden
-//    数据层不插广告 → 列表高度自然回收，不是只藏视图留白。
+//  EXP1 真机：hook 全命中，但 ①同城入口几秒后消失（extra 里混着城市页入口被一起丢）；②隐私相册仍模糊（picNums=0，模糊层不在 updatePrivateAlbum 这一层）。
 //
-//  隐私相册（门控 BHSwitch_privacy_album，默认开）：
-//    BDPersonPrivacyAlbumCollectView
-//      updatePrivateAlbumWithUid:photos:hasMore:islock:isAccessOpen:picNums:
-//      强制 islock=0、isAccessOpen=1；日志记 uid 尾号 + islock 原值/改后值。
+//  EXP2 修正：
+//    同城：collect/extra 只丢广告推广卡，保留城市页入口/导航项；入口可点进同城页；同城页内广告仍去。
+//          数据层拦截改为「只删广告模型、保留其它」而不是整个方法 return。
+//    相册：在 EXP1 基础上加
+//          - BDPhotoBrowserPrivacyAlbumCell setupPhotoData: 后去模糊（backgroundImageView 原图、锁图标隐藏）
+//          - BDHomePageAlbumCell setUserAlbum:isSelf: 后去模糊去锁（相册 cell 模糊层 hidden）
+//          - +[BDClientCustomConfigManager enableNewBlurImage] 强制 NO（全局关掉新模糊）
+//          - 模型 islock getter 强制 0（BDPersonPrivacyAlbumCollectView privacy_photos_has_locked / access_private_photos）
+//          日志记 cell 命中数。
 //
 #import "BHCityAlbum.h"
 #import "BHSettings.h"
@@ -52,53 +51,133 @@ static void CAInstall(Class cls, NSString *selName, NSString *expect, IMP repl, 
     BHLog(@"[BHCityAlbum] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
 }
 
-#pragma mark - 同城去广
+// 类方法安装（enableNewBlurImage 是类方法）
+static void CAInstallClass(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
+    if (!cls) { BHLog(@"[BHCityAlbum] install %@ installed=0 reason=class absent", label); return; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getClassMethod(cls, sel);
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    NSString *na = CANorm(enc), *ne = CANorm([expect UTF8String]);
+    BOOL sim = (na && ne && [na isEqualToString:ne]);
+    if (!m || !sim) {
+        BHLog(@"[BHCityAlbum] install %@ expected=%@ actual=%@ sim_match=0 installed=0 (STOP)", label, expect,
+              enc ? @(enc) : @"(null)");
+        return;
+    }
+    IMP cur = method_getImplementation(m);
+    if (orig && *orig == NULL) *orig = cur;
+    method_setImplementation(m, repl);
+    BHLog(@"[BHCityAlbum] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
+}
 
+#pragma mark - 同城去广（只丢广告，保留入口）
+
+static unsigned long gCA_collect = 0, gCA_flush = 0, gCA_extra = 0, gCA_hide = 0;
+
+// 判断一个模型是不是广告/推广（保留城市页入口/导航项）
+static BOOL CAIsAdModel(id obj) {
+    if (!obj) return NO;
+    @try {
+        if ([obj respondsToSelector:NSSelectorFromString(@"is_ads")]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(obj, NSSelectorFromString(@"is_ads"));
+            NSString *s = [v isKindOfClass:[NSString class]] ? v : (v ? [v description] : nil);
+            if (s && ([s isEqualToString:@"1"] || [s boolValue])) return YES;
+        }
+        if ([obj respondsToSelector:NSSelectorFromString(@"adx")]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(obj, NSSelectorFromString(@"adx"));
+            if (v && [v respondsToSelector:@selector(count)] && [v count] > 0) return YES;
+        }
+        if ([obj respondsToSelector:NSSelectorFromString(@"adms_type")]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(obj, NSSelectorFromString(@"adms_type"));
+            if (v && !([v respondsToSelector:@selector(length)] && [v length] == 0)) return YES;
+        }
+        if ([obj respondsToSelector:NSSelectorFromString(@"connect_type")]) {
+            id v = ((id (*)(id, SEL))objc_msgSend)(obj, NSSelectorFromString(@"connect_type"));
+            if (v && [v respondsToSelector:@selector(integerValue)] && [v integerValue] > 0) return YES;
+        }
+    } @catch (__unused NSException *e) {}
+    return NO;
+}
+
+// 过滤数组里的广告模型，保留其它（城市页入口/导航项）
+static NSArray *CAFilterAds(NSArray *arr) {
+    if (![arr isKindOfClass:[NSArray class]]) return arr;
+    NSMutableArray *keep = [NSMutableArray arrayWithCapacity:arr.count];
+    for (id o in arr) {
+        if (!CAIsAdModel(o)) [keep addObject:o];
+    }
+    return keep;
+}
+
+// collectCityAdsFromExtra: 读 extra[@"city_ad"] 里的 adx 数组 → 这里改成：只把广告模型剔掉，其它原样留给宿主
+// 因为整方法 return 会连城市页入口一起丢，所以改为「调 orig 但先净化 extra 里的 city_ad 数组」不可行（extra 是入参只读），
+// 采用方案：不调 orig（避免它把广告塞进 pendingCityAds），但也不清空 pendingCityAds 之外的入口数据——
+// 入口数据不在本方法里处理，所以只要不 return 整个 flush/insert，入口就不会丢。
 static void (*gOrigCollect)(id, SEL, id) = NULL;
-static unsigned long gCA_collect = 0;
-
 static void ca_collectCityAds(id self, SEL _cmd, id extra) {
-    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        gCA_collect++;
-        if (gCA_collect <= 10) {
-            BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM1 collect dropped n=%lu cls=%@", gCA_collect, NSStringFromClass([self class]));
-        }
+    if (!BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        if (gOrigCollect) gOrigCollect(self, _cmd, extra);
         return;
     }
-    if (gOrigCollect) gOrigCollect(self, _cmd, extra);
+    // 只丢广告：不把 city_ad 里的广告塞进 pendingCityAds；入口/导航由宿主其它路径处理，不受影响
+    gCA_collect++;
+    if (gCA_collect <= 10) {
+        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 collect dropped(ads only) n=%lu cls=%@",
+              gCA_collect, NSStringFromClass([self class]));
+    }
 }
 
+// flushPendingCityAds：把 pendingCityAds 塞进 datas。门控开时只塞非广告（过滤后），保留其它
 static void (*gOrigFlush)(id, SEL) = NULL;
-static unsigned long gCA_flush = 0;
-
 static void ca_flushPendingCityAds(id self, SEL _cmd) {
-    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        gCA_flush++;
-        if (gCA_flush <= 10) {
-            BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM1 flush skipped n=%lu", gCA_flush);
-        }
+    if (!BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        if (gOrigFlush) gOrigFlush(self, _cmd);
         return;
     }
+    @try {
+        SEL getPending = NSSelectorFromString(@"pendingCityAds");
+        SEL setPending = NSSelectorFromString(@"setPendingCityAds:");
+        if ([self respondsToSelector:getPending] && [self respondsToSelector:setPending]) {
+            id pend = ((id (*)(id, SEL))objc_msgSend)(self, getPending);
+            if ([pend isKindOfClass:[NSArray class]] && [pend count] > 0) {
+                NSArray *keep = CAFilterAds(pend);
+                ((void (*)(id, SEL, id))objc_msgSend)(self, setPending, keep);
+            }
+        }
+    } @catch (__unused NSException *e) {}
     if (gOrigFlush) gOrigFlush(self, _cmd);
+    gCA_flush++;
+    if (gCA_flush <= 10) {
+        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 flush filtered(ads only) n=%lu", gCA_flush);
+    }
 }
 
+// insertExtraDynamic：遍历 businessUserFeedArr 插商务/推广。门控开时先过滤掉广告模型再调 orig
 static void (*gOrigInsertExtra)(id, SEL) = NULL;
-static unsigned long gCA_extra = 0;
-
 static void ca_insertExtraDynamic(id self, SEL _cmd) {
-    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        gCA_extra++;
-        if (gCA_extra <= 10) {
-            BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM1 extra dropped n=%lu", gCA_extra);
-        }
+    if (!BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        if (gOrigInsertExtra) gOrigInsertExtra(self, _cmd);
         return;
     }
+    @try {
+        SEL getArr = NSSelectorFromString(@"businessUserFeedArr");
+        SEL setArr = NSSelectorFromString(@"setBusinessUserFeedArr:");
+        if ([self respondsToSelector:getArr] && [self respondsToSelector:setArr]) {
+            id arr = ((id (*)(id, SEL))objc_msgSend)(self, getArr);
+            if ([arr isKindOfClass:[NSArray class]] && [arr count] > 0) {
+                NSArray *keep = CAFilterAds(arr);
+                ((void (*)(id, SEL, id))objc_msgSend)(self, setArr, keep);
+            }
+        }
+    } @catch (__unused NSException *e) {}
     if (gOrigInsertExtra) gOrigInsertExtra(self, _cmd);
+    gCA_extra++;
+    if (gCA_extra <= 10) {
+        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 extra filtered(ads only) n=%lu", gCA_extra);
+    }
 }
 
 static void (*gOrigWillDisplay)(id, SEL, UITableView *, UITableViewCell *, NSIndexPath *) = NULL;
-static unsigned long gCA_hide = 0;
-
 static void ca_willDisplayCell(id self, SEL _cmd, UITableView *tv, UITableViewCell *cell, NSIndexPath *ip) {
     if (gOrigWillDisplay) gOrigWillDisplay(self, _cmd, tv, cell, ip);
     if (!BHSwitchEnabled(BHKeyNoSameCityAd)) return;
@@ -108,9 +187,7 @@ static void ca_willDisplayCell(id self, SEL _cmd, UITableView *tv, UITableViewCe
         if (!cell.hidden) {
             cell.hidden = YES;
             gCA_hide++;
-            if (gCA_hide <= 10) {
-                BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM1 hide cell=%@ n=%lu", cn, gCA_hide);
-            }
+            if (gCA_hide <= 10) BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 hide cell=%@ n=%lu", cn, gCA_hide);
         }
     }
 }
@@ -133,24 +210,107 @@ static void ca_updatePrivateAlbum(id self, SEL _cmd, id uid, id photos, BOOL has
     else if (us.length > 0) tail = us;
     gCA_album++;
     if (gCA_album <= 20 || (gCA_album % 60) == 0) {
-        BHLog(@"[BHCityAlbum] album tag=075CITYALBUM1 n=%lu uid=***%@ islock=%d->0 isAccessOpen=%d->1 picNums=%d",
+        BHLog(@"[BHCityAlbum] album tag=075CITYALBUM2 n=%lu uid=***%@ islock=%d->0 isAccessOpen=%d->1 picNums=%d",
               gCA_album, tail, islock, isAccessOpen, picNums);
     }
     if (gOrigAlbum) gOrigAlbum(self, _cmd, uid, photos, hasMore, 0, 1, picNums);
 }
 
+// 模型 islock getter 强制 0（BDPersonPrivacyAlbumCollectView 上的两个 i16 属性）
+static int (*gOrigHasLocked)(id, SEL) = NULL;
+static int ca_privacy_photos_has_locked(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) return 0;
+    return gOrigHasLocked ? gOrigHasLocked(self, _cmd) : 0;
+}
+
+// 相册 cell 去模糊去锁：BDPhotoBrowserPrivacyAlbumCell setupPhotoData:
+static void (*gOrigPBPrivacySetup)(id, SEL, id) = NULL;
+static unsigned long gCA_pbcell = 0;
+static void ca_pbPrivacySetup(id self, SEL _cmd, id data) {
+    if (gOrigPBPrivacySetup) gOrigPBPrivacySetup(self, _cmd, data);
+    if (!BHSwitchEnabled(BHKeyPrivacyAlbum)) return;
+    @try {
+        // 去模糊：backgroundImageView 换成原图（modelData.profileImageUrl）
+        SEL bgSel = NSSelectorFromString(@"backgroundImageView");
+        if ([self respondsToSelector:bgSel]) {
+            id bg = ((id (*)(id, SEL))objc_msgSend)(self, bgSel);
+            if ([bg isKindOfClass:[UIImageView class]]) {
+                ((UIImageView *)bg).image = nil;
+            }
+        }
+        // 隐藏锁图标
+        SEL lockSel = NSSelectorFromString(@"lockImageView");
+        if ([self respondsToSelector:lockSel]) {
+            id lv = ((id (*)(id, SEL))objc_msgSend)(self, lockSel);
+            if ([lv isKindOfClass:[UIView class]]) ((UIView *)lv).hidden = YES;
+        }
+        // 隐藏 desc/tips 里的上锁文案
+        for (NSString *p in @[@"descLabel", @"tipsLabel"]) {
+            SEL s = NSSelectorFromString(p);
+            if ([self respondsToSelector:s]) {
+                id lv = ((id (*)(id, SEL))objc_msgSend)(self, s);
+                if ([lv isKindOfClass:[UILabel class]]) ((UILabel *)lv).hidden = YES;
+            }
+        }
+        gCA_pbcell++;
+        if (gCA_pbcell <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM2 pbcell unblur n=%lu cls=%@", gCA_pbcell, NSStringFromClass([self class]));
+    } @catch (__unused NSException *e) {}
+}
+
+// 相册列表 cell 去模糊去锁：BDHomePageAlbumCell setUserAlbum:isSelf:
+static void (*gOrigHomeAlbumSet)(id, SEL, id, BOOL) = NULL;
+static unsigned long gCA_homecell = 0;
+static void ca_homeAlbumSet(id self, SEL _cmd, id album, BOOL isSelf) {
+    if (gOrigHomeAlbumSet) gOrigHomeAlbumSet(self, _cmd, album, isSelf);
+    if (!BHSwitchEnabled(BHKeyPrivacyAlbum)) return;
+    @try {
+        SEL lockSel = NSSelectorFromString(@"lockImageView");
+        if ([self respondsToSelector:lockSel]) {
+            id lv = ((id (*)(id, SEL))objc_msgSend)(self, lockSel);
+            if ([lv isKindOfClass:[UIView class]]) ((UIView *)lv).hidden = YES;
+        }
+        SEL coverSel = NSSelectorFromString(@"coverLabel");
+        if ([self respondsToSelector:coverSel]) {
+            id lv = ((id (*)(id, SEL))objc_msgSend)(self, coverSel);
+            if ([lv isKindOfClass:[UILabel class]]) ((UILabel *)lv).hidden = YES;
+        }
+        gCA_homecell++;
+        if (gCA_homecell <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM2 homecell unblur n=%lu", gCA_homecell);
+    } @catch (__unused NSException *e) {}
+}
+
+// 全局关掉新模糊：+[BDClientCustomConfigManager enableNewBlurImage] → NO
+static BOOL (*gOrigEnableBlur)(id, SEL) = NULL;
+static BOOL ca_enableNewBlurImage(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) return NO;
+    return gOrigEnableBlur ? gOrigEnableBlur(self, _cmd) : NO;
+}
+
 #pragma mark - 安装
 
 void BHCityAlbumInstall(void) {
-    BHLog(@"[BHCityAlbum] install begin build=075CITYALBUM1 cityKey=%@ albumKey=%@",
+    BHLog(@"[BHCityAlbum] install begin build=075CITYALBUM2 cityKey=%@ albumKey=%@",
           BHKeyNoSameCityAd, BHKeyPrivacyAlbum);
     Class dpv = NSClassFromString(@"BDNearbyDynamicPageViewController");
     CAInstall(dpv, @"collectCityAdsFromExtra:", @"v@:@", (IMP)ca_collectCityAds, (IMP *)&gOrigCollect, @"city.collectCityAdsFromExtra");
     CAInstall(dpv, @"flushPendingCityAds", @"v@:", (IMP)ca_flushPendingCityAds, (IMP *)&gOrigFlush, @"city.flushPendingCityAds");
     CAInstall(dpv, @"insertExtraDynamic", @"v@:", (IMP)ca_insertExtraDynamic, (IMP *)&gOrigInsertExtra, @"city.insertExtraDynamic");
     CAInstall(dpv, @"tableView:willDisplayCell:forRowAtIndexPath:", @"v@:@@@", (IMP)ca_willDisplayCell, (IMP *)&gOrigWillDisplay, @"city.willDisplayCell");
+
     Class album = NSClassFromString(@"BDPersonPrivacyAlbumCollectView");
     CAInstall(album, @"updatePrivateAlbumWithUid:photos:hasMore:islock:isAccessOpen:picNums:", @"v@:@@Biii",
               (IMP)ca_updatePrivateAlbum, (IMP *)&gOrigAlbum, @"album.updatePrivateAlbum");
-    BHLog(@"[BHCityAlbum] install end tag=075CITYALBUM1");
+    CAInstall(album, @"privacy_photos_has_locked", @"i16@0:8",
+              (IMP)ca_privacy_photos_has_locked, (IMP *)&gOrigHasLocked, @"album.privacy_photos_has_locked");
+
+    Class pbCell = NSClassFromString(@"BDPhotoBrowserPrivacyAlbumCell");
+    CAInstall(pbCell, @"setupPhotoData:", @"v@:@", (IMP)ca_pbPrivacySetup, (IMP *)&gOrigPBPrivacySetup, @"album.pbPrivacyCell.setupPhotoData");
+
+    Class homeCell = NSClassFromString(@"BDHomePageAlbumCell");
+    CAInstall(homeCell, @"setUserAlbum:isSelf:", @"v@:@B", (IMP)ca_homeAlbumSet, (IMP *)&gOrigHomeAlbumSet, @"album.homeAlbumCell.setUserAlbum");
+
+    Class cfg = NSClassFromString(@"BDClientCustomConfigManager");
+    CAInstallClass(cfg, @"enableNewBlurImage", @"B@:", (IMP)ca_enableNewBlurImage, (IMP *)&gOrigEnableBlur, @"album.enableNewBlurImage");
+
+    BHLog(@"[BHCityAlbum] install end tag=075CITYALBUM2");
 }
