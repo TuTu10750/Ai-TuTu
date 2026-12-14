@@ -1,5 +1,5 @@
 //
-//  BHWhite109Fix.m — 白块 v3：筛选行真身定位与锚定（build 074W109EXP3）
+//  BHWhite109Fix.m — 白块 v3：筛选行真身定位与锚定（build 074W109EXP4）
 //
 //  EXP2 真机结论：menuView y 13→67 已改，但「距离/在线」筛选行仍不可见 → menuView 不是筛选行本体。
 //  v3 做法：
@@ -69,12 +69,12 @@ static double w3_pTotalHeight(id self, SEL _cmd) {
     if (sw && fabs(ret - WHITE_BLOCK_277) < 0.01) {
         out = WHITE_BLOCK_TARGET;
         gW3Hit++;
-        BHLog(@"[BHWhite109] hit tag=074W109EXP3 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
+        BHLog(@"[BHWhite109] hit tag=074W109EXP4 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
               (__bridge void *)self, ret, out, ret - out, (unsigned long)gW3Hit);
     } else {
         gW3Pass++;
         if (gW3Pass <= 20) {
-            BHLog(@"[BHWhite109] pass tag=074W109EXP3 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
+            BHLog(@"[BHWhite109] pass tag=074W109EXP4 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
                   (__bridge void *)self, ret, out, sw ? 1 : 0, (unsigned long)gW3Pass);
         }
     }
@@ -110,7 +110,7 @@ static void W3DumpTree(UIView *root, NSString *role, int depth, int *budget) {
             }
         }
     } @catch (__unused NSException *e) {}
-    BHLog(@"[BHWhite109] tree tag=074W109EXP3 role=%@ d=%d cls=%@ frame=%@ win=%@ hidden=%d alpha=%.2f super=%@%@",
+    BHLog(@"[BHWhite109] tree tag=074W109EXP4 role=%@ d=%d cls=%@ frame=%@ win=%@ hidden=%d alpha=%.2f super=%@%@",
           role, depth, cls, W3Fstr(root), W3WStr(root), root.hidden ? 1 : 0, (double)root.alpha,
           root.superview ? NSStringFromClass([root.superview class]) : @"(nil)", sig);
     for (UIView *s in root.subviews) {
@@ -123,92 +123,75 @@ static void W3DumpTree(UIView *root, NSString *role, int depth, int *budget) {
 static void (*gW3_refreshUIOrig)(id, SEL) = NULL;
 static BOOL gW3InFix = NO;
 
-// C 递归扫描：找含「距离」「在线」的 UILabel/UIButton（不用 block，避免 retain cycle）
-static BOOL W3ScanForText(UIView *x, int depth, int *scan) {
-    if (!x || depth > 5 || *scan > 40) return NO;
-    (*scan)++;
-    @try {
-        if ([x isKindOfClass:[UILabel class]]) {
-            NSString *t = ((UILabel *)x).text;
-            if (t.length && ([t containsString:@"距离"] || [t containsString:@"在线"])) return YES;
-        }
-        if ([x isKindOfClass:[UIButton class]]) {
-            NSString *t = [((UIButton *)x) titleForState:UIControlStateNormal];
-            if (t.length && ([t containsString:@"距离"] || [t containsString:@"在线"])) return YES;
-        }
-    } @catch (__unused NSException *e) {}
-    for (UIView *s in x.subviews) { if (W3ScanForText(s, depth + 1, scan)) return YES; }
-    return NO;
-}
+#pragma mark - 3) 筛选行钉死（BDTabSwitchView 固定 {15,132,425,27}）
 
-// 判断某视图是否为“筛选行本体”：容器内有「距离」「在线」这类文本，或类名含 Sort/Filter/Line
-static BOOL W3LooksLikeFilterRow(UIView *v) {
-    if (!v) return NO;
-    NSString *cn = NSStringFromClass([v class]);
-    if ([cn rangeOfString:@"Filter"].location != NSNotFound) return YES;
-    if ([cn rangeOfString:@"Sort"].location != NSNotFound) return YES;
-    // 用 C 递归（避免 block 自捕获 retain cycle，-Werror 会拦）
-    __block BOOL hit = NO;
-    hit = W3ScanForText(v, 0, 0);
-    return hit;
-}
-
-// 在 TopFix 子树里找筛选行（最外层的匹配者）
-static UIView *W3FindFilterRow(UIView *root, int depth) {
-    if (!root || depth > 6) return nil;
-    if (W3LooksLikeFilterRow(root)) {
-        // 若子视图也匹配，取较外层（视觉上覆盖整行）
-        return root;
-    }
+// 递归找 BDTabSwitchView（类名精确匹配，含 Swift 名 _TtC5Blued21BDNearByTabSwitchView）
+static UIView *W4FindTabSwitch(UIView *root, int depth) {
+    if (!root || depth > 8) return nil;
+    NSString *cn = NSStringFromClass([root class]);
+    if ([cn containsString:@"TabSwitchView"] || [cn containsString:@"TabSwitch"]) return root;
     for (UIView *s in root.subviews) {
-        UIView *r = W3FindFilterRow(s, depth + 1);
+        UIView *r = W4FindTabSwitch(s, depth + 1);
         if (r) return r;
     }
     return nil;
 }
 
-static void w3_anchorFilterRow(id self, UIView *topFix) {
+// 任务书 §1.3：定位 BDTabSwitchView，父不是 TopFix 则 reparent，frame 钉死 {15,132,425,27}，置顶；每次 refreshUI 校验漂移即复位
+static void w4_pinFilterRow(id self, UIView *topFix) {
     @try {
+        if (!topFix) return;
         BOOL sw = W3SwitchOn();
-        UIView *row = W3FindFilterRow(topFix, 0);
-        if (!row) {
-            BHLog(@"[BHWhite109] anchor tag=074W109EXP3 self=%p nearbyAd=%@ row=(not-found) — 等待树 dump 定位",
-                  (__bridge void *)self, sw ? @"on" : @"off");
+        UIView *tab = W4FindTabSwitch(topFix, 0);
+        if (!tab) {
+            BHLog(@"[BHWhite109] pin tag=074W109EXP4 row=(not-found) nearAd=%@ — 等待树 dump", sw ? @"on" : @"off");
             return;
         }
-        NSString *cls = NSStringFromClass([row class]);
-        CGRect f0 = row.frame;
-        CGRect w0 = row.window ? [row.superview convertRect:row.frame toView:row.window] : CGRectZero;
-        NSString *fw0 = W3Fstr(row);
-        NSString *ww0 = W3WStr(row);
-
-        if (sw) {
-            // 目标：窗口坐标落进 110–150 带
-            CGFloat wy = w0.origin.y;
-            if (w0.size.height <= 0) {
-                BHLog(@"[BHWhite109] anchor tag=074W109EXP3 row=%@ winHeight=0 (skip)", cls);
-                return;
-            }
-            if (wy >= W3_BAND_TOP && wy <= W3_BAND_BOTTOM) {
-                BHLog(@"[BHWhite109] anchor tag=074W109EXP3 row=%@ already-in-band winBefore=%@", cls, ww0);
-                return;
-            }
-            CGFloat targetWinY = W3_BAND_TOP;
-            CGFloat deltaWin = targetWinY - wy;
-            // 窗口位移 → 父坐标系位移（同父坐标系下 1:1，无缩放情况）
-            CGFloat newY = f0.origin.y + deltaWin;
-            gW3InFix = YES;
-            CGRect nf = f0; nf.origin.y = newY;
-            row.frame = nf;
-            gW3InFix = NO;
-            BHLog(@"[BHWhite109] anchor tag=074W109EXP3 row=%@ nearAd=on frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@ deltaWin=%.1f band=[%.0f,%.0f]",
-                  cls, fw0, W3Fstr(row), ww0, W3WStr(row), deltaWin, W3_BAND_TOP, W3_BAND_BOTTOM);
-        } else {
-            // 关：不做还原（宿主下次 refreshUI 会按 53.0 重排），只记录
-            BHLog(@"[BHWhite109] anchor tag=074W109EXP3 row=%@ nearAd=off frame=%@ win=%@ (host layout passthrough)",
-                  cls, fw0, ww0);
+        NSString *cls = NSStringFromClass([tab class]);
+        NSString *winBefore = W3WStr(tab);
+        NSString *fBefore = W3Fstr(tab);
+        if (!sw) {
+            // 关：不钉（宿主重建恢复），只记录
+            BHLog(@"[BHWhite109] pin tag=074W109EXP4 row=%@ nearAd=off frame=%@ win=%@ (host layout passthrough)",
+                  cls, fBefore, winBefore);
+            return;
         }
+        // 开：父不是 topFix 就 reparent
+        BOOL reparented = NO;
+        if (tab.superview != topFix) {
+            gW3InFix = YES;
+            [tab removeFromSuperview];
+            [topFix addSubview:tab];
+            gW3InFix = NO;
+            reparented = YES;
+        }
+        CGRect target = CGRectMake(15.0, 132.0, 425.0, 27.0);
+        BOOL moved = !CGRectEqualToRect(tab.frame, target);
+        if (moved) {
+            gW3InFix = YES;
+            tab.frame = target;
+            gW3InFix = NO;
+        }
+        [topFix bringSubviewToFront:tab];
+        BHLog(@"[BHWhite109] pin tag=074W109EXP4 row=%@ nearAd=on reparented=%d moved=%d frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@",
+              cls, reparented ? 1 : 0, moved ? 1 : 0, fBefore, W3Fstr(tab), winBefore, W3WStr(tab));
     } @catch (__unused NSException *e) {}
+}
+
+#pragma mark - 2) synchronizeTopHeaderWithHeight: 钳死 168
+
+static void (*gW4_syncOrig)(id, SEL, double) = NULL;
+static int gW4_syncLog = 0;
+
+static void w4_syncTopHeader(id self, SEL _cmd, double h) {
+    double pass = h;
+    BOOL sw = W3SwitchOn();
+    if (sw) pass = WHITE_BLOCK_TARGET;   // 168.0，杀变大变小
+    if (gW4_syncLog < 20) {
+        gW4_syncLog++;
+        BHLog(@"[BHWhite109] sync tag=074W109EXP4 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW4_syncLog, sw ? @"on" : @"off", h, pass);
+    }
+    if (gW4_syncOrig) gW4_syncOrig(self, _cmd, pass);
 }
 
 static void w3_refreshUI(id self, SEL _cmd) {
@@ -219,14 +202,14 @@ static void w3_refreshUI(id self, SEL _cmd) {
         gW3DumpCount++;
         int budget = 90;
         UIView *hdr = (UIView *)W3Obj(self, @"emptyHeader");
-        BHLog(@"[BHWhite109] tree begin tag=074W109EXP3 n=%d nearAd=%@ topFix=%@ hdrH=%.1f win=%@",
+        BHLog(@"[BHWhite109] tree begin tag=074W109EXP4 n=%d nearAd=%@ topFix=%@ hdrH=%.1f win=%@",
               gW3DumpCount, W3SwitchOn() ? @"on" : @"off", W3Fstr(tf),
               hdr ? hdr.frame.size.height : -1.0, W3WStr(tf));
         if (tf) W3DumpTree(tf, @"topfix", 0, &budget);
         if (hdr) { budget = 40; W3DumpTree(hdr, @"header", 0, &budget); }
-        BHLog(@"[BHWhite109] tree end tag=074W109EXP3 n=%d", gW3DumpCount);
+        BHLog(@"[BHWhite109] tree end tag=074W109EXP4 n=%d", gW3DumpCount);
     }
-    w3_anchorFilterRow(self, tf);
+    w4_pinFilterRow(self, tf);
 }
 
 #pragma mark - 安装
@@ -252,9 +235,11 @@ static void W3Install(Class cls, NSString *selName, NSString *expect, IMP repl, 
 void BHWhite109FixInstall(void) {
     Class topFix = NSClassFromString(@"BDNearbyTopFixView");
     if (!topFix) { BHLog(@"[BHWhite109] install aborted: BDNearbyTopFixView absent"); return; }
-    BHLog(@"[BHWhite109] install begin build=074W109EXP3 switch=%@ band=[%.0f,%.0f] dumpFirstN=3",
+    BHLog(@"[BHWhite109] install begin build=074W109EXP4 switch=%@ band=[%.0f,%.0f] dumpFirstN=3",
           kSwitchKey, W3_BAND_TOP, W3_BAND_BOTTOM);
-    W3Install(topFix, @"p_totalHeight", @"d@:", (IMP)w3_pTotalHeight, (IMP *)&gW3_pTotalOrig, @"W109EXP3.p_totalHeight");
-    W3Install(topFix, @"refreshUI", @"v@:", (IMP)w3_refreshUI, (IMP *)&gW3_refreshUIOrig, @"W109EXP3.refreshUI(dump+anchor)");
-    BHLog(@"[BHWhite109] install end tag=074W109EXP3 target=%.1f", WHITE_BLOCK_TARGET);
+    W3Install(topFix, @"p_totalHeight", @"d@:", (IMP)w3_pTotalHeight, (IMP *)&gW3_pTotalOrig, @"W109EXP4.p_totalHeight");
+    W3Install(topFix, @"refreshUI", @"v@:", (IMP)w3_refreshUI, (IMP *)&gW3_refreshUIOrig, @"W109EXP4.refreshUI(dump+pin)");
+    Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
+    W3Install(subVC, @"synchronizeTopHeaderWithHeight:", @"v@:d", (IMP)w4_syncTopHeader, (IMP *)&gW4_syncOrig, @"W109EXP4.synchronizeTopHeaderWithHeight");
+    BHLog(@"[BHWhite109] install end tag=074W109EXP4 target=%.1f", WHITE_BLOCK_TARGET);
 }
