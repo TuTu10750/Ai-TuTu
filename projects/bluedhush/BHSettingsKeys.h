@@ -19,5 +19,7 @@
 #define BHKeyNoCallModule      @"BHSwitch_no_call_module"     // REV13 §1.6：身边通话模块
 #define BHKeyNoSessionCallCard @"BHSwitch_no_session_call_card" // REV13 §1.6：聊天会话卡/SuperCall/M-5
 #define BHKeyNoChatHeart       @"BHSwitch_no_chat_heart"      // REV13 §1.6：聊天窗口爱心
-#define BHKeyNoOfficialAcct    @"BHSwitch_no_official_acct"   // REV16 §1.2：官方账号会话（服务消息 / 小蓝情报局）
+#define BHKeyNoOfficialAcct    @"BHSwitch_no_official_acct"
+#define BHKeyNoSameCityAd      @"BHSwitch_no_samecity_ad"     // 075CITYALBUM1：同城页广告/推广
+#define BHKeyPrivacyAlbum      @"BHSwitch_privacy_album"      // 075CITYALBUM1：隐私相册
 #define BHKeyFlexDebug         @"BHSwitch_flex_debug"         // REV22：FLEX 调试球（默认关，不进 BHAllKeys）

@@ -11,7 +11,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"074W109EXP12";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"075CITYALBUM1";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -586,7 +586,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"short": @"我的", @"keys": @[ BHKeyNoMineVip, BHKeyNoMineService ] },
                @{ @"short": @"访客", @"keys": @[ BHKeyNoVisitorAd ] },
                @{ @"short": @"开屏", @"keys": @[ BHKeyNoSplash ] },
-               @{ @"short": @"底栏", @"keys": @[ BHKeyCleanTabbar ] }
+               @{ @"short": @"底栏", @"keys": @[ BHKeyCleanTabbar ] },
+               @{ @"key": BHKeyNoSameCityAd, @"short": @"同城" }
            ] },
         @{ @"name": @"特权", @"full": @"特权", @"icon": @"crown",
            @"items": @[
@@ -595,7 +596,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
            ] },
         @{ @"name": @"相册", @"full": @"相册", @"icon": @"photo",
            @"items": @[
-               @{ @"key": BHKeyAlbumSave, @"short": @"保存" }
+               @{ @"key": BHKeyAlbumSave, @"short": @"保存" },
+               @{ @"key": BHKeyPrivacyAlbum, @"short": @"隐私" }
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
