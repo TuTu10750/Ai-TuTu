@@ -1,5 +1,5 @@
 //
-//  BHWhite109Fix.m — 白块 EXP10：总高压到 140（build 074W109EXP10）
+//  BHWhite109Fix.m — 白块 EXP11：列表 inset 对齐 140（build 074W109EXP11）
 //
 //  EXP7 真机：刚进锁得稳，滑动后筛选消失。日志 host=BDNearbyMakeFriendsSubPageController，
 //  它的 view 本身随滚动平移（winBefore y=-74/90/23），pin 只在 refresh/layout 时纠正，滚动中无人补钉。
@@ -69,12 +69,12 @@ static double w5_pTotalHeight(id self, SEL _cmd) {
     if (sw && fabs(ret - WHITE_BLOCK_277) < 0.01) {
         out = WHITE_BLOCK_TARGET;
         gW5Hit++;
-        BHLog(@"[BHWhite109] hit tag=074W109EXP10 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
+        BHLog(@"[BHWhite109] hit tag=074W109EXP11 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
               (__bridge void *)self, ret, out, ret - out, (unsigned long)gW5Hit);
     } else {
         gW5Pass++;
         if (gW5Pass <= 20) {
-            BHLog(@"[BHWhite109] pass tag=074W109EXP10 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
+            BHLog(@"[BHWhite109] pass tag=074W109EXP11 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
                   (__bridge void *)self, ret, out, sw ? 1 : 0, (unsigned long)gW5Pass);
         }
     }
@@ -92,7 +92,7 @@ static void w5_syncTopHeader(id self, SEL _cmd, double h) {
     if (sw) pass = WHITE_BLOCK_TARGET;   // 140.0，杀变大变小
     if (gW5_syncLog < 20) {
         gW5_syncLog++;
-        BHLog(@"[BHWhite109] sync tag=074W109EXP10 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW5_syncLog, sw ? @"on" : @"off", h, pass);
+        BHLog(@"[BHWhite109] sync tag=074W109EXP11 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW5_syncLog, sw ? @"on" : @"off", h, pass);
     }
     if (gW5_syncOrig) gW5_syncOrig(self, _cmd, pass);
 }
@@ -178,9 +178,72 @@ static void W8RemoveBacking(void) {
         gW7Backing = nil;
         if (!gW7_backingOffLogged) {
             gW7_backingOffLogged = YES;
-            BHLog(@"[BHWhite109] backing tag=074W109EXP10 removed (gate off)");
+            BHLog(@"[BHWhite109] backing tag=074W109EXP11 removed (gate off)");
         }
     }
+}
+
+#pragma mark - 3.5) 列表 contentInset 对齐 140（收滑动白块）
+
+static __weak UIScrollView *gW11List = nil;
+static unsigned long gW11_fix = 0;
+static unsigned long gW11_miss = 0;
+
+// 找身边页里最大的竖向滚动列表（排除横向 pager）
+static UIScrollView *W11FindList(UIView *root, int depth) {
+    if (!root || depth > 8) return nil;
+    UIScrollView *best = nil;
+    if ([root isKindOfClass:[UIScrollView class]]) {
+        UIScrollView *sv = (UIScrollView *)root;
+        CGSize cs = sv.contentSize, bs = sv.bounds.size;
+        if (bs.height > 200.0 && cs.height > bs.height * 1.2 && cs.width <= bs.width * 1.5) best = sv;
+    }
+    for (UIView *s in root.subviews) {
+        UIScrollView *r = W11FindList(s, depth + 1);
+        if (r && (!best || (r.bounds.size.height * r.bounds.size.width) > (best.bounds.size.height * best.bounds.size.width))) best = r;
+    }
+    return best;
+}
+
+static void W11FixList(UIView *header) {
+    @try {
+        UIScrollView *sv = gW11List;
+        if (!sv || !sv.window) {
+            if ((gW11_miss++ % 15) != 0) return;      // 找不到时限频重试
+            UIViewController *vc = W7FindVC(header);
+            UIView *page = vc.view ?: header;
+            sv = W11FindList(page, 0);
+            gW11List = sv;
+        }
+        if (!sv) return;
+        gW11_miss = 0;
+
+        CGFloat target = WHITE_BLOCK_TARGET;           // 140
+        CGFloat insetBefore = sv.contentInset.top;
+        BOOL changed = NO;
+        if (fabs(insetBefore - target) > 0.5) {
+            UIEdgeInsets in = sv.contentInset;
+            in.top = target;
+            sv.contentInset = in;
+            changed = YES;
+        }
+        CGFloat offBefore = sv.contentOffset.y;
+        CGFloat rest = -sv.contentInset.top;
+        BOOL offChanged = NO;
+        if (!sv.isDragging && !sv.isDecelerating && !sv.isTracking) {
+            if (offBefore <= rest - 0.5 && offBefore >= rest - 80.0) {
+                sv.contentOffset = CGPointMake(sv.contentOffset.x, rest);
+                offChanged = YES;
+            }
+        }
+        if (changed || offChanged) {
+            gW11_fix++;
+            if (gW11_fix <= 10 || (gW11_fix % 60) == 0) {
+                BHLog(@"[BHWhite109] inset tag=074W109EXP11 n=%lu cls=%@ insetBefore=%.1f insetAfter=%.1f offsetBefore=%.1f offsetAfter=%.1f",
+                      gW11_fix, NSStringFromClass([sv class]), insetBefore, sv.contentInset.top, offBefore, sv.contentOffset.y);
+            }
+        }
+    } @catch (__unused NSException *e) {}
 }
 
 static void W8Ensure(UIView *header, UIView *topFix) {
@@ -198,7 +261,7 @@ static void W8Ensure(UIView *header, UIView *topFix) {
         if (!gW8_hasVis || vis != gW8_visible) {
             gW8_hasVis = YES;
             gW8_visible = vis;
-            BHLog(@"[BHWhite109] vis tag=074W109EXP10 visible=%d host=%@ headerWin=%@",
+            BHLog(@"[BHWhite109] vis tag=074W109EXP11 visible=%d host=%@ headerWin=%@",
                   vis ? 1 : 0, NSStringFromClass([host class]), W5WStr(header));
         }
 
@@ -217,7 +280,7 @@ static void W8Ensure(UIView *header, UIView *topFix) {
         if (!row) {
             if (gW5_hadRow) {
                 gW5_hadRow = NO;
-                BHLog(@"[BHWhite109] pin tag=074W109EXP10 row=(lost) header=%@ — 本帧未找到", W5Fstr(header));
+                BHLog(@"[BHWhite109] pin tag=074W109EXP11 row=(lost) header=%@ — 本帧未找到", W5Fstr(header));
             }
             return;
         }
@@ -228,7 +291,7 @@ static void W8Ensure(UIView *header, UIView *topFix) {
             if (!row.hidden) { row.hidden = YES; changed = YES; }
             UIView *b = gW7Backing;
             if (b && !b.hidden) { b.hidden = YES; changed = YES; }
-            if (changed) BHLog(@"[BHWhite109] hide tag=074W109EXP10 row=%@ host=%@ — 离页隐藏", NSStringFromClass([row class]), NSStringFromClass([host class]));
+            if (changed) BHLog(@"[BHWhite109] hide tag=074W109EXP11 row=%@ host=%@ — 离页隐藏", NSStringFromClass([row class]), NSStringFromClass([host class]));
             return;
         }
 
@@ -281,11 +344,12 @@ static void W8Ensure(UIView *header, UIView *topFix) {
             gW5_hadRow = YES;
             gW8_corr++;
             if (gW8_corr <= 20 || (gW8_corr % 60) == 0) {
-                BHLog(@"[BHWhite109] pin tag=074W109EXP10 n=%lu row=%@ host=%@ reparented=%d moved=%d hiddenReset=%d backing=%d/%d frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@",
+                BHLog(@"[BHWhite109] pin tag=074W109EXP11 n=%lu row=%@ host=%@ reparented=%d moved=%d hiddenReset=%d backing=%d/%d frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@",
                       gW8_corr, cls, NSStringFromClass([host class]), reparented ? 1 : 0, moved ? 1 : 0, wasHidden ? 1 : 0,
                       backingNew ? 1 : 0, backingMoved ? 1 : 0, fBefore, W5Fstr(row), wBefore, W5WStr(row));
             }
         }
+        W11FixList(header);
     } @catch (__unused NSException *e) {}
 }
 
@@ -336,7 +400,7 @@ static void w5_headerSetFrame(UIView *self, SEL _cmd, CGRect r) {
     }
     if (gW5_frameLog < 20) {
         gW5_frameLog++;
-        BHLog(@"[BHWhite109] header tag=074W109EXP10 n=%d nearAd=%@ orig=%@ pass=%@",
+        BHLog(@"[BHWhite109] header tag=074W109EXP11 n=%d nearAd=%@ orig=%@ pass=%@",
               gW5_frameLog, sw ? @"on" : @"off", W5Fstr((UIView *)self),
               [NSString stringWithFormat:@"{%.1f,%.1f,%.1f,%.1f}", out.origin.x, out.origin.y, out.size.width, out.size.height]);
     }
@@ -421,7 +485,7 @@ static void W5EnsureOwnMethod(Class cls, SEL sel, const char *expect, IMP repl, 
 void BHWhite109FixInstall(void) {
     Class topFix = NSClassFromString(@"BDNearbyTopFixView");
     if (!topFix) { BHLog(@"[BHWhite109] install aborted: BDNearbyTopFixView absent"); return; }
-    BHLog(@"[BHWhite109] install begin build=074W109EXP10 switch=%@ target=%.1f row={15,108,425,27} backing={0,102,440,38} displaylink=1",
+    BHLog(@"[BHWhite109] install begin build=074W109EXP11 switch=%@ target=%.1f row={15,108,425,27} backing={0,102,440,38} displaylink=1 inset=140.0",
           kSwitchKey, WHITE_BLOCK_TARGET);
     W5Install(topFix, @"p_totalHeight", @"d@:", (IMP)w5_pTotalHeight, (IMP *)&gW5_pTotalOrig, @"W109EXP8.p_totalHeight");
     W5Install(topFix, @"refreshUI", @"v@:", (IMP)w5_refreshUI, (IMP *)&gW5_refreshOrig, @"W109EXP8.refreshUI(pin)");
@@ -432,5 +496,5 @@ void BHWhite109FixInstall(void) {
                       (IMP)w5_headerSetFrame, (IMP *)&gW5_setFrameOrig, @"W109EXP8.header.setFrame");
     W5EnsureOwnMethod(headerCls, @selector(layoutSubviews), "v@:",
                       (IMP)w5_headerLayoutSubviews, (IMP *)&gW5_layoutOrig, @"W109EXP8.header.layoutSubviews");
-    BHLog(@"[BHWhite109] install end tag=074W109EXP10 target=%.1f", WHITE_BLOCK_TARGET);
+    BHLog(@"[BHWhite109] install end tag=074W109EXP11 target=%.1f", WHITE_BLOCK_TARGET);
 }
