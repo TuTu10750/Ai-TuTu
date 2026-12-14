@@ -1,5 +1,5 @@
 //
-//  BHWhite109Fix.h — 白块 EXP9：白底缩短 + 筛选下压（build 074W109EXP9）
+//  BHWhite109Fix.h — 白块 EXP10：总高压到 140（build 074W109EXP10）
 //  门控：身边页去广开关 BHSwitch_no_nearby_ad（开=168+锚定；关=透传+还原）
 //
 #import <UIKit/UIKit.h>
