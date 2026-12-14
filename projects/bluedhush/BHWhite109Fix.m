@@ -1,16 +1,15 @@
 //
-//  BHWhite109Fix.m — 白块 EXP6：header 布局持续校验补钉（build 074W109EXP6）
+//  BHWhite109Fix.m — 白块 EXP7：筛选钉到身边页 VC 视图（build 074W109EXP7）
 //
-//  EXP5 真机：header frame 恒 {0,0,440,168}、sync 钳 168、筛选 pin 到 header y=132 均生效；
-//  但筛选有时消失 → 宿主在 refreshUI 之外重建/摘除筛选行，pin 只在 refreshUI 校验，摘了没人补。
+//  EXP6 真机：高度/切页完美跟原版，但滑动时筛选被遮挡；日志 pin winAfter y=199 ≠ 132
+//  → header 在滚动内容里随 contentOffset 平移，钉在 header 内永远跟滚动走。
 //
-//  EXP6 做法（门控 = BHSwitch_no_nearby_ad 去广开关，开=修，关=全透传）：
-//    1) p_totalHeight 277.0 → 168.0（保留）
-//    2) synchronizeTopHeaderWithHeight: 恒钳 168.0（保留）
-//    3) BDNearbyHeaderView setFrame: 恒 {0,0,宽,168}（保留；静态核实本类无自有 setFrame:）
-//    4) BDNearbyHeaderView layoutSubviews：每次布局后校验 BDTabSwitchView，
-//       不在 header 子树 / frame 漂移 / hidden → reparent + 复位 + bringToFront + hidden=NO
-//    5) 日志只记纠正动作（pin 行只在真纠正时打）
+//  EXP7 做法（门控 = BHSwitch_no_nearby_ad 去广开关，开=修，关=全透传）：
+//    1) p_totalHeight 277→168 / sync 钳 168 / header setFrame 钉 {0,0,宽,168}（保留）
+//    2) 筛选 BDTabSwitchView 改钉到身边页 VC 的 view（header 的 nextResponder 链找 VC），
+//       滚动层之外，frame {15,132,425,27}，窗口坐标即 132
+//    3) 筛选下方加不透明白底 backing {0,110,440,58}，挡列表穿透
+//    4) header layoutSubviews / refreshUI 持续校验补钉；离页随 VC view 一起隐藏
 //
 #import "BHWhite109Fix.h"
 #import <objc/runtime.h>
@@ -69,12 +68,12 @@ static double w5_pTotalHeight(id self, SEL _cmd) {
     if (sw && fabs(ret - WHITE_BLOCK_277) < 0.01) {
         out = WHITE_BLOCK_TARGET;
         gW5Hit++;
-        BHLog(@"[BHWhite109] hit tag=074W109EXP6 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
+        BHLog(@"[BHWhite109] hit tag=074W109EXP7 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
               (__bridge void *)self, ret, out, ret - out, (unsigned long)gW5Hit);
     } else {
         gW5Pass++;
         if (gW5Pass <= 20) {
-            BHLog(@"[BHWhite109] pass tag=074W109EXP6 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
+            BHLog(@"[BHWhite109] pass tag=074W109EXP7 self=%p ret=%.1f returned=%.1f nearbyAd=%d n=%lu",
                   (__bridge void *)self, ret, out, sw ? 1 : 0, (unsigned long)gW5Pass);
         }
     }
@@ -92,70 +91,136 @@ static void w5_syncTopHeader(id self, SEL _cmd, double h) {
     if (sw) pass = WHITE_BLOCK_TARGET;   // 168.0，杀变大变小
     if (gW5_syncLog < 20) {
         gW5_syncLog++;
-        BHLog(@"[BHWhite109] sync tag=074W109EXP6 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW5_syncLog, sw ? @"on" : @"off", h, pass);
+        BHLog(@"[BHWhite109] sync tag=074W109EXP7 n=%d nearAd=%@ hOrig=%.1f hPass=%.1f", gW5_syncLog, sw ? @"on" : @"off", h, pass);
     }
     if (gW5_syncOrig) gW5_syncOrig(self, _cmd, pass);
 }
 
-#pragma mark - 3) 筛选行钉到 header 本体
+#pragma mark - 3) 筛选钉到 VC 视图（滚动层之外）
 
-static __weak UIView *gW5Row = nil;
+static __weak UIView *gW7Row = nil;
+static __weak UIView *gW7Backing = nil;
 static BOOL gW5_inPin = NO;
 static BOOL gW5_hadRow = NO;
+static BOOL gW7_backingOffLogged = NO;
 
-static UIView *W5FindRow(UIView *root, int depth) {
+static UIView *W7FindRow(UIView *root, int depth) {
     if (!root || depth > 8) return nil;
     NSString *cn = NSStringFromClass([root class]);
     if ([cn containsString:@"TabSwitchView"] || [cn containsString:@"TabSwitch"]) return root;
     for (UIView *s in root.subviews) {
-        UIView *r = W5FindRow(s, depth + 1);
+        UIView *r = W7FindRow(s, depth + 1);
         if (r) return r;
     }
     return nil;
 }
 
-// 门控开：reparent 到 header 本体 + frame 钉死 {15,132,425,27} + bringToFront + hidden=NO
-// 日志只记真纠正（reparented / moved / hidden 复位）
-static void W5PinRow(UIView *header, UIView *topFix) {
+// 从 header 沿 nextResponder 链找所属 VC（不写死类名，子类/包装也能找到）
+static UIViewController *W7FindVC(UIView *v) {
+    id r = v;
+    int guard = 0;
+    while (r && guard++ < 64) {
+        if ([r isKindOfClass:[UIViewController class]]) return (UIViewController *)r;
+        r = [r nextResponder];
+    }
+    return nil;
+}
+
+static void W7RemoveBacking(void) {
+    UIView *b = gW7Backing;
+    if (b) {
+        [b removeFromSuperview];
+        gW7Backing = nil;
+        if (!gW7_backingOffLogged) {
+            gW7_backingOffLogged = YES;
+            BHLog(@"[BHWhite109] backing tag=074W109EXP7 removed (gate off)");
+        }
+    }
+}
+
+// 门控开：筛选 reparent 到 VC view（找不到 VC 退回 header），frame 钉死，底下垫白底
+// 日志只记真纠正
+static void W7Pin(UIView *header, UIView *topFix) {
     @try {
         if (!header || gW5_inPin) return;
-        BOOL sw = W5SwitchOn();
-        if (!sw) return;
-        UIView *row = gW5Row;
-        if (!row || ![row isDescendantOfView:header]) {
-            row = W5FindRow(header, 0);
-            if (!row) row = W5FindRow(topFix, 0);
-            gW5Row = row;
+        if (!W5SwitchOn()) { W7RemoveBacking(); return; }
+        gW7_backingOffLogged = NO;
+
+        // 宿主树里能找到的就是权威行；找不到则沿用我们已钉到 VC 上的那行
+        UIView *found = W7FindRow(header, 0);
+        if (!found) found = W7FindRow(topFix, 0);
+        UIView *row = found;
+        if (!row) {
+            UIView *ours = gW7Row;
+            if (ours && ours.superview) row = ours;
+        } else if (gW7Row && gW7Row != row && gW7Row.superview) {
+            // 宿主新建了一行：旧行摘掉，防重影
+            [gW7Row removeFromSuperview];
         }
         if (!row) {
             if (gW5_hadRow) {
                 gW5_hadRow = NO;
-                BHLog(@"[BHWhite109] pin tag=074W109EXP6 row=(lost) header=%@ — 本帧未找到，等下次布局", W5Fstr(header));
+                BHLog(@"[BHWhite109] pin tag=074W109EXP7 row=(lost) header=%@ — 本帧未找到，等下次布局", W5Fstr(header));
             }
             return;
         }
+        gW7Row = row;
+
+        UIViewController *vc = W7FindVC(header);
+        UIView *host = (vc && vc.view) ? vc.view : header;
+        BOOL toVC = (host != header);
+        NSString *hostName = toVC ? NSStringFromClass([vc class]) : @"header";
+
         NSString *cls = NSStringFromClass([row class]);
         NSString *fBefore = W5Fstr(row);
         NSString *wBefore = W5WStr(row);
         BOOL wasHidden = row.hidden;
-        BOOL reparented = NO;
+
         gW5_inPin = YES;
-        if (row.superview != header) {
+        BOOL reparented = NO;
+        if (row.superview != host) {
             [row removeFromSuperview];
-            [header addSubview:row];
+            [host addSubview:row];
             reparented = YES;
         }
         CGRect target = CGRectMake(15.0, 132.0, 425.0, 27.0);
         BOOL moved = !CGRectEqualToRect(row.frame, target);
         if (moved) row.frame = target;
         if (wasHidden) row.hidden = NO;
-        [header bringSubviewToFront:row];
+
+        // 白底：垫在筛选正下方，挡列表穿透
+        BOOL backingNew = NO, backingMoved = NO;
+        UIView *backing = gW7Backing;
+        CGFloat bw = host.bounds.size.width;
+        if (bw <= 0.5) bw = 440.0;
+        if (bw > 440.0) bw = 440.0;
+        CGRect bTarget = CGRectMake(0.0, 110.0, bw, 58.0);
+        if (!backing) {
+            backing = [[UIView alloc] init];
+            backing.backgroundColor = [UIColor whiteColor];
+            backing.userInteractionEnabled = NO;
+            backing.frame = bTarget;
+            gW7Backing = backing;
+            [host insertSubview:backing belowSubview:row];
+            backingNew = YES;
+        } else {
+            if (backing.superview != host) {
+                [backing removeFromSuperview];
+                [host insertSubview:backing belowSubview:row];
+                backingMoved = YES;
+            }
+            if (!CGRectEqualToRect(backing.frame, bTarget)) { backing.frame = bTarget; backingMoved = YES; }
+            if (backing.hidden) { backing.hidden = NO; backingMoved = YES; }
+        }
+        [host bringSubviewToFront:row];
         gW5_inPin = NO;
-        BOOL corrected = reparented || moved || wasHidden;
+
+        BOOL corrected = reparented || moved || wasHidden || backingNew || backingMoved;
         if (corrected) {
             gW5_hadRow = YES;
-            BHLog(@"[BHWhite109] pin tag=074W109EXP6 row=%@ reparented=%d moved=%d hiddenReset=%d frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@ header=%@",
-                  cls, reparented ? 1 : 0, moved ? 1 : 0, wasHidden ? 1 : 0, fBefore, W5Fstr(row), wBefore, W5WStr(row), W5Fstr(header));
+            BHLog(@"[BHWhite109] pin tag=074W109EXP7 row=%@ host=%@ reparented=%d moved=%d hiddenReset=%d backing=%d/%d backingFrame=%@ frameBefore=%@ frameAfter=%@ winBefore=%@ winAfter=%@",
+                  cls, hostName, reparented ? 1 : 0, moved ? 1 : 0, wasHidden ? 1 : 0,
+                  backingNew ? 1 : 0, backingMoved ? 1 : 0, W5Fstr(backing), fBefore, W5Fstr(row), wBefore, W5WStr(row));
         }
     } @catch (__unused NSException *e) {}
 }
@@ -175,12 +240,12 @@ static void w5_headerSetFrame(UIView *self, SEL _cmd, CGRect r) {
     }
     if (gW5_frameLog < 20) {
         gW5_frameLog++;
-        BHLog(@"[BHWhite109] header tag=074W109EXP6 n=%d nearAd=%@ orig=%@ pass=%@",
+        BHLog(@"[BHWhite109] header tag=074W109EXP7 n=%d nearAd=%@ orig=%@ pass=%@",
               gW5_frameLog, sw ? @"on" : @"off", W5Fstr((UIView *)self),
               [NSString stringWithFormat:@"{%.1f,%.1f,%.1f,%.1f}", out.origin.x, out.origin.y, out.size.width, out.size.height]);
     }
     if (gW5_setFrameOrig) ((void (*)(id, SEL, CGRect))gW5_setFrameOrig)(self, _cmd, out);
-    if (sw) W5PinRow(self, self.superview);
+    if (sw) W7Pin(self, self.superview);
 }
 
 #pragma mark - 5) BDNearbyHeaderView layoutSubviews：持续校验
@@ -190,7 +255,7 @@ static void (*gW5_layoutOrig)(id, SEL) = NULL;
 static void w5_headerLayoutSubviews(UIView *self, SEL _cmd) {
     if (gW5_layoutOrig) ((void (*)(id, SEL))gW5_layoutOrig)(self, _cmd);
     if (!W5SwitchOn()) return;
-    W5PinRow(self, self.superview);
+    W7Pin(self, self.superview);
 }
 
 #pragma mark - 6) refreshUI：校验筛选位置
@@ -201,7 +266,7 @@ static void w5_refreshUI(id self, SEL _cmd) {
     if (gW5_refreshOrig) gW5_refreshOrig(self, _cmd);
     UIView *topFix = (UIView *)self;
     UIView *hdr = (UIView *)W5Obj(self, @"emptyHeader");
-    W5PinRow(hdr, topFix);
+    W7Pin(hdr, topFix);
 }
 
 #pragma mark - 安装
@@ -260,16 +325,16 @@ static void W5EnsureOwnMethod(Class cls, SEL sel, const char *expect, IMP repl, 
 void BHWhite109FixInstall(void) {
     Class topFix = NSClassFromString(@"BDNearbyTopFixView");
     if (!topFix) { BHLog(@"[BHWhite109] install aborted: BDNearbyTopFixView absent"); return; }
-    BHLog(@"[BHWhite109] install begin build=074W109EXP6 switch=%@ target=%.1f row={15,132,425,27}",
+    BHLog(@"[BHWhite109] install begin build=074W109EXP7 switch=%@ target=%.1f row={15,132,425,27} backing={0,110,440,58}",
           kSwitchKey, WHITE_BLOCK_TARGET);
-    W5Install(topFix, @"p_totalHeight", @"d@:", (IMP)w5_pTotalHeight, (IMP *)&gW5_pTotalOrig, @"W109EXP6.p_totalHeight");
-    W5Install(topFix, @"refreshUI", @"v@:", (IMP)w5_refreshUI, (IMP *)&gW5_refreshOrig, @"W109EXP6.refreshUI(pin)");
+    W5Install(topFix, @"p_totalHeight", @"d@:", (IMP)w5_pTotalHeight, (IMP *)&gW5_pTotalOrig, @"W109EXP7.p_totalHeight");
+    W5Install(topFix, @"refreshUI", @"v@:", (IMP)w5_refreshUI, (IMP *)&gW5_refreshOrig, @"W109EXP7.refreshUI(pin)");
     Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
-    W5Install(subVC, @"synchronizeTopHeaderWithHeight:", @"v@:d", (IMP)w5_syncTopHeader, (IMP *)&gW5_syncOrig, @"W109EXP6.synchronizeTopHeaderWithHeight");
+    W5Install(subVC, @"synchronizeTopHeaderWithHeight:", @"v@:d", (IMP)w5_syncTopHeader, (IMP *)&gW5_syncOrig, @"W109EXP7.synchronizeTopHeaderWithHeight");
     Class headerCls = NSClassFromString(@"BDNearbyHeaderView");
     W5EnsureOwnMethod(headerCls, @selector(setFrame:), "v@:{CGRect={CGPoint=dd}{CGSize=dd}}",
-                      (IMP)w5_headerSetFrame, (IMP *)&gW5_setFrameOrig, @"W109EXP6.header.setFrame");
+                      (IMP)w5_headerSetFrame, (IMP *)&gW5_setFrameOrig, @"W109EXP7.header.setFrame");
     W5EnsureOwnMethod(headerCls, @selector(layoutSubviews), "v@:",
-                      (IMP)w5_headerLayoutSubviews, (IMP *)&gW5_layoutOrig, @"W109EXP6.header.layoutSubviews");
-    BHLog(@"[BHWhite109] install end tag=074W109EXP6 target=%.1f", WHITE_BLOCK_TARGET);
+                      (IMP)w5_headerLayoutSubviews, (IMP *)&gW5_layoutOrig, @"W109EXP7.header.layoutSubviews");
+    BHLog(@"[BHWhite109] install end tag=074W109EXP7 target=%.1f", WHITE_BLOCK_TARGET);
 }
