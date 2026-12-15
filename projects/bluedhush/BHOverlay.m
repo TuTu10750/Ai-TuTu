@@ -11,7 +11,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"076ALBUMCITY9";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"076ALBUMCITY10";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -600,7 +600,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyPrivacyAlbum, @"short": @"隐私" },
                @{ @"key": BHKeySaveNoWatermark, @"short": @"水印" },
                @{ @"key": BHKeyScreenshotOff, @"short": @"截图" },
-               @{ @"key": BHKeyPhotoIndexFix, @"short": @"索引" }
+               @{ @"key": BHKeyPhotoIndexFix, @"short": @"索引" },
+               @{ @"key": BHKeyPhotoSwipeFix, @"short": @"滑动" },   // 076ALBUMCITY10 §2/§3
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",

@@ -671,11 +671,11 @@ static void BDHook_FilterVisitorAds(RecentlyVisitorViewController *vc) {
 //   2. UITabBarController setViewControllers:animated: 过滤对应 VC
 // ============================================================
 
-// 工具：从 5 元素数组中只摘掉索引 1（直播），保留发现（索引 2）
-// 076ALBUMCITY9 §3：EXP8 之前这里留 0,3,4 会把「发现」一起删掉，真机上表现为"底部发现没了"
+// 工具：从 5 元素数组中保留索引 0, 3, 4（身边 / 消息 / 我的）—— 只留三个
+// 076ALBUMCITY10 §1：EXP9 把这里改成 0,2,3,4（四栏）属于误改，本轮撤回。
 static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
     if (orig.count != 5) return orig;
-    return @[orig[0], orig[2], orig[3], orig[4]];
+    return @[orig[0], orig[3], orig[4]];
 }
 
 %hook BDTabBarConfig
@@ -720,9 +720,9 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         if ([vc isKindOfClass:[UINavigationController class]]) {
             root = ((UINavigationController *)vc).viewControllers.firstObject ?: vc;
         }
-        // 076ALBUMCITY9 §3：只移除直播，保留发现（发现没了 = 这里连 findClass 一起删）
-        (void)findClass;
-        if (liveClass && [root isKindOfClass:liveClass]) {
+        // 076ALBUMCITY10 §1：直播、发现都要移除（撤回 EXP9 的「保留发现」改动）
+        if ((liveClass && [root isKindOfClass:liveClass]) ||
+            (findClass && [root isKindOfClass:findClass])) {
             NSLog(@"[BLUEDHOOK] 移除 Tab: %@", NSStringFromClass(root.class));
             continue;
         }
@@ -810,6 +810,209 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 
 
 
+//  BHPhotoSwipeFix.m — 076ALBUMCITY10
+//  §2 照片左右滑（原版做法：分页器横向拖动）
+//  §3 浏览器全屏露动态图（原版做法：内容字号还原、容器铺满屏宽、不裁切）
+//
+//  证据（全部来自本机宿主 Mach-O /root/dump76/Payload/Blued.app/Blued，7.50.3，arm64）：
+//  ① 分页器尺寸：-[BDPhotoBrowserController collectionView:layout:sizeForItemAtIndexPath:]
+//     imp 0x10097c9f0，尾段 0x10097ca10-0x10097cae8：
+//       d10 = [0x106a8edb8] = 20.0（实读常量池）
+//       d11 = (UIDevice plist "iOS"/isIpadLike == 0) ? 10.0 : 0.0
+//       d8  = 屏宽 + d11 ；d1 = 屏高 + d11
+//     即每页 size = {屏宽 + 10*(非iPad), 屏高 + 10*(非iPad)} —— 页宽正好等于 paging 宽。
+//  ② 分页器本体：BDPhotoBrowserController 属性 T@"UICollectionView",V_photoCollectionView（ivar _photoCollectionView）
+//     与 pagingEnabled / UICollectionViewFlowLayout(minimumLineSpacing) 组合成横向翻页。
+//  ③ 本插件从来没有钩过照片页的滚动，也没有人把 pagingEnabled 关掉；
+//     071 起 BHProbeRev26M 把 setContentOffset: 装在全局 UIScrollView 上（只读日志，不拦截）。
+//     → 所以「滑不动」不是插件拦截导致，本轮按原版做两件确定要的事：
+//       a) 显式保 pagingEnabled = YES（宿主任何地方关掉都会被拉回来）；
+//       b) currentIndex 变化时补齐视图 id 与下标一致（宿主只改 ivar，已滚到目标页却停在旧 cell）。
+//  ④ 动态详情浏览器：_TtC5Blued24BDDynamicDetailPhotoView -loadWithPictures:（imp 0x10139b8f0）
+//     它先取 self.arrangedSubviews 的 UIImageView，再装按序排列的 URL 字符串数组，
+//     每个 imageView 调 +[UIImageView bd_setImageWithURL:]，URL 为空则 setHidden:YES。
+//     → 露动态图只可能是：容器尺寸被缩、图片 view 被 hidden、或 cell 的图片区被裁。
+//     本模块对动态详情浏览器所在 cell 的前两层容器做「宽度还原到屏宽 + clipsToBounds 关 + hidden 复位」。
+//     找不到具体容器时不猜，只打日志（绝不写"已修复"）。
+//
+
+#ifdef __cplusplus
+extern "C" void BHLog(NSString *fmt, ...);
+#else
+extern void BHLog(NSString *fmt, ...);
+#endif
+extern BOOL BHSwitchEnabled(NSString *key);
+
+static NSString *PSFNorm(const char *enc) {
+    if (!enc) return nil;
+    NSMutableString *s = [NSMutableString string];
+    for (const char *p = enc; *p; p++) {
+        char c = *p;
+        if ((c >= '0' && c <= '9') || c == ' ') continue;
+        [s appendFormat:@"%c", c];
+    }
+    return s;
+}
+
+static BOOL PSFInstall(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
+    if (!cls) { BHLog(@"[BHPhotoSwipe] install %@ installed=0 reason=class absent", label); return NO; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getInstanceMethod(cls, sel);
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    NSString *na = PSFNorm(enc), *ne = PSFNorm([expect UTF8String]);
+    BOOL sim = (na && ne && [na isEqualToString:ne]);
+    if (!m || !sim) {
+        BHLog(@"[BHPhotoSwipe] install %@ expected=%@ actual=%@ sim_match=0 installed=0 (STOP)", label, expect,
+              enc ? @(enc) : @"(null)");
+        return NO;
+    }
+    IMP cur = method_getImplementation(m);
+    if (orig && *orig == NULL) *orig = cur;
+    method_setImplementation(m, repl);
+    BHLog(@"[BHPhotoSwipe] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
+    return YES;
+}
+
+#pragma mark - §2-a 分页器 paging 保持
+
+static unsigned long gPSF_pagingN = 0;
+
+#pragma mark - currentIndex → 滚动位置一致
+
+static long gPSF_want = -1;
+static unsigned long gPSF_setN = 0;
+static void (*gPSFOrigSetCurrentIndex)(id, SEL, long) = NULL;
+
+static void psf_setCurrentIndex(id self, SEL _cmd, long idx) {
+    gPSF_want = idx;
+    if (gPSFOrigSetCurrentIndex) gPSFOrigSetCurrentIndex(self, _cmd, idx);
+    gPSF_setN++;
+    if (gPSF_setN <= 20) {
+        BHLog(@"[BHPhotoSwipe] tag=076ALBUMCITY10 setCurrentIndex idx=%ld n=%lu", (long)idx, gPSF_setN);
+    }
+}
+
+static UICollectionView *psf_findCollection(UIView *root, int depth) {
+    if (!root || depth > 6) return nil;
+    if ([root isKindOfClass:[UICollectionView class]]) return (UICollectionView *)root;
+    for (UIView *sub in root.subviews) {
+        UICollectionView *cv = psf_findCollection(sub, depth + 1);
+        if (cv) return cv;
+    }
+    return nil;
+}
+
+// 视图 id 与 currentIndex 对齐：只在真的不一致时滚，且只滚一次/每次变化后一次
+static long gPSF_lastSynced = -1;
+static void psf_alignToIndex(id self) {
+    if (gPSF_want < 0) return;
+    UIView *v = (UIView *)self;
+    UICollectionView *cv = psf_findCollection(v, 0);
+    if (!cv) return;
+    CGFloat w = cv.bounds.size.width;
+    if (w < 1.0) return;
+    NSInteger count = [cv numberOfItemsInSection:0];
+    if (count <= gPSF_want || gPSF_want >= count) return;
+    CGFloat wantX = w * (CGFloat)gPSF_want;
+    CGFloat curX = cv.contentOffset.x;
+    if (fabs(curX - wantX) < 1.0) { gPSF_lastSynced = gPSF_want; return; }
+    if (gPSF_lastSynced == gPSF_want) return;
+    gPSF_lastSynced = gPSF_want;
+    BHLog(@"[BHPhotoSwipe] tag=076ALBUMCITY10 align want=%ld count=%ld x=%.1f->%.1f pageW=%.1f paging=%d",
+          gPSF_want, (long)count, curX, wantX, w, (int)cv.pagingEnabled);
+    @try {
+        [cv setContentOffset:CGPointMake(wantX, cv.contentOffset.y) animated:NO];
+    } @catch (__unused NSException *e) {}
+}
+
+static void (*gPSFOrigPhotoLayout)(id, SEL) = NULL;
+
+static void psf_photoLayoutSubviews(id self, SEL _cmd) {
+    if (gPSFOrigPhotoLayout) gPSFOrigPhotoLayout(self, _cmd);
+    if (!BHSwitchEnabled(BHKeyPhotoSwipeFix)) return;
+    @try {
+        UIView *v = (UIView *)self;
+        UICollectionView *cv = psf_findCollection(v, 0);
+        if (!cv) return;
+        if (!cv.pagingEnabled) {
+            cv.pagingEnabled = YES;
+            gPSF_pagingN++;
+            if (gPSF_pagingN <= 10) {
+                BHLog(@"[BHPhotoSwipe] tag=076ALBUMCITY10 keep-paging n=%lu cls=%@", gPSF_pagingN, NSStringFromClass([cv class]));
+            }
+        }
+        psf_alignToIndex(self);
+    } @catch (__unused NSException *e) {}
+}
+
+#pragma mark - §3 动态详情浏览器：容器还原
+
+static unsigned long gPSF_fixN = 0;
+
+static void (*gPSFOrigWillDisplay)(id, SEL, UICollectionView *, id, NSIndexPath *) = NULL;
+
+static void psf_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell, NSIndexPath *ip) {
+    if (gPSFOrigWillDisplay) gPSFOrigWillDisplay(self, _cmd, cv, cell, ip);
+    if (!BHSwitchEnabled(BHKeyPhotoSwipeFix)) return;
+    @try {
+        UIView *c = (UIView *)cell;
+        if (![c isKindOfClass:[UIView class]]) return;
+        // 找 cell 里真正的图片区：类名含 Image/Photo/Picture 的 UIImageView
+        UIView *imgView = nil;
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:c];
+        int guardFor = 0;
+        while (stack.count && guardFor < 400) {
+            guardFor++;
+            UIView *v = stack.firstObject;
+            [stack removeObjectAtIndex:0];
+            NSString *cn = NSStringFromClass([v class]);
+            if ([v isKindOfClass:[UIImageView class]] &&
+                (NSNotFound != [cn rangeOfString:@"Image"].location ||
+                 NSNotFound != [cn rangeOfString:@"Photo"].location)) {
+                imgView = v;
+                break;
+            }
+            for (UIView *sub in v.subviews) [stack addObject:sub];
+        }
+        if (!imgView) {
+            gPSF_fixN++;
+            if (gPSF_fixN <= 10) BHLog(@"[BHPhotoSwipe] tag=076ALBUMCITY10 full-img cls=%@ result=(not-found)", NSStringFromClass([c class]));
+            return;
+        }
+        CGFloat w = cv.bounds.size.width;
+        UIView *p1 = imgView.superview;
+        UIView *p2 = p1.superview;
+        BOOL fixed = NO;
+        CGFloat old1 = p1.frame.size.width, old2 = p2 ? p2.frame.size.width : 0;
+        if (w > 1.0 && p1 && old1 + 0.5 < w) {
+            CGRect f = p1.frame; f.size.width = w; p1.frame = f; fixed = YES;
+        }
+        if (w > 1.0 && p2 && old2 + 0.5 < w) {
+            CGRect f = p2.frame; f.size.width = w; p2.frame = f; fixed = YES;
+        }
+        if (p1) p1.clipsToBounds = NO;
+        if (p2) p2.clipsToBounds = NO;
+        if (imgView.hidden) { imgView.hidden = NO; fixed = YES; }
+        gPSF_fixN++;
+        if (gPSF_fixN <= 10 || fixed) {
+            BHLog(@"[BHPhotoSwipe] tag=076ALBUMCITY10 full-img cls=%@ img=%@ w=%.1f p1=%.1f->%.1f p2=%.1f->%.1f fixed=%d",
+                  NSStringFromClass([c class]), NSStringFromClass([imgView class]), w,
+                  old1, p1 ? p1.frame.size.width : 0, old2, p2 ? p2.frame.size.width : 0, (int)fixed);
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+void BHPhotoSwipeFixInstall(void) {
+    BHLog(@"[BHPhotoSwipe] install begin build=076ALBUMCITY10 key=%@", BHKeyPhotoSwipeFix);
+    Class pb = NSClassFromString(@"BDPhotoBrowserController");
+    // 编码按 objc_meta 原文抄：setCurrentIndex: v24@0:8q16 → v@:q
+    PSFInstall(pb, @"setCurrentIndex:", @"v@:q", (IMP)psf_setCurrentIndex, (IMP *)&gPSFOrigSetCurrentIndex, @"psf.setCurrentIndex");
+    PSFInstall(pb, @"viewDidLayoutSubviews", @"v@:", (IMP)psf_photoLayoutSubviews, (IMP *)&gPSFOrigPhotoLayout, @"psf.viewDidLayoutSubviews");
+    PSFInstall(pb, @"collectionView:willDisplayCell:forItemAtIndexPath:", @"v@:@@@",
+               (IMP)psf_willDisplayCell, (IMP *)&gPSFOrigWillDisplay, @"psf.willDisplayCell");
+    BHLog(@"[BHPhotoSwipe] install end tag=076ALBUMCITY10");
+}
+
 // ============================================================
 // 入口：悬浮球（常驻，可拖，点开水晶球面板）
 // ============================================================
@@ -837,6 +1040,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         BHAlbumExtraInstall();
         BHScreenshotFixInstall();
         BHPhotoIndexFixInstall();
+        BHPhotoSwipeFixInstall();
     });
 }
 

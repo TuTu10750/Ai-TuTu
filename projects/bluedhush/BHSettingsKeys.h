@@ -25,4 +25,5 @@
 #define BHKeySaveNoWatermark   @"BHSwitch_save_no_watermark"
 #define BHKeyScreenshotOff     @"BHSwitch_screenshot_off"
 #define BHKeyPhotoIndexFix     @"BHSwitch_photo_index_fix"   // 076ALBUMCITY9：相册点选索引对齐
+#define BHKeyPhotoSwipeFix     @"BHSwitch_photo_swipe_fix"    // 076ALBUMCITY10：照片左右滑 / 浏览器全屏露动态图
 #define BHKeyFlexDebug         @"BHSwitch_flex_debug"         // REV22：FLEX 调试球（默认关，不进 BHAllKeys）
