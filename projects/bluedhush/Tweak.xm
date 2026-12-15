@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import "BHVirtualLocation.h"
 
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
@@ -1558,6 +1559,7 @@ void BHPhotoHiQualityInstall(void) {
         BHPhotoHiQualityInstall();
         BHInstallDestoryProbe();
         BHInstallVideoCoverFix();
+        BHVirtualLocationInstall();   // 076ALBUMCITY13
     });
 }
 

@@ -1,5 +1,6 @@
 // BHOverlay.m — 066 无大圆盘自由漂浮面板
 // 入口球 56pt 可拖；点开后 4 颗分类球全屏自由漂；点分类球开功能环；收子面板球弹飞、功能球追着吸回；点空白 4 球飞回入口球。
+#import "BHVirtualLocation.h"
 #import "BHOverlay.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
@@ -11,7 +12,7 @@
 
 #pragma mark - 日志（NSLog + Documents/BHOverlay.log）
 
-static NSString *const kBHBuildTag = @"076ALBUMCITY12i";   // REV14 §3 旧 tag 清零
+static NSString *const kBHBuildTag = @"076ALBUMCITY13";   // REV14 §3 旧 tag 清零
 // REV14 §1.13：独立取证球编译期开关（成品时由 Arue 定：移除或并入功能，代码里不写死）
 #define BH_ENABLE_DUMP_BALL 1
 
@@ -607,6 +608,11 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyLocalCache, @"short": @"缓存" },   // 076ALBUMCITY12i   // 076ALBUMCITY12
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
+        // 076ALBUMCITY13：独立「定位」球（点「虚拟」= 开关并在开启时弹设点框）
+        @{ @"name": @"定位", @"full": @"虚拟定位", @"icon": @"location.fill",
+           @"items": @[
+               @{ @"key": BHKeyVirtualLocation, @"short": @"虚拟" }
+           ] },
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
            @"items": @[
                @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" },
@@ -1063,6 +1069,64 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     }];
 }
 
+// 076ALBUMCITY13：虚拟定位设点对话框
+//   纬度/经度两个输入框，预填当前值；「清除」按钮清掉已设点。
+// 076ALBUMCITY13：取当前最上层可用于 present 的 VC（keyWindow 根 + 一路 presented）
+- (UIViewController *)vlocTopVC {
+    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    if (!kw) {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if (w.isKeyWindow) { kw = w; break; }
+        }
+    }
+    if (!kw) kw = [UIApplication sharedApplication].windows.firstObject;
+    UIViewController *vc = kw.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+- (void)vlocAskTarget {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"虚拟定位设点"
+                                                               message:@"输入纬度 / 经度（例如 31.2304 / 121.4737）"
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    double curLat = 0, curLng = 0;
+    BHVLocGetTarget(&curLat, &curLng);
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"纬度 -90 ~ 90";
+        tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+        if (BHVLocHasTarget()) tf.text = [NSString stringWithFormat:@"%.6f", curLat];
+    }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"经度 -180 ~ 180";
+        tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+        if (BHVLocHasTarget()) tf.text = [NSString stringWithFormat:@"%.6f", curLng];
+    }];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        BHVLocClearTarget();
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *ls = ac.textFields.firstObject.text ?: @"";
+        NSString *gs = ac.textFields.lastObject.text ?: @"";
+        double lat = ls.doubleValue, lng = gs.doubleValue;
+        if (fabs(lat) > 90.0 || fabs(lng) > 180.0 ||
+            (fabs(lat) < 0.000001 && fabs(lng) < 0.000001)) {
+            BHLog(@"[BHVLoc] reject invalid lat=%.6f lng=%.6f", lat, lng);
+            UIAlertController *bad = [UIAlertController alertControllerWithTitle:@"坐标无效"
+                                                                          message:@"纬度须在 -90~90、经度在 -180~180，且不能是 0,0"
+                                                                   preferredStyle:UIAlertControllerStyleAlert];
+            [bad addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            UIViewController *top = [self vlocTopVC];
+            if (top) [top presentViewController:bad animated:YES completion:nil];
+            return;
+        }
+        BHVLocSetTarget(lat, lng);
+    }]];
+    UIViewController *top = [self vlocTopVC];
+    if (top) [top presentViewController:ac animated:YES completion:nil];
+    else BHLog(@"[BHVLoc] no top VC to present");
+}
+
 - (void)funcTapped:(BHFuncButton *)btn {
     if (_closingSub || _closingAll) return;
     if (btn.keys.count > 0) {
@@ -1080,6 +1144,13 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     BHSetSwitch(btn.key, now);
     btn.on = now;
     [btn bump];
+
+    // 076ALBUMCITY13：虚拟定位——开启时弹设点框（输入纬度/经度）
+    if ([btn.key isEqualToString:BHKeyVirtualLocation]) {
+        BHLog(@"vloc: switch=%@ target=%@", now ? @"on" : @"off", BHVLocTargetText());
+        if (now) [self vlocAskTarget];
+    }
+
     if ([btn.key isEqualToString:BHKeyTouchTrail]) {
         BHLog(@"trail: switch=%@", now ? @"on" : @"off");
     }
