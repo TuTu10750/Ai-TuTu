@@ -401,6 +401,10 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
         [self dropPin:c];
     }
     [self.map setRegion:MKCoordinateRegionMakeWithDistance(c, 4000, 4000) animated:NO];
+
+    BHLog(@"[BHVLoc] v17 card=({%.0f},{%.0f},{%.0f},{%.0f}) map=({%.0f},{%.0f}) style=%ld",
+          card.frame.origin.x, card.frame.origin.y, card.frame.size.width, card.frame.size.height,
+          mapY, mapH, (long)self.modalPresentationStyle);
 }
 
 - (UILabel *)labelIn:(UIView *)host y:(CGFloat)y size:(CGFloat)size bold:(BOOL)bold dark:(BOOL)dark {
@@ -660,10 +664,18 @@ void BHVLocPanelShow(void) {
     }
     if (!top) { BHLog(@"[BHVLoc] panel no top VC"); return; }
 
+    // 076ALBUMCITY17：如果这一层已经挂着别的弹窗，直接 present 会被系统吞掉（"面板不出现"），
+    // 先把它收掉再弹自己的卡片。
+    if (top.presentedViewController) {
+        BHLog(@"[BHVLoc] panel dismiss existing presented=%@",
+              NSStringFromClass([top.presentedViewController class]));
+        [top dismissViewControllerAnimated:NO completion:nil];
+    }
+
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
     // 不包 UINavigationController —— 卡片自带标题栏，包了就会和系统导航栏重叠（EXP15 真机现象）
     [top presentViewController:vc animated:YES completion:nil];
-    BHLog(@"[BHVLoc] panel shown (card mode)");
+    BHLog(@"[BHVLoc] panel shown v17 card mode");
 }
 
 void BHVLocPanelInstall(void) {
