@@ -137,6 +137,87 @@ static void sf_addSubview(id self, SEL _cmd, id v) {
     if (gSFOrigAddSubview) gSFOrigAddSubview(self, _cmd, v);
 }
 
+
+#pragma mark - ⑤ 空壳遮挡层透传（076ALBUMCITY12 §1b，真机 dump 实证）
+
+// 真机现场（BHViewDump-20261215-194615.txt 第 533 行）：
+//   UIView                      ← 聊天页根
+//     ├─ UIView
+//     │    ├─ UIImageView
+//     │    └─ BDMessageTableView   ← 真正的聊天内容
+//     └─ BDSecurityView frame=@0.0,0.0 hidden=0 alpha=1 interaction=1   ← 全屏、**无任何子视图**、盖在最上层
+// 且 FLEX 显示它的 frame = (0 0; 440 956)，即铺满全屏。
+//   → 一个 userInteractionEnabled=1 的全屏空壳做 hitTest 时只会返回它自己，
+//     把下面所有的点击（图片/视频/输入框）全吞掉 —— 这就是"还是点不了"的第二层原因。
+// 宿主的 BDSecurityView 类表里**没有 hitTest:withEvent: / pointInside:withEvent:**（继承 UIView）：
+//   python3 /tmp/mdcls.py Blued BDSecurityView | grep -c "hitTest|pointInside"  → 0
+//   所以必须用 class_addMethod 只加在本类，绝不能对 UIView 做 method_setImplementation。
+
+static UIView *(*gSFOrigHitTest)(id, SEL, CGPoint, UIEvent *) = NULL;
+static unsigned long gSF_hitN = 0;
+
+// 判断是不是"空壳"：没有内容视图，或内容视图不挂在自身上
+static BOOL sf_isEmptyShell(UIView *self) {
+    if (!self) return YES;
+    for (UIView *sub in self.subviews) {
+        NSString *cn = NSStringFromClass([sub class]);
+        // 只要还有真实子视图（不是遮挡层/非内容）就不算空壳
+        if (!(NSNotFound != [cn rangeOfString:@"Hack"].location) &&
+            !(NSNotFound != [cn rangeOfString:@"Shield"].location) &&
+            !(NSNotFound != [cn rangeOfString:@"Mask"].location)) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static UIView *sf_hitTest(id self, SEL _cmd, CGPoint point, UIEvent *event) {
+    if (BHSwitchEnabled(BHKeyScreenshotOff)) {
+        @try {
+            if (sf_isEmptyShell((UIView *)self)) {
+                gSF_hitN++;
+                if (gSF_hitN <= 10 || (gSF_hitN % 500) == 0) {
+                    BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 hitTest passthrough (empty shell) n=%lu cls=%@",
+                          gSF_hitN, NSStringFromClass([self class]));
+                }
+                return nil;   // 不参与命中测试 → 点击直接落到下面的 table
+            }
+        } @catch (__unused NSException *e) {}
+    }
+    return gSFOrigHitTest ? gSFOrigHitTest(self, _cmd, point, event) : nil;
+}
+
+static BOOL (*gSFOrigPointInside)(id, SEL, CGPoint, UIEvent *) = NULL;
+
+static BOOL sf_pointInside(id self, SEL _cmd, CGPoint point, UIEvent *event) {
+    if (BHSwitchEnabled(BHKeyScreenshotOff) && sf_isEmptyShell((UIView *)self)) return NO;
+    return gSFOrigPointInside ? gSFOrigPointInside(self, _cmd, point, event) : NO;
+}
+
+// class_addMethod 版安装：只加在本类，orig 取 UIView 的实现
+static void SFInstallAddMethod(Class cls, NSString *selName, NSString *expect,
+                               IMP repl, IMP *orig, NSString *label) {
+    if (!cls) { BHLog(@"[BHScreenshot] install %@ installed=0 reason=class absent", label); return; }
+    SEL sel = NSSelectorFromString(selName);
+    const char *enc = expect.UTF8String;
+    Method super = class_getInstanceMethod(class_getSuperclass(cls), sel);
+    if (orig && *orig == NULL) {
+        *orig = super ? method_getImplementation(super) : NULL;
+    }
+    BOOL added = class_addMethod(cls, sel, repl, enc);
+    Method own = class_getInstanceMethod(cls, sel);
+    if (added && own) {
+        // 加成功后把 orig 指向父类实现（上面已取）
+        BHLog(@"[BHScreenshot] install %@ enc=%s addMethod=1 installed=1 orig=%p",
+              label, enc, (void *)(orig ? *orig : NULL));
+    } else {
+        // 已存在（不应发生）：退回到 setImplementation，但只在本类
+        if (own) method_setImplementation(own, repl);
+        BHLog(@"[BHScreenshot] install %@ enc=%s addMethod=%d installed=%d orig=%p",
+              label, enc, added ? 1 : 0, own ? 1 : 0, (void *)(orig ? *orig : NULL));
+    }
+}
+
 #pragma mark - 安装
 
 
@@ -180,6 +261,14 @@ static void BHPrivacyFixInstall(void) {
     Class mgr = NSClassFromString(@"BDChatProtectionManager");
     SFInstall(vm, @"is_prohibit_chat_screenshot", @"q@:", (IMP)sf_chatProhibitVM, (IMP *)&gSFOrigChatProhibitVM, @"chat.prohibit(VM)");
     SFInstall(mgr, @"is_prohibit_chat_screenshot", @"q@:", (IMP)sf_chatProhibitMgr, (IMP *)&gSFOrigChatProhibitMgr, @"chat.prohibit(Mgr)");
+
+    // §1b 空壳透传：BDSecurityView 自身没有这两个方法（继承 UIView），必须 class_addMethod
+    Class sec = NSClassFromString(@"BDSecurityView");
+    SFInstallAddMethod(sec, @"hitTest:withEvent:", @"@32@0:8{CGPoint=dd}16@24",
+                       (IMP)sf_hitTest, (IMP *)&gSFOrigHitTest, @"shot.hitTest(passthrough)");
+    SFInstallAddMethod(sec, @"pointInside:withEvent:", @"B32@0:8{CGPoint=dd}16@24",
+                       (IMP)sf_pointInside, (IMP *)&gSFOrigPointInside, @"shot.pointInside(passthrough)");
+
     BHLog(@"[BHScreenshot] install end privacy tag=076ALBUMCITY12");
 }
 
