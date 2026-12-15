@@ -1,5 +1,5 @@
 //
-//  BHAlbumExtra.h — 相册解锁提醒 + 保存去水印（build 076ALBUMCITY6）
+//  BHAlbumExtra.h — 相册解锁提醒 + 保存去水印（build 076ALBUMCITY7）
 //
 #import <Foundation/Foundation.h>
 #ifdef __cplusplus
