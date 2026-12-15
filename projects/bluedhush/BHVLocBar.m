@@ -1,0 +1,231 @@
+//
+//  BHVLocBar.m — 076ALBUMCITY14 身边页顶部「位置信息」条
+//
+//  任务书要求：
+//    · 身边页顶部显示位置信息：开关开 = 「虚拟定位」+ 虚拟地址；关 = 「虚拟定位关」+ 真实实时地址
+//    · 点击/切换时弹窗提示（开：「位置已更新」；关：「已关闭」+ 选项「自动刷新距离列表」）
+//    · 长按位置信息 → 打开地图面板（BHVLocPanelShow）
+//
+//  实现方式（零侵入）：
+//    不改宿主任何视图树 —— 自己建一个浮条挂在 keyWindow 上，
+//    用一个 0.5s 的 NSTimer 判断当前顶层 VC 类名是否含 "Nearby"，
+//    是则显示并把条贴在安全区顶部，否则隐藏。
+//    这样既满足「身边页顶部显示」，又不会像往宿主视图里塞东西那样引起布局问题。
+//
+#import <MapKit/MapKit.h>
+#import <CoreLocation/CoreLocation.h>
+#import "BHVLocPanel.h"
+#import "BHSettings.h"
+#import "BHSettingsKeys.h"
+
+extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
+extern BOOL BHSwitchEnabled(NSString *key);
+extern void BHSetSwitch(NSString *key, BOOL on);
+
+@interface BHVLocBarView : UIView
+@property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) UIView *dot;
+@end
+
+@implementation BHVLocBarView
+- (instancetype)initWithFrame:(CGRect)f {
+    if (self = [super initWithFrame:f]) {
+        self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
+        self.layer.cornerRadius = 14;
+        self.userInteractionEnabled = YES;
+
+        _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 9, 8, 8)];
+        _dot.layer.cornerRadius = 4;
+        [self addSubview:_dot];
+
+        _label = [[UILabel alloc] initWithFrame:CGRectMake(24, 0, f.size.width - 32, f.size.height)];
+        _label.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        _label.textColor = [UIColor whiteColor];
+        _label.numberOfLines = 1;
+        [self addSubview:_label];
+
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+        [self addGestureRecognizer:tap];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)];
+        lp.minimumPressDuration = 0.45;
+        [self addGestureRecognizer:lp];
+    }
+    return self;
+}
+- (void)tapped:(id)s {
+    BHVLocBarToggle(BHSwitchEnabled(BHKeyVirtualLocation) ? NO : YES);
+}
+- (void)longPressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    BHLog(@"[BHVLoc] bar long-press -> open panel");
+    BHVLocPanelShow();
+}
+@end
+
+#pragma mark - 状态
+
+static BHVLocBarView *gBar = nil;
+static NSTimer *gTimer = nil;
+static NSString *gRealAddr = nil;
+static CLLocationManager *gRealMgr = nil;
+static unsigned long gTick = 0;
+
+@interface BHVLocBarHelper : NSObject <CLLocationManagerDelegate>
+@end
+@implementation BHVLocBarHelper
+- (void)locationManager:(CLLocationManager *)m didUpdateLocations:(NSArray<CLLocation *> *)locs {
+    CLLocation *l = locs.lastObject;
+    if (!l) return;
+    [m stopUpdatingLocation];
+    CLGeocoder *gc = [CLGeocoder new];
+    [gc reverseGeocodeLocation:l completionHandler:^(NSArray<CLPlacemark *> *marks, NSError *e) {
+        NSString *a = nil;
+        if (marks.count) {
+            CLPlacemark *p = marks.firstObject;
+            NSMutableArray *parts = [NSMutableArray array];
+            if (p.locality.length) [parts addObject:p.locality];
+            if (p.subLocality.length) [parts addObject:p.subLocality];
+            if (p.thoroughfare.length) [parts addObject:p.thoroughfare];
+            if (!parts.count && p.name.length) [parts addObject:p.name];
+            a = [parts componentsJoinedByString:@" "];
+        }
+        if (!a.length) {
+            a = [NSString stringWithFormat:@"%.4f, %.4f", l.coordinate.latitude, l.coordinate.longitude];
+        }
+        gRealAddr = a;
+        BHLog(@"[BHVLoc] real addr=%@", a);
+    }];
+}
+- (void)locationManager:(CLLocationManager *)m didFailWithError:(NSError *)e {
+    [m stopUpdatingLocation];
+}
+@end
+
+static BHVLocBarHelper *gHelper = nil;
+
+void BHVLocBarRefresh(void) {
+    if (!gBar) return;
+    BOOL sim = BHSwitchEnabled(BHKeyVirtualLocation) && BHVLocHasTarget();
+    if (sim) {
+        double la = 0, ln = 0;
+        BHVLocGetTarget(&la, &ln);
+        NSString *addr = gRealAddr ? @"" : @"";
+        (void)addr;
+        // 虚拟地址：优先用历史里最新一条的地址（就是刚确认的那个点）
+        NSArray *hist = [[NSUserDefaults standardUserDefaults] arrayForKey:@"BHVLocHistory"];
+        NSString *name = nil;
+        if (hist.count) {
+            NSDictionary *d = hist.firstObject;
+            if ([d isKindOfClass:[NSDictionary class]]) {
+                name = d[@"addr"];
+                if (![name isKindOfClass:[NSString class]] || !name.length) name = d[@"name"];
+            }
+        }
+        if (![name isKindOfClass:[NSString class]] || !name.length) {
+            name = [NSString stringWithFormat:@"%.4f, %.4f", la, ln];
+        }
+        gBar.label.text = [NSString stringWithFormat:@"虚拟定位  %@", name];
+        gBar.dot.backgroundColor = [UIColor systemGreenColor];
+    } else {
+        NSString *t = gRealAddr.length ? gRealAddr : @"定位中…";
+        gBar.label.text = [NSString stringWithFormat:@"虚拟定位关  %@", t];
+        gBar.dot.backgroundColor = [UIColor systemGrayColor];
+    }
+}
+
+void BHVLocBarToggle(BOOL on) {
+    BHSetSwitch(BHKeyVirtualLocation, on);
+    BHLog(@"[BHVLoc] toggle %d", on ? 1 : 0);
+
+    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    UIViewController *top = kw.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    if (!top) return;
+
+    if (on) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"虚拟定位已开启"
+                                                                   message:@"位置已更新"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [top presentViewController:ac animated:YES completion:nil];
+    } else {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"虚拟定位已关闭"
+                                                                   message:@"已恢复真实位置"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+        [ac addAction:[UIAlertAction actionWithTitle:@"自动刷新距离列表" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+            BHLog(@"[BHVLoc] auto refresh distance list requested");
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"BHVLocRefreshDistance" object:nil];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+            ac.popoverPresentationController.sourceView = top.view;
+            ac.popoverPresentationController.sourceRect = CGRectMake(top.view.bounds.size.width / 2, 200, 1, 1);
+        }
+        [top presentViewController:ac animated:YES completion:nil];
+    }
+    BHVLocBarRefresh();
+}
+
+#pragma mark - 安装
+
+static void bhv_tick(void) {
+    if (!gBar) return;
+    gTick++;
+    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    if (!kw) return;
+    UIViewController *top = kw.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+
+    NSString *cls = NSStringFromClass([top class]);
+    BOOL onNearby = [cls containsString:@"Nearby"];
+    gBar.hidden = !onNearby;
+    if (!onNearby) return;
+
+    // 贴到安全区顶部（身边页导航栏下方一点）
+    CGFloat topInset = 44;
+    if ([kw respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+        topInset = kw.safeAreaInsets.top + 6;
+    }
+    CGFloat W = kw.bounds.size.width;
+    CGFloat w = MIN(W - 24, 320);
+    gBar.frame = CGRectMake((W - w) / 2.0, topInset, w, 26);
+
+    if ((gTick % 40) == 1) {   // 每 20 秒刷一次真实地址
+        BHVLocBarRefresh();
+    }
+}
+
+void BHVLocBarInstall(void) {
+    if (gBar) return;
+    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    if (!kw) {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if (w.isKeyWindow) { kw = w; break; }
+        }
+    }
+    if (!kw) kw = [UIApplication sharedApplication].windows.firstObject;
+    if (!kw) { BHLog(@"[BHVLoc] bar install skipped (no window)"); return; }
+
+    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake(0, 60, 320, 26)];
+    gBar.hidden = YES;
+    [kw addSubview:gBar];
+
+    if (!gHelper) gHelper = [BHVLocBarHelper new];
+    if (!gRealMgr) {
+        gRealMgr = [CLLocationManager new];
+        gRealMgr.delegate = gHelper;
+        gRealMgr.desiredAccuracy = kCLLocationAccuracyHundredMeters;
+    }
+    [gRealMgr requestWhenInUseAuthorization];
+    [gRealMgr startUpdatingLocation];
+
+    [gTimer invalidate];
+    gTimer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
+        bhv_tick();
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
+
+    BHVLocBarRefresh();
+    BHLog(@"[BHVLoc] bar installed build=076ALBUMCITY14");
+}

@@ -45,53 +45,13 @@
 #import <UIKit/UIKit.h>
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
+#import "BHVLocPanel.h"
 
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 extern BOOL BHSwitchEnabled(NSString *key);
 
 static NSString *const BHVLOC_LAT_KEY = @"BHVLocLat";
 static NSString *const BHVLOC_LNG_KEY = @"BHVLocLng";
-
-#pragma mark - 坐标存储
-
-BOOL BHVLocHasTarget(void) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if (![d objectForKey:BHVLOC_LAT_KEY] || ![d objectForKey:BHVLOC_LNG_KEY]) return NO;
-    double lat = [d doubleForKey:BHVLOC_LAT_KEY];
-    double lng = [d doubleForKey:BHVLOC_LNG_KEY];
-    if (fabs(lat) > 90.0 || fabs(lng) > 180.0) return NO;
-    if (fabs(lat) < 0.000001 && fabs(lng) < 0.000001) return NO;   // 0,0 视为未设点
-    return YES;
-}
-
-void BHVLocGetTarget(double *lat, double *lng) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if (lat) *lat = [d doubleForKey:BHVLOC_LAT_KEY];
-    if (lng) *lng = [d doubleForKey:BHVLOC_LNG_KEY];
-}
-
-void BHVLocSetTarget(double lat, double lng) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    [d setDouble:lat forKey:BHVLOC_LAT_KEY];
-    [d setDouble:lng forKey:BHVLOC_LNG_KEY];
-    [d synchronize];
-    BHLog(@"[BHVLoc] target set lat=%.6f lng=%.6f", lat, lng);
-}
-
-void BHVLocClearTarget(void) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    [d removeObjectForKey:BHVLOC_LAT_KEY];
-    [d removeObjectForKey:BHVLOC_LNG_KEY];
-    [d synchronize];
-    BHLog(@"[BHVLoc] target cleared");
-}
-
-NSString *BHVLocTargetText(void) {
-    if (!BHVLocHasTarget()) return @"未设点";
-    double lat = 0, lng = 0;
-    BHVLocGetTarget(&lat, &lng);
-    return [NSString stringWithFormat:@"%.5f, %.5f", lat, lng];
-}
 
 // 门控：开关开 且 已设点
 static BOOL bhv_active(void) {
