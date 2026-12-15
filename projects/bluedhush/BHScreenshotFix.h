@@ -1,5 +1,5 @@
 //
-//  BHScreenshotFix.h — 截图保护解除 + 相册点选索引修正（build 076ALBUMCITY7）
+//  BHScreenshotFix.h — 截图保护解除 + 相册点选索引修正（build 076ALBUMCITY8）
 //
 #import <Foundation/Foundation.h>
 #ifdef __cplusplus
