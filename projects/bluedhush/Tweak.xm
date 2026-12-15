@@ -124,6 +124,42 @@ extern void BHLog(NSString *fmt, ...);
 //                  video_width: 540, video_height: 960, video_time_long: 0, ... }
 //   其中 videoCoverUrl 末尾就是腾讯云 CI 的首帧截图参数（time=0.0&format=jpg）；
 //   12d 版本用新建字典把整个 msgExtra 换掉 → 首帧 URL 被丢掉 → 视频转出来后"无画面"。
+// 076ALBUMCITY12g：封面串解密
+//   真机实据（BHOverlay_2.log push-all n=1 type=25）：
+//     videoCoverUrl = "RUVM…(密文)…?ci-process=snapshot&time=0.0&format=jpg"
+//   content 是纯密文，cover 是「密文 + ?腾讯云CI参数」。
+//   直接把整串丢进 decryptVideoUrl: 会因为 query 段解不出来 →
+//   所以先按 '?' 切成 body + query，只解 body，再把 query 原样拼回。
+//   这正是"封面解出来也不是 http 开头"的根因。
+static NSString *BHSnapDecryptCover(NSString *cover) {
+    if (![cover isKindOfClass:[NSString class]] || cover.length == 0) return cover;
+    if ([cover hasPrefix:@"http"]) return cover;
+
+    NSString *body = cover;
+    NSString *query = @"";
+    NSRange r = [cover rangeOfString:@"?"];
+    if (r.location != NSNotFound) {
+        body  = [cover substringToIndex:r.location];
+        query = [cover substringFromIndex:r.location];
+    }
+    if (body.length == 0) return cover;
+
+    NSString *plain = nil;
+    @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:body]; } @catch (__unused NSException *e) {}
+    if (![plain isKindOfClass:[NSString class]] || plain.length == 0) {
+        BHLog(@"[BLUEDHOOK] snap-cover decrypt failed body_len=%lu", (unsigned long)body.length);
+        return cover;
+    }
+    if (![plain hasPrefix:@"http"]) {
+        BHLog(@"[BLUEDHOOK] snap-cover not-http plain=%.120@", plain);
+        return cover;
+    }
+    NSString *out = [plain stringByAppendingString:query];
+    BHLog(@"[BLUEDHOOK] snap-cover ok body=%lu query=%lu -> %.140@",
+          (unsigned long)body.length, (unsigned long)query.length, out);
+    return out;
+}
+
 static NSDictionary *BHSnapMergeExtra(id original, BOOL isVideo) {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     if ([original isKindOfClass:[NSDictionary class]]) [d addEntriesFromDictionary:original];
@@ -135,18 +171,7 @@ static NSDictionary *BHSnapMergeExtra(id original, BOOL isVideo) {
     //   上一版只解了 content、没解 cover → 视频 cell 拿到的封面 URL 不是 http 开头，
     //   BDChatVideoCell -setupData (imp 0x1008b9f30) 里那道 `hasPrefix:@"http"` 判断不通过 → 无首帧。
     //   这里对 videoCoverUrl 做同样一次解密（已经以 http 开头的不动）。
-    id cover = d[@"videoCoverUrl"];
-    if (isVideo && [cover isKindOfClass:[NSString class]] && [(NSString *)cover length] &&
-        ![cover hasPrefix:@"http"]) {
-        @try {
-            NSString *plain = [objc_getClass("BDEncrypt") decryptVideoUrl:cover];
-            if ([plain isKindOfClass:[NSString class]] && plain.length) {
-                d[@"videoCoverUrl"] = plain;
-                BHLog(@"[BLUEDHOOK] snap-cover decrypted=%d len=%lu -> %.120@",
-                      (int)[plain hasPrefix:@"http"], (unsigned long)plain.length, plain);
-            }
-        } @catch (__unused NSException *e) {}
-    }
+    d[@"videoCoverUrl"] = BHSnapDecryptCover(d[@"videoCoverUrl"]);
 
     d[@"BLUEDHOOK_IS_SNAPIMG"] = @1;
     d[@"BLUEDHOOK_SNAP_IS_VIDEO"] = @(isVideo ? 1 : 0);
@@ -347,6 +372,55 @@ static void BHInstallDestoryProbe(void) {
     if (gDestoryOrigSetupData == NULL) gDestoryOrigSetupData = (void (*)(id, SEL))method_getImplementation(m);
     method_setImplementation(m, (IMP)bh_destorySetupData);
     BHLog(@"[BLUEDHOOK] destory-probe installed=1 enc=%s orig=%p", enc ? enc : "?", (void *)gDestoryOrigSetupData);
+}
+
+// 076ALBUMCITY12g §3e：视频 cell 渲染前补封面
+//   原版注册表实据（TanTa reference/hooks_final.json，site 327516）：
+//     { "class": "BDChatVideoCell", "sel": "setupData", "imp": 354844, "orig": 2717152 }
+//   → 原版就是在 BDChatVideoCell 的 setupData 这一层介入视频 cell，本项沿用同一锚点。
+//   必要性：已经转成普通视频的旧消息，msgExtra 里存的是**未解密**的 videoCoverUrl
+//   （它们在上一版转换时就入库了，不会再走推送路径）。这里在 orig 之前把 message.msgExtra
+//   的 cover 解密并写回，宿主自己就会加载封面 → 旧消息也补上首帧。
+static void (*gBHVideoOrigSetupData)(id, SEL) = NULL;
+static unsigned long gBHVideoFixN = 0;
+
+static void bh_videoSetupData(id self, SEL _cmd) {
+    @try {
+        id msg = [self valueForKey:@"message"];
+        id extra = msg ? [msg valueForKey:@"msgExtra"] : nil;
+        if ([extra isKindOfClass:[NSDictionary class]]) {
+            id cover = extra[@"videoCoverUrl"];
+            if ([cover isKindOfClass:[NSString class]] && [(NSString *)cover length] &&
+                ![cover hasPrefix:@"http"]) {
+                NSString *fixed = BHSnapDecryptCover(cover);
+                if (fixed && [fixed hasPrefix:@"http"]) {
+                    NSMutableDictionary *d = [extra mutableCopy];
+                    d[@"videoCoverUrl"] = fixed;
+                    [msg setValue:d forKey:@"msgExtra"];
+                    gBHVideoFixN++;
+                    if (gBHVideoFixN <= 20) {
+                        BHLog(@"[BLUEDHOOK] video-cell cover fixed n=%lu cls=%@ -> %.120@",
+                              gBHVideoFixN, NSStringFromClass([self class]), fixed);
+                    }
+                }
+            }
+        }
+    } @catch (__unused NSException *e) {}
+    if (gBHVideoOrigSetupData) gBHVideoOrigSetupData(self, _cmd);
+}
+
+static void BHInstallVideoCoverFix(void) {
+    Class c = NSClassFromString(@"BDChatVideoCell");
+    if (!c) { BHLog(@"[BLUEDHOOK] video-cover install=0 class absent"); return; }
+    SEL sel = NSSelectorFromString(@"setupData");
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) { BHLog(@"[BLUEDHOOK] video-cover install=0 method absent"); return; }
+    const char *enc = method_getTypeEncoding(m);
+    if (gBHVideoOrigSetupData == NULL) {
+        gBHVideoOrigSetupData = (void (*)(id, SEL))method_getImplementation(m);
+    }
+    method_setImplementation(m, (IMP)bh_videoSetupData);
+    BHLog(@"[BLUEDHOOK] video-cover installed=1 enc=%s orig=%p", enc ? enc : "?", (void *)gBHVideoOrigSetupData);
 }
 
 // ============================================================
@@ -1359,6 +1433,7 @@ void BHPhotoHiQualityInstall(void) {
         BHPhotoSwipeFixInstall();
         BHPhotoHiQualityInstall();
         BHInstallDestoryProbe();
+        BHInstallVideoCoverFix();
     });
 }
 
