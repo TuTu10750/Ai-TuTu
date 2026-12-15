@@ -30,18 +30,21 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 @implementation BHVLocBarView
 - (instancetype)initWithFrame:(CGRect)f {
     if (self = [super initWithFrame:f]) {
-        self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
-        self.layer.cornerRadius = 14;
+        // 截图里位置信息直接压在页面标题右侧、无底框；这里用极淡底色只保证可点区域可见
+        self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.18];
+        self.layer.cornerRadius = 6;
         self.userInteractionEnabled = YES;
 
         _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 9, 8, 8)];
         _dot.layer.cornerRadius = 4;
         [self addSubview:_dot];
 
-        _label = [[UILabel alloc] initWithFrame:CGRectMake(24, 0, f.size.width - 32, f.size.height)];
-        _label.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-        _label.textColor = [UIColor whiteColor];
-        _label.numberOfLines = 1;
+        // 076ALBUMCITY15：照截图改成两行——第一行状态、第二行地址
+        _label = [[UILabel alloc] initWithFrame:CGRectMake(24, 1, f.size.width - 32, f.size.height - 2)];
+        _label.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+        _label.textColor = [UIColor whiteColor];   // 深色界面下用白字；_dot 区分状态
+        _label.numberOfLines = 2;
+        _label.lineBreakMode = NSLineBreakByTruncatingTail;
         [self addSubview:_label];
 
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
@@ -124,11 +127,11 @@ void BHVLocBarRefresh(void) {
         if (![name isKindOfClass:[NSString class]] || !name.length) {
             name = [NSString stringWithFormat:@"%.4f, %.4f", la, ln];
         }
-        gBar.label.text = [NSString stringWithFormat:@"虚拟定位  %@", name];
+        gBar.label.text = [NSString stringWithFormat:@"虚拟定位开\n%@", name];
         gBar.dot.backgroundColor = [UIColor systemGreenColor];
     } else {
         NSString *t = gRealAddr.length ? gRealAddr : @"定位中…";
-        gBar.label.text = [NSString stringWithFormat:@"虚拟定位关  %@", t];
+        gBar.label.text = [NSString stringWithFormat:@"虚拟定位关\n%@", t];
         gBar.dot.backgroundColor = [UIColor systemGrayColor];
     }
 }
@@ -143,25 +146,21 @@ void BHVLocBarToggle(BOOL on) {
     if (!top) return;
 
     if (on) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"虚拟定位已开启"
-                                                                   message:@"位置已更新"
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"位置已更新"
+                                                                   message:@"已按新坐标重新生效，身边列表正在刷新"
                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
         [top presentViewController:ac animated:YES completion:nil];
     } else {
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"虚拟定位已关闭"
-                                                                   message:@"已恢复真实位置"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-        [ac addAction:[UIAlertAction actionWithTitle:@"自动刷新距离列表" style:UIAlertActionStyleDefault
+                                                                   message:@"是否自动刷新距离列表?"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"自动刷新" style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) {
             BHLog(@"[BHVLoc] auto refresh distance list requested");
             [[NSNotificationCenter defaultCenter] postNotificationName:@"BHVLocRefreshDistance" object:nil];
         }]];
         [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) {
-            ac.popoverPresentationController.sourceView = top.view;
-            ac.popoverPresentationController.sourceRect = CGRectMake(top.view.bounds.size.width / 2, 200, 1, 1);
-        }
         [top presentViewController:ac animated:YES completion:nil];
     }
     BHVLocBarRefresh();
@@ -174,22 +173,40 @@ static void bhv_tick(void) {
     gTick++;
     UIWindow *kw = [UIApplication sharedApplication].keyWindow;
     if (!kw) return;
+
+    // 076ALBUMCITY15：原来只沿 presentedViewController 往下钻，停在 tabbar 根上，
+    // 类名永远不是 Nearby → 浮条永远 hidden（真机「顶部无位置条」的直接原因）。
+    // 现在把 tabbar 的 selectedViewController、nav 的 topViewController 也一并钻到底。
     UIViewController *top = kw.rootViewController;
-    while (top.presentedViewController) top = top.presentedViewController;
+    for (int hop = 0; hop < 12 && top; hop++) {
+        if ([top isKindOfClass:[UITabBarController class]]) {
+            UIViewController *sel = ((UITabBarController *)top).selectedViewController;
+            if (!sel || sel == top) break;
+            top = sel; continue;
+        }
+        if ([top isKindOfClass:[UINavigationController class]]) {
+            UIViewController *t = ((UINavigationController *)top).topViewController;
+            if (!t || t == top) break;
+            top = t; continue;
+        }
+        if (top.presentedViewController) { top = top.presentedViewController; continue; }
+        break;
+    }
 
     NSString *cls = NSStringFromClass([top class]);
-    BOOL onNearby = [cls containsString:@"Nearby"];
+    BOOL onNearby = [cls containsString:@"Nearby"] || [cls containsString:@"MakeFriends"];
     gBar.hidden = !onNearby;
     if (!onNearby) return;
 
     // 贴到安全区顶部（身边页导航栏下方一点）
+    // 076ALBUMCITY15：照截图贴在页面标题右侧（不是整条居中）
     CGFloat topInset = 44;
     if ([kw respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
-        topInset = kw.safeAreaInsets.top + 6;
+        topInset = kw.safeAreaInsets.top + 2;
     }
     CGFloat W = kw.bounds.size.width;
-    CGFloat w = MIN(W - 24, 320);
-    gBar.frame = CGRectMake((W - w) / 2.0, topInset, w, 26);
+    CGFloat w = MIN(W - 150, 230);
+    gBar.frame = CGRectMake(112, topInset + 6, w, 34);
 
     if ((gTick % 40) == 1) {   // 每 20 秒刷一次真实地址
         BHVLocBarRefresh();
