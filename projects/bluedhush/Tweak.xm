@@ -5,6 +5,12 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+
+#ifdef __cplusplus
+extern "C" void BHLog(NSString *fmt, ...);
+#else
+extern void BHLog(NSString *fmt, ...);
+#endif
 #import "BHProbeP1.h"
 #import "BHProbeBundle.h"
 #import "BHProbeRev26M.h"
@@ -121,16 +127,31 @@
 static NSDictionary *BHSnapMergeExtra(id original, BOOL isVideo) {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     if ([original isKindOfClass:[NSDictionary class]]) [d addEntriesFromDictionary:original];
+
+    // 076ALBUMCITY12f：首帧修复
+    //   真机实据（BHOverlay_2.log push-all n=1 type=25）：
+    //     videoCoverUrl = "RUVM…(base64/异或串)…?ci-process=snapshot&time=0.0&format=jpg"
+    //   它和 content 是**同一种加密串**（content 用 decryptVideoUrl: 解出来就是明文 https://…mp4）。
+    //   上一版只解了 content、没解 cover → 视频 cell 拿到的封面 URL 不是 http 开头，
+    //   BDChatVideoCell -setupData (imp 0x1008b9f30) 里那道 `hasPrefix:@"http"` 判断不通过 → 无首帧。
+    //   这里对 videoCoverUrl 做同样一次解密（已经以 http 开头的不动）。
+    id cover = d[@"videoCoverUrl"];
+    if (isVideo && [cover isKindOfClass:[NSString class]] && [(NSString *)cover length] &&
+        ![cover hasPrefix:@"http"]) {
+        @try {
+            NSString *plain = [objc_getClass("BDEncrypt") decryptVideoUrl:cover];
+            if ([plain isKindOfClass:[NSString class]] && plain.length) {
+                d[@"videoCoverUrl"] = plain;
+                BHLog(@"[BLUEDHOOK] snap-cover decrypted=%d len=%lu -> %.120@",
+                      (int)[plain hasPrefix:@"http"], (unsigned long)plain.length, plain);
+            }
+        } @catch (__unused NSException *e) {}
+    }
+
     d[@"BLUEDHOOK_IS_SNAPIMG"] = @1;
     d[@"BLUEDHOOK_SNAP_IS_VIDEO"] = @(isVideo ? 1 : 0);
     return d;
 }
-
-#ifdef __cplusplus
-extern "C" void BHLog(NSString *fmt, ...);
-#else
-extern void BHLog(NSString *fmt, ...);
-#endif
 
 // 076ALBUMCITY12c §3：视频判据（收紧版）
 //   上一版把 "cover" 和不带边界的 "video" 都当视频 → **闪照的 URL 里带 cover 就直接被判成视频**
@@ -383,7 +404,7 @@ static void BHInstallDestoryProbe(void) {
     if ([keys containsObject:@"BLUEDHOOK_IS_SNAPIMG"]) {
         // 076ALBUMCITY12e：视频与图片分开写，不再一律叫"闪照"
         BOOL isVid = [[msg.msgExtra objectForKey:@"BLUEDHOOK_SNAP_IS_VIDEO"] boolValue] || msg.type == 5;
-        labelText = isVid ? @"该视频由闪视频转换而成。" : @"该照片由闪照转换而成。";
+        labelText = isVid ? @"闪视频" : @"闪照";
     } else if ([keys containsObject:@"BLUED_HOOK_IS_RECALLED"]) {
         if ([msg.content containsString:@"burn-chatfiles"]) {
             labelText = @"该闪照已被对方撤回。";
@@ -983,11 +1004,6 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
 //     找不到具体容器时不猜，只打日志（绝不写"已修复"）。
 //
 
-#ifdef __cplusplus
-extern "C" void BHLog(NSString *fmt, ...);
-#else
-extern void BHLog(NSString *fmt, ...);
-#endif
 extern BOOL BHSwitchEnabled(NSString *key);
 
 static NSString *PSFNorm(const char *enc) {
