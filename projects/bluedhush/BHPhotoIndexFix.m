@@ -1,5 +1,5 @@
 //
-//  BHPhotoIndexFix.m — 相册点选第 N 张却总显示第一张（build 076ALBUMCITY8）
+//  BHPhotoIndexFix.m — 相册点选第 N 张却总显示第一张（build 076ALBUMCITY9）
 //
 //  宿主实据（本轮反汇编）：
 //    ① 相册格子点击：BDPersonPrivacyAlbumCollectView -collectionView:didSelectItemAtIndexPath:（0x1008c8a64）
@@ -70,7 +70,7 @@ static void pif_setCurrentIndex(id self, SEL _cmd, long idx) {
     if (gPIFOrigSetCurrentIndex) gPIFOrigSetCurrentIndex(self, _cmd, idx);
     gPIF_n++;
     if (gPIF_n <= 20) {
-        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY8 setCurrentIndex idx=%ld n=%lu cls=%@",
+        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 setCurrentIndex idx=%ld n=%lu cls=%@",
               (long)idx, gPIF_n, NSStringFromClass([self class]));
     }
 }
@@ -88,13 +88,13 @@ static id pif_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
         gPIF_aligned = YES;
         @try {
             if (gPIF_wantIndex < (long)[cv numberOfItemsInSection:ip.section]) {
-                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY8 align want=%ld count=%ld",
+                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 align want=%ld count=%ld",
                       gPIF_wantIndex, (long)[cv numberOfItemsInSection:ip.section]);
                 NSIndexPath *want = [NSIndexPath indexPathForItem:gPIF_wantIndex inSection:ip.section];
                 [cv scrollToItemAtIndexPath:want atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally animated:NO];
                 [cv layoutIfNeeded];
             } else {
-                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY8 align skipped want=%ld count=%ld",
+                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 align skipped want=%ld count=%ld",
                       gPIF_wantIndex, (long)[cv numberOfItemsInSection:ip.section]);
             }
         } @catch (__unused NSException *e) {}
@@ -102,11 +102,39 @@ static id pif_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
     return cell;
 }
 
+// EXP9：viewDidLayoutSubviews 里再对齐一次（首 cell 可能不是 item 0 / 数据晚到）
+static void (*gPIFOrigLayoutSubviews)(id, SEL) = NULL;
+static unsigned long gPIF_layoutN = 0;
+
+static void pif_layoutSubviews(id self, SEL _cmd) {
+    if (gPIFOrigLayoutSubviews) gPIFOrigLayoutSubviews(self, _cmd);
+    if (!BHSwitchEnabled(BHKeyPhotoIndexFix)) return;
+    if (gPIF_wantIndex <= 0 || gPIF_aligned) return;
+    gPIF_layoutN++;
+    if (gPIF_layoutN > 60) return;   // 防抖：最多看 60 次布局
+    @try {
+        UIView *v = (UIView *)self;
+        UICollectionView *cv = nil;
+        for (UIView *sub in v.subviews) {
+            if ([sub isKindOfClass:[UICollectionView class]]) { cv = (UICollectionView *)sub; break; }
+        }
+        if (!cv) return;
+        NSInteger count = [cv numberOfItemsInSection:0];
+        if (count <= gPIF_wantIndex) return;
+        gPIF_aligned = YES;
+        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 align-layout want=%ld count=%ld", gPIF_wantIndex, (long)count);
+        NSIndexPath *want = [NSIndexPath indexPathForItem:gPIF_wantIndex inSection:0];
+        [cv scrollToItemAtIndexPath:want atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally animated:NO];
+        [cv layoutIfNeeded];
+    } @catch (__unused NSException *e) {}
+}
+
 void BHPhotoIndexFixInstall(void) {
-    BHLog(@"[BHPhotoIndex] install begin build=076ALBUMCITY8 key=%@", BHKeyPhotoIndexFix);
+    BHLog(@"[BHPhotoIndex] install begin build=076ALBUMCITY9 key=%@", BHKeyPhotoIndexFix);
     Class pb = NSClassFromString(@"BDPhotoBrowserController");
     // 编码按 objc_meta 原文抄：BDPhotoBrowserController setCurrentIndex: v24@0:8q16 → 归一化 v@:q
     PIFInstall(pb, @"setCurrentIndex:", @"v@:q", (IMP)pif_setCurrentIndex, (IMP *)&gPIFOrigSetCurrentIndex, @"pif.setCurrentIndex");
     PIFInstall(pb, @"collectionView:cellForItemAtIndexPath:", @"@@:@@", (IMP)pif_cellForItem, (IMP *)&gPIFOrigCellForItem, @"pif.cellForItem");
-    BHLog(@"[BHPhotoIndex] install end tag=076ALBUMCITY8");
+    PIFInstall(pb, @"viewDidLayoutSubviews", @"v@:", (IMP)pif_layoutSubviews, (IMP *)&gPIFOrigLayoutSubviews, @"pif.viewDidLayoutSubviews");
+    BHLog(@"[BHPhotoIndex] install end tag=076ALBUMCITY9");
 }

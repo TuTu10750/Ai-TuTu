@@ -671,10 +671,11 @@ static void BDHook_FilterVisitorAds(RecentlyVisitorViewController *vc) {
 //   2. UITabBarController setViewControllers:animated: 过滤对应 VC
 // ============================================================
 
-// 工具：从 5 元素数组中保留索引 0, 3, 4
+// 工具：从 5 元素数组中只摘掉索引 1（直播），保留发现（索引 2）
+// 076ALBUMCITY9 §3：EXP8 之前这里留 0,3,4 会把「发现」一起删掉，真机上表现为"底部发现没了"
 static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
     if (orig.count != 5) return orig;
-    return @[orig[0], orig[3], orig[4]];
+    return @[orig[0], orig[2], orig[3], orig[4]];
 }
 
 %hook BDTabBarConfig
@@ -719,8 +720,9 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         if ([vc isKindOfClass:[UINavigationController class]]) {
             root = ((UINavigationController *)vc).viewControllers.firstObject ?: vc;
         }
-        if ((liveClass && [root isKindOfClass:liveClass]) ||
-            (findClass && [root isKindOfClass:findClass])) {
+        // 076ALBUMCITY9 §3：只移除直播，保留发现（发现没了 = 这里连 findClass 一起删）
+        (void)findClass;
+        if (liveClass && [root isKindOfClass:liveClass]) {
             NSLog(@"[BLUEDHOOK] 移除 Tab: %@", NSStringFromClass(root.class));
             continue;
         }
