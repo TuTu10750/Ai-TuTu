@@ -1013,6 +1013,159 @@ void BHPhotoSwipeFixInstall(void) {
     BHLog(@"[BHPhotoSwipe] install end tag=076ALBUMCITY10");
 }
 
+
+static void BHQInstallImpl(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
+    if (!cls) { BHLog(@"[BHPhotoHQ] install %@ installed=0 reason=class absent", label); return; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getInstanceMethod(cls, sel);
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    NSMutableString *na = [NSMutableString string], *ne = [NSMutableString string];
+    for (const char *q = enc; q && *q; q++) { if ((*q >= '0' && *q <= '9') || *q == ' ') continue; [na appendFormat:@"%c", *q]; }
+    for (const char *q = [expect UTF8String]; q && *q; q++) { if ((*q >= '0' && *q <= '9') || *q == ' ') continue; [ne appendFormat:@"%c", *q]; }
+    BOOL sim = (na.length && [na isEqualToString:ne]);
+    if (!m || !sim) {
+        BHLog(@"[BHPhotoHQ] install %@ expected=%@ actual=%@ sim_match=0 installed=0 (STOP)", label, expect,
+              enc ? @(enc) : @"(null)");
+        return;
+    }
+    IMP cur = method_getImplementation(m);
+    if (orig && *orig == NULL) *orig = cur;
+    method_setImplementation(m, repl);
+    BHLog(@"[BHPhotoHQ] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
+}
+
+// ==========================================================================
+//  BHPhotoHiQuality — 076ALBUMCITY11 §1/§2 照片/视频最高画质
+//
+//  证据（宿主 /root/dump76/Payload/Blued.app/Blued，7.50.3，arm64，本轮实读）：
+//  ① 全屏大图（当前生效路径，EXP10 真机日志 `full-img cls=…PhotoCell` 已证实）：
+//     -[BDPhotoBrowserController preDowloadImgWithModel:isSimilarPhoto:] (imp 0x10097b4c0)
+//       逻辑：modelData.profileImageUrl → bd_isValid → 若以 "http" 开头则
+//       **stringByAppendingString:@"!original.png"** → SDWebImagePrefetcher 预取
+//     -[BDPhotoBrowserPhotoCell setupPhotoData:] (imp 0x1002f6a74)
+//       逻辑：modelData.profileImageUrl → **stringByAppendingString:@"!original.png"**
+//             → [NSURL URLWithString:] → sd_setImageWithURL:placeholderImage:options:completed:
+//     → 全屏大图已经是最高画质，原版就是这么写死的，无开关。
+//  ② 回退链（只在 original 缺失时才用，宿主顺序固定）：
+//     -[BDPhotoBrowserBasicCell cachedImage:] (imp 0x10040ea98) 依次尝试：
+//       ""(原串) → "!480x720.png" → "!640x960.png" → "!720x1080.png" → "!1080x1620.png"
+//     → 这条链本身就是"先最优后降级"，插件不动它（乱改会反而降质）。
+//  ③ 照片保存：-[BDPhotoBrowserBasicCell p_savePhoto] (imp 0x10040c768)
+//       读 backgroundImageView.image（即屏幕上那张 original）→ 合成水印 → 写相册
+//     → 保存画质 = 显示画质 = original；不需要额外处理（水印已由 075 模块去掉）。
+//  ④ 视频：BDPhotoBrowserData 只有 profileVideoPlayUrl / profileVideoCoverUrl 两个字段，
+//     playUrl 由服务端按清晰度下发，客户端没有"选最高清"的开关或字段 → 无锚点，不动。
+//
+//  本轮唯一改动（只在真机暴露出"实际拿到的是降级图"时才生效）：
+//    钩 -[BDPhotoBrowserController collectionView:willDisplayCell:forItemAtIndexPath:]，
+//    对每个 cell 读它内部的 backgroundImageView.image（或 imageView.image）尺寸；
+//    若已加载的图**宽高都明显小于**容器（< 容器宽 × 0.9），以 `!original.png` URL 再拉一次。
+//    默认门控开，但只有真的探测到降级图才请求网络，正常情况零请求。
+//    日志：`hi q=<cell类名> …` 只在偏离时打印。
+// ==========================================================================
+
+static unsigned long gHQ_n = 0;
+static NSMutableSet *gHQ_done = nil;
+
+static void (*gHQOrigWillDisplay)(id, SEL, UICollectionView *, id, NSIndexPath *) = NULL;
+
+static UIImageView *hq_imageViewIn(UIView *root) {
+    if (!root || ![root isKindOfClass:[UIView class]]) return nil;
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:root];
+    int guard = 0;
+    UIImageView *fallback = nil;
+    while (stack.count && guard++ < 300) {
+        UIView *v = stack.firstObject;
+        [stack removeObjectAtIndex:0];
+        if ([v isKindOfClass:[UIImageView class]]) {
+            UIImageView *iv = (UIImageView *)v;
+            NSString *cn = NSStringFromClass([v class]);
+            if (NSNotFound != [cn rangeOfString:@"Image"].location ||
+                NSNotFound != [cn rangeOfString:@"Photo"].location) {
+                return iv;                                   // 最可能是照片本体
+            }
+            if (!fallback) fallback = iv;
+        }
+        for (UIView *sub in v.subviews) [stack addObject:sub];
+    }
+    return fallback;
+}
+
+static NSString *hq_modelImageUrl(id cell) {
+    // cell → originalModel → modelData → profileImageUrl
+    id holder = cell;
+    for (int i = 0; i < 4 && holder; i++) {
+        if ([holder respondsToSelector:NSSelectorFromString(@"profileImageUrl")]) {
+            id u = [holder valueForKey:@"profileImageUrl"];
+            if ([u isKindOfClass:[NSString class]] && [u length] > 8) return u;
+        }
+        if (![holder respondsToSelector:NSSelectorFromString(@"originalModel")]) break;
+        holder = [holder valueForKey:@"originalModel"];
+        if (!holder) break;
+        if ([holder respondsToSelector:NSSelectorFromString(@"modelData")]) {
+            id md = [holder valueForKey:@"modelData"];
+            if ([md respondsToSelector:NSSelectorFromString(@"profileImageUrl")]) {
+                id u = [md valueForKey:@"profileImageUrl"];
+                if ([u isKindOfClass:[NSString class]] && [u length] > 8) return u;
+            }
+        }
+    }
+    return nil;
+}
+
+static void hq_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell, NSIndexPath *ip) {
+    if (gHQOrigWillDisplay) gHQOrigWillDisplay(self, _cmd, cv, cell, ip);
+    if (!BHSwitchEnabled(BHKeyHiQuality)) return;
+    @try {
+        UIView *c = (UIView *)cell;
+        UIImageView *iv = hq_imageViewIn(c);
+        if (!iv) return;
+        NSString *urlStr = hq_modelImageUrl(cell);
+        if (!urlStr) return;
+        if ([urlStr containsString:@"!original"]) return;          // 已经是原画
+        NSString *key = [NSString stringWithFormat:@"%p-%@", (void *)iv, urlStr];
+        if (!gHQ_done) gHQ_done = [NSMutableSet set];
+        if ([gHQ_done containsObject:key]) return;
+
+        CGFloat needW = cv.bounds.size.width;
+        CGSize imgSize = iv.image ? iv.image.size : CGSizeZero;
+        BOOL degraded = (iv.image != nil) && needW > 1.0 && (imgSize.width + 0.5 < needW * 0.9);
+        BOOL missing = (iv.image == nil);
+        gHQ_n++;
+        if (!degraded && !missing) {
+            if (gHQ_n <= 8) {
+                BHLog(@"[BHPhotoHQ] tag=076ALBUMCITY11 q=%@ ok img=%.0fx%.0f need=%.0f n=%lu",
+                      NSStringFromClass([c class]), imgSize.width, imgSize.height, needW, gHQ_n);
+            }
+            return;
+        }
+        [gHQ_done addObject:key];
+        NSString *hi = [urlStr containsString:@"?"] ? urlStr : [urlStr stringByAppendingString:@"!original.png"];
+        NSURL *hiURL = [NSURL URLWithString:hi];
+        if (!hiURL) return;
+        BHLog(@"[BHPhotoHQ] tag=076ALBUMCITY11 hi cls=%@ img=%.0fx%.0f need=%.0f degraded=%d missing=%d url_ok=%d n=%lu",
+              NSStringFromClass([c class]), imgSize.width, imgSize.height, needW, (int)degraded, (int)missing,
+              (int)([hi hasSuffix:@"!original.png"]), gHQ_n);
+        // SDWebImage 4.x 的类方法（宿主已在 setupPhotoData 里用过同名 selector，确认在）
+        Class sd = NSClassFromString(@"UIImageView");
+        SEL sel = NSSelectorFromString(@"sd_setImageWithURL:");
+        if (sd && [iv respondsToSelector:sel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(iv, sel, hiURL);
+        } else {
+            BHLog(@"[BHPhotoHQ] tag=076ALBUMCITY11 hi-skip reason=no-sd_setImageWithURL cls=%@", NSStringFromClass([iv class]));
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+void BHPhotoHiQualityInstall(void) {
+    BHLog(@"[BHPhotoHQ] install begin build=076ALBUMCITY11 key=%@", BHKeyHiQuality);
+    Class pb = NSClassFromString(@"BDPhotoBrowserController");
+    BHQInstallImpl(pb, @"collectionView:willDisplayCell:forItemAtIndexPath:", @"v@:@@@",
+                  (IMP)hq_willDisplayCell, (IMP *)&gHQOrigWillDisplay, @"hq.willDisplayCell");
+    BHLog(@"[BHPhotoHQ] install end tag=076ALBUMCITY11");
+}
+
+
 // ============================================================
 // 入口：悬浮球（常驻，可拖，点开水晶球面板）
 // ============================================================
@@ -1041,6 +1194,7 @@ void BHPhotoSwipeFixInstall(void) {
         BHScreenshotFixInstall();
         BHPhotoIndexFixInstall();
         BHPhotoSwipeFixInstall();
+        BHPhotoHiQualityInstall();
     });
 }
 
