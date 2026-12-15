@@ -1,5 +1,5 @@
 //
-//  BHCityAlbum.h — 同城去广 + 隐私相册（build 076ALBUMCITY3）
+//  BHCityAlbum.h — 同城去广 + 隐私相册（build 076ALBUMCITY6）
 //
 #import <Foundation/Foundation.h>
 #ifdef __cplusplus

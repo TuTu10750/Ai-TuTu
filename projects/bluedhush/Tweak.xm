@@ -17,6 +17,7 @@
 #import "BHCityAlbum.h"
 #import "BHCityRemove.h"
 #import "BHAlbumExtra.h"
+#import "BHScreenshotFix.h"
 #import "BHChatLiveFix.h"
 #import <objc/runtime.h>
 #import "BHSettings.h"
@@ -832,6 +833,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         BHCityAlbumInstall();
         BHCityRemoveInstall();
         BHAlbumExtraInstall();
+        BHScreenshotFixInstall();
     });
 }
 
