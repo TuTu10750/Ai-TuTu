@@ -1,5 +1,5 @@
 //
-//  BHAlbumExtra.m — 相册解锁角标 + 全局保存去水印（build 076ALBUMCITY6）
+//  BHAlbumExtra.m — 相册解锁角标 + 全局保存去水印（build 076ALBUMCITY7）
 //
 //  EXP2 真机两处问题（Arue 日志实证）：
 //    ① badge 全程 locked=0 —— 角标判定读的是我们自己 hook 改写后的值（恒 1 / 恒 0 链），不是宿主原始锁状态。
@@ -101,11 +101,10 @@ static void ABUpdateBadge(UIView *cell, BOOL locked) {
         badge.tag = AB_BADGE_TAG;
         badge.text = @"隐私相册 🔓";
         badge.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightMedium];
-        badge.textColor = [UIColor whiteColor];
-        badge.backgroundColor = [UIColor colorWithRed:0.16 green:0.47 blue:0.94 alpha:1.0];
+        // 076ALBUMCITY7 §3：去掉底色，只留文字 + 🔓 图标
+        badge.textColor = [UIColor colorWithRed:0.16 green:0.47 blue:0.94 alpha:1.0];   // 蓝字
+        badge.backgroundColor = [UIColor clearColor];
         badge.textAlignment = NSTextAlignmentCenter;
-        badge.layer.cornerRadius = 6.0;
-        badge.layer.masksToBounds = YES;
         badge.userInteractionEnabled = NO;
         [host addSubview:badge];
     }
@@ -146,7 +145,7 @@ static void ab_homeAlbumSetUserAlbum(id self, SEL _cmd, id album, BOOL isSelf) {
     ABUpdateBadge((UIView *)self, locked);
     gAB_badgeN++;
     if (gAB_badgeN <= 20 || (gAB_badgeN % 60) == 0) {
-        BHLog(@"[BHAlbumExtra] badge tag=076ALBUMCITY6 n=%lu rawLock=%ld locked=%d album=%@",
+        BHLog(@"[BHAlbumExtra] badge tag=076ALBUMCITY7 n=%lu rawLock=%ld locked=%d album=%@",
               gAB_badgeN, (long)gABRawLock, locked ? 1 : 0,
               album ? NSStringFromClass([album class]) : @"(nil)");
     }
@@ -168,7 +167,7 @@ static unsigned long gAB_gateN = 0;
 
 static void ABLogGate(const char *which, long origVal, long newVal) {
     gAB_gateN++;
-    BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY6 gate=%s n=%lu orig=%ld -> %ld",
+    BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY7 gate=%s n=%lu orig=%ld -> %ld",
           which, gAB_gateN, origVal, newVal);
 }
 
@@ -202,7 +201,7 @@ static int ab_feedPicBanSave(id self, SEL _cmd) {
 #pragma mark - 安装
 
 void BHAlbumExtraInstall(void) {
-    BHLog(@"[BHAlbumExtra] install begin build=076ALBUMCITY6 albumKey=%@ wmKey=%@",
+    BHLog(@"[BHAlbumExtra] install begin build=076ALBUMCITY7 albumKey=%@ wmKey=%@",
           BHKeyPrivacyAlbum, BHKeySaveNoWatermark);
 
     Class cell = NSClassFromString(@"BDHomePageAlbumCell");
@@ -216,5 +215,5 @@ void BHAlbumExtraInstall(void) {
     ABInstall(pbCell, @"album_ban_save", @"i16@0:8", (IMP)ab_albumBanSave, (IMP *)&gABOrigAlbumBan, @"save.gate.album_ban_save");
     ABInstall(pbCell, @"feed_pic_ban_save", @"i16@0:8", (IMP)ab_feedPicBanSave, (IMP *)&gABOrigFeedBan, @"save.gate.feed_pic_ban_save");
 
-    BHLog(@"[BHAlbumExtra] install end tag=076ALBUMCITY6");
+    BHLog(@"[BHAlbumExtra] install end tag=076ALBUMCITY7");
 }

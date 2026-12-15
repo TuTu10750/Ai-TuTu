@@ -834,6 +834,7 @@ static NSArray *BDHook_KeepMainTabs(NSArray *orig) {
         BHCityRemoveInstall();
         BHAlbumExtraInstall();
         BHScreenshotFixInstall();
+        BHPhotoIndexFixInstall();
     });
 }
 
