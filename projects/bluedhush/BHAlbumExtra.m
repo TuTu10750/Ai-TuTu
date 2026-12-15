@@ -1,5 +1,5 @@
 //
-//  BHAlbumExtra.m — 相册解锁角标 + 全局保存去水印（build 076ALBUMCITY8）
+//  BHAlbumExtra.m — 相册解锁角标 + 全局保存去水印（build 076ALBUMCITY9）
 //
 //  EXP2 真机两处问题（Arue 日志实证）：
 //    ① badge 全程 locked=0 —— 角标判定读的是我们自己 hook 改写后的值（恒 1 / 恒 0 链），不是宿主原始锁状态。
@@ -101,7 +101,7 @@ static void ABUpdateBadge(UIView *cell, BOOL locked) {
         badge.tag = AB_BADGE_TAG;
         badge.text = @"隐私相册 🔓";
         badge.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightMedium];
-        // 076ALBUMCITY8 §3：去掉底色，只留文字 + 🔓 图标
+        // 076ALBUMCITY9 §3：去掉底色，只留文字 + 🔓 图标
         badge.textColor = [UIColor colorWithRed:0.16 green:0.47 blue:0.94 alpha:1.0];   // 蓝字
         badge.backgroundColor = [UIColor clearColor];
         badge.textAlignment = NSTextAlignmentCenter;
@@ -145,7 +145,7 @@ static void ab_homeAlbumSetUserAlbum(id self, SEL _cmd, id album, BOOL isSelf) {
     ABUpdateBadge((UIView *)self, locked);
     gAB_badgeN++;
     if (gAB_badgeN <= 20 || (gAB_badgeN % 60) == 0) {
-        BHLog(@"[BHAlbumExtra] badge tag=076ALBUMCITY8 n=%lu rawLock=%ld locked=%d album=%@",
+        BHLog(@"[BHAlbumExtra] badge tag=076ALBUMCITY9 n=%lu rawLock=%ld locked=%d album=%@",
               gAB_badgeN, (long)gABRawLock, locked ? 1 : 0,
               album ? NSStringFromClass([album class]) : @"(nil)");
     }
@@ -160,22 +160,22 @@ static void ab_homeAlbumSetUserAlbum(id self, SEL _cmd, id album, BOOL isSelf) {
 // 原版行为（results/task-048-img-d.md，DIRECT 级）：闸门开 → 恒返 0 / NO，保存直接放行。
 // 本工程把闸门挂到「去水印」开关（BHSwitch_save_no_watermark）上。
 
-static BOOL   (*gABOrigOpenBan)(id, SEL) = NULL;
+static long   (*gABOrigOpenBan)(id, SEL) = NULL;
 static int    (*gABOrigAlbumBan)(id, SEL) = NULL;
 static int    (*gABOrigFeedBan)(id, SEL) = NULL;
 static unsigned long gAB_gateN = 0;
 
 static void ABLogGate(const char *which, long origVal, long newVal) {
     gAB_gateN++;
-    BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY8 gate=%s n=%lu orig=%ld -> %ld",
+    BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY9 gate=%s n=%lu orig=%ld -> %ld",
           which, gAB_gateN, origVal, newVal);
 }
 
-static BOOL ab_isOpenPicBanSave(id self, SEL _cmd) {
-    BOOL orig = gABOrigOpenBan ? gABOrigOpenBan(self, _cmd) : NO;
+static long ab_isOpenPicBanSave(id self, SEL _cmd) {
+    long orig = gABOrigOpenBan ? gABOrigOpenBan(self, _cmd) : 0;
     if (BHSwitchEnabled(BHKeySaveNoWatermark)) {
-        ABLogGate("is_open_pic_ban_save", orig ? 1 : 0, 0);
-        return NO;
+        ABLogGate("is_open_pic_ban_save", orig, 0);
+        return 0;
     }
     return orig;
 }
@@ -212,7 +212,7 @@ static id ab_waterMarkText(id self, SEL _cmd) {
         id orig = gABOrigWaterText ? gABOrigWaterText(self, _cmd) : nil;
         gAB_wtN++;
         if (gAB_wtN <= 10 || (gAB_wtN % 60) == 0) {
-            BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY8 waterMarkText nil n=%lu orig=%@",
+            BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY9 waterMarkText nil n=%lu orig=%@",
                   gAB_wtN, orig ? @"(has)" : @"(nil)");
         }
         return nil;
@@ -223,7 +223,7 @@ static id ab_waterMarkText(id self, SEL _cmd) {
 #pragma mark - 安装
 
 void BHAlbumExtraInstall(void) {
-    BHLog(@"[BHAlbumExtra] install begin build=076ALBUMCITY8 albumKey=%@ wmKey=%@",
+    BHLog(@"[BHAlbumExtra] install begin build=076ALBUMCITY9 albumKey=%@ wmKey=%@",
           BHKeyPrivacyAlbum, BHKeySaveNoWatermark);
 
     Class cell = NSClassFromString(@"BDHomePageAlbumCell");
@@ -232,7 +232,8 @@ void BHAlbumExtraInstall(void) {
 
     // EXP4 §2：原版三闸门（类名/编码按 objc_meta 实读）
     Class cfg = NSClassFromString(@"BDGlobalConfig");
-    ABInstall(cfg, @"is_open_pic_ban_save", @"B@:", (IMP)ab_isOpenPicBanSave, (IMP *)&gABOrigOpenBan, @"save.gate.is_open_pic_ban_save");
+    // objc_meta 原文：BDGlobalConfig is_open_pic_ban_save q16@0:8 → 归一化 q@:
+    ABInstall(cfg, @"is_open_pic_ban_save", @"q@:", (IMP)ab_isOpenPicBanSave, (IMP *)&gABOrigOpenBan, @"save.gate.is_open_pic_ban_save");
     Class pbCell = NSClassFromString(@"BDPhotoBrowserBasicCell");
     ABInstall(pbCell, @"album_ban_save", @"i16@0:8", (IMP)ab_albumBanSave, (IMP *)&gABOrigAlbumBan, @"save.gate.album_ban_save");
     ABInstall(pbCell, @"feed_pic_ban_save", @"i16@0:8", (IMP)ab_feedPicBanSave, (IMP *)&gABOrigFeedBan, @"save.gate.feed_pic_ban_save");
@@ -241,5 +242,5 @@ void BHAlbumExtraInstall(void) {
     Class pbVC = NSClassFromString(@"BDPhotoBrowserController");
     ABInstall(pbVC, @"waterMarkText", @"@16@0:8", (IMP)ab_waterMarkText, (IMP *)&gABOrigWaterText, @"save.waterMarkText(nil)");
 
-    BHLog(@"[BHAlbumExtra] install end tag=076ALBUMCITY8");
+    BHLog(@"[BHAlbumExtra] install end tag=076ALBUMCITY9");
 }

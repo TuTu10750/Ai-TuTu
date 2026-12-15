@@ -1,5 +1,5 @@
 //
-//  BHScreenshotFix.m — 解除截图保护（build 076ALBUMCITY8）
+//  BHScreenshotFix.m — 解除截图保护（build 076ALBUMCITY9）
 //
 //  原版注册表截图保护锚点：BDSecurityView -secure_updateSecure:（宿主 imp 0x101a3099c）
 //  宿主实据（本轮反汇编）：
@@ -67,7 +67,7 @@ static void sf_updateSecure(id self, SEL _cmd, BOOL secure) {
     if (BHSwitchEnabled(BHKeyScreenshotOff)) {
         gSF_updN++;
         if (gSF_updN <= 10 || (gSF_updN % 300) == 0) {
-            BHLog(@"[BHScreenshot] tag=076ALBUMCITY8 updateSecure blocked n=%lu secure=%d cls=%@",
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY9 updateSecure blocked n=%lu secure=%d cls=%@",
                   gSF_updN, secure ? 1 : 0, NSStringFromClass([self class]));
         }
         return;   // 不启用安全层
@@ -84,7 +84,7 @@ static id sf_hackView(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyScreenshotOff)) {
         gSF_hackN++;
         if (gSF_hackN <= 5) {
-            BHLog(@"[BHScreenshot] tag=076ALBUMCITY8 hackView nil n=%lu", gSF_hackN);
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY9 hackView nil n=%lu", gSF_hackN);
         }
         return nil;
     }
@@ -97,7 +97,7 @@ static void (*gSFOrigAddSubview)(id, SEL, id) = NULL;
 
 static void sf_addSubview(id self, SEL _cmd, id v) {
     if (BHSwitchEnabled(BHKeyScreenshotOff)) {
-        BHLog(@"[BHScreenshot] tag=076ALBUMCITY8 addSubview skipped cls=%@", v ? NSStringFromClass([v class]) : @"(nil)");
+        BHLog(@"[BHScreenshot] tag=076ALBUMCITY9 addSubview skipped cls=%@", v ? NSStringFromClass([v class]) : @"(nil)");
         return;
     }
     if (gSFOrigAddSubview) gSFOrigAddSubview(self, _cmd, v);
@@ -106,7 +106,7 @@ static void sf_addSubview(id self, SEL _cmd, id v) {
 #pragma mark - 安装
 
 void BHScreenshotFixInstall(void) {
-    BHLog(@"[BHScreenshot] install begin build=076ALBUMCITY8 key=%@", BHKeyScreenshotOff);
+    BHLog(@"[BHScreenshot] install begin build=076ALBUMCITY9 key=%@", BHKeyScreenshotOff);
 
     Class sec = NSClassFromString(@"BDSecurityView");
     if (!sec) {
@@ -117,5 +117,5 @@ void BHScreenshotFixInstall(void) {
     SFInstall(sec, @"mHackView", @"@16@0:8", (IMP)sf_hackView, (IMP *)&gSFOrigHackView, @"shot.mHackView");
     SFInstall(sec, @"secure_addSubview:", @"v@:@", (IMP)sf_addSubview, (IMP *)&gSFOrigAddSubview, @"shot.secure_addSubview");
 
-    BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY8");
+    BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY9");
 }
