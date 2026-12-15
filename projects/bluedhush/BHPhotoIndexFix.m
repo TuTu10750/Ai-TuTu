@@ -1,5 +1,5 @@
 //
-//  BHPhotoIndexFix.m — 相册点选第 N 张却总显示第一张（build 076ALBUMCITY9）
+//  BHPhotoIndexFix.m — 相册点选第 N 张却总显示第一张（build 076ALBUMCITY10）
 //
 //  宿主实据（本轮反汇编）：
 //    ① 相册格子点击：BDPersonPrivacyAlbumCollectView -collectionView:didSelectItemAtIndexPath:（0x1008c8a64）
@@ -70,7 +70,7 @@ static void pif_setCurrentIndex(id self, SEL _cmd, long idx) {
     if (gPIFOrigSetCurrentIndex) gPIFOrigSetCurrentIndex(self, _cmd, idx);
     gPIF_n++;
     if (gPIF_n <= 20) {
-        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 setCurrentIndex idx=%ld n=%lu cls=%@",
+        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY10 setCurrentIndex idx=%ld n=%lu cls=%@",
               (long)idx, gPIF_n, NSStringFromClass([self class]));
     }
 }
@@ -88,13 +88,13 @@ static id pif_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
         gPIF_aligned = YES;
         @try {
             if (gPIF_wantIndex < (long)[cv numberOfItemsInSection:ip.section]) {
-                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 align want=%ld count=%ld",
+                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY10 align want=%ld count=%ld",
                       gPIF_wantIndex, (long)[cv numberOfItemsInSection:ip.section]);
                 NSIndexPath *want = [NSIndexPath indexPathForItem:gPIF_wantIndex inSection:ip.section];
                 [cv scrollToItemAtIndexPath:want atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally animated:NO];
                 [cv layoutIfNeeded];
             } else {
-                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 align skipped want=%ld count=%ld",
+                BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY10 align skipped want=%ld count=%ld",
                       gPIF_wantIndex, (long)[cv numberOfItemsInSection:ip.section]);
             }
         } @catch (__unused NSException *e) {}
@@ -122,7 +122,7 @@ static void pif_layoutSubviews(id self, SEL _cmd) {
         NSInteger count = [cv numberOfItemsInSection:0];
         if (count <= gPIF_wantIndex) return;
         gPIF_aligned = YES;
-        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY9 align-layout want=%ld count=%ld", gPIF_wantIndex, (long)count);
+        BHLog(@"[BHPhotoIndex] tag=076ALBUMCITY10 align-layout want=%ld count=%ld", gPIF_wantIndex, (long)count);
         NSIndexPath *want = [NSIndexPath indexPathForItem:gPIF_wantIndex inSection:0];
         [cv scrollToItemAtIndexPath:want atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally animated:NO];
         [cv layoutIfNeeded];
@@ -130,11 +130,11 @@ static void pif_layoutSubviews(id self, SEL _cmd) {
 }
 
 void BHPhotoIndexFixInstall(void) {
-    BHLog(@"[BHPhotoIndex] install begin build=076ALBUMCITY9 key=%@", BHKeyPhotoIndexFix);
+    BHLog(@"[BHPhotoIndex] install begin build=076ALBUMCITY10 key=%@", BHKeyPhotoIndexFix);
     Class pb = NSClassFromString(@"BDPhotoBrowserController");
     // 编码按 objc_meta 原文抄：BDPhotoBrowserController setCurrentIndex: v24@0:8q16 → 归一化 v@:q
     PIFInstall(pb, @"setCurrentIndex:", @"v@:q", (IMP)pif_setCurrentIndex, (IMP *)&gPIFOrigSetCurrentIndex, @"pif.setCurrentIndex");
     PIFInstall(pb, @"collectionView:cellForItemAtIndexPath:", @"@@:@@", (IMP)pif_cellForItem, (IMP *)&gPIFOrigCellForItem, @"pif.cellForItem");
     PIFInstall(pb, @"viewDidLayoutSubviews", @"v@:", (IMP)pif_layoutSubviews, (IMP *)&gPIFOrigLayoutSubviews, @"pif.viewDidLayoutSubviews");
-    BHLog(@"[BHPhotoIndex] install end tag=076ALBUMCITY9");
+    BHLog(@"[BHPhotoIndex] install end tag=076ALBUMCITY10");
 }
