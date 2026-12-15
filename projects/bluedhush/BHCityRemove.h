@@ -1,5 +1,5 @@
 //
-//  BHCityRemove.h — 同城页去除（build 076ALBUMCITY2）
+//  BHCityRemove.h — 同城页去除（build 076ALBUMCITY3）
 //
 #import <Foundation/Foundation.h>
 #ifdef __cplusplus

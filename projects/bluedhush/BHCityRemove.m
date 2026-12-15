@@ -1,5 +1,5 @@
 //
-//  BHCityRemove.m — 同城页去除（build 076ALBUMCITY2）
+//  BHCityRemove.m — 同城页去除（build 076ALBUMCITY3）
 //
 //  EXP1 没生效的原因（本轮静态核实，已闭合）：
 //    ① 宿主自带 BDNearbyBViewController -p_removeSameCityFromLocalIndexTab（0x100ae0a48）在 7.50.3 里
@@ -68,7 +68,7 @@ static BOOL cr_gestureShouldBegin(id self, SEL _cmd, UIGestureRecognizer *g) {
             if ([g isKindOfClass:[UIPanGestureRecognizer class]] && g == sv.panGestureRecognizer) {
                 gCR_gestN++;
                 if (gCR_gestN <= 10 || (gCR_gestN % 60) == 0) {
-                    BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 gesture blocked n=%lu", gCR_gestN);
+                    BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY3 gesture blocked n=%lu", gCR_gestN);
                 }
                 return NO;
             }
@@ -86,7 +86,7 @@ static unsigned long gCR_offN = 0;
 static CGPoint cr_clamp(CGPoint p) {
     gCR_offN++;
     if (gCR_offN <= 10 || (gCR_offN % 120) == 0) {
-        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 offset x=%.1f->0 n=%lu", p.x, gCR_offN);
+        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY3 offset x=%.1f->0 n=%lu", p.x, gCR_offN);
     }
     return CGPointMake(0.0, p.y);
 }
@@ -107,7 +107,7 @@ static void (*gCROrigSwitchSub)(id, SEL, id) = NULL;
 
 static void cr_switchToSubpage(id self, SEL _cmd, id sender) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 switchToSubpage blocked cls=%@", NSStringFromClass([self class]));
+        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY3 switchToSubpage blocked cls=%@", NSStringFromClass([self class]));
         return;
     }
     if (gCROrigSwitchSub) gCROrigSwitchSub(self, _cmd, sender);
@@ -122,7 +122,7 @@ static void cr_removeSameCity(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
         gCR_removeN++;
         if (gCR_removeN <= 20 || (gCR_removeN % 60) == 0) {
-            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 remove n=%lu cls=%@",
+            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY3 remove n=%lu cls=%@",
                   gCR_removeN, NSStringFromClass([self class]));
         }
     }
@@ -132,7 +132,7 @@ static void cr_removeSameCity(id self, SEL _cmd) {
 #pragma mark - 安装
 
 void BHCityRemoveInstall(void) {
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY2 cityKey=%@", BHKeyNoSameCityAd);
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY3 cityKey=%@", BHKeyNoSameCityAd);
 
     CRInstall(@"BDNearbyScrollView", @"gestureRecognizerShouldBegin:", @"B@:@",
               (IMP)cr_gestureShouldBegin, (IMP *)&gCROrigGestureBegin, @"city.gestureRecognizerShouldBegin");
@@ -145,5 +145,5 @@ void BHCityRemoveInstall(void) {
     CRInstall(@"BDNearbyBViewController", @"p_removeSameCityFromLocalIndexTab", @"v@:",
               (IMP)cr_removeSameCity, (IMP *)&gCROrigRemove, @"city.p_removeSameCityFromLocalIndexTab");
 
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY2");
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY3");
 }
