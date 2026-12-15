@@ -1,0 +1,27 @@
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void BHVLocPanelInstall(void);
+void BHVirtualLocationInstall(void);     // 安装（初始化）
+void BHVLocPanelShow(void);        // 弹出「选择位置」地图面板
+void BHVLocBarInstall(void);       // 身边页顶部位置信息条
+void BHVLocBarRefresh(void);       // 刷新条上的文字
+void BHVLocBarToggle(BOOL on);     // 开/关虚拟定位（带弹窗提示）
+
+BOOL   BHVLocHasTarget(void);
+void   BHVLocGetTarget(double *lat, double *lng);
+void   BHVLocSetTarget(double lat, double lng);
+void   BHVLocClearTarget(void);
+NSString *BHVLocTargetText(void);
+double BHVLocAltitude(void);
+void   BHVLocSetAltitude(double alt);
+BOOL   BHVLocAltitudeSim(void);
+void   BHVLocSetAltitudeSim(BOOL on);
+
+#ifdef __cplusplus
+}
+#endif
