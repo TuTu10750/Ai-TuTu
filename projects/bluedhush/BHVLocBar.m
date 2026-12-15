@@ -67,6 +67,23 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 
 #pragma mark - 状态
 
+// 076ALBUMCITY17：iOS 13+ 在部分时机 [UIApplication sharedApplication].keyWindow 会返回 nil
+//   （多 scene / 转场中），EXP16 的 tick 里只用了 keyWindow 且 `if (!kw) return;`
+//   → frame 永远停在 install 时的初始值，真机表现就是"灰条、无地址、位置不对"。
+static UIWindow *bhv_keyWindow(void) {
+    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    if (kw) return kw;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isKeyWindow) return w;
+    }
+    UIWindow *best = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (!w.hidden && w.bounds.size.width > 100) { best = w; break; }
+    }
+    if (best) return best;
+    return [UIApplication sharedApplication].windows.firstObject;
+}
+
 static BHVLocBarView *gBar = nil;
 static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
@@ -186,7 +203,7 @@ void BHVLocBarToggle(BOOL on) {
 static void bhv_tick(void) {
     if (!gBar) return;
     gTick++;
-    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    UIWindow *kw = bhv_keyWindow();
     if (!kw) return;
 
     // 076ALBUMCITY15：原来只沿 presentedViewController 往下钻，停在 tabbar 根上，
@@ -211,7 +228,10 @@ static void bhv_tick(void) {
     NSString *cls = NSStringFromClass([top class]);
     BOOL onNearby = [cls containsString:@"Nearby"] || [cls containsString:@"MakeFriends"];
     gBar.hidden = !onNearby;
-    if (!onNearby) return;
+
+    // 076ALBUMCITY17：frame 无条件更新（不再因为 onNearby=false 提前 return 就保持旧尺寸），
+    // 这样即使页面判断有偏差，条也是正确尺寸，不会出现"320x26 单行灰条"。
+    {
 
     // 贴到安全区顶部（身边页导航栏下方一点）
     // 076ALBUMCITY15：照截图贴在页面标题右侧（不是整条居中）
@@ -225,6 +245,14 @@ static void bhv_tick(void) {
     CGFloat w = W - x - 96;   // 右侧留出定位/筛选两个图标的宽度
     if (w < 150) w = 150;
     gBar.frame = CGRectMake(x, topInset + 6, w, 36);
+    static unsigned long sFrameLog = 0;
+    if (++sFrameLog <= 3) {
+        BHLog(@"[BHVLoc] bar v17 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d win=%0.f",
+              gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height,
+              (int)onNearby, W);
+    }
+
+    }   // 076ALBUMCITY17：frame 更新块结束
 
     if ((gTick % 40) == 1) {   // 每 20 秒刷一次真实地址
         BHVLocBarRefresh();
@@ -242,7 +270,16 @@ void BHVLocBarInstall(void) {
     if (!kw) kw = [UIApplication sharedApplication].windows.firstObject;
     if (!kw) { BHLog(@"[BHVLoc] bar install skipped (no window)"); return; }
 
-    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake(0, 60, 320, 26)];
+    // 076ALBUMCITY17：初始 frame 直接给最终形态（贴标题右侧 / 两行 / 36 高），
+    // 不再依赖 tick 才纠正 —— 这是 EXP16 "灰条无地址"的另一半原因。
+    CGFloat initTop = 44;
+    if ([kw respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+        initTop = kw.safeAreaInsets.top + 2;
+    }
+    CGFloat initW = kw.bounds.size.width;
+    CGFloat initBarW = initW - 96 - 96;
+    if (initBarW < 150) initBarW = 150;
+    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake(96, initTop + 6, initBarW, 36)];
     gBar.hidden = YES;
     [kw addSubview:gBar];
 
@@ -262,5 +299,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] bar installed build=076ALBUMCITY14");
+    BHLog(@"[BHVLoc] bar installed build=076ALBUMCITY17 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+          gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
