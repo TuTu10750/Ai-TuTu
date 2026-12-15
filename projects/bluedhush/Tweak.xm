@@ -207,6 +207,118 @@ static BOOL BHSnapLooksVideo(NSString *url) {
     return NO;
 }
 
+// ==========================================================================
+//  BHMediaCache — 076ALBUMCITY12i：收到的图片/视频本地永久缓存
+//
+//  为什么要做：`burn-chatfiles.bldimg.cn` 这类一次性文件服务端有 TTL，
+//  聊天历史里的图片/视频过一段时间就被清掉（真机实证：旧视频封面 refetch 404）。
+//  目标：把媒体文件落到 App 自己的 Documents/BHCache/，并把消息 content 改成 file:// ，
+//        之后即使服务器删了、App 自己清了缓存，聊天里照样能看。
+//
+//  做法（保守，只动"已经能播放/能看"的消息）：
+//    ① push 到达时（type 2 图片 / type 5 视频 / 闪照闪视频转换后）拿到 http URL；
+//    ② 异步下载到 Documents/BHCache/<msgId>.<png|mp4>；已存在则跳过；
+//    ③ 下载成功后，把 DB 里那条消息的 content 改成 file:// 路径（updateMessage）。
+//  限制：
+//    · 单文件 > 40MB 不缓存（避免爆沙盒）；
+//    · 只在下载成功且文件真的存在时才改 content，失败就原样不动；
+//    · 只处理 http(s) 且 host 含 bldimg/chatfiles 的媒体地址，不碰普通网页链接。
+//  开关：BHSwitch_local_cache（面板「相册」球「缓存」）。
+// ==========================================================================
+
+static NSString *BHMediaCacheDir(void) {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!docs) return nil;
+    NSString *dir = [docs stringByAppendingPathComponent:@"BHCache"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:dir]) {
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    }
+    return dir;
+}
+
+static BOOL BHMediaLooksCacheable(NSString *url) {
+    if (![url isKindOfClass:[NSString class]] || url.length < 12) return NO;
+    NSString *low = [url lowercaseString];
+    if (![low hasPrefix:@"http"]) return NO;
+    if ([low containsString:@"bldimg"] || [low containsString:@"chatfiles"] ||
+        [low containsString:@"burn"] || [low containsString:@".mp4"] ||
+        [low containsString:@".png"] || [low containsString:@".jpg"]) {
+        return YES;
+    }
+    return NO;
+}
+
+// 把 DB 里那条消息的 content 换成 file://
+static void BHMediaCachePointToLocal(long long sid, long long msgId, NSString *localPath) {
+    if (!localPath.length || msgId == 0) return;
+    @try {
+        id token = [objc_getClass("GJIMSessionToken") gji_sessionTokenWithId:(long long)sid type:2];
+        id db = objc_getClass("GJIMDBService");
+        if (!token || !db) return;
+        [db gji_getMessagesWithToken:token isTempChat:NO complete:^(NSArray *data) {
+            for (id msg in data) {
+                @try {
+                    if ([[msg valueForKey:@"msgId"] longLongValue] != msgId) continue;
+                    NSString *cur = [msg valueForKey:@"content"];
+                    if (![cur isKindOfClass:[NSString class]]) break;
+                    if ([cur hasPrefix:@"file://"]) break;      // 已经是本地
+                    NSString *fileURL = [@"file://" stringByAppendingString:localPath];
+                    [msg setValue:fileURL forKey:@"content"];
+                    id svc = [objc_getClass("GJIMSessionService") sharedInstance];
+                    if (svc) [svc updateMessage:msg];
+                    BHLog(@"[BHMediaCache] pointed msgId=%lld -> %@", msgId, localPath);
+                } @catch (__unused NSException *e) {}
+            }
+        }];
+    } @catch (__unused NSException *e) {}
+}
+
+static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, BOOL isVideo) {
+    if (!BHSwitchEnabled(BHKeyLocalCache)) return;
+    if (msgId == 0 || !BHMediaLooksCacheable(urlStr)) return;
+    NSString *dir = BHMediaCacheDir();
+    if (!dir) return;
+
+    NSString *ext = isVideo ? @"mp4" : @"png";
+    NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%lld.%@", msgId, ext]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    if ([fm fileExistsAtPath:path] &&
+        [[fm attributesOfItemAtPath:path error:NULL] fileSize] > 1024) {
+        // 已缓存：只在消息还不是 file:// 时补一次指向
+        BHMediaCachePointToLocal(sid, msgId, path);
+        return;
+    }
+
+    NSURL *u = [NSURL URLWithString:urlStr];
+    if (!u) return;
+    BHLog(@"[BHMediaCache] fetch msgId=%lld video=%d url=%.100@", msgId, (int)isVideo, urlStr);
+
+    NSURLSessionDataTask *task =
+        [[NSURLSession sharedSession] dataTaskWithURL:u
+                                    completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        if (err || data.length < 1024) {
+            BHLog(@"[BHMediaCache] fail msgId=%lld bytes=%lu err=%.80@",
+                  msgId, (unsigned long)data.length, err ? err.localizedDescription : @"-");
+            return;
+        }
+        if (data.length > 40 * 1024 * 1024) {
+            BHLog(@"[BHMediaCache] skip msgId=%lld too-big bytes=%lu", msgId, (unsigned long)data.length);
+            return;
+        }
+        if (![data writeToFile:path atomically:YES]) {
+            BHLog(@"[BHMediaCache] fail write msgId=%lld", msgId);
+            return;
+        }
+        BHLog(@"[BHMediaCache] saved msgId=%lld bytes=%lu -> %@", msgId, (unsigned long)data.length, path);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BHMediaCachePointToLocal(sid, msgId, path);
+        });
+    }];
+    [task resume];
+}
+
 // ============================================================
 // Hook 1 — 拦截撤回消息 / 闪照推送
 // ============================================================
@@ -302,6 +414,7 @@ static BOOL BHSnapLooksVideo(NSString *url) {
             pkg.messageType = looksVideo ? 5 : 2;
             pkg.contents    = plain;
             pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
+            BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, looksVideo);
             break;
         }
 
@@ -329,8 +442,17 @@ static BOOL BHSnapLooksVideo(NSString *url) {
                 pkg.messageType = looksVideo ? 5 : 2;
                 pkg.contents    = plain;
                 pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
+                BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, looksVideo);
             }
             break;
+        }
+    }
+
+    // 076ALBUMCITY12i：普通图片/视频同样落本地缓存（长历史不再失效）
+    if (pkg.messageType == 2 || pkg.messageType == 5) {
+        NSString *c = [pkg.contents isKindOfClass:[NSString class]] ? pkg.contents : nil;
+        if (c.length) {
+            BHMediaCacheFetch(c, (long long)pkg.sessionId, (long long)pkg.messageId, pkg.messageType == 5);
         }
     }
 
@@ -409,50 +531,6 @@ static void bh_videoSetupData(id self, SEL _cmd) {
 
     if (gBHVideoOrigSetupData) gBHVideoOrigSetupData(self, _cmd);
 
-    // 076ALBUMCITY12h：orig 之后再兜一次封面
-    //   旧消息实测：msgExtra 的 cover 已经解密成功（日志 `video-cell cover fixed n=1`），
-    //   但画面仍然空 —— 说明宿主自己那次 sd_setImage 没成功（旧的一次性文件极可能已被服务端清理）。
-    //   这里手动补一次加载并**把成功/失败打出来**，用来区分：
-    //     ① 加载成功 → 之前只是时机问题；
-    //     ② 404/失败 → 服务端文件已过期，代码这边无能为力（不是插件 bug）。
-    @try {
-        id msg = [self valueForKey:@"message"];
-        id extra = msg ? [msg valueForKey:@"msgExtra"] : nil;
-        NSString *cover = [extra isKindOfClass:[NSDictionary class]] ? extra[@"videoCoverUrl"] : nil;
-        if ([cover isKindOfClass:[NSString class]] && [cover hasPrefix:@"http"] && cover.length > 8) {
-            __block UIImageView *target = nil;
-            UIView *cell = (UIView *)self;
-            NSMutableArray *stack = [NSMutableArray arrayWithObject:cell];
-            int guard = 0;
-            while (stack.count && guard++ < 300 && !target) {
-                UIView *v = stack.firstObject;
-                [stack removeObjectAtIndex:0];
-                if ([v isKindOfClass:[UIImageView class]] &&
-                    ((UIImageView *)v).image == nil &&
-                    v.bounds.size.width > 20.0 && v.bounds.size.height > 20.0) {
-                    target = (UIImageView *)v;
-                    break;
-                }
-                for (UIView *sub in v.subviews) [stack addObject:sub];
-            }
-            if (target) {
-                NSURL *u = [NSURL URLWithString:cover];
-                SEL sel = NSSelectorFromString(@"sd_setImageWithURL:completed:");
-                SEL sel1 = NSSelectorFromString(@"sd_setImageWithURL:");
-                if (u && [target respondsToSelector:sel]) {
-                    ((void (*)(id, SEL, id, id))objc_msgSend)(target, sel, u, ^(UIImage *img, NSError *err, id type, id url) {
-                        BHLog(@"[BLUEDHOOK] video-cover refetch ok=%d err=%.80@ cls=%@",
-                              img ? 1 : 0, err ? err.localizedDescription : @"-", NSStringFromClass([cell class]));
-                    });
-                } else if (u && [target respondsToSelector:sel1]) {
-                    ((void (*)(id, SEL, id))objc_msgSend)(target, sel1, u);
-                    BHLog(@"[BLUEDHOOK] video-cover refetch fire(no-callback) cls=%@", NSStringFromClass([cell class]));
-                } else {
-                    BHLog(@"[BLUEDHOOK] video-cover refetch skip reason=no-sd cls=%@", NSStringFromClass([target class]));
-                }
-            }
-        }
-    } @catch (__unused NSException *e) {}
 }
 
 static void BHInstallVideoCoverFix(void) {

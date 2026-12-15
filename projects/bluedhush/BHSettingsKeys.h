@@ -28,4 +28,5 @@
 #define BHKeyPhotoSwipeFix     @"BHSwitch_photo_swipe_fix"    // 076ALBUMCITY10：照片左右滑 / 浏览器全屏露动态图
 #define BHKeyHiQuality         @"BHSwitch_hi_quality"       // 076ALBUMCITY11：照片/视频最高画质
 #define BHKeyChatScreenshotOff   @"BHSwitch_chat_screenshot_off" // 076ALBUMCITY12：私聊禁截图/禁录像解禁
+#define BHKeyLocalCache        @"BHSwitch_local_cache"        // 076ALBUMCITY12i：收到的媒体本地永久缓存
 #define BHKeyFlexDebug         @"BHSwitch_flex_debug"         // REV22：FLEX 调试球（默认关，不进 BHAllKeys）
