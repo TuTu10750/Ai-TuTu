@@ -246,8 +246,34 @@ static BOOL BHSnapLooksVideo(NSString *url) {
             break;
         }
 
-        default:
+        default: {
+            // 076ALBUMCITY12d §3c：闪视频的真实推送 type 目前未定死（闪照实测 24）。
+            // 与其猜数字，这里用**铁证条件**兜住所有 type：
+            //   ① msgExtra 里出现 video_width / video_height / videoCoverUrl
+            //      —— 实据 BD DestoryChatCell -setupData (0x100b7ee98) 就是靠这三个 key 做视频布局；
+            //   ② content 里出现 burn_chatfiles（阅后即焚标记串，宿主 __TEXT,__cstring 实读存在）。
+            // 两者都不是普通文字消息会带的东西，所以不会误伤聊天文本/表情。
+            NSString *c = [pkg.contents isKindOfClass:[NSString class]] ? pkg.contents : nil;
+            BOOL snapMarker = (c && [c containsString:@"burn_chatfiles"]);
+            BOOL videoExtra = BHSnapExtraLooksVideo(pkg.msgExtra);
+
+            if (snapMarker || videoExtra) {
+                NSString *plain = nil;
+                @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:c]; } @catch (__unused NSException *e) {}
+                if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = c;
+
+                BOOL looksVideo = BHSnapLooksVideo(plain) || videoExtra;
+                BHLog(@"[BLUEDHOOK] snap-probe(default) inType=%llu marker=%d videoExtra=%d plain=%@ -> %@",
+                      pkg.messageType, (int)snapMarker, (int)videoExtra, plain,
+                      looksVideo ? @"Video(5)" : @"Image(2)");
+
+                pkg.messageType = looksVideo ? 5 : 2;
+                pkg.contents    = plain;
+                pkg.msgExtra    = @{@"BLUEDHOOK_IS_SNAPIMG": @1,
+                                    @"BLUEDHOOK_SNAP_IS_VIDEO": @(looksVideo ? 1 : 0)};
+            }
             break;
+        }
     }
 
     return %orig(pkg);
