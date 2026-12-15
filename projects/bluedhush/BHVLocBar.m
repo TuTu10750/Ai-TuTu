@@ -31,7 +31,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 - (instancetype)initWithFrame:(CGRect)f {
     if (self = [super initWithFrame:f]) {
         // 截图里位置信息直接压在页面标题右侧、无底框；这里用极淡底色只保证可点区域可见
-        self.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.18];
+        self.backgroundColor = [[UIColor labelColor] colorWithAlphaComponent:0.06];
         self.layer.cornerRadius = 6;
         self.userInteractionEnabled = YES;
 
@@ -40,8 +40,8 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         [self addSubview:_dot];
 
         // 076ALBUMCITY15：照截图改成两行——第一行状态、第二行地址
-        _label = [[UILabel alloc] initWithFrame:CGRectMake(24, 1, f.size.width - 32, f.size.height - 2)];
-        _label.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+        _label = [[UILabel alloc] initWithFrame:CGRectMake(22, 1, f.size.width - 28, f.size.height - 2)];
+        _label.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
         _label.textColor = [UIColor whiteColor];   // 深色界面下用白字；_dot 区分状态
         _label.numberOfLines = 2;
         _label.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -141,8 +141,23 @@ void BHVLocBarToggle(BOOL on) {
     BHLog(@"[BHVLoc] toggle %d", on ? 1 : 0);
 
     UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    if (!kw) return;
+    // 076ALBUMCITY16：EXP15 这里也只沿 presented 往下钻，停在 tabbar 根 → 弹窗没弹出来。
     UIViewController *top = kw.rootViewController;
-    while (top.presentedViewController) top = top.presentedViewController;
+    for (int hop = 0; hop < 12 && top; hop++) {
+        if ([top isKindOfClass:[UITabBarController class]]) {
+            UIViewController *sel = ((UITabBarController *)top).selectedViewController;
+            if (!sel || sel == top) break;
+            top = sel; continue;
+        }
+        if ([top isKindOfClass:[UINavigationController class]]) {
+            UIViewController *t = ((UINavigationController *)top).topViewController;
+            if (!t || t == top) break;
+            top = t; continue;
+        }
+        if (top.presentedViewController) { top = top.presentedViewController; continue; }
+        break;
+    }
     if (!top) return;
 
     if (on) {
@@ -205,8 +220,11 @@ static void bhv_tick(void) {
         topInset = kw.safeAreaInsets.top + 2;
     }
     CGFloat W = kw.bounds.size.width;
-    CGFloat w = MIN(W - 150, 230);
-    gBar.frame = CGRectMake(112, topInset + 6, w, 34);
+    // 截图：贴标题右侧，两行完整（第一行状态、第二行完整地址）
+    CGFloat x = 96;
+    CGFloat w = W - x - 96;   // 右侧留出定位/筛选两个图标的宽度
+    if (w < 150) w = 150;
+    gBar.frame = CGRectMake(x, topInset + 6, w, 36);
 
     if ((gTick % 40) == 1) {   // 每 20 秒刷一次真实地址
         BHVLocBarRefresh();

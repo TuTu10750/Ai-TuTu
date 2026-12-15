@@ -211,6 +211,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 @property (nonatomic, copy) NSString *pickAddr;
 @property (nonatomic, strong) CLGeocoder *geocoder;
 @property (nonatomic, strong) MKLocalSearch *search2;   // 不用，保留占位
+@property (nonatomic, strong) UIView *card;
 @end
 
 @implementation BHVLocPanelVC
@@ -218,131 +219,180 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 - (instancetype)init {
     if (self = [super initWithNibName:nil bundle:nil]) {
         _geocoder = [CLGeocoder new];
+        // 076ALBUMCITY16：原版是居中悬浮卡，不是全屏页 → OverFullScreen + 透明背景
+        self.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
     }
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
-    self.title = @"选择位置";
-
-    self.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"收藏" style:UIBarButtonItemStylePlain
-                                        target:self action:@selector(favTapped)];
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain
-                                        target:self action:@selector(closeTapped)];
+    self.view.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.35];
 
     CGFloat W = self.view.bounds.size.width;
     CGFloat H = self.view.bounds.size.height;
-    CGFloat topPad = 0;
+    CGFloat topInset = 20, botInset = 0;
     if ([self.view respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
-        topPad = self.view.safeAreaInsets.top;
+        topInset = self.view.safeAreaInsets.top;
+        botInset = self.view.safeAreaInsets.bottom;
     }
 
-    // 搜索框
-    self.search = [[UISearchBar alloc] initWithFrame:CGRectMake(8, topPad + 6, W - 16, 44)];
+    // ===== 卡片（四周留边，见底）=====
+    CGFloat cardX = 10, cardY = topInset + 8;
+    CGFloat cardW = W - cardX * 2;
+    CGFloat cardH = H - cardY - botInset - 14;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, cardY, cardW, cardH)];
+    card.backgroundColor = [UIColor systemBackgroundColor];
+    card.layer.cornerRadius = 16;
+    card.clipsToBounds = YES;
+    card.layer.shadowColor = [UIColor blackColor].CGColor;
+    card.layer.shadowOpacity = 0.25;
+    card.layer.shadowOffset = CGSizeMake(0, 4);
+    card.layer.shadowRadius = 14;
+    [self.view addSubview:card];
+    _card = card;
+
+    CGFloat cw = card.bounds.size.width;
+    CGFloat ch = card.bounds.size.height;
+    CGFloat y = 0;
+
+    // ===== 标题栏 44 =====
+    UIView *titleBar = [[UIView alloc] initWithFrame:CGRectMake(0, y, cw, 44)];
+    [card addSubview:titleBar];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, cw, 44)];
+    title.text = @"选择位置";
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    title.textAlignment = NSTextAlignmentCenter;
+    title.userInteractionEnabled = NO;
+    [titleBar addSubview:title];
+
+    UIButton *fav = [UIButton buttonWithType:UIButtonTypeSystem];
+    fav.frame = CGRectMake(8, 0, 64, 44);
+    [fav setTitle:@"收藏" forState:UIControlStateNormal];
+    fav.titleLabel.font = [UIFont systemFontOfSize:16];
+    [fav addTarget:self action:@selector(favTapped) forControlEvents:UIControlEventTouchUpInside];
+    [titleBar addSubview:fav];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(cw - 72, 0, 64, 44);
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:16];
+    [cancel addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [titleBar addSubview:cancel];
+
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 43.5, cw, 0.5)];
+    line.backgroundColor = [UIColor separatorColor];
+    [titleBar addSubview:line];
+    y += 44;
+
+    // ===== 搜索框 42 =====
+    self.search = [[UISearchBar alloc] initWithFrame:CGRectMake(0, y, cw, 42)];
     self.search.placeholder = @"搜索地址或地点";
     self.search.delegate = self;
-    [self.view addSubview:self.search];
+    self.search.backgroundImage = [[UIImage alloc] init];
+    for (UIView *v in self.search.subviews) { v.backgroundColor = [UIColor clearColor]; }
+    [card addSubview:self.search];
+    y += 42;
 
-    // 四钮（076ALBUMCITY15：照截图做成一个圆角胶囊容器，四等分）
-    CGFloat y0 = topPad + 54;
-    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(16, y0, W - 32, 36)];
-    pill.layer.cornerRadius = 18;
+    // ===== 四钮胶囊 36 =====
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(10, y + 2, cw - 20, 34)];
+    pill.layer.cornerRadius = 17;
     pill.layer.borderWidth = 1.0;
     pill.layer.borderColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.35].CGColor;
     pill.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.06];
-    [self.view addSubview:pill];
-    CGFloat bw = (W - 32) / 4.0;
+    [card addSubview:pill];
+    CGFloat bw = (cw - 20) / 4.0;
     NSArray *titles = @[ @"输入位置", @"输入海拔", @"历史记录", @"收藏夹" ];
     for (int i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(i * bw, 3, bw, 30);
+        b.frame = CGRectMake(i * bw, 2, bw, 30);
         [b setTitle:titles[i] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        b.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
         b.tag = 100 + i;
-        if (i == 0) {   // 截图里第一项是选中态（浅底）
+        if (i == 0) {
             b.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
             b.layer.cornerRadius = 13;
         }
         [b addTarget:self action:@selector(quickTapped:) forControlEvents:UIControlEventTouchUpInside];
         [pill addSubview:b];
     }
+    y += 40;
 
-    // 地图
-    CGFloat mapY = y0 + 42;
-    CGFloat bottomH = 150;
-    self.map = [[MKMapView alloc] initWithFrame:CGRectMake(0, mapY, W, H - mapY - bottomH)];
+    // ===== 底部区（先算，地图占中间剩余）=====
+    CGFloat bottomH = 92;   // 两开关 34 + 确认 48 + 间距
+    CGFloat mapY = y + 4;
+    CGFloat mapH = ch - mapY - bottomH - 30;   // 30 留给地图下方提示
+    if (mapH < 180) mapH = 180;
+
+    self.map = [[MKMapView alloc] initWithFrame:CGRectMake(0, mapY, cw, mapH)];
     self.map.delegate = self;
-    [self.view addSubview:self.map];
-
+    self.map.layer.cornerRadius = 4;
+    self.map.clipsToBounds = YES;
+    [card addSubview:self.map];
     UILongPressGestureRecognizer *lp =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(mapLongPress:)];
     lp.minimumPressDuration = 0.35;
     [self.map addGestureRecognizer:lp];
 
-    // 信息卡（左上浮层）
-    self.infoCard = [[UIView alloc] initWithFrame:CGRectMake(10, mapY + 10, W - 20, 96)];
-    // 076ALBUMCITY15：照截图改成浅色圆角卡（原来是黑色半透明）
-    self.infoCard.backgroundColor = [[UIColor systemBackgroundColor] colorWithAlphaComponent:0.92];
+    // ===== 信息卡（贴地图左上，卡内）=====
+    self.infoCard = [[UIView alloc] initWithFrame:CGRectMake(10, mapY + 8, cw - 20, 78)];
+    self.infoCard.backgroundColor = [[UIColor systemBackgroundColor] colorWithAlphaComponent:0.94];
     self.infoCard.layer.cornerRadius = 8;
     self.infoCard.layer.borderWidth = 1.0;
     self.infoCard.layer.borderColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.35].CGColor;
     self.infoCard.userInteractionEnabled = NO;
-    [self.view addSubview:self.infoCard];
+    [card addSubview:self.infoCard];
 
-    // 截图三行：位置: lat, lng ／ 海拔: x.xx 米 ／ 地址
-    self.nameLabel  = [self labelIn:self.infoCard y:6  size:17 bold:YES dark:YES];
-    self.altLabel   = [self labelIn:self.infoCard y:30 size:12 bold:NO  dark:NO];
-    self.addrLabel  = [self labelIn:self.infoCard y:50 size:12 bold:NO  dark:NO];
+    self.nameLabel = [self labelIn:self.infoCard y:4 size:16 bold:YES dark:YES];
+    self.altLabel  = [self labelIn:self.infoCard y:26 size:11.5 bold:NO dark:NO];
+    self.addrLabel = [self labelIn:self.infoCard y:46 size:11.5 bold:NO dark:NO];
     self.coordLabel = nil;
-    self.nameLabel.text  = @"位置: -";
-    self.altLabel.text   = @"海拔: 0.00 米";
-    self.addrLabel.text  = @"-";
+    self.nameLabel.text = @"位置: -";
+    self.altLabel.text  = @"海拔: 0.00 米";
+    self.addrLabel.text = @"-";
 
-    // 底部：两个开关 + 确认按钮
-    CGFloat by = H - bottomH;
-    UILabel *l1 = [[UILabel alloc] initWithFrame:CGRectMake(16, by + 12, 96, 30)];
-    l1.text = @"位置模拟";
-    l1.font = [UIFont systemFontOfSize:14];
-    [self.view addSubview:l1];
-    self.locSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(112, by + 12, 52, 31)];
-    self.locSwitch.on = BHSwitchEnabled(BHKeyVirtualLocation);
-    [self.locSwitch addTarget:self action:@selector(locSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-    [self.view addSubview:self.locSwitch];
-
-    UILabel *l2 = [[UILabel alloc] initWithFrame:CGRectMake(W - 16 - 96 - 8 - 52, by + 12, 96, 30)];
-    l2.text = @"海拔模拟";
-    l2.font = [UIFont systemFontOfSize:14];
-    l2.textAlignment = NSTextAlignmentRight;
-    [self.view addSubview:l2];
-    self.altSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(W - 16 - 52, by + 12, 52, 31)];
-    self.altSwitch.on = BHVLocAltitudeSim();
-    [self.altSwitch addTarget:self action:@selector(altSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-    [self.view addSubview:self.altSwitch];
-
-    // 截图底部提示（地图与开关之间）
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, by - 40, W - 32, 34)];
-    hint.text = @"长按地图选定位置(蓝点=所选点，打开「位置模拟」即按它生效)，\n点「确认位置」存进历史";
-    hint.font = [UIFont systemFontOfSize:10.5];
+    // ===== 地图下方提示 =====
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(8, mapY + mapH + 2, cw - 16, 26)];
+    hint.text = @"长按地图选定位置(蓝点=所选点，打开「位置模拟」即按它生效)，点「确认位置」存进历史";
+    hint.font = [UIFont systemFontOfSize:9.5];
     hint.textColor = [UIColor secondaryLabelColor];
     hint.numberOfLines = 2;
     hint.textAlignment = NSTextAlignmentCenter;
-    [self.view addSubview:hint];
+    [card addSubview:hint];
+
+    // ===== 底部两开关 + 确认按钮 =====
+    CGFloat by = ch - bottomH + 2;
+    UILabel *l1 = [[UILabel alloc] initWithFrame:CGRectMake(14, by, 78, 32)];
+    l1.text = @"位置模拟";
+    l1.font = [UIFont systemFontOfSize:15];
+    [card addSubview:l1];
+    self.locSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(94, by + 1, 51, 31)];
+    self.locSwitch.on = BHSwitchEnabled(BHKeyVirtualLocation);
+    [self.locSwitch addTarget:self action:@selector(locSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    [card addSubview:self.locSwitch];
+
+    UILabel *l2 = [[UILabel alloc] initWithFrame:CGRectMake(cw - 14 - 78, by, 78, 32)];
+    l2.text = @"海拔模拟";
+    l2.font = [UIFont systemFontOfSize:15];
+    l2.textAlignment = NSTextAlignmentRight;
+    [card addSubview:l2];
+    self.altSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(cw - 14 - 51, by + 1, 51, 31)];
+    self.altSwitch.on = BHVLocAltitudeSim();
+    [self.altSwitch addTarget:self action:@selector(altSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    [card addSubview:self.altSwitch];
 
     UIButton *confirm = [UIButton buttonWithType:UIButtonTypeSystem];
-    confirm.frame = CGRectMake(16, by + 58, W - 32, 48);
+    confirm.frame = CGRectMake(14, by + 40, cw - 28, 44);
     [confirm setTitle:@"确认位置" forState:UIControlStateNormal];
     [confirm setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     confirm.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     confirm.backgroundColor = [UIColor systemBlueColor];
-    confirm.layer.cornerRadius = 12;
+    confirm.layer.cornerRadius = 10;
     [confirm addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:confirm];
+    [card addSubview:confirm];
 
-    // 初始地图位置：已设点 → 那里；否则默认（上海）
+    // ===== 初始地图位置 =====
     CLLocationCoordinate2D c = CLLocationCoordinate2DMake(31.2304, 121.4737);
     if (BHVLocHasTarget()) {
         double la = 0, ln = 0;
@@ -591,15 +641,29 @@ void BHVLocPanelShow(void) {
         }
     }
     if (!kw) kw = [UIApplication sharedApplication].windows.firstObject;
+    // 076ALBUMCITY16：顶层 VC 必须钻到最深处（tabbar/nav 都要下钻），
+    // 否则可能停在 tabbar 根上导致「卡片不出现」。
     UIViewController *top = kw.rootViewController;
-    while (top.presentedViewController) top = top.presentedViewController;
+    for (int hop = 0; hop < 12 && top; hop++) {
+        if ([top isKindOfClass:[UITabBarController class]]) {
+            UIViewController *sel = ((UITabBarController *)top).selectedViewController;
+            if (!sel || sel == top) break;
+            top = sel; continue;
+        }
+        if ([top isKindOfClass:[UINavigationController class]]) {
+            UIViewController *t = ((UINavigationController *)top).topViewController;
+            if (!t || t == top) break;
+            top = t; continue;
+        }
+        if (top.presentedViewController) { top = top.presentedViewController; continue; }
+        break;
+    }
     if (!top) { BHLog(@"[BHVLoc] panel no top VC"); return; }
 
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    [top presentViewController:nav animated:YES completion:nil];
-    BHLog(@"[BHVLoc] panel shown");
+    // 不包 UINavigationController —— 卡片自带标题栏，包了就会和系统导航栏重叠（EXP15 真机现象）
+    [top presentViewController:vc animated:YES completion:nil];
+    BHLog(@"[BHVLoc] panel shown (card mode)");
 }
 
 void BHVLocPanelInstall(void) {
