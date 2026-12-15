@@ -174,12 +174,37 @@
             return nil; // 阻止原始撤回逻辑
         }
 
-        // type 24: 闪照推送 → 转换为普通图片
-        case 24: {
-            NSLog(@"[BLUEDHOOK] 解密后URL: %@", [objc_getClass("BDEncrypt") decryptVideoUrl:pkg.contents]);
-            pkg.messageType = 2;
-            pkg.contents = [objc_getClass("BDEncrypt") decryptVideoUrl:pkg.contents];
-            pkg.msgExtra  = @{@"BLUEDHOOK_IS_SNAPIMG": @1};
+        // 076ALBUMCITY12 §3：闪照 / 闪视频 —— 不再按死 24 一条路，改成「解密后按内容分流」。
+        //   实据：宿主 7.50.3 里 GJIM 消息类型名表（__TEXT,__cstring，文件偏移 0x6abeada 起的连续串）
+        //         顺序为 … UnknownMsgType, Text, Image, Audio, Location, Video, CustomFace,
+        //         GroupInvite, GroupShare, BurnImage, BurnVideo, Screenshot, LiveShare …
+        //         其中 BurnImage 与 BurnVideo 相邻（9 / 10），但 p_handlePushPackage 里实测
+        //         撤回是 55、闪照是 24 —— 说明推送 messageType 与这张名字表不是同一套编号，
+        //         所以本轮**不猜数字**，改成两条腿：
+        //           ① 已知的 24（闪照）继续接；
+        //           ② 10（BurnVideo 候选）也接，命中与否全靠日志 `snap-probe` 判定；
+        //           ③ 两者都按「解密后 URL 长什么样」决定最终 messageType：
+        //              视频特征（.mp4/.m3u8/mp4/video/cover）→ 5（Video），否则 → 2（Image）。
+        case 24:
+        case 10: {
+            NSString *plain = nil;
+            @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:pkg.contents]; } @catch (__unused NSException *e) {}
+            if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = pkg.contents;
+
+            NSString *lower = [plain lowercaseString];
+            BOOL looksVideo =
+                [lower containsString:@".mp4"] || [lower containsString:@".m3u8"] ||
+                [lower containsString:@".mov"] || [lower containsString:@"mp4"] ||
+                [lower containsString:@"video"] || [lower containsString:@"_vd"] ||
+                [lower containsString:@"cover"];
+
+            NSLog(@"[BLUEDHOOK] snap-probe inType=%llu plain=%@ -> %@", pkg.messageType, plain,
+                  looksVideo ? @"Video(5)" : @"Image(2)");
+
+            pkg.messageType = looksVideo ? 5 : 2;
+            pkg.contents    = plain;
+            pkg.msgExtra    = @{@"BLUEDHOOK_IS_SNAPIMG": @1,
+                                @"BLUEDHOOK_SNAP_IS_VIDEO": @(looksVideo ? 1 : 0)};
             break;
         }
 
@@ -219,11 +244,26 @@
           [msg.msgExtra objectForKey:@"BLUEDHOOK_IS_SNAPIMG"],
           [msg.msgExtra objectForKey:@"BLUED_HOOK_IS_RECALLED"]);
 
-    // 历史消息中未被处理的闪照（type==24）→ 实时转换
-    if (msg.type == 24) {
-        msg.type    = 2;
-        msg.content = [objc_getClass("BDEncrypt") decryptVideoUrl:msg.content];
-        msg.msgExtra = @{@"BLUEDHOOK_IS_SNAPIMG": @1};
+    // 历史消息里未被处理的闪照 / 闪视频（type 24 或 10）→ 实时转换（与推送段同一套分流）
+    if (msg.type == 24 || msg.type == 10) {
+        NSString *plain = nil;
+        @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:msg.content]; } @catch (__unused NSException *e) {}
+        if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = msg.content;
+
+        NSString *lower = [plain lowercaseString];
+        BOOL looksVideo =
+            [lower containsString:@".mp4"] || [lower containsString:@".m3u8"] ||
+            [lower containsString:@".mov"] || [lower containsString:@"mp4"] ||
+            [lower containsString:@"video"] || [lower containsString:@"_vd"] ||
+            [lower containsString:@"cover"];
+
+        NSLog(@"[BLUEDHOOK] snap-probe(render) inType=%llu plain=%@ -> %@",
+              msg.type, plain, looksVideo ? @"Video(5)" : @"Image(2)");
+
+        msg.type     = looksVideo ? 5 : 2;
+        msg.content  = plain;
+        msg.msgExtra = @{@"BLUEDHOOK_IS_SNAPIMG": @1,
+                         @"BLUEDHOOK_SNAP_IS_VIDEO": @(looksVideo ? 1 : 0)};
         GJIMSessionService *svc = [objc_getClass("GJIMSessionService") sharedInstance];
         [svc updateMessage:msg];
         return cv;

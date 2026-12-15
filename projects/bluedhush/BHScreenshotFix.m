@@ -1,5 +1,5 @@
 //
-//  BHScreenshotFix.m — 解除截图保护（build 076ALBUMCITY10）
+//  BHScreenshotFix.m — 解除截图保护（build 076ALBUMCITY12）
 //
 //  原版注册表截图保护锚点：BDSecurityView -secure_updateSecure:（宿主 imp 0x101a3099c）
 //  宿主实据（本轮反汇编）：
@@ -67,7 +67,7 @@ static void sf_updateSecure(id self, SEL _cmd, BOOL secure) {
     if (BHSwitchEnabled(BHKeyScreenshotOff)) {
         gSF_updN++;
         if (gSF_updN <= 10 || (gSF_updN % 300) == 0) {
-            BHLog(@"[BHScreenshot] tag=076ALBUMCITY10 updateSecure blocked n=%lu secure=%d cls=%@",
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 updateSecure blocked n=%lu secure=%d cls=%@",
                   gSF_updN, secure ? 1 : 0, NSStringFromClass([self class]));
         }
         return;   // 不启用安全层
@@ -84,7 +84,7 @@ static id sf_hackView(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyScreenshotOff)) {
         gSF_hackN++;
         if (gSF_hackN <= 5) {
-            BHLog(@"[BHScreenshot] tag=076ALBUMCITY10 hackView nil n=%lu", gSF_hackN);
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 hackView nil n=%lu", gSF_hackN);
         }
         return nil;
     }
@@ -95,18 +95,96 @@ static id sf_hackView(id self, SEL _cmd) {
 
 static void (*gSFOrigAddSubview)(id, SEL, id) = NULL;
 
+// 076ALBUMCITY12 §1【误伤修复 · 实据】
+//   宿主 -[BDSecurityView secure_addSubview:]（imp 0x101a30890）反汇编（/tmp/resolve_calls.py 逐条解出）：
+//     mHackView → setFrame(bounds)
+//     mWeakContent → setFrame(bounds)
+//     [v isEqual: mWeakContent] → 是：mHackView.subviews.firstObject → setUserInteractionEnabled:NO
+//                                     → setMWeakContent:（换新内容）
+//                                否：→ addSubview:
+//   即：**这个方法是内容视图的唯一入口**，宿主把消息里的图片/视频视图从这里加进来。
+//   EXP6 把它整条吞掉（直接 return），内容视图永远加不进去 → 私聊图片/视频"点不了"。
+//   修法：只拦真正的遮挡层（mHackView 本身 / 类名含 Hack|Shield|Mask|Protect 的视图），其余原样转发。
+static BOOL sf_isHackLayer(id self, id v) {
+    if (!v) return NO;
+    @try {
+        if ([self respondsToSelector:NSSelectorFromString(@"mHackView")]) {
+            id h = [self valueForKey:@"mHackView"];
+            if (h && h == v) return YES;
+        }
+    } @catch (__unused NSException *e) {}
+    NSString *cn = NSStringFromClass([v class]);
+    if (cn.length &&
+        (NSNotFound != [cn rangeOfString:@"Hack"].location ||
+         NSNotFound != [cn rangeOfString:@"Shield"].location ||
+         NSNotFound != [cn rangeOfString:@"Protect"].location ||
+         NSNotFound != [cn rangeOfString:@"Mask"].location)) {
+        return YES;
+    }
+    return NO;
+}
+
 static void sf_addSubview(id self, SEL _cmd, id v) {
-    if (BHSwitchEnabled(BHKeyScreenshotOff)) {
-        BHLog(@"[BHScreenshot] tag=076ALBUMCITY10 addSubview skipped cls=%@", v ? NSStringFromClass([v class]) : @"(nil)");
+    if (BHSwitchEnabled(BHKeyScreenshotOff) && sf_isHackLayer(self, v)) {
+        gSF_hackN++;
+        if (gSF_hackN <= 10) {
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 addSubview blocked(hack) cls=%@ n=%lu",
+                  v ? NSStringFromClass([v class]) : @"(nil)", gSF_hackN);
+        }
         return;
     }
+    // 其余（内容视图）照常加，不能吞——吞掉就是"点不了"
     if (gSFOrigAddSubview) gSFOrigAddSubview(self, _cmd, v);
 }
 
 #pragma mark - 安装
 
+
+#pragma mark - ④ 私聊禁截图 / 禁录像解禁（076ALBUMCITY12 §2）
+
+// 实据（宿主 7.50.3）：
+//   -[BDMessageViewController is_prohibit_chat_screenshot]   q16@0:8  imp 0x10038533c
+//     反汇编：adrp/ldrsw x8,[global+0x7cc]; ldr x0,[x0,x8]; ret —— 纯 ivar getter，返回 long，非 0 = 禁止
+//   -[BDChatProtectionManager is_prohibit_chat_screenshot]   q16@0:8  imp 0x10077f2b0（同族改写）
+//   -[BDMessageViewController screenDidCapture:]  (0x10034bdd4) 先读 self.is_prohibit_…，再用
+//       UIScreen.isCaptured 判录屏 —— 所以这个 getter 恒 0，截图与录屏两条检测一起失效
+//   -[BDMessageViewController userDidTakeScreenshot:] (0x10034bd9c) 同样先读它
+// 原版 Hush：日志里能看到 BDChatProtectionManager_is_prohibit_chat_screenshot 被调用，
+//   但 Hush 没有对它的 replacement 登记 → 原版未解禁，本项属自研（结果文件已标注）。
+// 修法：两个 getter 门控开时恒返 0。
+
+static long (*gSFOrigChatProhibitVM)(id, SEL) = NULL;
+static long (*gSFOrigChatProhibitMgr)(id, SEL) = NULL;
+static unsigned long gSF_chatN = 0;
+
+static long sf_chatProhibitVM(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyChatScreenshotOff)) {
+        gSF_chatN++;
+        if (gSF_chatN <= 10 || (gSF_chatN % 200) == 0) {
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 chat-prohibit=0 (VM) n=%lu orig=%ld",
+                  gSF_chatN, gSFOrigChatProhibitVM ? gSFOrigChatProhibitVM(self, _cmd) : -1);
+        }
+        return 0;
+    }
+    return gSFOrigChatProhibitVM ? gSFOrigChatProhibitVM(self, _cmd) : 0;
+}
+
+static long sf_chatProhibitMgr(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyChatScreenshotOff)) return 0;
+    return gSFOrigChatProhibitMgr ? gSFOrigChatProhibitMgr(self, _cmd) : 0;
+}
+
+static void BHPrivacyFixInstall(void) {
+    BHLog(@"[BHScreenshot] install begin privacy build=076ALBUMCITY12 key=%@", BHKeyChatScreenshotOff);
+    Class vm = NSClassFromString(@"BDMessageViewController");
+    Class mgr = NSClassFromString(@"BDChatProtectionManager");
+    SFInstall(vm, @"is_prohibit_chat_screenshot", @"q@:", (IMP)sf_chatProhibitVM, (IMP *)&gSFOrigChatProhibitVM, @"chat.prohibit(VM)");
+    SFInstall(mgr, @"is_prohibit_chat_screenshot", @"q@:", (IMP)sf_chatProhibitMgr, (IMP *)&gSFOrigChatProhibitMgr, @"chat.prohibit(Mgr)");
+    BHLog(@"[BHScreenshot] install end privacy tag=076ALBUMCITY12");
+}
+
 void BHScreenshotFixInstall(void) {
-    BHLog(@"[BHScreenshot] install begin build=076ALBUMCITY10 key=%@", BHKeyScreenshotOff);
+    BHLog(@"[BHScreenshot] install begin build=076ALBUMCITY12 key=%@", BHKeyScreenshotOff);
 
     Class sec = NSClassFromString(@"BDSecurityView");
     if (!sec) {
@@ -117,5 +195,6 @@ void BHScreenshotFixInstall(void) {
     SFInstall(sec, @"mHackView", @"@16@0:8", (IMP)sf_hackView, (IMP *)&gSFOrigHackView, @"shot.mHackView");
     SFInstall(sec, @"secure_addSubview:", @"v@:@", (IMP)sf_addSubview, (IMP *)&gSFOrigAddSubview, @"shot.secure_addSubview");
 
-    BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY10");
+    BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY12");
+    BHPrivacyFixInstall();
 }
