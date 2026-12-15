@@ -1,5 +1,5 @@
 //
-//  BHAlbumExtra.m — 相册解锁角标 + 全局保存去水印（build 076ALBUMCITY3）
+//  BHAlbumExtra.m — 相册解锁角标 + 全局保存去水印（build 076ALBUMCITY4）
 //
 //  EXP2 真机两处问题（Arue 日志实证）：
 //    ① badge 全程 locked=0 —— 角标判定读的是我们自己 hook 改写后的值（恒 1 / 恒 0 链），不是宿主原始锁状态。
@@ -7,13 +7,12 @@
 //       角标只看这个缓存（解锁改写前拿到的原值），不再调 getter。
 //    ② save.watermark.strip install sim_match=0 installed=0 —— 编码写错，hook 根本没装上。
 //       真实签名（宿主 __objc_data 方法表实读）：@48@0:8@16@24Q32d40  → 归一化 "@:@@Qd" ≠ 我写的 "@@:@@Qd"。
-//       本轮改成 "v@:@@Qd"?? 不对：返回 id → 归一化后是 "@:@@Qd"。校验写法见 ABInstallClassMethod。
+//       EXP4 干脆弃掉这条路线，改走原版保存三闸门（见 ②）。
 //
-//  ① 角标（开关随 BHSwitch_privacy_album）：主页照片行下方「隐私相册 🔓」蓝色小标签，
+//  ① 角标（开关随 BHSwitch_privacy_album）：照片行下方**单个**居中「隐私相册 🔓」蓝色小标签（EXP4：不再每张一个），
 //     只在宿主原始 islock != 0 时显示（无锁不显示）；不再有全屏弹窗。
-//  ② 全局保存去水印（BHSwitch_save_no_watermark）：钩 +[UIImage bd_imageWithWaterImage:waterText:position:waterRatio:]，
+//  ② 全局保存去水印（BHSwitch_save_no_watermark）：走原版保存三闸门（is_open_pic_ban_save / album_ban_save / feed_pic_ban_save），开时恒返 0/NO。
 //     开关开直接返回原图 → 覆盖所有走水印合成的保存路径。
-//
 #import "BHAlbumExtra.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
@@ -70,48 +69,29 @@ static void ABInstall(Class cls, NSString *selName, NSString *expect, IMP repl, 
     BHLog(@"[BHAlbumExtra] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
 }
 
-// 类方法安装：签名归一化后再比
-static void ABInstallClassMethod(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
-    if (!cls) { BHLog(@"[BHAlbumExtra] install %@ installed=0 reason=class absent", label); return; }
-    SEL sel = NSSelectorFromString(selName);
-    Method m = class_getClassMethod(cls, sel);
-    const char *enc = m ? method_getTypeEncoding(m) : NULL;
-    NSString *na = ABNorm(enc), *ne = ABNorm([expect UTF8String]);
-    BOOL sim = (na && ne && [na isEqualToString:ne]);
-    BHLog(@"[BHAlbumExtra] probe %@ classmethod=%d enc=%@ norm=%@ expectNorm=%@ sim=%d",
-          label, m ? 1 : 0, enc ? @(enc) : @"(null)", na ?: @"(null)", ne ?: @"(null)", sim ? 1 : 0);
-    if (!m || !sim) {
-        // 类方法找不到时退回实例方法（宿主可能把它声明成实例方法）
-        Method mi = class_getInstanceMethod(cls, sel);
-        const char *enci = mi ? method_getTypeEncoding(mi) : NULL;
-        NSString *nai = ABNorm(enci);
-        BOOL simi = (nai && ne && [nai isEqualToString:ne]);
-        BHLog(@"[BHAlbumExtra] probe %@ instanceMethod=%d enc=%@ norm=%@ sim=%d",
-              label, mi ? 1 : 0, enci ? @(enci) : @"(null)", nai ?: @"(null)", simi ? 1 : 0);
-        if (mi && simi) {
-            IMP cur = method_getImplementation(mi);
-            if (orig && *orig == NULL) *orig = cur;
-            method_setImplementation(mi, repl);
-            BHLog(@"[BHAlbumExtra] install %@ (instance) actual=%s installed=1 orig=%p", label, enci, (void *)cur);
-            return;
-        }
-        BHLog(@"[BHAlbumExtra] install %@ installed=0 (signature mismatch, see probe lines)", label);
-        return;
-    }
-    IMP cur = method_getImplementation(m);
-    if (orig && *orig == NULL) *orig = cur;
-    method_setImplementation(m, repl);
-    BHLog(@"[BHAlbumExtra] install %@ expected=%@ actual=%s sim_match=1 installed=1 orig=%p", label, expect, enc, (void *)cur);
-}
-
 #pragma mark - ① 相册角标
 
 #define AB_BADGE_TAG 0x7E31002
 
 static unsigned long gAB_badgeN = 0;
 
+// EXP4 §1：只保留**一个**角标 —— 挂在照片行容器（cell 的父视图）居中下方，
+// 不再给每张照片 cell 各挂一个。
+static UIView *gABBadgeHost = nil;
+
 static void ABUpdateBadge(UIView *cell, BOOL locked) {
-    UILabel *badge = (UILabel *)[cell viewWithTag:AB_BADGE_TAG];
+    UIView *host = cell.superview ?: cell;
+    UILabel *badge = (UILabel *)[host viewWithTag:AB_BADGE_TAG];
+    if (host != gABBadgeHost) {
+        // 换了容器：把旧的摘掉，保证全局只有一个
+        if (gABBadgeHost) {
+            UIView *old = [gABBadgeHost viewWithTag:AB_BADGE_TAG];
+            if (old) [old removeFromSuperview];
+        }
+        if (badge) [badge removeFromSuperview];
+        badge = nil;
+        gABBadgeHost = host;
+    }
     if (!locked) {
         if (badge) badge.hidden = YES;
         return;
@@ -127,24 +107,29 @@ static void ABUpdateBadge(UIView *cell, BOOL locked) {
         badge.layer.cornerRadius = 6.0;
         badge.layer.masksToBounds = YES;
         badge.userInteractionEnabled = NO;
-        [cell addSubview:badge];
+        [host addSubview:badge];
     }
     badge.hidden = NO;
-    [cell bringSubviewToFront:badge];
+    [host bringSubviewToFront:badge];
 
+    // 居中放在照片行容器底部
     UIView *cover = nil;
     @try {
         SEL c = NSSelectorFromString(@"pictureImageView");
         if ([cell respondsToSelector:c]) cover = ((id (*)(id, SEL))objc_msgSend)(cell, c);
     } @catch (__unused NSException *e) {}
-    CGFloat x = 6.0, w = 84.0, h = 14.0, y;
-    if (cover) {
+    CGFloat w = 84.0, h = 14.0;
+    CGFloat y;
+    if (cover && cover.superview == host) {
         y = CGRectGetMaxY(cover.frame) + 2.0;
-        if (cell.bounds.size.height > 0 && y + h > cell.bounds.size.height) y = cell.bounds.size.height - h - 1.0;
+    } else if (cover) {
+        CGRect f = [cover convertRect:cover.bounds toView:host];
+        y = CGRectGetMaxY(f) + 2.0;
     } else {
-        y = cell.bounds.size.height - h - 2.0;
+        y = host.bounds.size.height - h - 2.0;
     }
-    badge.frame = CGRectMake(x, y, w, h);
+    if (host.bounds.size.height > 0 && y + h > host.bounds.size.height) y = host.bounds.size.height - h - 1.0;
+    badge.frame = CGRectMake((host.bounds.size.width - w) / 2.0, y, w, h);
 }
 
 static void (*gABOrigSetUserAlbum)(id, SEL, id, BOOL) = NULL;
@@ -161,41 +146,75 @@ static void ab_homeAlbumSetUserAlbum(id self, SEL _cmd, id album, BOOL isSelf) {
     ABUpdateBadge((UIView *)self, locked);
     gAB_badgeN++;
     if (gAB_badgeN <= 20 || (gAB_badgeN % 60) == 0) {
-        BHLog(@"[BHAlbumExtra] badge tag=076ALBUMCITY3 n=%lu rawLock=%ld locked=%d album=%@",
+        BHLog(@"[BHAlbumExtra] badge tag=076ALBUMCITY4 n=%lu rawLock=%ld locked=%d album=%@",
               gAB_badgeN, (long)gABRawLock, locked ? 1 : 0,
               album ? NSStringFromClass([album class]) : @"(nil)");
     }
 }
 
-#pragma mark - ② 全局去水印
+#pragma mark - ② 全局保存去水印（原版三闸门路线）
 
-// +[UIImage bd_imageWithWaterImage:waterText:position:waterRatio:]  编码 @48@0:8@16@24Q32d40
-static id (*gABOrigWaterImage)(id, SEL, id, id, unsigned long, double) = NULL;
-static unsigned long gAB_wmN = 0;
+// EXP4 §2：删掉 bd_imageWithWaterImage 猜 selector 路线，改走原版保存三闸门：
+//   BDGlobalConfig  -is_open_pic_ban_save        （0x10011bd50，原版读 switch_watermark）
+//   BDPhotoBrowserBasicCell -album_ban_save      （0x10040f40c）
+//   BDPhotoBrowserBasicCell -feed_pic_ban_save   （0x10040f42c）
+// 原版行为（results/task-048-img-d.md，DIRECT 级）：闸门开 → 恒返 0 / NO，保存直接放行。
+// 本工程把闸门挂到「去水印」开关（BHSwitch_save_no_watermark）上。
 
-static id ab_waterImage(id self, SEL _cmd, id image, id text, unsigned long position, double ratio) {
+static BOOL   (*gABOrigOpenBan)(id, SEL) = NULL;
+static int    (*gABOrigAlbumBan)(id, SEL) = NULL;
+static int    (*gABOrigFeedBan)(id, SEL) = NULL;
+static unsigned long gAB_gateN = 0;
+
+static void ABLogGate(const char *which, long origVal, long newVal) {
+    gAB_gateN++;
+    BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY4 gate=%s n=%lu orig=%ld -> %ld",
+          which, gAB_gateN, origVal, newVal);
+}
+
+static BOOL ab_isOpenPicBanSave(id self, SEL _cmd) {
+    BOOL orig = gABOrigOpenBan ? gABOrigOpenBan(self, _cmd) : NO;
     if (BHSwitchEnabled(BHKeySaveNoWatermark)) {
-        gAB_wmN++;
-        BHLog(@"[BHAlbumExtra] watermark tag=076ALBUMCITY3 n=%lu bypass text=%@ pos=%lu ratio=%.2f",
-              gAB_wmN, text ?: @"(nil)", (unsigned long)position, ratio);
-        return image ?: (gABOrigWaterImage ? gABOrigWaterImage(self, _cmd, image, text, position, ratio) : nil);
+        ABLogGate("is_open_pic_ban_save", orig ? 1 : 0, 0);
+        return NO;
     }
-    return gABOrigWaterImage ? gABOrigWaterImage(self, _cmd, image, text, position, ratio) : image;
+    return orig;
+}
+
+static int ab_albumBanSave(id self, SEL _cmd) {
+    int orig = gABOrigAlbumBan ? gABOrigAlbumBan(self, _cmd) : 0;
+    if (BHSwitchEnabled(BHKeySaveNoWatermark)) {
+        ABLogGate("album_ban_save", orig, 0);
+        return 0;
+    }
+    return orig;
+}
+
+static int ab_feedPicBanSave(id self, SEL _cmd) {
+    int orig = gABOrigFeedBan ? gABOrigFeedBan(self, _cmd) : 0;
+    if (BHSwitchEnabled(BHKeySaveNoWatermark)) {
+        ABLogGate("feed_pic_ban_save", orig, 0);
+        return 0;
+    }
+    return orig;
 }
 
 #pragma mark - 安装
 
 void BHAlbumExtraInstall(void) {
-    BHLog(@"[BHAlbumExtra] install begin build=076ALBUMCITY3 albumKey=%@ wmKey=%@",
+    BHLog(@"[BHAlbumExtra] install begin build=076ALBUMCITY4 albumKey=%@ wmKey=%@",
           BHKeyPrivacyAlbum, BHKeySaveNoWatermark);
 
     Class cell = NSClassFromString(@"BDHomePageAlbumCell");
     ABInstall(cell, @"setUserAlbum:isSelf:", @"v@:@B",
               (IMP)ab_homeAlbumSetUserAlbum, (IMP *)&gABOrigSetUserAlbum, @"album.badge.homePageAlbumCell");
 
-    Class img = objc_getClass("UIImage");
-    ABInstallClassMethod(img, @"bd_imageWithWaterImage:waterText:position:waterRatio:", @"@:@@Qd",
-                         (IMP)ab_waterImage, (IMP *)&gABOrigWaterImage, @"save.watermark.strip");
+    // EXP4 §2：原版三闸门（类名/编码按 objc_meta 实读）
+    Class cfg = NSClassFromString(@"BDGlobalConfig");
+    ABInstall(cfg, @"is_open_pic_ban_save", @"B@:", (IMP)ab_isOpenPicBanSave, (IMP *)&gABOrigOpenBan, @"save.gate.is_open_pic_ban_save");
+    Class pbCell = NSClassFromString(@"BDPhotoBrowserBasicCell");
+    ABInstall(pbCell, @"album_ban_save", @"i16@0:8", (IMP)ab_albumBanSave, (IMP *)&gABOrigAlbumBan, @"save.gate.album_ban_save");
+    ABInstall(pbCell, @"feed_pic_ban_save", @"i16@0:8", (IMP)ab_feedPicBanSave, (IMP *)&gABOrigFeedBan, @"save.gate.feed_pic_ban_save");
 
-    BHLog(@"[BHAlbumExtra] install end tag=076ALBUMCITY3");
+    BHLog(@"[BHAlbumExtra] install end tag=076ALBUMCITY4");
 }
