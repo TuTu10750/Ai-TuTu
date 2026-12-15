@@ -132,13 +132,15 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = self.titleText;
+    // 076ALBUMCITY15：照截图——左「选择位置」（返回）、右「清除」
     self.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"取消" style:UIBarButtonItemStylePlain
+        [[UIBarButtonItem alloc] initWithTitle:@"选择位置" style:UIBarButtonItemStylePlain
                                         target:self action:@selector(closeTapped)];
     self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"清空" style:UIBarButtonItemStylePlain
+        [[UIBarButtonItem alloc] initWithTitle:@"清除" style:UIBarButtonItemStylePlain
                                         target:self action:@selector(clearTapped)];
     self.tableView.tableFooterView = [UIView new];
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 16, 0, 16);
 }
 - (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)clearTapped {
@@ -147,7 +149,21 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     BHLog(@"[BHVLoc] list cleared key=%@", self.storeKey);
 }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
-    return bhv_list(self.storeKey).count;
+    NSInteger n = bhv_list(self.storeKey).count;
+    if (n == 0) {
+        UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, tv.bounds.size.width, 90)];
+        empty.numberOfLines = 3;
+        empty.textAlignment = NSTextAlignmentCenter;
+        empty.font = [UIFont systemFontOfSize:13];
+        empty.textColor = [UIColor secondaryLabelColor];
+        empty.text = [self.storeKey isEqualToString:@"BHVLocFavorites"]
+            ? @"还没有收藏的坐标\n（在选点页点左上角「收藏」即可加入）"
+            : @"还没有保存的位置\n（点「确认位置」后自动存进历史）";
+        tv.backgroundView = empty;
+    } else {
+        tv.backgroundView = nil;
+    }
+    return n;
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"c"];
@@ -227,24 +243,32 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
     // 搜索框
     self.search = [[UISearchBar alloc] initWithFrame:CGRectMake(8, topPad + 6, W - 16, 44)];
-    self.search.placeholder = @"搜索地址";
+    self.search.placeholder = @"搜索地址或地点";
     self.search.delegate = self;
     [self.view addSubview:self.search];
 
-    // 四钮
+    // 四钮（076ALBUMCITY15：照截图做成一个圆角胶囊容器，四等分）
     CGFloat y0 = topPad + 54;
-    CGFloat bw = (W - 8 * 5) / 4.0;
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(16, y0, W - 32, 36)];
+    pill.layer.cornerRadius = 18;
+    pill.layer.borderWidth = 1.0;
+    pill.layer.borderColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.35].CGColor;
+    pill.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.06];
+    [self.view addSubview:pill];
+    CGFloat bw = (W - 32) / 4.0;
     NSArray *titles = @[ @"输入位置", @"输入海拔", @"历史记录", @"收藏夹" ];
     for (int i = 0; i < 4; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(8 + i * (bw + 8), y0, bw, 34);
+        b.frame = CGRectMake(i * bw, 3, bw, 30);
         [b setTitle:titles[i] forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-        b.backgroundColor = [UIColor secondarySystemBackgroundColor];
-        b.layer.cornerRadius = 8;
         b.tag = 100 + i;
+        if (i == 0) {   // 截图里第一项是选中态（浅底）
+            b.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
+            b.layer.cornerRadius = 13;
+        }
         [b addTarget:self action:@selector(quickTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [self.view addSubview:b];
+        [pill addSubview:b];
     }
 
     // 地图
@@ -261,19 +285,22 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
     // 信息卡（左上浮层）
     self.infoCard = [[UIView alloc] initWithFrame:CGRectMake(10, mapY + 10, W - 20, 96)];
-    self.infoCard.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.62];
-    self.infoCard.layer.cornerRadius = 10;
+    // 076ALBUMCITY15：照截图改成浅色圆角卡（原来是黑色半透明）
+    self.infoCard.backgroundColor = [[UIColor systemBackgroundColor] colorWithAlphaComponent:0.92];
+    self.infoCard.layer.cornerRadius = 8;
+    self.infoCard.layer.borderWidth = 1.0;
+    self.infoCard.layer.borderColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.35].CGColor;
     self.infoCard.userInteractionEnabled = NO;
     [self.view addSubview:self.infoCard];
 
-    self.nameLabel  = [self labelIn:self.infoCard y:8  size:14 bold:YES];
-    self.coordLabel = [self labelIn:self.infoCard y:28 size:12 bold:NO];
-    self.altLabel   = [self labelIn:self.infoCard y:48 size:12 bold:NO];
-    self.addrLabel  = [self labelIn:self.infoCard y:68 size:12 bold:NO];
-    self.nameLabel.text  = @"位置：未选择";
-    self.coordLabel.text = @"坐标：-";
-    self.altLabel.text   = @"海拔：-";
-    self.addrLabel.text  = @"地址：-";
+    // 截图三行：位置: lat, lng ／ 海拔: x.xx 米 ／ 地址
+    self.nameLabel  = [self labelIn:self.infoCard y:6  size:17 bold:YES dark:YES];
+    self.altLabel   = [self labelIn:self.infoCard y:30 size:12 bold:NO  dark:NO];
+    self.addrLabel  = [self labelIn:self.infoCard y:50 size:12 bold:NO  dark:NO];
+    self.coordLabel = nil;
+    self.nameLabel.text  = @"位置: -";
+    self.altLabel.text   = @"海拔: 0.00 米";
+    self.addrLabel.text  = @"-";
 
     // 底部：两个开关 + 确认按钮
     CGFloat by = H - bottomH;
@@ -296,6 +323,15 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     [self.altSwitch addTarget:self action:@selector(altSwitchChanged:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:self.altSwitch];
 
+    // 截图底部提示（地图与开关之间）
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, by - 40, W - 32, 34)];
+    hint.text = @"长按地图选定位置(蓝点=所选点，打开「位置模拟」即按它生效)，\n点「确认位置」存进历史";
+    hint.font = [UIFont systemFontOfSize:10.5];
+    hint.textColor = [UIColor secondaryLabelColor];
+    hint.numberOfLines = 2;
+    hint.textAlignment = NSTextAlignmentCenter;
+    [self.view addSubview:hint];
+
     UIButton *confirm = [UIButton buttonWithType:UIButtonTypeSystem];
     confirm.frame = CGRectMake(16, by + 58, W - 32, 48);
     [confirm setTitle:@"确认位置" forState:UIControlStateNormal];
@@ -317,11 +353,13 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     [self.map setRegion:MKCoordinateRegionMakeWithDistance(c, 4000, 4000) animated:NO];
 }
 
-- (UILabel *)labelIn:(UIView *)host y:(CGFloat)y size:(CGFloat)size bold:(BOOL)bold {
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, y, host.bounds.size.width - 20, 18)];
+- (UILabel *)labelIn:(UIView *)host y:(CGFloat)y size:(CGFloat)size bold:(BOOL)bold dark:(BOOL)dark {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(10, y, host.bounds.size.width - 20, 20)];
     l.font = bold ? [UIFont systemFontOfSize:size weight:UIFontWeightSemibold]
                   : [UIFont systemFontOfSize:size];
-    l.textColor = [UIColor whiteColor];
+    l.textColor = dark ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    l.numberOfLines = 1;
+    l.lineBreakMode = NSLineBreakByTruncatingTail;
     [host addSubview:l];
     return l;
 }
@@ -336,10 +374,9 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     self.pickCoord = c;
     self.hasPick = YES;
 
-    self.coordLabel.text = [NSString stringWithFormat:@"坐标：%.6f, %.6f", c.latitude, c.longitude];
+    self.nameLabel.text = [NSString stringWithFormat:@"位置: %.6f, %.6f", c.latitude, c.longitude];
     double alt = BHVLocAltitude();
-    self.altLabel.text = [NSString stringWithFormat:@"海拔：%.1f m", alt];
-    self.nameLabel.text = @"位置：选点中…";
+    self.altLabel.text = [NSString stringWithFormat:@"海拔: %.2f 米", alt];
 
     CLLocation *loc = [[CLLocation alloc] initWithLatitude:c.latitude longitude:c.longitude];
     __weak typeof(self) ws = self;
@@ -347,8 +384,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
         NSString *a = bhv_short_addr(marks);
         dispatch_async(dispatch_get_main_queue(), ^{
             ws.pickAddr = a;
-            ws.addrLabel.text = [NSString stringWithFormat:@"地址：%@", a.length ? a : @"-"];
-            ws.nameLabel.text = [NSString stringWithFormat:@"位置：%@", a.length ? a : @"自定义点"];
+            ws.addrLabel.text = a.length ? a : @"-";
             BHLog(@"[BHVLoc] reverse geocode lat=%.6f lng=%.6f addr=%@", c.latitude, c.longitude, a);
         });
     }];
@@ -368,8 +404,8 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     NSInteger i = b.tag - 100;
     if (i == 0) [self askManualLocation];
     else if (i == 1) [self askManualAltitude];
-    else if (i == 2) [self showList:kHistKey title:@"历史记录"];
-    else [self showList:kFavKey title:@"收藏夹"];
+    else if (i == 2) [self showList:kHistKey title:@"已保存的位置"];
+    else [self showList:kFavKey title:@"坐标收藏夹"];
 }
 
 - (void)showList:(NSString *)key title:(NSString *)t {
@@ -388,25 +424,25 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 }
 
 - (void)askManualLocation {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"输入位置"
-                                                               message:@"填写纬度 / 经度"
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"手动输入位置"
+                                                               message:@"请输入纬度和经度（例如: 39.9042, 116.4074）"
                                                         preferredStyle:UIAlertControllerStyleAlert];
     double la = 0, ln = 0;
     BHVLocGetTarget(&la, &ln);
     if (!BHVLocHasTarget()) { la = self.pickCoord.latitude; ln = self.pickCoord.longitude; }
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"纬度 -90 ~ 90";
+        tf.placeholder = @"纬度 (-90 ~ 90)";
         tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
         tf.text = [NSString stringWithFormat:@"%.6f", la];
     }];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"经度 -180 ~ 180";
+        tf.placeholder = @"经度 (-180 ~ 180)";
         tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
         tf.text = [NSString stringWithFormat:@"%.6f", ln];
     }];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) ws = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [ac addAction:[UIAlertAction actionWithTitle:@"确认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         double vla = ac.textFields.firstObject.text.doubleValue;
         double vln = ac.textFields.lastObject.text.doubleValue;
         if (fabs(vla) > 90.0 || fabs(vln) > 180.0) {
@@ -422,20 +458,20 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 }
 
 - (void)askManualAltitude {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"输入海拔"
-                                                               message:@"单位：米"
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"手动输入海拔"
+                                                               message:@"请输入海拔高度（单位: 米）"
                                                         preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.placeholder = @"海拔（米）";
         tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-        tf.text = [NSString stringWithFormat:@"%.1f", BHVLocAltitude()];
+        tf.text = [NSString stringWithFormat:@"%.2f", BHVLocAltitude()];
     }];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) ws = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [ac addAction:[UIAlertAction actionWithTitle:@"确认" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         double v = ac.textFields.firstObject.text.doubleValue;
         BHVLocSetAltitude(v);
-        ws.altLabel.text = [NSString stringWithFormat:@"海拔：%.1f m", v];
+        ws.altLabel.text = [NSString stringWithFormat:@"海拔: %.2f 米", v];
         BHLog(@"[BHVLoc] altitude set %.1f", v);
     }]];
     [self presentViewController:ac animated:YES completion:nil];
@@ -505,8 +541,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
             [ws dropPin:c];
             ws.pickName = q;
             ws.pickAddr = a;
-            ws.nameLabel.text = [NSString stringWithFormat:@"位置：%@", q];
-            ws.addrLabel.text = [NSString stringWithFormat:@"地址：%@", a];
+            ws.addrLabel.text = a.length ? a : q;
         });
     }];
 }

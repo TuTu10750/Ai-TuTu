@@ -1,5 +1,6 @@
 // BHOverlay.m — 066 无大圆盘自由漂浮面板
 // 入口球 56pt 可拖；点开后 4 颗分类球全屏自由漂；点分类球开功能环；收子面板球弹飞、功能球追着吸回；点空白 4 球飞回入口球。
+#import "BHVLocPanel.h"
 #import "BHVirtualLocation.h"
 #import "BHOverlay.h"
 #import "BHSettings.h"
@@ -1085,47 +1086,6 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     return vc;
 }
 
-- (void)vlocAskTarget {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"虚拟定位设点"
-                                                               message:@"输入纬度 / 经度（例如 31.2304 / 121.4737）"
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    double curLat = 0, curLng = 0;
-    BHVLocGetTarget(&curLat, &curLng);
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"纬度 -90 ~ 90";
-        tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-        if (BHVLocHasTarget()) tf.text = [NSString stringWithFormat:@"%.6f", curLat];
-    }];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"经度 -180 ~ 180";
-        tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-        if (BHVLocHasTarget()) tf.text = [NSString stringWithFormat:@"%.6f", curLng];
-    }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        BHVLocClearTarget();
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *ls = ac.textFields.firstObject.text ?: @"";
-        NSString *gs = ac.textFields.lastObject.text ?: @"";
-        double lat = ls.doubleValue, lng = gs.doubleValue;
-        if (fabs(lat) > 90.0 || fabs(lng) > 180.0 ||
-            (fabs(lat) < 0.000001 && fabs(lng) < 0.000001)) {
-            BHLog(@"[BHVLoc] reject invalid lat=%.6f lng=%.6f", lat, lng);
-            UIAlertController *bad = [UIAlertController alertControllerWithTitle:@"坐标无效"
-                                                                          message:@"纬度须在 -90~90、经度在 -180~180，且不能是 0,0"
-                                                                   preferredStyle:UIAlertControllerStyleAlert];
-            [bad addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-            UIViewController *top = [self vlocTopVC];
-            if (top) [top presentViewController:bad animated:YES completion:nil];
-            return;
-        }
-        BHVLocSetTarget(lat, lng);
-    }]];
-    UIViewController *top = [self vlocTopVC];
-    if (top) [top presentViewController:ac animated:YES completion:nil];
-    else BHLog(@"[BHVLoc] no top VC to present");
-}
 
 - (void)funcTapped:(BHFuncButton *)btn {
     if (_closingSub || _closingAll) return;
@@ -1145,10 +1105,12 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     btn.on = now;
     [btn bump];
 
-    // 076ALBUMCITY13：虚拟定位——开启时弹设点框（输入纬度/经度）
+    // 076ALBUMCITY15：点「虚拟」不再弹 EXP13 的简单填写框（那是临时入口），
+    // 直接打开原版地图面板（选择位置）。开关本身的开启/关闭弹窗由 BHVLocBarToggle 负责，
+    // 这里只负责把用户带到面板。
     if ([btn.key isEqualToString:BHKeyVirtualLocation]) {
-        BHLog(@"vloc: switch=%@ target=%@", now ? @"on" : @"off", BHVLocTargetText());
-        if (now) [self vlocAskTarget];
+        BHLog(@"vloc: switch=%@ target=%@ -> open panel", now ? @"on" : @"off", BHVLocTargetText());
+        BHVLocPanelShow();
     }
 
     if ([btn.key isEqualToString:BHKeyTouchTrail]) {
