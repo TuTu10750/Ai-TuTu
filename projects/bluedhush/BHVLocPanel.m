@@ -212,6 +212,13 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 @property (nonatomic, strong) CLGeocoder *geocoder;
 @property (nonatomic, strong) MKLocalSearch *search2;   // 不用，保留占位
 @property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIView *titleBar;
+@property (nonatomic, strong) UIView *pill;
+@property (nonatomic, strong) UILabel *hintLabel;
+@property (nonatomic, strong) UIButton *confirmBtn;
+@property (nonatomic, strong) UILabel *locTitle;
+@property (nonatomic, strong) UILabel *altTitle;
+@property (nonatomic, assign) CGSize lastLayoutSize;
 @end
 
 @implementation BHVLocPanelVC
@@ -243,6 +250,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     CGFloat cardW = W - cardX * 2;
     CGFloat cardH = H - cardY - botInset - 14;
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, cardY, cardW, cardH)];
+    /* frame 由 layoutCardForce 统一设置 */
     card.backgroundColor = [UIColor systemBackgroundColor];
     card.layer.cornerRadius = 16;
     card.clipsToBounds = YES;
@@ -259,6 +267,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
     // ===== 标题栏 44 =====
     UIView *titleBar = [[UIView alloc] initWithFrame:CGRectMake(0, y, cw, 44)];
+    self.titleBar = titleBar;
     [card addSubview:titleBar];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, cw, 44)];
     title.text = @"选择位置";
@@ -271,6 +280,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     fav.frame = CGRectMake(8, 0, 64, 44);
     [fav setTitle:@"收藏" forState:UIControlStateNormal];
     fav.titleLabel.font = [UIFont systemFontOfSize:16];
+    fav.tag = 7001;
     [fav addTarget:self action:@selector(favTapped) forControlEvents:UIControlEventTouchUpInside];
     [titleBar addSubview:fav];
 
@@ -278,10 +288,12 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     cancel.frame = CGRectMake(cw - 72, 0, 64, 44);
     [cancel setTitle:@"取消" forState:UIControlStateNormal];
     cancel.titleLabel.font = [UIFont systemFontOfSize:16];
+    cancel.tag = 7002;
     [cancel addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [titleBar addSubview:cancel];
 
     UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 43.5, cw, 0.5)];
+    line.tag = 7003;
     line.backgroundColor = [UIColor separatorColor];
     [titleBar addSubview:line];
     y += 44;
@@ -301,6 +313,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     pill.layer.borderWidth = 1.0;
     pill.layer.borderColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.35].CGColor;
     pill.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.06];
+    self.pill = pill;
     [card addSubview:pill];
     CGFloat bw = (cw - 20) / 4.0;
     NSArray *titles = @[ @"输入位置", @"输入海拔", @"历史记录", @"收藏夹" ];
@@ -359,11 +372,13 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     hint.textColor = [UIColor secondaryLabelColor];
     hint.numberOfLines = 2;
     hint.textAlignment = NSTextAlignmentCenter;
+    self.hintLabel = hint;
     [card addSubview:hint];
 
     // ===== 底部两开关 + 确认按钮 =====
     CGFloat by = ch - bottomH + 2;
     UILabel *l1 = [[UILabel alloc] initWithFrame:CGRectMake(14, by, 78, 32)];
+    self.locTitle = l1;
     l1.text = @"位置模拟";
     l1.font = [UIFont systemFontOfSize:15];
     [card addSubview:l1];
@@ -372,7 +387,8 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     [self.locSwitch addTarget:self action:@selector(locSwitchChanged:) forControlEvents:UIControlEventValueChanged];
     [card addSubview:self.locSwitch];
 
-    UILabel *l2 = [[UILabel alloc] initWithFrame:CGRectMake(cw - 14 - 78, by, 78, 32)];
+    UILabel *l2 = [[UILabel alloc] initWithFrame:CGRectMake(cw - 14 - 51 - 6 - 74, by, 74, 32)];
+    self.altTitle = l2;
     l2.text = @"海拔模拟";
     l2.font = [UIFont systemFontOfSize:15];
     l2.textAlignment = NSTextAlignmentRight;
@@ -390,6 +406,7 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     confirm.backgroundColor = [UIColor systemBlueColor];
     confirm.layer.cornerRadius = 10;
     [confirm addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.confirmBtn = confirm;
     [card addSubview:confirm];
 
     // ===== 初始地图位置 =====
@@ -402,9 +419,103 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     }
     [self.map setRegion:MKCoordinateRegionMakeWithDistance(c, 4000, 4000) animated:NO];
 
-    BHLog(@"[BHVLoc] v17 card=({%.0f},{%.0f},{%.0f},{%.0f}) map=({%.0f},{%.0f}) style=%ld",
-          card.frame.origin.x, card.frame.origin.y, card.frame.size.width, card.frame.size.height,
-          mapY, mapH, (long)self.modalPresentationStyle);
+    // viewDidLoad 阶段 safeAreaInsets 还是 0（真机日志实证 v17 card y=8 h=934 → 顶到状态栏、几乎全屏），
+    // 所以这里先按 window 的安全区兜一次，真正的排版放到 viewDidLayoutSubviews。
+    [self layoutCardForce:YES];
+}
+
+// 076ALBUMCITY18：把排版从 viewDidLoad 挪到布局阶段
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self layoutCardForce:NO];
+}
+
+- (void)layoutCardForce:(BOOL)force {
+    CGSize sz = self.view.bounds.size;
+    if (!force && CGSizeEqualToSize(sz, self.lastLayoutSize)) return;
+    self.lastLayoutSize = sz;
+
+    CGFloat W = sz.width, H = sz.height;
+    CGFloat topInset = 20, botInset = 0;
+    if ([self.view respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+        topInset = self.view.safeAreaInsets.top;
+        botInset = self.view.safeAreaInsets.bottom;
+    }
+    if (topInset < 20) {   // 仍未拿到就用状态栏高度兜底
+        UIWindow *kw = [UIApplication sharedApplication].keyWindow ?: [UIApplication sharedApplication].windows.firstObject;
+        if ([kw respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+            topInset = kw.safeAreaInsets.top;
+        }
+    }
+
+    // ===== 中等悬浮卡：不顶状态栏、四周留边、高度不超过 620 =====
+    CGFloat cardX = 20;
+    CGFloat cardW = W - cardX * 2;
+    CGFloat cardH = H - topInset - botInset - 60;   // 上下各留 ~30
+    CGFloat maxH = 620;
+    if (cardH > maxH) cardH = maxH;
+    if (cardH < 460) cardH = 460;
+    CGFloat cardY = topInset + 24;
+    if (cardY + cardH > H - botInset - 16) cardY = H - botInset - 16 - cardH;
+    if (cardY < topInset + 12) cardY = topInset + 12;
+
+    self.card.frame = CGRectMake(cardX, cardY, cardW, cardH);
+
+    CGFloat cw = cardW, ch = cardH, y = 0;
+
+    self.titleBar.frame = CGRectMake(0, y, cw, 44);
+    for (UIView *v in self.titleBar.subviews) {
+        if ([v isKindOfClass:[UILabel class]] && v.tag != 7001) {
+            v.frame = CGRectMake(0, 0, cw, 44);
+        } else if (v.tag == 7001) {          // 收藏
+            v.frame = CGRectMake(8, 0, 64, 44);
+        } else if (v.tag == 7002) {          // 取消
+            v.frame = CGRectMake(cw - 72, 0, 64, 44);
+        } else if (v.tag == 7003) {          // 分隔线
+            v.frame = CGRectMake(0, 43.5, cw, 0.5);
+        }
+    }
+    y += 44;
+
+    self.search.frame = CGRectMake(0, y, cw, 42);
+    y += 42;
+
+    self.pill.frame = CGRectMake(10, y + 2, cw - 20, 34);
+    CGFloat bw = (cw - 20) / 4.0;
+    NSInteger idx = 0;
+    for (UIView *b in self.pill.subviews) {
+        if ([b isKindOfClass:[UIButton class]]) {
+            b.frame = CGRectMake(idx * bw, 2, bw, 30);
+            idx++;
+        }
+    }
+    y += 40;
+
+    // 底部：两开关 34 + 确认 44 + 间距
+    CGFloat bottomH = 96;
+    CGFloat mapY = y + 4;
+    CGFloat mapH = ch - mapY - bottomH - 28;
+    if (mapH < 170) mapH = 170;
+
+    self.map.frame = CGRectMake(0, mapY, cw, mapH);
+    self.infoCard.frame = CGRectMake(10, mapY + 8, cw - 20, 74);
+    for (UIView *v in self.infoCard.subviews) v.frame = CGRectMake(10, v.frame.origin.y, cw - 40, v.frame.size.height);
+
+    self.hintLabel.frame = CGRectMake(8, mapY + mapH + 2, cw - 16, 24);
+
+    CGFloat by = ch - bottomH + 2;
+    self.locTitle.frame = CGRectMake(14, by, 78, 32);
+    self.locSwitch.frame = CGRectMake(94, by + 1, 51, 31);
+    // 076ALBUMCITY18：海拔模拟文字必须完整——把文字左移、switch 贴右边，两者不再重叠
+    self.altSwitch.frame = CGRectMake(cw - 14 - 51, by + 1, 51, 31);
+    self.altTitle.frame = CGRectMake(cw - 14 - 51 - 6 - 74, by, 74, 32);
+    self.confirmBtn.frame = CGRectMake(14, by + 40, cw - 28, 44);
+
+    static unsigned long sCardLog = 0;
+    if (++sCardLog <= 4) {
+        BHLog(@"[BHVLoc] v18 card=({%.0f},{%.0f},{%.0f},{%.0f}) map=({%.0f},{%.0f}) top=%.0f bot=%.0f style=%ld",
+              cardX, cardY, cardW, cardH, mapY, mapH, topInset, botInset, (long)self.modalPresentationStyle);
+    }
 }
 
 - (UILabel *)labelIn:(UIView *)host y:(CGFloat)y size:(CGFloat)size bold:(BOOL)bold dark:(BOOL)dark {
