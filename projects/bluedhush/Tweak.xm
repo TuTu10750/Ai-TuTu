@@ -406,7 +406,53 @@ static void bh_videoSetupData(id self, SEL _cmd) {
             }
         }
     } @catch (__unused NSException *e) {}
+
     if (gBHVideoOrigSetupData) gBHVideoOrigSetupData(self, _cmd);
+
+    // 076ALBUMCITY12h：orig 之后再兜一次封面
+    //   旧消息实测：msgExtra 的 cover 已经解密成功（日志 `video-cell cover fixed n=1`），
+    //   但画面仍然空 —— 说明宿主自己那次 sd_setImage 没成功（旧的一次性文件极可能已被服务端清理）。
+    //   这里手动补一次加载并**把成功/失败打出来**，用来区分：
+    //     ① 加载成功 → 之前只是时机问题；
+    //     ② 404/失败 → 服务端文件已过期，代码这边无能为力（不是插件 bug）。
+    @try {
+        id msg = [self valueForKey:@"message"];
+        id extra = msg ? [msg valueForKey:@"msgExtra"] : nil;
+        NSString *cover = [extra isKindOfClass:[NSDictionary class]] ? extra[@"videoCoverUrl"] : nil;
+        if ([cover isKindOfClass:[NSString class]] && [cover hasPrefix:@"http"] && cover.length > 8) {
+            __block UIImageView *target = nil;
+            UIView *cell = (UIView *)self;
+            NSMutableArray *stack = [NSMutableArray arrayWithObject:cell];
+            int guard = 0;
+            while (stack.count && guard++ < 300 && !target) {
+                UIView *v = stack.firstObject;
+                [stack removeObjectAtIndex:0];
+                if ([v isKindOfClass:[UIImageView class]] &&
+                    ((UIImageView *)v).image == nil &&
+                    v.bounds.size.width > 20.0 && v.bounds.size.height > 20.0) {
+                    target = (UIImageView *)v;
+                    break;
+                }
+                for (UIView *sub in v.subviews) [stack addObject:sub];
+            }
+            if (target) {
+                NSURL *u = [NSURL URLWithString:cover];
+                SEL sel = NSSelectorFromString(@"sd_setImageWithURL:completed:");
+                SEL sel1 = NSSelectorFromString(@"sd_setImageWithURL:");
+                if (u && [target respondsToSelector:sel]) {
+                    ((void (*)(id, SEL, id, id))objc_msgSend)(target, sel, u, ^(UIImage *img, NSError *err, id type, id url) {
+                        BHLog(@"[BLUEDHOOK] video-cover refetch ok=%d err=%.80@ cls=%@",
+                              img ? 1 : 0, err ? err.localizedDescription : @"-", NSStringFromClass([cell class]));
+                    });
+                } else if (u && [target respondsToSelector:sel1]) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(target, sel1, u);
+                    BHLog(@"[BLUEDHOOK] video-cover refetch fire(no-callback) cls=%@", NSStringFromClass([cell class]));
+                } else {
+                    BHLog(@"[BLUEDHOOK] video-cover refetch skip reason=no-sd cls=%@", NSStringFromClass([target class]));
+                }
+            }
+        }
+    } @catch (__unused NSException *e) {}
 }
 
 static void BHInstallVideoCoverFix(void) {
