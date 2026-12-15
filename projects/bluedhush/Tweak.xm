@@ -112,6 +112,41 @@
 - (GJIMMessageModel *)message;
 @end
 
+#ifdef __cplusplus
+extern "C" void BHLog(NSString *fmt, ...);
+#else
+extern void BHLog(NSString *fmt, ...);
+#endif
+
+// 076ALBUMCITY12c §3：视频判据（收紧版）
+//   上一版把 "cover" 和不带边界的 "video" 都当视频 → **闪照的 URL 里带 cover 就直接被判成视频**
+//   （Arue 20:04 真机反馈："收到闪照直接被判定为普通视频，永久可看"）。
+//   现在只认真正指向视频文件的特征：
+//     · 文件扩展名 .mp4 / .m4v / .mov / .m3u8 / .flv / .webm / .ts
+//     · 路径里出现 /video/ 或 _video 或 video_
+//     · 查询串里出现 video_url= / play_url=
+//   "cover"/"thumbnail"/"preview" 一律不算（那是封面图）。
+static BOOL BHSnapExtraLooksVideo(id extra) {
+    if (![extra isKindOfClass:[NSDictionary class]]) return NO;
+    if (extra[@"video_width"] || extra[@"video_height"] || extra[@"videoCoverUrl"]) return YES;
+    return NO;
+}
+
+static BOOL BHSnapLooksVideo(NSString *url) {
+    if (![url isKindOfClass:[NSString class]] || url.length == 0) return NO;
+    NSString *lower = [url lowercaseString];
+    NSArray *exts = @[@".mp4", @".m4v", @".mov", @".m3u8", @".flv", @".webm", @".ts"];
+    for (NSString *e in exts) {
+        if ([lower containsString:e]) return YES;
+    }
+    if ([lower containsString:@"/video/"]) return YES;
+    if ([lower containsString:@"_video"]) return YES;
+    if ([lower containsString:@"video_"]) return YES;
+    if ([lower containsString:@"video_url="]) return YES;
+    if ([lower containsString:@"play_url="]) return YES;
+    return NO;
+}
+
 // ============================================================
 // Hook 1 — 拦截撤回消息 / 闪照推送
 // ============================================================
@@ -124,6 +159,14 @@
     }
     NSLog(@"[BLUEDHOOK] Received push package: name: %@ type:%llu msgID:%llu from:%d content:%@",
           pkg.name, pkg.messageType, pkg.messageId, pkg.from, pkg.contents);
+    {
+        static unsigned long sPushN = 0;
+        sPushN++;
+        if (sPushN <= 240 || (sPushN % 50) == 0) {
+            BHLog(@"[BLUEDHOOK] push-all n=%lu name=%@ type=%llu content=%@ extra=%@",
+                  sPushN, pkg.name, pkg.messageType, pkg.contents, pkg.msgExtra);
+        }
+    }
 
     switch (pkg.messageType) {
 
@@ -191,15 +234,10 @@
             @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:pkg.contents]; } @catch (__unused NSException *e) {}
             if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = pkg.contents;
 
-            NSString *lower = [plain lowercaseString];
-            BOOL looksVideo =
-                [lower containsString:@".mp4"] || [lower containsString:@".m3u8"] ||
-                [lower containsString:@".mov"] || [lower containsString:@"mp4"] ||
-                [lower containsString:@"video"] || [lower containsString:@"_vd"] ||
-                [lower containsString:@"cover"];
+            BOOL looksVideo = BHSnapLooksVideo(plain) || BHSnapExtraLooksVideo(pkg.msgExtra);
 
-            NSLog(@"[BLUEDHOOK] snap-probe inType=%llu plain=%@ -> %@", pkg.messageType, plain,
-                  looksVideo ? @"Video(5)" : @"Image(2)");
+            BHLog(@"[BLUEDHOOK] snap-probe inType=%llu extra=%@ plain=%@ -> %@", pkg.messageType,
+                  pkg.msgExtra, plain, looksVideo ? @"Video(5)" : @"Image(2)");
 
             pkg.messageType = looksVideo ? 5 : 2;
             pkg.contents    = plain;
@@ -216,6 +254,41 @@
 }
 
 %end
+
+// 076ALBUMCITY12c §3b：阅后即焚 cell 只读探针
+//   实据：BDDestoryChatCell -setupData (imp 0x100b7ee98) 把 message.content 按 @"||" 切开，
+//         再从 msgExtra 读 video_width / video_height / videoCoverUrl，最后 setVideoURL:。
+//   只打日志、不改任何行为 —— 用途是确认"闪视频"的真实 content 结构与 type。
+static void (*gDestoryOrigSetupData)(id, SEL) = NULL;
+static unsigned long gDestoryN = 0;
+
+static void bh_destorySetupData(id self, SEL _cmd) {
+    if (gDestoryOrigSetupData) gDestoryOrigSetupData(self, _cmd);
+    @try {
+        gDestoryN++;
+        if (gDestoryN <= 60 || (gDestoryN % 30) == 0) {
+            id msg = [self valueForKey:@"message"];
+            id content = nil, extra = nil, type = nil;
+            @try { content = [msg valueForKey:@"content"]; } @catch (__unused NSException *e) {}
+            @try { extra = [msg valueForKey:@"msgExtra"]; } @catch (__unused NSException *e) {}
+            @try { type = [msg valueForKey:@"type"]; } @catch (__unused NSException *e) {}
+            BHLog(@"[BLUEDHOOK] destory-cell n=%lu type=%@ content=%@ extra=%@",
+                  gDestoryN, type, content, extra);
+        }
+    } @catch (__unused NSException *e) {}
+}
+
+static void BHInstallDestoryProbe(void) {
+    Class c = NSClassFromString(@"BDDestoryChatCell");
+    if (!c) { BHLog(@"[BLUEDHOOK] destory-probe installed=0 class absent"); return; }
+    SEL sel = NSSelectorFromString(@"setupData");
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) { BHLog(@"[BLUEDHOOK] destory-probe installed=0 method absent"); return; }
+    const char *enc = method_getTypeEncoding(m);
+    if (gDestoryOrigSetupData == NULL) gDestoryOrigSetupData = (void (*)(id, SEL))method_getImplementation(m);
+    method_setImplementation(m, (IMP)bh_destorySetupData);
+    BHLog(@"[BLUEDHOOK] destory-probe installed=1 enc=%s orig=%p", enc ? enc : "?", (void *)gDestoryOrigSetupData);
+}
 
 // ============================================================
 // Hook 2 — 渲染时为撤回 / 闪照消息追加提示标签
@@ -250,14 +323,9 @@
         @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:msg.content]; } @catch (__unused NSException *e) {}
         if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = msg.content;
 
-        NSString *lower = [plain lowercaseString];
-        BOOL looksVideo =
-            [lower containsString:@".mp4"] || [lower containsString:@".m3u8"] ||
-            [lower containsString:@".mov"] || [lower containsString:@"mp4"] ||
-            [lower containsString:@"video"] || [lower containsString:@"_vd"] ||
-            [lower containsString:@"cover"];
+        BOOL looksVideo = BHSnapLooksVideo(plain) || BHSnapExtraLooksVideo(msg.msgExtra);
 
-        NSLog(@"[BLUEDHOOK] snap-probe(render) inType=%llu plain=%@ -> %@",
+        BHLog(@"[BLUEDHOOK] snap-probe(render) inType=%llu plain=%@ -> %@",
               msg.type, plain, looksVideo ? @"Video(5)" : @"Image(2)");
 
         msg.type     = looksVideo ? 5 : 2;
@@ -1235,6 +1303,7 @@ void BHPhotoHiQualityInstall(void) {
         BHPhotoIndexFixInstall();
         BHPhotoSwipeFixInstall();
         BHPhotoHiQualityInstall();
+        BHInstallDestoryProbe();
     });
 }
 
