@@ -1,18 +1,19 @@
 //
-//  BHCityRemove.m — 同城页去除（build 076ALBUMCITY1）
+//  BHCityRemove.m — 同城页去除（build 076ALBUMCITY2）
 //
-//  宿主实据（静态反汇编 7.50.3）：
-//    BDNearbyBViewController -p_removeSameCityFromLocalIndexTab（0x100ae0a48）
-//      遍历 localIndexTab（BDNearbyIndexTab 数组）→ 读 default_show.integerValue
-//      → cmp #0x2 → type==2 的项 **跳过不加** → setLocalIndexTab:copy（即去掉同城 tab）
-//      → setSort:/setDefault_show: 取第一个 → scrollView setContentOffset:animated: 归位
-//    严格单 hook：只调这个方法，不额外连 setContentOffset / 手势，减少误伤。
+//  EXP1 没生效的原因（本轮静态核实，已闭合）：
+//    ① 宿主自带 BDNearbyBViewController -p_removeSameCityFromLocalIndexTab（0x100ae0a48）在 7.50.3 里
+//       **没有任何调用方**（bl 扫描 0 命中、selref 引用 0 命中）——它是死代码，钩它永远不会触发。
+//       它就算被调用也只改 localIndexTab 模型（default_show==2 的项跳过），不动页容器/宽 880/手势。
+//    ② 左滑进同城走的是分页器 BDNearbyScrollView 的 pan 手势 + setContentOffset，
+//       不经过 switchToSubpage（那是点击入口的路径），所以 EXP1 只拦 switchToSubpage 也拦不住滑。
 //
-//  另加两道兜底：
-//    ① BDNearbyMakeFriendsController -switchToSubpage: 门控开时不切页（防入口点击漏网）
-//    ② BDNearbyScrollView -setContentOffset: 门控开时把 x 钳回 0（防左滑/程序化切页）
-//  以上两道只在开关开时生效，关时全部原样透传。原版（Hush 5.19.4）此三处均 0 命中，
-//  行为参照 BluedEnhancer 2.20.3 的双保险做法（手势 + 偏移钳制），本实现以宿主自带方法为主。
+//  本轮做法（参考 BluedEnhancer 2.20.3 的双保险，但门控换成我们的开关）：
+//    ① BDNearbyScrollView -gestureRecognizerShouldBegin: 门控开时对**自家 pan 手势**返回 NO（禁左滑/右滑切页）
+//    ② BDNearbyScrollView -setContentOffset:/setContentOffset:animated: 门控开时把 x 钳回 0（挡程序化切页）
+//    ③ BDNearbyMakeFriendsController -switchToSubpage: 拦点击入口（保留 EXP1 兜底）
+//    ④ p_removeSameCityFromLocalIndexTab 仍钩（若宿主将来在别的版本里调用，一样生效）
+//  开关沿用 BHSwitch_no_samecity_ad（「去广」球里的「同城」）；关时四条全部原样透传。
 //
 #import "BHCityAlbum.h"
 #import "BHSettingsKeys.h"
@@ -55,36 +56,28 @@ static BOOL CRInstall(id clsOrName, NSString *selName, NSString *expect, IMP rep
     return YES;
 }
 
-#pragma mark - ① 主路径：调宿主自带移除方法
+#pragma mark - ① 手势：自家 pan 手势返 NO
 
-static void (*gCROrigRemove)(id, SEL) = NULL;
-static unsigned long gCR_removeN = 0;
+static BOOL (*gCROrigGestureBegin)(id, SEL, UIGestureRecognizer *) = NULL;
+static unsigned long gCR_gestN = 0;
 
-static void cr_removeSameCity(id self, SEL _cmd) {
+static BOOL cr_gestureShouldBegin(id self, SEL _cmd, UIGestureRecognizer *g) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        gCR_removeN++;
-        if (gCR_removeN <= 20 || (gCR_removeN % 60) == 0) {
-            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY1 remove n=%lu cls=%@",
-                  gCR_removeN, NSStringFromClass([self class]));
-        }
+        @try {
+            UIScrollView *sv = (UIScrollView *)self;
+            if ([g isKindOfClass:[UIPanGestureRecognizer class]] && g == sv.panGestureRecognizer) {
+                gCR_gestN++;
+                if (gCR_gestN <= 10 || (gCR_gestN % 60) == 0) {
+                    BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 gesture blocked n=%lu", gCR_gestN);
+                }
+                return NO;
+            }
+        } @catch (__unused NSException *e) {}
     }
-    // 无论门控开关，都调宿主原实现（关时它自己又不生效也无害）
-    if (gCROrigRemove) gCROrigRemove(self, _cmd);
+    return gCROrigGestureBegin ? gCROrigGestureBegin(self, _cmd, g) : YES;
 }
 
-#pragma mark - ② 兜底：不切子页
-
-static void (*gCROrigSwitchSub)(id, SEL, id) = NULL;
-
-static void cr_switchToSubpage(id self, SEL _cmd, id sender) {
-    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY1 switchToSubpage blocked cls=%@", NSStringFromClass([self class]));
-        return;
-    }
-    if (gCROrigSwitchSub) gCROrigSwitchSub(self, _cmd, sender);
-}
-
-#pragma mark - ③ 兜底：偏移 x 钳 0
+#pragma mark - ② 偏移 x 钳 0
 
 static void (*gCROrigSetOffset)(id, SEL, CGPoint) = NULL;
 static void (*gCROrigSetOffsetAnim)(id, SEL, CGPoint, BOOL) = NULL;
@@ -93,7 +86,7 @@ static unsigned long gCR_offN = 0;
 static CGPoint cr_clamp(CGPoint p) {
     gCR_offN++;
     if (gCR_offN <= 10 || (gCR_offN % 120) == 0) {
-        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY1 offset x=%.1f->0 n=%lu", p.x, gCR_offN);
+        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 offset x=%.1f->0 n=%lu", p.x, gCR_offN);
     }
     return CGPointMake(0.0, p.y);
 }
@@ -108,19 +101,49 @@ static void cr_setContentOffsetAnimated(id self, SEL _cmd, CGPoint p, BOOL a) {
     if (gCROrigSetOffsetAnim) gCROrigSetOffsetAnim(self, _cmd, out, a);
 }
 
+#pragma mark - ③ 点击入口拦
+
+static void (*gCROrigSwitchSub)(id, SEL, id) = NULL;
+
+static void cr_switchToSubpage(id self, SEL _cmd, id sender) {
+    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 switchToSubpage blocked cls=%@", NSStringFromClass([self class]));
+        return;
+    }
+    if (gCROrigSwitchSub) gCROrigSwitchSub(self, _cmd, sender);
+}
+
+#pragma mark - ④ 宿主自带移除方法（7.50.3 无调用方，留着备用）
+
+static void (*gCROrigRemove)(id, SEL) = NULL;
+static unsigned long gCR_removeN = 0;
+
+static void cr_removeSameCity(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        gCR_removeN++;
+        if (gCR_removeN <= 20 || (gCR_removeN % 60) == 0) {
+            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY2 remove n=%lu cls=%@",
+                  gCR_removeN, NSStringFromClass([self class]));
+        }
+    }
+    if (gCROrigRemove) gCROrigRemove(self, _cmd);
+}
+
 #pragma mark - 安装
 
 void BHCityRemoveInstall(void) {
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY1 cityKey=%@", BHKeyNoSameCityAd);
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY2 cityKey=%@", BHKeyNoSameCityAd);
 
-    CRInstall(@"BDNearbyBViewController", @"p_removeSameCityFromLocalIndexTab", @"v@:",
-              (IMP)cr_removeSameCity, (IMP *)&gCROrigRemove, @"city.p_removeSameCityFromLocalIndexTab");
-    CRInstall(@"BDNearbyMakeFriendsController", @"switchToSubpage:", @"v@:@",
-              (IMP)cr_switchToSubpage, (IMP *)&gCROrigSwitchSub, @"city.switchToSubpage(guard)");
+    CRInstall(@"BDNearbyScrollView", @"gestureRecognizerShouldBegin:", @"B@:@",
+              (IMP)cr_gestureShouldBegin, (IMP *)&gCROrigGestureBegin, @"city.gestureRecognizerShouldBegin");
     CRInstall(@"BDNearbyScrollView", @"setContentOffset:", @"v@:{CGPoint=dd}",
               (IMP)cr_setContentOffset, (IMP *)&gCROrigSetOffset, @"city.setContentOffset(clamp)");
     CRInstall(@"BDNearbyScrollView", @"setContentOffset:animated:", @"v@:{CGPoint=dd}B",
               (IMP)cr_setContentOffsetAnimated, (IMP *)&gCROrigSetOffsetAnim, @"city.setContentOffset:animated(clamp)");
+    CRInstall(@"BDNearbyMakeFriendsController", @"switchToSubpage:", @"v@:@",
+              (IMP)cr_switchToSubpage, (IMP *)&gCROrigSwitchSub, @"city.switchToSubpage(guard)");
+    CRInstall(@"BDNearbyBViewController", @"p_removeSameCityFromLocalIndexTab", @"v@:",
+              (IMP)cr_removeSameCity, (IMP *)&gCROrigRemove, @"city.p_removeSameCityFromLocalIndexTab");
 
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY1");
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY2");
 }
