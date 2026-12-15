@@ -30,21 +30,30 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 @implementation BHVLocBarView
 - (instancetype)initWithFrame:(CGRect)f {
     if (self = [super initWithFrame:f]) {
-        // 截图里位置信息直接压在页面标题右侧、无底框；这里用极淡底色只保证可点区域可见
-        self.backgroundColor = [[UIColor labelColor] colorWithAlphaComponent:0.06];
-        self.layer.cornerRadius = 6;
+        // 076ALBUMCITY18：真机要求「无底色」——完全透明，靠文字阴影保证在深色/浅色背景上都可读
+        self.backgroundColor = [UIColor clearColor];
+        self.layer.cornerRadius = 0;
         self.userInteractionEnabled = YES;
 
         _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 9, 8, 8)];
         _dot.layer.cornerRadius = 4;
+        _dot.layer.shadowColor = [UIColor blackColor].CGColor;
+        _dot.layer.shadowOpacity = 0.5;
+        _dot.layer.shadowRadius = 1.0;
+        _dot.layer.shadowOffset = CGSizeZero;
         [self addSubview:_dot];
 
         // 076ALBUMCITY15：照截图改成两行——第一行状态、第二行地址
         _label = [[UILabel alloc] initWithFrame:CGRectMake(22, 1, f.size.width - 28, f.size.height - 2)];
-        _label.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
+        _label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
         _label.textColor = [UIColor whiteColor];   // 深色界面下用白字；_dot 区分状态
         _label.numberOfLines = 2;
         _label.lineBreakMode = NSLineBreakByTruncatingTail;
+        // 透明底色 → 用双向阴影保证可读性
+        _label.layer.shadowColor = [UIColor blackColor].CGColor;
+        _label.layer.shadowOpacity = 0.55;
+        _label.layer.shadowRadius = 1.2;
+        _label.layer.shadowOffset = CGSizeZero;
         [self addSubview:_label];
 
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
@@ -240,11 +249,12 @@ static void bhv_tick(void) {
         topInset = kw.safeAreaInsets.top + 2;
     }
     CGFloat W = kw.bounds.size.width;
-    // 截图：贴标题右侧，两行完整（第一行状态、第二行完整地址）
+    // 076ALBUMCITY18：面积收窄（原来 248 太宽，压到「深圳」两个字上）
     CGFloat x = 96;
-    CGFloat w = W - x - 96;   // 右侧留出定位/筛选两个图标的宽度
-    if (w < 150) w = 150;
-    gBar.frame = CGRectMake(x, topInset + 6, w, 36);
+    CGFloat w = 178;
+    if (W - x - 110 < w) w = W - x - 110;
+    if (w < 140) w = 140;
+    gBar.frame = CGRectMake(x, topInset + 6, w, 34);
     static unsigned long sFrameLog = 0;
     if (++sFrameLog <= 3) {
         BHLog(@"[BHVLoc] bar v17 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d win=%0.f",
@@ -277,9 +287,10 @@ void BHVLocBarInstall(void) {
         initTop = kw.safeAreaInsets.top + 2;
     }
     CGFloat initW = kw.bounds.size.width;
-    CGFloat initBarW = initW - 96 - 96;
-    if (initBarW < 150) initBarW = 150;
-    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake(96, initTop + 6, initBarW, 36)];
+    CGFloat initBarW = 178;
+    if (initW - 96 - 110 < initBarW) initBarW = initW - 96 - 110;
+    if (initBarW < 140) initBarW = 140;
+    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake(96, initTop + 6, initBarW, 34)];
     gBar.hidden = YES;
     [kw addSubview:gBar];
 
