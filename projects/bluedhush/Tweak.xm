@@ -112,6 +112,20 @@
 - (GJIMMessageModel *)message;
 @end
 
+// 076ALBUMCITY12e §3d：把我们的标记"追加"进原 msgExtra，**不覆盖**
+//   真机实据（BHOverlay_2.log 21:31:57 push-all n=1，type=25）：
+//     msgExtra = { videoCoverUrl: "<加密串>?ci-process=snapshot&time=0.0&format=jpg",
+//                  video_width: 540, video_height: 960, video_time_long: 0, ... }
+//   其中 videoCoverUrl 末尾就是腾讯云 CI 的首帧截图参数（time=0.0&format=jpg）；
+//   12d 版本用新建字典把整个 msgExtra 换掉 → 首帧 URL 被丢掉 → 视频转出来后"无画面"。
+static NSDictionary *BHSnapMergeExtra(id original, BOOL isVideo) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    if ([original isKindOfClass:[NSDictionary class]]) [d addEntriesFromDictionary:original];
+    d[@"BLUEDHOOK_IS_SNAPIMG"] = @1;
+    d[@"BLUEDHOOK_SNAP_IS_VIDEO"] = @(isVideo ? 1 : 0);
+    return d;
+}
+
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
 #else
@@ -241,8 +255,7 @@ static BOOL BHSnapLooksVideo(NSString *url) {
 
             pkg.messageType = looksVideo ? 5 : 2;
             pkg.contents    = plain;
-            pkg.msgExtra    = @{@"BLUEDHOOK_IS_SNAPIMG": @1,
-                                @"BLUEDHOOK_SNAP_IS_VIDEO": @(looksVideo ? 1 : 0)};
+            pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
             break;
         }
 
@@ -269,8 +282,7 @@ static BOOL BHSnapLooksVideo(NSString *url) {
 
                 pkg.messageType = looksVideo ? 5 : 2;
                 pkg.contents    = plain;
-                pkg.msgExtra    = @{@"BLUEDHOOK_IS_SNAPIMG": @1,
-                                    @"BLUEDHOOK_SNAP_IS_VIDEO": @(looksVideo ? 1 : 0)};
+                pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
             }
             break;
         }
@@ -344,7 +356,7 @@ static void BHInstallDestoryProbe(void) {
           [msg.msgExtra objectForKey:@"BLUED_HOOK_IS_RECALLED"]);
 
     // 历史消息里未被处理的闪照 / 闪视频（type 24 或 10）→ 实时转换（与推送段同一套分流）
-    if (msg.type == 24 || msg.type == 10) {
+    if (msg.type == 24 || msg.type == 25 || msg.type == 10) {
         NSString *plain = nil;
         @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:msg.content]; } @catch (__unused NSException *e) {}
         if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = msg.content;
@@ -356,8 +368,7 @@ static void BHInstallDestoryProbe(void) {
 
         msg.type     = looksVideo ? 5 : 2;
         msg.content  = plain;
-        msg.msgExtra = @{@"BLUEDHOOK_IS_SNAPIMG": @1,
-                         @"BLUEDHOOK_SNAP_IS_VIDEO": @(looksVideo ? 1 : 0)};
+        msg.msgExtra = BHSnapMergeExtra(msg.msgExtra, looksVideo);
         GJIMSessionService *svc = [objc_getClass("GJIMSessionService") sharedInstance];
         [svc updateMessage:msg];
         return cv;
@@ -370,7 +381,9 @@ static void BHInstallDestoryProbe(void) {
 
     NSString *labelText = nil;
     if ([keys containsObject:@"BLUEDHOOK_IS_SNAPIMG"]) {
-        labelText = @"该照片由闪照转换而成。";
+        // 076ALBUMCITY12e：视频与图片分开写，不再一律叫"闪照"
+        BOOL isVid = [[msg.msgExtra objectForKey:@"BLUEDHOOK_SNAP_IS_VIDEO"] boolValue] || msg.type == 5;
+        labelText = isVid ? @"该视频由闪视频转换而成。" : @"该照片由闪照转换而成。";
     } else if ([keys containsObject:@"BLUED_HOOK_IS_RECALLED"]) {
         if ([msg.content containsString:@"burn-chatfiles"]) {
             labelText = @"该闪照已被对方撤回。";
