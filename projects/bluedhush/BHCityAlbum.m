@@ -1,5 +1,5 @@
 //
-//  BHCityAlbum.m — 同城去广 + 隐私相册（build 075CITYALBUM2）
+//  BHCityAlbum.m — 同城去广 + 隐私相册（build 075CITYALBUM3）
 //
 //  EXP1 真机：hook 全命中，但 ①同城入口几秒后消失（extra 里混着城市页入口被一起丢）；②隐私相册仍模糊（picNums=0，模糊层不在 updatePrivateAlbum 这一层）。
 //
@@ -10,7 +10,7 @@
 //          - BDPhotoBrowserPrivacyAlbumCell setupPhotoData: 后去模糊（backgroundImageView 原图、锁图标隐藏）
 //          - BDHomePageAlbumCell setUserAlbum:isSelf: 后去模糊去锁（相册 cell 模糊层 hidden）
 //          - +[BDClientCustomConfigManager enableNewBlurImage] 强制 NO（全局关掉新模糊）
-//          - 模型 islock getter 强制 0（BDPersonPrivacyAlbumCollectView privacy_photos_has_locked / access_private_photos）
+//          - 模型 islock getter 恒 1、setter 强制 1（视图+模型两层，BDPersonPrivacyAlbumCollectView / BDHomePrivacyAlbumModel）
 //          日志记 cell 命中数。
 //
 #import "BHCityAlbum.h"
@@ -122,7 +122,7 @@ static void ca_collectCityAds(id self, SEL _cmd, id extra) {
     // 只丢广告：不把 city_ad 里的广告塞进 pendingCityAds；入口/导航由宿主其它路径处理，不受影响
     gCA_collect++;
     if (gCA_collect <= 10) {
-        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 collect dropped(ads only) n=%lu cls=%@",
+        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM3 collect dropped(ads only) n=%lu cls=%@",
               gCA_collect, NSStringFromClass([self class]));
     }
 }
@@ -148,7 +148,7 @@ static void ca_flushPendingCityAds(id self, SEL _cmd) {
     if (gOrigFlush) gOrigFlush(self, _cmd);
     gCA_flush++;
     if (gCA_flush <= 10) {
-        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 flush filtered(ads only) n=%lu", gCA_flush);
+        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM3 flush filtered(ads only) n=%lu", gCA_flush);
     }
 }
 
@@ -173,7 +173,7 @@ static void ca_insertExtraDynamic(id self, SEL _cmd) {
     if (gOrigInsertExtra) gOrigInsertExtra(self, _cmd);
     gCA_extra++;
     if (gCA_extra <= 10) {
-        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 extra filtered(ads only) n=%lu", gCA_extra);
+        BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM3 extra filtered(ads only) n=%lu", gCA_extra);
     }
 }
 
@@ -187,7 +187,7 @@ static void ca_willDisplayCell(id self, SEL _cmd, UITableView *tv, UITableViewCe
         if (!cell.hidden) {
             cell.hidden = YES;
             gCA_hide++;
-            if (gCA_hide <= 10) BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM2 hide cell=%@ n=%lu", cn, gCA_hide);
+            if (gCA_hide <= 10) BHLog(@"[BHCityAlbum] cityad tag=075CITYALBUM3 hide cell=%@ n=%lu", cn, gCA_hide);
         }
     }
 }
@@ -210,17 +210,51 @@ static void ca_updatePrivateAlbum(id self, SEL _cmd, id uid, id photos, BOOL has
     else if (us.length > 0) tail = us;
     gCA_album++;
     if (gCA_album <= 20 || (gCA_album % 60) == 0) {
-        BHLog(@"[BHCityAlbum] album tag=075CITYALBUM2 n=%lu uid=***%@ islock=%d->0 isAccessOpen=%d->1 picNums=%d",
+        BHLog(@"[BHCityAlbum] album tag=075CITYALBUM3 n=%lu uid=***%@ islock=%d->1 isAccessOpen=%d->0 picNums=%d",
               gCA_album, tail, islock, isAccessOpen, picNums);
     }
-    if (gOrigAlbum) gOrigAlbum(self, _cmd, uid, photos, hasMore, 0, 1, picNums);
+    // 075CITYALBUM3 §1：按原版方向 —— islock 强制 1、isAccessOpen 强制 0
+    if (gOrigAlbum) gOrigAlbum(self, _cmd, uid, photos, hasMore, 1, 0, picNums);
 }
 
-// 模型 islock getter 强制 0（BDPersonPrivacyAlbumCollectView 上的两个 i16 属性）
+// 075CITYALBUM3 §1：privacy_photos_has_locked getter 恒 1（视图+模型两层）
 static int (*gOrigHasLocked)(id, SEL) = NULL;
 static int ca_privacy_photos_has_locked(id self, SEL _cmd) {
-    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) return 0;
+    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) return 1;
     return gOrigHasLocked ? gOrigHasLocked(self, _cmd) : 0;
+}
+
+// setter 强制写 1
+static void (*gOrigSetHasLocked)(id, SEL, int) = NULL;
+static unsigned long gCA_setLock = 0;
+static void ca_setPrivacyHasLocked(id self, SEL _cmd, int v) {
+    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) {
+        gCA_setLock++;
+        if (gCA_setLock <= 10) {
+            BHLog(@"[BHCityAlbum] album tag=075CITYALBUM3 setLock v=%d->1 n=%lu", v, gCA_setLock);
+        }
+        if (gOrigSetHasLocked) gOrigSetHasLocked(self, _cmd, 1);
+        return;
+    }
+    if (gOrigSetHasLocked) gOrigSetHasLocked(self, _cmd, v);
+}
+
+// access_private_photos 按原版簇处理（getter 恒 1、setter 强制 1）
+static int (*gOrigAccessPriv)(id, SEL) = NULL;
+static void (*gOrigSetAccessPriv)(id, SEL, int) = NULL;
+static unsigned long gCA_access = 0;
+static int ca_accessPrivatePhotos(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) return 1;
+    return gOrigAccessPriv ? gOrigAccessPriv(self, _cmd) : 0;
+}
+static void ca_setAccessPrivatePhotos(id self, SEL _cmd, int v) {
+    if (BHSwitchEnabled(BHKeyPrivacyAlbum)) {
+        gCA_access++;
+        if (gCA_access <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM3 setAccess v=%d->1 n=%lu", v, gCA_access);
+        if (gOrigSetAccessPriv) gOrigSetAccessPriv(self, _cmd, 1);
+        return;
+    }
+    if (gOrigSetAccessPriv) gOrigSetAccessPriv(self, _cmd, v);
 }
 
 // 相册 cell 去模糊去锁：BDPhotoBrowserPrivacyAlbumCell setupPhotoData:
@@ -253,7 +287,7 @@ static void ca_pbPrivacySetup(id self, SEL _cmd, id data) {
             }
         }
         gCA_pbcell++;
-        if (gCA_pbcell <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM2 pbcell unblur n=%lu cls=%@", gCA_pbcell, NSStringFromClass([self class]));
+        if (gCA_pbcell <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM3 pbcell unblur n=%lu cls=%@", gCA_pbcell, NSStringFromClass([self class]));
     } @catch (__unused NSException *e) {}
 }
 
@@ -275,7 +309,7 @@ static void ca_homeAlbumSet(id self, SEL _cmd, id album, BOOL isSelf) {
             if ([lv isKindOfClass:[UILabel class]]) ((UILabel *)lv).hidden = YES;
         }
         gCA_homecell++;
-        if (gCA_homecell <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM2 homecell unblur n=%lu", gCA_homecell);
+        if (gCA_homecell <= 10) BHLog(@"[BHCityAlbum] album tag=075CITYALBUM3 homecell unblur n=%lu", gCA_homecell);
     } @catch (__unused NSException *e) {}
 }
 
@@ -289,7 +323,7 @@ static BOOL ca_enableNewBlurImage(id self, SEL _cmd) {
 #pragma mark - 安装
 
 void BHCityAlbumInstall(void) {
-    BHLog(@"[BHCityAlbum] install begin build=075CITYALBUM2 cityKey=%@ albumKey=%@",
+    BHLog(@"[BHCityAlbum] install begin build=075CITYALBUM3 cityKey=%@ albumKey=%@",
           BHKeyNoSameCityAd, BHKeyPrivacyAlbum);
     Class dpv = NSClassFromString(@"BDNearbyDynamicPageViewController");
     CAInstall(dpv, @"collectCityAdsFromExtra:", @"v@:@", (IMP)ca_collectCityAds, (IMP *)&gOrigCollect, @"city.collectCityAdsFromExtra");
@@ -302,6 +336,15 @@ void BHCityAlbumInstall(void) {
               (IMP)ca_updatePrivateAlbum, (IMP *)&gOrigAlbum, @"album.updatePrivateAlbum");
     CAInstall(album, @"privacy_photos_has_locked", @"i16@0:8",
               (IMP)ca_privacy_photos_has_locked, (IMP *)&gOrigHasLocked, @"album.privacy_photos_has_locked");
+    CAInstall(album, @"setPrivacy_photos_has_locked:", @"v@:i", (IMP)ca_setPrivacyHasLocked, (IMP *)&gOrigSetHasLocked, @"album.setPrivacy_photos_has_locked");
+    CAInstall(album, @"access_private_photos", @"i16@0:8", (IMP)ca_accessPrivatePhotos, (IMP *)&gOrigAccessPriv, @"album.access_private_photos");
+    CAInstall(album, @"setAccess_private_photos:", @"v@:i", (IMP)ca_setAccessPrivatePhotos, (IMP *)&gOrigSetAccessPriv, @"album.setAccess_private_photos");
+    // 模型层（BDHomePrivacyAlbumModel）同簇处理
+    Class homeModel = NSClassFromString(@"BDHomePrivacyAlbumModel");
+    CAInstall(homeModel, @"privacy_photos_has_locked", @"i16@0:8", (IMP)ca_privacy_photos_has_locked, NULL, @"album.model.privacy_photos_has_locked");
+    CAInstall(homeModel, @"setPrivacy_photos_has_locked:", @"v@:i", (IMP)ca_setPrivacyHasLocked, NULL, @"album.model.setPrivacy_photos_has_locked");
+    CAInstall(homeModel, @"access_private_photos", @"i16@0:8", (IMP)ca_accessPrivatePhotos, NULL, @"album.model.access_private_photos");
+    CAInstall(homeModel, @"setAccess_private_photos:", @"v@:i", (IMP)ca_setAccessPrivatePhotos, NULL, @"album.model.setAccess_private_photos");
 
     Class pbCell = NSClassFromString(@"BDPhotoBrowserPrivacyAlbumCell");
     CAInstall(pbCell, @"setupPhotoData:", @"v@:@", (IMP)ca_pbPrivacySetup, (IMP *)&gOrigPBPrivacySetup, @"album.pbPrivacyCell.setupPhotoData");
@@ -312,5 +355,5 @@ void BHCityAlbumInstall(void) {
     Class cfg = NSClassFromString(@"BDClientCustomConfigManager");
     CAInstallClass(cfg, @"enableNewBlurImage", @"B@:", (IMP)ca_enableNewBlurImage, (IMP *)&gOrigEnableBlur, @"album.enableNewBlurImage");
 
-    BHLog(@"[BHCityAlbum] install end tag=075CITYALBUM2");
+    BHLog(@"[BHCityAlbum] install end tag=075CITYALBUM3");
 }
