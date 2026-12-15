@@ -20,6 +20,7 @@
 #define BHKeyNoSessionCallCard @"BHSwitch_no_session_call_card" // REV13 §1.6：聊天会话卡/SuperCall/M-5
 #define BHKeyNoChatHeart       @"BHSwitch_no_chat_heart"      // REV13 §1.6：聊天窗口爱心
 #define BHKeyNoOfficialAcct    @"BHSwitch_no_official_acct"
-#define BHKeyNoSameCityAd      @"BHSwitch_no_samecity_ad"     // 075CITYALBUM1：同城页广告/推广
-#define BHKeyPrivacyAlbum      @"BHSwitch_privacy_album"      // 075CITYALBUM1：隐私相册
+#define BHKeyNoSameCityAd      @"BHSwitch_no_samecity_ad"     // 076ALBUMCITY1：同城页去除（语义扩展）
+#define BHKeyPrivacyAlbum      @"BHSwitch_privacy_album"      // 075CITYALBUM3：隐私相册解锁
+#define BHKeySaveNoWatermark   @"BHSwitch_save_no_watermark"  // 076ALBUMCITY1：保存去水印
 #define BHKeyFlexDebug         @"BHSwitch_flex_debug"         // REV22：FLEX 调试球（默认关，不进 BHAllKeys）
