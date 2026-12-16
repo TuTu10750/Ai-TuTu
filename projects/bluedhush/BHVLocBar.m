@@ -66,10 +66,16 @@ extern void BHSetSwitch(NSString *key, BOOL on);
     return self;
 }
 - (void)tapped:(id)s {
+    BHLog(@"[BHVLoc] v20 bar tap frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+          self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
+          self.center.x, self.center.y);
     BHVLocBarToggle(BHSwitchEnabled(BHKeyVirtualLocation) ? NO : YES);
 }
 - (void)longPressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    BHLog(@"[BHVLoc] v20 bar long-press frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+          self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
+          self.center.x, self.center.y);
     BHLog(@"[BHVLoc] bar long-press -> open panel");
     BHVLocPanelShow();
 }
@@ -117,6 +123,14 @@ static NSString *gRealAddr = nil;
 static CLLocationManager *gRealMgr = nil;
 static unsigned long gTick = 0;
 static BOOL gBarShown = NO;   // 076ALBUMCITY19：上一状态（判定不明时沿用）
+// 076ALBUMCITY20 §1.1：钉死用的固定基准
+//   根因：bar 挂在 keyWindow 上，而 bhv_tick 每 0.5s 用"当前 keyWindow 的 bounds"重算 x；
+//   菜单球/取证球/FLEX 球拖动或展开时 keyWindow 会切换成另一个 window（尺寸/坐标系不同），
+//   算出来的 x 就变了 → 视觉上"文字会飘"。修法：首次算一次 W/topInset 作为基准（gRefW/gRefTop），
+//   之后 frame 恒定；只有屏幕尺寸真的变了（旋转/分屏）才更新基准。
+//   同时记 gBarHost，只在这个窗口里挂 bar，换窗口才重挂。
+static UIWindow *gBarHost = nil;
+static CGFloat gRefW = 0, gRefTop = 0;
 
 @interface BHVLocBarHelper : NSObject <CLLocationManagerDelegate>
 @end
@@ -333,20 +347,48 @@ static void bhv_tick(void) {
     if ([kw respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
         topInset = kw.safeAreaInsets.top + 2;
     }
-    CGFloat W = kw.bounds.size.width;
-    // 076ALBUMCITY19 §2：条在屏宽正中（centerX = 屏宽/2），宽 178
+    // 076ALBUMCITY20 §1.1：换成"固定基准"，不再用当前 keyWindow 的尺寸
+    if (gRefW <= 0) {
+        gRefW = kw.bounds.size.width;
+        gRefTop = topInset;
+        gBarHost = kw;
+        BHLog(@"[BHVLoc] v20 bar base W=%.0f top=%.0f host=%@",
+              gRefW, gRefTop, NSStringFromClass([kw class]));
+    }
+    if (kw.bounds.size.width > 1 && fabs(kw.bounds.size.width - gRefW) > 1.0) {
+        // 真的换了屏幕尺寸（旋转）才更新基准
+        BHLog(@"[BHVLoc] v20 bar base updated W=%.0f -> %.0f", gRefW, kw.bounds.size.width);
+        gRefW = kw.bounds.size.width;
+        gRefTop = topInset;
+    }
+    if (gBar.superview != gBarHost && gBarHost) {
+        BHLog(@"[BHVLoc] v20 bar rehost -> %@", NSStringFromClass([gBarHost class]));
+        [gBar removeFromSuperview];
+        [gBarHost addSubview:gBar];
+    }
+
     CGFloat w = 178;
-    if (w > W - 40) w = W - 40;
+    if (w > gRefW - 40) w = gRefW - 40;
     if (w < 140) w = 140;
-    CGFloat x = (W - w) / 2.0;
-    gBar.frame = CGRectMake(x, topInset + 6, w, 34);
-    [gBar layoutContent];
+    CGRect target = CGRectMake((gRefW - w) / 2.0, gRefTop + 6, w, 34);
+    if (!CGRectEqualToRect(gBar.frame, target)) {
+        CGRect from = gBar.frame;
+        gBar.frame = target;
+        [gBar layoutContent];
+        // 只在"被外部动过"时打，正常情况下不会出现
+        static unsigned long sReset = 0;
+        if (++sReset <= 12) {
+            BHLog(@"[BHVLoc] v20 bar reset from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
+                  from.origin.x, from.origin.y, from.size.width, from.size.height,
+                  target.origin.x, target.origin.y, gBar.center.x);
+        }
+    }
 
     static unsigned long sFrameLog = 0;
     if (++sFrameLog <= 3) {
-        BHLog(@"[BHVLoc] bar v19 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d win=%.0f center=%.1f",
+        BHLog(@"[BHVLoc] bar v20 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d W=%.0f center=%.1f",
               gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height,
-              (int)onNearby, W, gBar.center.x);
+              (int)onNearby, gRefW, gBar.center.x);
     }
 
     }   // 076ALBUMCITY17：frame 更新块结束
@@ -374,6 +416,9 @@ void BHVLocBarInstall(void) {
         initTop = kw.safeAreaInsets.top + 2;
     }
     CGFloat initW = kw.bounds.size.width;
+    gRefW = initW;
+    gRefTop = initTop;
+    gBarHost = kw;
     CGFloat initBarW = 178;
     if (initBarW > initW - 40) initBarW = initW - 40;
     if (initBarW < 140) initBarW = 140;
@@ -398,6 +443,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] bar installed build=076ALBUMCITY19 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v20 bar installed build=076ALBUMCITY20 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
