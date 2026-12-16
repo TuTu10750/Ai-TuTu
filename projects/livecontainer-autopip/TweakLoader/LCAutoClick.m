@@ -1327,13 +1327,21 @@ static NSArray *LCGlobalWords(NSString *cat) {
     NSArray *a = d[cat];
     return [a isKindOfClass:NSArray.class] ? a : @[];
 }
+// 全局词匹配（严格）：避免短词命中长句 / 单词内部
+static BOOL LCGlobalWordMatches(NSString *word, NSString *nText) {
+    NSString *n = LCAutoClickNormalize(word);
+    if (!n.length || !nText.length) return NO;
+    if ([nText isEqualToString:n]) return YES;
+    if (n.length <= 3) return NO;                          // 短词只认完全相等，防止 OK 命中 DOKKAN
+    if ([nText hasPrefix:n] && nText.length <= n.length + 2) return YES;
+    if (nText.length <= n.length + 4 && [nText containsString:n]) return YES;  // 长句一律不命中
+    return NO;
+}
+
 static BOOL LCGlobalTextHit(NSString *cat, NSString *normalizedText) {
     if (normalizedText.length == 0) return NO;
     for (NSString *w in LCGlobalWords(cat)) {
-        NSString *n = LCAutoClickNormalize(w);
-        if (!n.length) continue;
-        if ([normalizedText isEqualToString:n]) return YES;
-        if (n.length >= 2 && [normalizedText containsString:n]) return YES;
+        if (LCGlobalWordMatches(w, normalizedText)) return YES;
     }
     return NO;
 }
@@ -1343,10 +1351,7 @@ static NSInteger LCGlobalWordRank(NSString *cat, NSString *normalizedText) {
     if (normalizedText.length == 0) return -1;
     NSArray *list = LCGlobalWords(cat);
     for (NSInteger i = 0; i < (NSInteger)list.count; i++) {
-        NSString *n = LCAutoClickNormalize(list[i]);
-        if (!n.length) continue;
-        if ([normalizedText isEqualToString:n]) return i;
-        if (n.length >= 2 && [normalizedText containsString:n]) return i;
+        if (LCGlobalWordMatches(list[i], normalizedText)) return i;
     }
     return -1;
 }
