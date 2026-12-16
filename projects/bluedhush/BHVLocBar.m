@@ -18,6 +18,7 @@
 #import "BHSettings.h"
 
 void BHVLocBarRefreshSource(NSString *src);
+void BHVLocBarSetRealAddr(NSString *addr, NSString *src);
 static NSString *bhv_firstHistoryAddr(void);
 static NSString *bhv_firstHistoryAddr(void) {
     NSArray *h = [[NSUserDefaults standardUserDefaults] arrayForKey:@"BHVLocHistory"];
@@ -35,81 +36,166 @@ extern BOOL BHSwitchEnabled(NSString *key);
 extern void BHSetSwitch(NSString *key, BOOL on);
 
 @interface BHVLocBarView : UIView
-@property (nonatomic, strong) UILabel *label;
-@property (nonatomic, copy) NSString *firstLine;
+@property (nonatomic, strong) UILabel *stateLabel;
+@property (nonatomic, strong) UILabel *addrLabel;
 @property (nonatomic, strong) UIView *dot;
+@property (nonatomic, strong) UIView *halo;
+@property (nonatomic, copy) NSString *firstLine;
+- (void)applyState:(BOOL)on addr:(NSString *)addr animated:(BOOL)animated;
 @end
 
 @implementation BHVLocBarView
 - (instancetype)initWithFrame:(CGRect)f {
     if (self = [super initWithFrame:f]) {
-        // 076ALBUMCITY18：真机要求「无底色」——完全透明，靠文字阴影保证在深色/浅色背景上都可读
         self.backgroundColor = [UIColor clearColor];
         self.layer.cornerRadius = 0;
         self.userInteractionEnabled = YES;
 
-        _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 13, 8, 8)];
-        _dot.layer.cornerRadius = 4;
+        // 076ALBUMCITY28 §2：开=绿点+光晕脉冲 / 关=灰点收缩
+        _halo = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
+        _halo.backgroundColor = [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:0.22];
+        _halo.layer.cornerRadius = 9;
+        _halo.userInteractionEnabled = NO;
+        _halo.hidden = YES;
+        [self addSubview:_halo];
+
+        _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 6, 9, 9)];
+        _dot.layer.cornerRadius = 4.5;
         _dot.layer.shadowColor = [UIColor blackColor].CGColor;
-        _dot.layer.shadowOpacity = 0.5;
+        _dot.layer.shadowOpacity = 0.4;
         _dot.layer.shadowRadius = 1.0;
         _dot.layer.shadowOffset = CGSizeZero;
         [self addSubview:_dot];
 
-        // 076ALBUMCITY15：照截图改成两行——第一行状态、第二行地址
-        _label = [[UILabel alloc] initWithFrame:CGRectMake(22, 1, f.size.width - 28, f.size.height - 2)];
-        _label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
-        _label.textAlignment = NSTextAlignmentCenter;   // 076ALBUMCITY19 §2：两行文字居中
-        // 076ALBUMCITY24 §3：改深色文字 + 浅色描边阴影，浅色背景上也能读清
-        _label.textColor = [UIColor labelColor];
-        _label.numberOfLines = 2;
-        _label.lineBreakMode = NSLineBreakByTruncatingTail;
-        // 透明底色 → 用双向阴影保证可读性
-        _label.layer.shadowColor = [UIColor whiteColor].CGColor;   // 浅阴影（浅底可读）
-        _label.layer.shadowOpacity = 0.85;
-        _label.layer.shadowRadius = 1.4;
-        _label.layer.shadowOffset = CGSizeZero;
-        [self addSubview:_label];
-        _firstLine = nil;
+        _stateLabel = [[UILabel alloc] initWithFrame:CGRectMake(24, 2, f.size.width - 30, 16)];
+        _stateLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+        _stateLabel.textAlignment = NSTextAlignmentCenter;
+        _stateLabel.textColor = [UIColor labelColor];
+        _stateLabel.layer.shadowColor = [UIColor whiteColor].CGColor;
+        _stateLabel.layer.shadowOpacity = 0.85;
+        _stateLabel.layer.shadowRadius = 1.4;
+        _stateLabel.layer.shadowOffset = CGSizeZero;
+        [self addSubview:_stateLabel];
+
+        _addrLabel = [[UILabel alloc] initWithFrame:CGRectMake(6, 18, f.size.width - 12, 14)];
+        _addrLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
+        _addrLabel.textAlignment = NSTextAlignmentCenter;
+        _addrLabel.textColor = [UIColor colorWithWhite:0.35 alpha:1];
+        _addrLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _addrLabel.layer.shadowColor = [UIColor whiteColor].CGColor;
+        _addrLabel.layer.shadowOpacity = 0.85;
+        _addrLabel.layer.shadowRadius = 1.4;
+        _addrLabel.layer.shadowOffset = CGSizeZero;
+        [self addSubview:_addrLabel];
 
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
         [self addGestureRecognizer:tap];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPressed:)];
         lp.minimumPressDuration = 0.45;
         [self addGestureRecognizer:lp];
+        _firstLine = nil;
     }
     return self;
 }
+
 - (void)tapped:(id)s {
-    BHLog(@"[BHVLoc] v24 bar tap frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v28 bar tap t=%.3f frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+          CFAbsoluteTimeGetCurrent(),
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
     BHVLocBarToggle(BHSwitchEnabled(BHKeyVirtualLocation) ? NO : YES);
 }
 - (void)longPressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
-    BHLog(@"[BHVLoc] v24 bar long-press frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v28 bar long-press t=%.3f frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+          CFAbsoluteTimeGetCurrent(),
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
     BHLog(@"[BHVLoc] bar long-press -> open panel");
     BHVLocPanelShow();
 }
 
-// 076ALBUMCITY19 §2：绿点 + 两行文字作为一组水平居中
 - (void)layoutContent {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     if (w < 10 || h < 10) return;
-    CGSize textSz = [_label sizeThatFits:CGSizeMake(w - 24, h - 2)];
-    CGFloat dotW = 8, gap = 5;
-    CGFloat groupW = dotW + gap + textSz.width;
+    CGSize ts = [_stateLabel sizeThatFits:CGSizeMake(w - 20, 16)];
+    CGFloat dotW = 9.0, gap = 5.0;
+    CGFloat groupW = dotW + gap + ts.width;
     if (groupW > w - 8) groupW = w - 8;
     CGFloat x0 = (w - groupW) / 2.0;
     if (x0 < 4) x0 = 4;
-    _dot.frame = CGRectMake(x0, (h - dotW) / 2.0, dotW, dotW);
-    CGFloat tx = x0 + dotW + gap;
-    CGFloat tw = w - tx - (x0 - 4);
-    if (tw < 20) tw = 20;
-    _label.frame = CGRectMake(tx, 1, tw, h - 2);
+    _dot.frame = CGRectMake(x0, 5.5, dotW, dotW);
+    _halo.frame = CGRectMake(x0 + dotW / 2.0 - 9.0, 5.5 + dotW / 2.0 - 9.0, 18, 18);
+    _stateLabel.frame = CGRectMake(x0 + dotW + gap, 2, MAX(20, ts.width + 2), 16);
+    _addrLabel.frame = CGRectMake(6, 18, w - 12, 14);
+}
+
+- (void)applyState:(BOOL)on addr:(NSString *)addr animated:(BOOL)animated {
+    NSString *first = on ? @"虚拟定位开" : @"虚拟定位关";
+    UIColor *green = [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:1.0];
+    UIColor *gray = [UIColor colorWithWhite:0.55 alpha:1.0];
+    if (!animated) {
+        _stateLabel.text = first;
+        _addrLabel.text = addr ?: @"";
+        _dot.backgroundColor = on ? green : gray;
+        _dot.transform = on ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.78, 0.78);
+        _halo.hidden = !on;
+        _halo.alpha = on ? 0.22 : 0.0;
+        _halo.transform = CGAffineTransformIdentity;
+        [self layoutContent];
+        return;
+    }
+    // 状态点颜色 + 脉冲
+    [UIView animateWithDuration:0.38 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self->_dot.backgroundColor = on ? green : gray;
+    } completion:nil];
+    CAKeyframeAnimation *pulse = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    pulse.values = on ? @[ @1.0, @1.45, @0.92, @1.0 ] : @[ @1.0, @0.60, @0.84, @0.78 ];
+    pulse.keyTimes = @[ @0.0, @0.35, @0.72, @1.0 ];
+    pulse.duration = 0.38;
+    pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [_dot.layer removeAnimationForKey:@"v28pulse"];
+    [_dot.layer addAnimation:pulse forKey:@"v28pulse"];
+    _dot.transform = on ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.78, 0.78);
+    // 绿点光晕脉冲
+    if (on) {
+        _halo.hidden = NO;
+        _halo.alpha = 0.30;
+        _halo.transform = CGAffineTransformMakeScale(0.55, 0.55);
+        [UIView animateWithDuration:0.38 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            self->_halo.transform = CGAffineTransformMakeScale(1.55, 1.55);
+            self->_halo.alpha = 0.0;
+        } completion:^(BOOL f) { self->_halo.hidden = YES; }];
+    } else {
+        [UIView animateWithDuration:0.2 animations:^{ self->_halo.alpha = 0.0; } completion:^(BOOL f) { self->_halo.hidden = YES; }];
+    }
+    // 状态文字翻转
+    [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self->_stateLabel.transform = CGAffineTransformMakeScale(1.0, 0.08);
+        self->_stateLabel.alpha = 0.25;
+    } completion:^(BOOL f) {
+        self->_stateLabel.text = first;
+        [self layoutContent];
+        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.68 initialSpringVelocity:0.5
+                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+            self->_stateLabel.transform = CGAffineTransformIdentity;
+            self->_stateLabel.alpha = 1.0;
+        } completion:nil];
+    }];
+    // 地址淡入滑动换新
+    [UIView animateWithDuration:0.12 animations:^{
+        self->_addrLabel.alpha = 0.0;
+        self->_addrLabel.transform = CGAffineTransformMakeTranslation(0, -5);
+    } completion:^(BOOL f) {
+        self->_addrLabel.text = addr ?: @"";
+        self->_addrLabel.transform = CGAffineTransformMakeTranslation(0, 6);
+        [UIView animateWithDuration:0.26 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            self->_addrLabel.alpha = 1.0;
+            self->_addrLabel.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }];
+    BHLog(@"[BHVLoc] v28 bar anim state=%@ dur=380", on ? @"on" : @"off");
 }
 @end
 
@@ -135,7 +221,7 @@ static UIWindow *bhv_keyWindow(void) {
 static BHVLocBarView *gBar = nil;
 static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
-// 076ALBUMCITY27 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
+// 076ALBUMCITY28 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
 // 坐标只允许在反地理返回前临时兜底，成功后必须立即回写。
 static NSString *gVirtualAddr = nil;
 static NSInteger gGeoRetry = 0;
@@ -186,6 +272,7 @@ static CGFloat gRefW = 0, gRefTop = 0;
         }
         gRealAddr = a;
         BHLog(@"[BHVLoc] real addr=%@", a);
+        BHVLocBarSetRealAddr(a, @"real");
     }];
 }
 - (void)locationManager:(CLLocationManager *)m didFailWithError:(NSError *)e {
@@ -195,7 +282,7 @@ static CGFloat gRefW = 0, gRefTop = 0;
 
 static BHVLocBarHelper *gHelper = nil;
 
-//  076ALBUMCITY27 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
+//  076ALBUMCITY28 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
 static void bhv_setBarAddr(NSString *addr, NSString *src) {
     BHVLocBarRefreshSource(src);
     return;
@@ -245,31 +332,7 @@ void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src) {
 }
 
 void BHVLocBarRefresh(void) {
-    if (!gBar) return;
-    BOOL sim = BHSwitchEnabled(BHKeyVirtualLocation) && BHVLocHasTarget();
-    if (sim) {
-        double la = 0, ln = 0;
-        BHVLocGetTarget(&la, &ln);
-        // 虚拟地址优先级：反地理结果 → 历史最新 addr → 坐标兜底
-        NSString *name = gVirtualAddr;
-        if (![name isKindOfClass:[NSString class]] || !name.length) {
-            NSArray *hist = [[NSUserDefaults standardUserDefaults] arrayForKey:@"BHVLocHistory"];
-            if (hist.count) {
-                NSDictionary *d = hist.firstObject;
-                if ([d isKindOfClass:[NSDictionary class]]) {
-                    NSString *a = d[@"addr"];
-                    if ([a isKindOfClass:[NSString class]] && a.length) name = a;
-                }
-            }
-        }
-        bhv_setBarAddr(name, @"refresh");
-        return;
-    }else {
-        NSString *t = gRealAddr.length ? gRealAddr : @"定位中…";
-        gBar.label.text = [NSString stringWithFormat:@"虚拟定位关\n%@", t];
-        gBar.dot.backgroundColor = [UIColor systemGrayColor];
-    }
-    [gBar layoutContent];   // 文字变了要重新居中
+    BHVLocBarRefreshSource(@"refresh");
 }
 
 void BHVLocBarToggle(BOOL on) {
@@ -404,7 +467,7 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
     return 2;
 }
 
-//  076ALBUMCITY27 §2：bar 状态的**单一数据源**。
+//  076ALBUMCITY28 §2：bar 状态的**单一数据源**。
 //  开关值（BHSwitch_virtual_location 持久值）是唯一真相：
 //    on  → 第一行「虚拟定位开」+ 绿点 + 第二行虚拟地址
 //    off → 第一行「虚拟定位关」+ 灰点 + 第二行真实实时地址
@@ -413,30 +476,15 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
 static NSString *gBarAddrCache = nil;    // 当前显示的地址
 static NSString *gRealAddrCache = nil;   // 最近一次真实地址
 
+static int gBarLastOn = -1;
+
 static void bhv_applyBarText(BOOL on, NSString *addr, NSString *src) {
     if (!gBar) return;
-    NSString *first = on ? @"虚拟定位开" : @"虚拟定位关";
-
-    // 直接改视图（不依赖方法声明）：label 两行 + 圆点颜色
-    UILabel *lbl = [gBar valueForKey:@"label"];
-    if ([lbl isKindOfClass:[UILabel class]]) {
-        lbl.text = [NSString stringWithFormat:@"%@\n%@", first, addr ?: @""];
-    }
-    UIView *dot = [gBar valueForKey:@"dot"];
-    if ([dot isKindOfClass:[UIView class]]) {
-        dot.backgroundColor = on ? [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:1.0]
-                                 : [UIColor colorWithWhite:0.55 alpha:1.0];
-    }
+    BOOL animated = (gBarLastOn != -1 && gBarLastOn != (on ? 1 : 0));
+    gBarLastOn = on ? 1 : 0;
+    [gBar applyState:on addr:addr animated:animated];
     gBarAddrCache = [addr copy];
-
-    // 重新居中（文字长度变了）
-    SEL laySel = NSSelectorFromString(@"layoutContent");
-    if ([gBar respondsToSelector:laySel]) {
-        IMP imp = [gBar methodForSelector:laySel];
-        void (*fn)(id, SEL) = (void (*)(id, SEL))imp;
-        fn(gBar, laySel);
-    }
-    BHLog(@"[BHVLoc] v27 bar state=%@ dot=%@ addr=%@ src=%@",
+    BHLog(@"[BHVLoc] v28 bar state=%@ dot=%@ addr=%@ src=%@",
           on ? @"on" : @"off", on ? @"green" : @"gray", addr ?: @"-", src ?: @"-");
 }
 
@@ -450,6 +498,7 @@ void BHVLocBarRefreshSource(NSString *src) {
         if (!addr.length) addr = BHVLocTargetText();          // 坐标兜底
     } else {
         addr = gRealAddrCache;                                // 关：真实地址（未返回先用上次）
+        if (!addr.length) addr = gRealAddr;
         if (!addr.length) addr = gBarAddrCache;
         if (!addr.length) addr = @"定位中…";
     }
@@ -492,9 +541,9 @@ static void bhv_tick(void) {
     if (onNearby != gBarShown) {
         gBarShown = onNearby;
         if (onNearby) {
-            BHLog(@"[BHVLoc] v24 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+            BHLog(@"[BHVLoc] v28 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
         } else {
-            BHLog(@"[BHVLoc] v24 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+            BHLog(@"[BHVLoc] v28 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
         }
     }
     gBar.hidden = !onNearby;
@@ -514,18 +563,18 @@ static void bhv_tick(void) {
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
         gBarHost = kw;
-        BHLog(@"[BHVLoc] v24 bar base W=%.0f top=%.0f host=%@ src=main",
+        BHLog(@"[BHVLoc] v28 bar base W=%.0f top=%.0f host=%@ src=main",
               gRefW, gRefTop, NSStringFromClass([kw class]));
     }
     if (bhv_isMainWindow(kw) && fabs(kw.bounds.size.width - gRefW) > 1.0) {
         // 只有主窗口尺寸真的变（旋转/分屏）才更新基准；球窗永不参与
-        BHLog(@"[BHVLoc] v24 bar base updated src=mainWindow W=%.0f -> %.0f",
+        BHLog(@"[BHVLoc] v28 bar base updated src=mainWindow W=%.0f -> %.0f",
               gRefW, kw.bounds.size.width);
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
     }
     if (bhv_isMainWindow(kw) && gBar.superview != kw) {
-        BHLog(@"[BHVLoc] v24 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
+        BHLog(@"[BHVLoc] v28 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
         [gBar removeFromSuperview];
         gBarHost = kw;
         [kw addSubview:gBar];
@@ -542,7 +591,7 @@ static void bhv_tick(void) {
         // 只在"被外部动过"时打，正常情况下不会出现
         static unsigned long sReset = 0;
         if (++sReset <= 12) {
-            BHLog(@"[BHVLoc] v24 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
+            BHLog(@"[BHVLoc] v28 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
                   from.origin.x, from.origin.y, from.size.width, from.size.height,
                   target.origin.x, target.origin.y, gBar.center.x);
         }
@@ -608,6 +657,6 @@ void BHVLocBarInstall(void) {
 
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
-    BHLog(@"[BHVLoc] v27 bar installed build=076ALBUMCITY27 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v28 bar installed build=076ALBUMCITY28 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
