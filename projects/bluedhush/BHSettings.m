@@ -31,6 +31,12 @@ static void BHRegisterSwitchDefaults(void) {
     // 且 BHSwitchEnabled 在取不到值时返回 YES；所以这个 key 绝不能进 BHAllKeys()。
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{ BHKeyFlexDebug: @NO }];
 
+    // 076ALBUMCITY31：悄悄看两个开关照原版默认关（原版 defaults_pairs 32/33 均为 0）
+    [[NSUserDefaults standardUserDefaults] registerDefaults:@{
+        BHKeyReadReceipt: @NO,
+        BHKeySecretViewAll: @NO
+    }];
+
     // REV22 §1④：启动时强制关掉 FLEX 的网络监听（防止历史设置把它打开）
     [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"flex_networkObserverEnabled"];
     [[NSUserDefaults standardUserDefaults] synchronize];

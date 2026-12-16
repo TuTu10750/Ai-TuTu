@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "BHVLocPanel.h"
+#import "BHSecret.h"
 
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
@@ -1562,6 +1563,7 @@ void BHPhotoHiQualityInstall(void) {
         BHVirtualLocationInstall();   // 076ALBUMCITY13
         BHVLocPanelInstall();         // 076ALBUMCITY14
         BHVLocBarInstall();           // 076ALBUMCITY14
+        BHSecretInstall();            // 076ALBUMCITY31 悄悄看
     });
 }
 

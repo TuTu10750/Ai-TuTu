@@ -1,6 +1,7 @@
 // BHOverlay.m — 066 无大圆盘自由漂浮面板
 // 入口球 56pt 可拖；点开后 4 颗分类球全屏自由漂；点分类球开功能环；收子面板球弹飞、功能球追着吸回；点空白 4 球飞回入口球。
 #import "BHVLocPanel.h"
+#import "BHSecret.h"
 #import "BHVirtualLocation.h"
 #import "BHOverlay.h"
 #import "BHSettings.h"
@@ -591,10 +592,12 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"short": @"底栏", @"keys": @[ BHKeyCleanTabbar ] },
                @{ @"key": BHKeyNoSameCityAd, @"short": @"同城" }
            ] },
-        @{ @"name": @"特权", @"full": @"特权", @"icon": @"crown",
+        @{ @"name": @"特权", @"full": @"隐私与特权", @"icon": @"crown",
            @"items": @[
                @{ @"key": BHKeyLocalSVIP, @"short": @"SVIP" },
-               @{ @"key": BHKeyPrivilegeAll, @"short": @"全开" }
+               @{ @"key": BHKeyPrivilegeAll, @"short": @"全开" },
+               @{ @"key": BHKeyReadReceipt, @"short": @"悄悄查看" },     // 076ALBUMCITY31
+               @{ @"key": BHKeySecretViewAll, @"short": @"悄悄看全部" }  // 076ALBUMCITY31
            ] },
         @{ @"name": @"相册", @"full": @"相册", @"icon": @"photo",
            @"items": @[
@@ -1104,6 +1107,7 @@ static CGFloat BHEaseOutBack(CGFloat t) {
     BHSetSwitch(btn.key, now);
     btn.on = now;
     [btn bump];
+    BHSecretOnToggle(btn.key);   // 076ALBUMCITY31：悄悄看开关状态变化（入口/探针日志）
 
     // 076ALBUMCITY15：点「虚拟」不再弹 EXP13 的简单填写框（那是临时入口），
     // 直接打开原版地图面板（选择位置）。开关本身的开启/关闭弹窗由 BHVLocBarToggle 负责，
