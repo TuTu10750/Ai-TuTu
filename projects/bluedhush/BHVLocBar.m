@@ -24,6 +24,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 
 @interface BHVLocBarView : UIView
 @property (nonatomic, strong) UILabel *label;
+@property (nonatomic, copy) NSString *firstLine;
 @property (nonatomic, strong) UIView *dot;
 @end
 
@@ -57,6 +58,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         _label.layer.shadowRadius = 1.4;
         _label.layer.shadowOffset = CGSizeZero;
         [self addSubview:_label];
+        _firstLine = @"虚拟定位关";
 
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
         [self addGestureRecognizer:tap];
@@ -121,6 +123,10 @@ static UIWindow *bhv_keyWindow(void) {
 static BHVLocBarView *gBar = nil;
 static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
+// 076ALBUMCITY26 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
+// 坐标只允许在反地理返回前临时兜底，成功后必须立即回写。
+static NSString *gVirtualAddr = nil;
+static NSInteger gGeoRetry = 0;
 static CLLocationManager *gRealMgr = nil;
 static unsigned long gTick = 0;
 static BOOL gBarShown = NO;   // 076ALBUMCITY19：上一状态（判定不明时沿用）
@@ -177,30 +183,98 @@ static CGFloat gRefW = 0, gRefTop = 0;
 
 static BHVLocBarHelper *gHelper = nil;
 
+//  076ALBUMCITY26 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
+static void bhv_setBarAddr(NSString *addr, NSString *src) {
+    if (!gBar) return;
+    NSString *txt = addr;
+    if (![txt isKindOfClass:[NSString class]] || !txt.length) {
+        double la = 0, ln = 0;
+        if (BHVLocHasTarget()) {
+            BHVLocGetTarget(&la, &ln);
+            txt = [NSString stringWithFormat:@"%.4f, %.4f", la, ln];
+            BHLog(@"[BHVLoc] v26 bar addr=coord-fallback(%.4f,%.4f) src=%@", la, ln, src ?: @"-");
+        } else {
+            txt = @"定位中…";
+        }
+    } else {
+        BHLog(@"[BHVLoc] v26 bar addr=%@ src=%@", txt, src ?: @"-");
+    }
+    UILabel *lbl = [gBar valueForKey:@"label"];
+    if (![lbl isKindOfClass:[UILabel class]]) return;
+    NSArray *parts = [lbl.text componentsSeparatedByString:@"\n"];
+    NSString *first = (parts.count && [parts.firstObject length]) ? parts.firstObject : @"虚拟定位关";
+    lbl.text = [NSString stringWithFormat:@"%@\n%@", first, txt];
+    SEL laySel = NSSelectorFromString(@"layoutContent");
+    if ([gBar respondsToSelector:laySel]) {
+        IMP imp = [gBar methodForSelector:laySel];
+        void (*fn)(id, SEL) = (void (*)(id, SEL))imp;
+        fn(gBar, laySel);
+    }
+}
+
+// 对当前目标点做反地理，成功后回写 bar；失败按递增间隔重试 3 次
+static void bhv_geocodeForBar(NSString *src) {
+    if (!BHVLocHasTarget()) return;
+    double la = 0, ln = 0;
+    BHVLocGetTarget(&la, &ln);
+    CLLocation *loc = [[CLLocation alloc] initWithLatitude:la longitude:ln];
+    CLGeocoder *gc = [CLGeocoder new];
+    [gc reverseGeocodeLocation:loc completionHandler:^(NSArray<CLPlacemark *> *marks, NSError *e) {
+        NSString *a = nil;
+        if (marks.count) {
+            CLPlacemark *p = marks.firstObject;
+            NSMutableArray *parts = [NSMutableArray array];
+            if (p.locality.length) [parts addObject:p.locality];
+            if (p.subLocality.length) [parts addObject:p.subLocality];
+            if (p.thoroughfare.length) [parts addObject:p.thoroughfare];
+            if (!parts.count && p.name.length) [parts addObject:p.name];
+            a = [parts componentsJoinedByString:@" "];
+        }
+        if (a.length) {
+            gVirtualAddr = a;
+            gGeoRetry = 0;
+            bhv_setBarAddr(a, src);
+        } else {
+            gGeoRetry++;
+            if (gGeoRetry <= 3) {
+                BHLog(@"[BHVLoc] v26 bar geocode retry=%ld src=%@", (long)gGeoRetry, src ?: @"-");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * gGeoRetry * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ bhv_geocodeForBar(src); });
+            } else {
+                BHLog(@"[BHVLoc] v26 bar geocode failed after 3 retries src=%@", src ?: @"-");
+                bhv_setBarAddr(nil, src);
+            }
+        }
+    }];
+}
+
+//  供面板调用：设点/确认/子卡选点后刷新 bar 地址
+void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src) {
+    gVirtualAddr = nil;
+    bhv_geocodeForBar(src ?: @"confirm");
+}
+
 void BHVLocBarRefresh(void) {
     if (!gBar) return;
     BOOL sim = BHSwitchEnabled(BHKeyVirtualLocation) && BHVLocHasTarget();
     if (sim) {
         double la = 0, ln = 0;
         BHVLocGetTarget(&la, &ln);
-        NSString *addr = gRealAddr ? @"" : @"";
-        (void)addr;
-        // 虚拟地址：优先用历史里最新一条的地址（就是刚确认的那个点）
-        NSArray *hist = [[NSUserDefaults standardUserDefaults] arrayForKey:@"BHVLocHistory"];
-        NSString *name = nil;
-        if (hist.count) {
-            NSDictionary *d = hist.firstObject;
-            if ([d isKindOfClass:[NSDictionary class]]) {
-                name = d[@"addr"];
-                if (![name isKindOfClass:[NSString class]] || !name.length) name = d[@"name"];
+        // 虚拟地址优先级：反地理结果 → 历史最新 addr → 坐标兜底
+        NSString *name = gVirtualAddr;
+        if (![name isKindOfClass:[NSString class]] || !name.length) {
+            NSArray *hist = [[NSUserDefaults standardUserDefaults] arrayForKey:@"BHVLocHistory"];
+            if (hist.count) {
+                NSDictionary *d = hist.firstObject;
+                if ([d isKindOfClass:[NSDictionary class]]) {
+                    NSString *a = d[@"addr"];
+                    if ([a isKindOfClass:[NSString class]] && a.length) name = a;
+                }
             }
         }
-        if (![name isKindOfClass:[NSString class]] || !name.length) {
-            name = [NSString stringWithFormat:@"%.4f, %.4f", la, ln];
-        }
-        gBar.label.text = [NSString stringWithFormat:@"虚拟定位开\n%@", name];
-        gBar.dot.backgroundColor = [UIColor systemGreenColor];
-    } else {
+        bhv_setBarAddr(name, @"refresh");
+        return;
+    }else {
         NSString *t = gRealAddr.length ? gRealAddr : @"定位中…";
         gBar.label.text = [NSString stringWithFormat:@"虚拟定位关\n%@", t];
         gBar.dot.backgroundColor = [UIColor systemGrayColor];
@@ -482,6 +556,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] v25 bar installed build=076ALBUMCITY25 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v26 bar installed build=076ALBUMCITY26 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
