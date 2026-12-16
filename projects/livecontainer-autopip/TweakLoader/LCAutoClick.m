@@ -1117,8 +1117,9 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     BOOL wasHidden = overlay.hidden;
     overlay.hidden = YES;
     UIImage *image = [self snapshotWindow:window afterUpdates:NO];
-    if (LCImageMostlyBlack(image)) {
-        LCAutoClickLog(@"capture black, retry afterScreenUpdates=YES");
+    for (int attempt = 1; attempt <= 3 && LCImageMostlyBlack(image); attempt++) {
+        LCAutoClickLog(@"capture black, retry #%d afterScreenUpdates=YES", attempt);
+        if (attempt > 1) usleep(80000);   // 等一帧渲染再截
         image = [self snapshotWindow:window afterUpdates:YES];
     }
     overlay.hidden = wasHidden;
@@ -1524,6 +1525,9 @@ static CGRect LCRegionROI(NSString *region) {
         if (tc.count) [seenAll addObject:((VNRecognizedText *)tc.firstObject).string];
     }
     NSString *allText = [seenAll componentsJoinedByString:@" | "];
+    if (seenAll.count == 0) {
+        LCAutoClickLog(@"ocr empty: image=%.0fx%.0f scale=%.2f", image.size.width, image.size.height, image.scale);
+    }
     if ([self isBattleText:allText]) {
         self.battleMode = YES;
         self.battleMissCount = 0;
@@ -1670,7 +1674,7 @@ static CGRect LCRegionROI(NSString *region) {
             NSInteger retryMax = [node[@"retry"] integerValue];
             self.nodeRetryCount += 1;
             NSString *fail = node[@"failNext"];
-            if (fail.length && retryMax > 0 && self.nodeRetryCount > retryMax) {
+            if (fail.length && retryMax > 0 && self.nodeRetryCount > retryMax) {   // retry<=0 视为无限，永不跳备用
                 self.nodeRetryCount = 0;
                 self.currentNodeId = fail;
                 [self.rootVC showPanel:[NSString stringWithFormat:@"备用 %@", node[@"title"] ?: @""]];

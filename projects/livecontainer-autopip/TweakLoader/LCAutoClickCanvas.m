@@ -576,7 +576,9 @@ static NSString *LCNodeRegionText(NSString *r) {
     _retryField = [[UITextField alloc] init];
     [row2 addArrangedSubview:[self fieldStack:@"第几步" field:_orderField value:[NSString stringWithFormat:@"%ld", (long)([node[@"order"] integerValue] ?: 1)]]];
     [row2 addArrangedSubview:[self fieldStack:@"点完后等(秒)" field:_waitField value:[NSString stringWithFormat:@"%.1f", [node[@"wait"] doubleValue] ?: 1.5]]];
-    [row2 addArrangedSubview:[self fieldStack:@"找不到重试" field:_retryField value:[NSString stringWithFormat:@"%ld", (long)([node[@"retry"] integerValue] ?: 3)]]];
+    NSInteger rv = [node[@"retry"] integerValue];
+    if (node[@"retry"] == nil) rv = 3;
+    [row2 addArrangedSubview:[self fieldStack:@"重试(0=无限)" field:_retryField value:(rv <= 0 ? @"无限" : [NSString stringWithFormat:@"%ld", (long)rv])]];
     [_stack addArrangedSubview:row2];
 
     // X/Y + 取点
@@ -821,7 +823,12 @@ static NSString *LCNodeRegionText(NSString *r) {
     self.node[@"xpct"] = @(MAX(0.0, MIN(1.0, [self.xField.text doubleValue] / 100.0)));
     self.node[@"ypct"] = @(MAX(0.0, MIN(1.0, [self.yField.text doubleValue] / 100.0)));
     self.node[@"wait"] = @(MAX(0.1, MIN(30.0, [self.waitField.text doubleValue])));
-    self.node[@"retry"] = @(MAX(0, MIN(20, [self.retryField.text integerValue])));
+    NSString *rt = [self.retryField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (rt.length == 0 || [rt isEqualToString:@"无限"] || [rt isEqualToString:@"∞"] || [rt isEqualToString:@"-1"]) {
+        self.node[@"retry"] = @(0);          // 0 = 无限重试，永不跳备用
+    } else {
+        self.node[@"retry"] = @(MAX(1, MIN(999, [rt integerValue])));
+    }
     }
     if (self.nextIndex > 0 && self.nextIndex < self.nextOptions.count) self.node[@"next"] = self.nextOptions[self.nextIndex];
     else [self.node removeObjectForKey:@"next"];
