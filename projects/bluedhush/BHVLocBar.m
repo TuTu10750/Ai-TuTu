@@ -35,7 +35,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         self.layer.cornerRadius = 0;
         self.userInteractionEnabled = YES;
 
-        _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 9, 8, 8)];
+        _dot = [[UIView alloc] initWithFrame:CGRectMake(10, 13, 8, 8)];
         _dot.layer.cornerRadius = 4;
         _dot.layer.shadowColor = [UIColor blackColor].CGColor;
         _dot.layer.shadowOpacity = 0.5;
@@ -46,6 +46,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         // 076ALBUMCITY15：照截图改成两行——第一行状态、第二行地址
         _label = [[UILabel alloc] initWithFrame:CGRectMake(22, 1, f.size.width - 28, f.size.height - 2)];
         _label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
+        _label.textAlignment = NSTextAlignmentCenter;   // 076ALBUMCITY19 §2：两行文字居中
         _label.textColor = [UIColor whiteColor];   // 深色界面下用白字；_dot 区分状态
         _label.numberOfLines = 2;
         _label.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -71,6 +72,23 @@ extern void BHSetSwitch(NSString *key, BOOL on);
     if (g.state != UIGestureRecognizerStateBegan) return;
     BHLog(@"[BHVLoc] bar long-press -> open panel");
     BHVLocPanelShow();
+}
+
+// 076ALBUMCITY19 §2：绿点 + 两行文字作为一组水平居中
+- (void)layoutContent {
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    if (w < 10 || h < 10) return;
+    CGSize textSz = [_label sizeThatFits:CGSizeMake(w - 24, h - 2)];
+    CGFloat dotW = 8, gap = 5;
+    CGFloat groupW = dotW + gap + textSz.width;
+    if (groupW > w - 8) groupW = w - 8;
+    CGFloat x0 = (w - groupW) / 2.0;
+    if (x0 < 4) x0 = 4;
+    _dot.frame = CGRectMake(x0, (h - dotW) / 2.0, dotW, dotW);
+    CGFloat tx = x0 + dotW + gap;
+    CGFloat tw = w - tx - (x0 - 4);
+    if (tw < 20) tw = 20;
+    _label.frame = CGRectMake(tx, 1, tw, h - 2);
 }
 @end
 
@@ -98,6 +116,7 @@ static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
 static CLLocationManager *gRealMgr = nil;
 static unsigned long gTick = 0;
+static BOOL gBarShown = NO;   // 076ALBUMCITY19：上一状态（判定不明时沿用）
 
 @interface BHVLocBarHelper : NSObject <CLLocationManagerDelegate>
 @end
@@ -160,6 +179,7 @@ void BHVLocBarRefresh(void) {
         gBar.label.text = [NSString stringWithFormat:@"虚拟定位关\n%@", t];
         gBar.dot.backgroundColor = [UIColor systemGrayColor];
     }
+    [gBar layoutContent];   // 文字变了要重新居中
 }
 
 void BHVLocBarToggle(BOOL on) {
@@ -209,33 +229,98 @@ void BHVLocBarToggle(BOOL on) {
 
 #pragma mark - 安装
 
+// 076ALBUMCITY19 §1：显示判定重写
+//  EXP18 的代码路径（证据）：
+//     top = 沿 tabbar.selected → nav.top → presented 一路钻到底
+//     onNearby = [top 类名 containsString:@"Nearby"|@"MakeFriends"]
+//     gBar.hidden = !onNearby
+//  两条真实误判路径：
+//    ① presentedViewController 会把 top 顶掉 —— 只要弹窗（开关 Alert）或地图面板（BHVLocPanelVC）
+//       出现，top 就变成 Alert/面板 VC，类名不含 Nearby → **条被隐藏**。这就是"时隐时现"。
+//    ② tabbar.selectedViewController 在转场/刷新瞬间可能为 nil → break 停在 tabbar 根 → 隐藏。
+//  新逻辑：不看"最顶层"，而是看**当前选中 tab 整条链上有没有 Nearby**
+//    （nav stack 全遍历 + presented 链），找不到 tabbar/链时不改状态（保持上次结果），
+//    只在"确证离开身边页"时才隐藏。
+static BOOL bhv_clsNearby(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *c = NSStringFromClass([vc class]);
+    return [c containsString:@"Nearby"] || [c containsString:@"MakeFriends"];
+}
+
+// 返回 1=显示 2=隐藏 3=不确定（保持）
+static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsOut) {
+    UIViewController *root = kw.rootViewController;
+    if (!root) { if (reasonOut) *reasonOut = @"no-root-vc"; return 3; }
+
+    UITabBarController *tb = nil;
+    if ([root isKindOfClass:[UITabBarController class]]) {
+        tb = (UITabBarController *)root;
+    } else if ([root isKindOfClass:[UINavigationController class]]) {
+        UIViewController *t = ((UINavigationController *)root).topViewController;
+        if ([t isKindOfClass:[UITabBarController class]]) tb = (UITabBarController *)t;
+    }
+    if (!tb) { if (reasonOut) *reasonOut = @"no-tabbar"; return 3; }
+
+    UIViewController *sel = tb.selectedViewController;
+    if (!sel) { if (reasonOut) *reasonOut = @"no-selected"; return 3; }
+
+    NSInteger tabIndex = [tb.viewControllers indexOfObject:sel];
+    if (topClsOut) *topClsOut = NSStringFromClass([sel class]);
+
+    BOOL found = NO;
+
+    // nav stack 全遍历（不是只看 topViewController）
+    if ([sel isKindOfClass:[UINavigationController class]]) {
+        UINavigationController *nav = (UINavigationController *)sel;
+        for (UIViewController *v in nav.viewControllers) {
+            if (bhv_clsNearby(v)) { found = YES; break; }
+        }
+        UIViewController *t = nav.topViewController;
+        if (topClsOut && t) *topClsOut = NSStringFromClass([t class]);
+        // top 的 presented 链（我们自己的面板/弹窗压在上面时，下面那层仍是 Nearby）
+        UIViewController *cur = t;
+        while (cur) {
+            if (bhv_clsNearby(cur)) found = YES;
+            cur = cur.presentedViewController;
+        }
+    } else {
+        UIViewController *cur = sel;
+        while (cur) {
+            if (bhv_clsNearby(cur)) found = YES;
+            cur = cur.presentedViewController;
+        }
+    }
+
+    if (found) {
+        if (reasonOut) *reasonOut = [NSString stringWithFormat:@"nearby-in-chain(tab%ld)", (long)tabIndex];
+        return 1;
+    }
+    if (reasonOut) *reasonOut = [NSString stringWithFormat:@"left-nearby(tab%ld)", (long)tabIndex];
+    return 2;
+}
+
 static void bhv_tick(void) {
     if (!gBar) return;
     gTick++;
     UIWindow *kw = bhv_keyWindow();
     if (!kw) return;
 
-    // 076ALBUMCITY15：原来只沿 presentedViewController 往下钻，停在 tabbar 根上，
-    // 类名永远不是 Nearby → 浮条永远 hidden（真机「顶部无位置条」的直接原因）。
-    // 现在把 tabbar 的 selectedViewController、nav 的 topViewController 也一并钻到底。
-    UIViewController *top = kw.rootViewController;
-    for (int hop = 0; hop < 12 && top; hop++) {
-        if ([top isKindOfClass:[UITabBarController class]]) {
-            UIViewController *sel = ((UITabBarController *)top).selectedViewController;
-            if (!sel || sel == top) break;
-            top = sel; continue;
-        }
-        if ([top isKindOfClass:[UINavigationController class]]) {
-            UIViewController *t = ((UINavigationController *)top).topViewController;
-            if (!t || t == top) break;
-            top = t; continue;
-        }
-        if (top.presentedViewController) { top = top.presentedViewController; continue; }
-        break;
-    }
+    // 076ALBUMCITY19 §1：判定换成"整条链找 Nearby"，不确定时保持上次状态（不闪）
+    NSString *reason = nil, *topCls = nil;
+    int vis = bhv_visibility(kw, &reason, &topCls);
+    BOOL onNearby = gBarShown;          // 不确定时沿用上次
+    if (vis == 1) onNearby = YES;
+    else if (vis == 2) onNearby = NO;
 
-    NSString *cls = NSStringFromClass([top class]);
-    BOOL onNearby = [cls containsString:@"Nearby"] || [cls containsString:@"MakeFriends"];
+    // 状态转换日志：只在变化时打一行（含原因 + 顶层类名），不刷屏
+    if (onNearby != gBarShown) {
+        gBarShown = onNearby;
+        if (onNearby) {
+            BHLog(@"[BHVLoc] v19 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+        } else {
+            BHLog(@"[BHVLoc] v19 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+        }
+    }
     gBar.hidden = !onNearby;
 
     // 076ALBUMCITY17：frame 无条件更新（不再因为 onNearby=false 提前 return 就保持旧尺寸），
@@ -249,17 +334,19 @@ static void bhv_tick(void) {
         topInset = kw.safeAreaInsets.top + 2;
     }
     CGFloat W = kw.bounds.size.width;
-    // 076ALBUMCITY18：面积收窄（原来 248 太宽，压到「深圳」两个字上）
-    CGFloat x = 96;
+    // 076ALBUMCITY19 §2：条在屏宽正中（centerX = 屏宽/2），宽 178
     CGFloat w = 178;
-    if (W - x - 110 < w) w = W - x - 110;
+    if (w > W - 40) w = W - 40;
     if (w < 140) w = 140;
+    CGFloat x = (W - w) / 2.0;
     gBar.frame = CGRectMake(x, topInset + 6, w, 34);
+    [gBar layoutContent];
+
     static unsigned long sFrameLog = 0;
     if (++sFrameLog <= 3) {
-        BHLog(@"[BHVLoc] bar v17 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d win=%0.f",
+        BHLog(@"[BHVLoc] bar v19 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d win=%.0f center=%.1f",
               gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height,
-              (int)onNearby, W);
+              (int)onNearby, W, gBar.center.x);
     }
 
     }   // 076ALBUMCITY17：frame 更新块结束
@@ -288,10 +375,11 @@ void BHVLocBarInstall(void) {
     }
     CGFloat initW = kw.bounds.size.width;
     CGFloat initBarW = 178;
-    if (initW - 96 - 110 < initBarW) initBarW = initW - 96 - 110;
+    if (initBarW > initW - 40) initBarW = initW - 40;
     if (initBarW < 140) initBarW = 140;
-    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake(96, initTop + 6, initBarW, 34)];
+    gBar = [[BHVLocBarView alloc] initWithFrame:CGRectMake((initW - initBarW) / 2.0, initTop + 6, initBarW, 34)];
     gBar.hidden = YES;
+    [gBar layoutContent];
     [kw addSubview:gBar];
 
     if (!gHelper) gHelper = [BHVLocBarHelper new];
@@ -310,6 +398,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] bar installed build=076ALBUMCITY17 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] bar installed build=076ALBUMCITY19 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
