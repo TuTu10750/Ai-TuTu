@@ -47,7 +47,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         _label = [[UILabel alloc] initWithFrame:CGRectMake(22, 1, f.size.width - 28, f.size.height - 2)];
         _label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
         _label.textAlignment = NSTextAlignmentCenter;   // 076ALBUMCITY19 §2：两行文字居中
-        // 076ALBUMCITY22 §3：改深色文字 + 浅色描边阴影，浅色背景上也能读清
+        // 076ALBUMCITY21 §3：改深色文字 + 浅色描边阴影，浅色背景上也能读清
         _label.textColor = [UIColor labelColor];
         _label.numberOfLines = 2;
         _label.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -67,14 +67,14 @@ extern void BHSetSwitch(NSString *key, BOOL on);
     return self;
 }
 - (void)tapped:(id)s {
-    BHLog(@"[BHVLoc] v22 bar tap frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v23 bar tap frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
     BHVLocBarToggle(BHSwitchEnabled(BHKeyVirtualLocation) ? NO : YES);
 }
 - (void)longPressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
-    BHLog(@"[BHVLoc] v22 bar long-press frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v23 bar long-press frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
     BHLog(@"[BHVLoc] bar long-press -> open panel");
@@ -130,7 +130,7 @@ static BOOL gBarShown = NO;   // 076ALBUMCITY19：上一状态（判定不明时
 //   算出来的 x 就变了 → 视觉上"文字会飘"。修法：首次算一次 W/topInset 作为基准（gRefW/gRefTop），
 //   之后 frame 恒定；只有屏幕尺寸真的变了（旋转/分屏）才更新基准。
 //   同时记 gBarHost，只在这个窗口里挂 bar，换窗口才重挂。
-// 076ALBUMCITY22 §3：基准只认宿主 App 主窗口
+// 076ALBUMCITY21 §3：基准只认宿主 App 主窗口
 //   真机证据（exp21-fail-bar-drift.png）：菜单球展开后顶部文字跑到左上角并被截断。
 //   原因：EXP20 的 tick 里 `if (|ΔW|>1) gRefW = kw.bounds.size.width;` —— 球窗宽度只有 40/56，
 //   一旦 fallback 落到球窗，基准就被改成 40 → x=(40-178)/2 为负 → 文字飞到左上。
@@ -267,13 +267,31 @@ void BHVLocBarToggle(BOOL on) {
 //  新逻辑：不看"最顶层"，而是看**当前选中 tab 整条链上有没有 Nearby**
 //    （nav stack 全遍历 + presented 链），找不到 tabbar/链时不改状态（保持上次结果），
 //    只在"确证离开身边页"时才隐藏。
+// 返回 1=显示 2=隐藏 3=不确定（保持）
+//  076ALBUMCITY23 §2.2：判定改看**当前最上层页面**。
+//  EXP22 的问题（真机 exp23-fail-bar-on-profile.png）：遍历 nav.viewControllers **全栈**找 Nearby，
+//  进别人主页时身边页仍在 nav 栈底 → 永远 found=YES → bar 永不隐藏（全程只有 1 行 show、0 行 hide）。
+//  现在的规则：
+//    · 取选中 tab 的 nav.topViewController（无 nav 时用 selected 本身）作为"当前页面"；
+//    · 只有它是 Nearby/MakeFriends 才显示；
+//    · 例外保活（仅两种）：presented 链顶是我们自己的开关 Alert 或地图面板，
+//      且它下面那层 top 是 Nearby → 保持显示；宿主其他 presented 页不保活；
+//    · 拿不到 tabbar/selected → 不确定，保持上次（防闪），但确证离开一定隐藏。
 static BOOL bhv_clsNearby(UIViewController *vc) {
     if (!vc) return NO;
     NSString *c = NSStringFromClass([vc class]);
     return [c containsString:@"Nearby"] || [c containsString:@"MakeFriends"];
 }
 
-// 返回 1=显示 2=隐藏 3=不确定（保持）
+static BOOL bhv_isOurOverlay(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *c = NSStringFromClass([vc class]);
+    // 我们自己的开关弹窗（UIAlertController）与地图面板（BHVLocPanel 内的 VC 类名含 BHVLoc）
+    if ([vc isKindOfClass:[UIAlertController class]]) return YES;
+    if ([c containsString:@"BHVLoc"]) return YES;
+    return NO;
+}
+
 static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsOut) {
     UIViewController *root = kw.rootViewController;
     if (!root) { if (reasonOut) *reasonOut = @"no-root-vc"; return 3; }
@@ -289,39 +307,36 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
 
     UIViewController *sel = tb.selectedViewController;
     if (!sel) { if (reasonOut) *reasonOut = @"no-selected"; return 3; }
-
     NSInteger tabIndex = [tb.viewControllers indexOfObject:sel];
-    if (topClsOut) *topClsOut = NSStringFromClass([sel class]);
 
-    BOOL found = NO;
-
-    // nav stack 全遍历（不是只看 topViewController）
-    if ([sel isKindOfClass:[UINavigationController class]]) {
-        UINavigationController *nav = (UINavigationController *)sel;
-        for (UIViewController *v in nav.viewControllers) {
-            if (bhv_clsNearby(v)) { found = YES; break; }
-        }
-        UIViewController *t = nav.topViewController;
-        if (topClsOut && t) *topClsOut = NSStringFromClass([t class]);
-        // top 的 presented 链（我们自己的面板/弹窗压在上面时，下面那层仍是 Nearby）
-        UIViewController *cur = t;
-        while (cur) {
-            if (bhv_clsNearby(cur)) found = YES;
-            cur = cur.presentedViewController;
-        }
-    } else {
-        UIViewController *cur = sel;
-        while (cur) {
-            if (bhv_clsNearby(cur)) found = YES;
-            cur = cur.presentedViewController;
-        }
+    // 当前页面 = nav 的 top（无 nav 就是 selected 本身）
+    UIViewController *cur = sel;
+    if ([cur isKindOfClass:[UINavigationController class]]) {
+        UIViewController *t = ((UINavigationController *)cur).topViewController;
+        if (t) cur = t;
     }
+    if (topClsOut) *topClsOut = NSStringFromClass([cur class]);
 
-    if (found) {
-        if (reasonOut) *reasonOut = [NSString stringWithFormat:@"nearby-in-chain(tab%ld)", (long)tabIndex];
+    // ① 当前页面就是身边页 → 显示
+    if (bhv_clsNearby(cur)) {
+        if (reasonOut) *reasonOut = [NSString stringWithFormat:@"top-is-nearby(tab%ld)", (long)tabIndex];
         return 1;
     }
-    if (reasonOut) *reasonOut = [NSString stringWithFormat:@"left-nearby(tab%ld)", (long)tabIndex];
+
+    // ② 例外保活：presented 链顶是我们自己的浮层，且它下面那层 top 是 Nearby
+    UIViewController *pres = cur;
+    BOOL ourOverlay = NO;
+    while (pres.presentedViewController) {
+        pres = pres.presentedViewController;
+        if (bhv_isOurOverlay(pres)) ourOverlay = YES;
+    }
+    if (ourOverlay && bhv_clsNearby(cur)) {
+        if (reasonOut) *reasonOut = [NSString stringWithFormat:@"our-overlay-on-nearby(tab%ld)", (long)tabIndex];
+        return 1;
+    }
+
+    // ③ 确证离开
+    if (reasonOut) *reasonOut = [NSString stringWithFormat:@"top-is-other(tab%ld)", (long)tabIndex];
     return 2;
 }
 
@@ -352,9 +367,9 @@ static void bhv_tick(void) {
     if (onNearby != gBarShown) {
         gBarShown = onNearby;
         if (onNearby) {
-            BHLog(@"[BHVLoc] v19 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+            BHLog(@"[BHVLoc] v23 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
         } else {
-            BHLog(@"[BHVLoc] v19 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+            BHLog(@"[BHVLoc] v23 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
         }
     }
     gBar.hidden = !onNearby;
@@ -374,18 +389,18 @@ static void bhv_tick(void) {
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
         gBarHost = kw;
-        BHLog(@"[BHVLoc] v22 bar base W=%.0f top=%.0f host=%@ src=main",
+        BHLog(@"[BHVLoc] v23 bar base W=%.0f top=%.0f host=%@ src=main",
               gRefW, gRefTop, NSStringFromClass([kw class]));
     }
     if (bhv_isMainWindow(kw) && fabs(kw.bounds.size.width - gRefW) > 1.0) {
         // 只有主窗口尺寸真的变（旋转/分屏）才更新基准；球窗永不参与
-        BHLog(@"[BHVLoc] v22 bar base updated src=mainWindow W=%.0f -> %.0f",
+        BHLog(@"[BHVLoc] v23 bar base updated src=mainWindow W=%.0f -> %.0f",
               gRefW, kw.bounds.size.width);
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
     }
     if (bhv_isMainWindow(kw) && gBar.superview != kw) {
-        BHLog(@"[BHVLoc] v22 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
+        BHLog(@"[BHVLoc] v23 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
         [gBar removeFromSuperview];
         gBarHost = kw;
         [kw addSubview:gBar];
@@ -402,7 +417,7 @@ static void bhv_tick(void) {
         // 只在"被外部动过"时打，正常情况下不会出现
         static unsigned long sReset = 0;
         if (++sReset <= 12) {
-            BHLog(@"[BHVLoc] v22 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
+            BHLog(@"[BHVLoc] v23 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
                   from.origin.x, from.origin.y, from.size.width, from.size.height,
                   target.origin.x, target.origin.y, gBar.center.x);
         }
@@ -467,6 +482,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] v22 bar installed build=076ALBUMCITY22 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v23 bar installed build=076ALBUMCITY23 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
