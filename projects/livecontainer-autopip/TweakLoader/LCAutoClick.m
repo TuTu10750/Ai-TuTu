@@ -1046,7 +1046,7 @@ static UIImage *LCBallImage(NSString *b64) {
         unsigned long ph = LCFrameHash(image, &black);
         if (ph == self.lastFrameHash && !black) {
             // 画面一模一样：省掉一次全屏 OCR（画中画时这是最大开销）
-            self.scanBackoff = MIN(1.4, MAX(0.45, self.scanBackoff * 1.35));
+            self.scanBackoff = MIN(0.9, MAX(0.35, self.scanBackoff * 1.35));
             self.nextScanAt = CACurrentMediaTime() + self.scanBackoff;
             self.busy = NO;
             return;
@@ -1061,17 +1061,17 @@ static UIImage *LCBallImage(NSString *b64) {
 // 32x32 灰度指纹：画面没变就不用重新 OCR
 static unsigned long LCFrameHash(UIImage *image, BOOL *mostlyBlack) {
     if (!image || !image.CGImage) { if (mostlyBlack) *mostlyBlack = YES; return 0; }
-    unsigned char px[32 * 32] = {0};
+    unsigned char px[64 * 64] = {0};
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
-    CGContextRef ctx = CGBitmapContextCreate(px, 32, 32, 8, 32, cs, (CGBitmapInfo)kCGImageAlphaNone);
+    CGContextRef ctx = CGBitmapContextCreate(px, 64, 64, 8, 64, cs, (CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(cs);
     if (!ctx) { if (mostlyBlack) *mostlyBlack = NO; return 0; }
-    CGContextDrawImage(ctx, CGRectMake(0, 0, 32, 32), image.CGImage);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 64, 64), image.CGImage);
     CGContextRelease(ctx);
     unsigned long h = 1469598103934665603UL;
     double sum = 0;
-    for (int i = 0; i < 32 * 32; i++) { h = (h ^ px[i]) * 1099511628211UL; sum += px[i]; }
-    if (mostlyBlack) *mostlyBlack = (sum / (32.0 * 32.0)) < 8.0;
+    for (int i = 0; i < 64 * 64; i++) { h = (h ^ px[i]) * 1099511628211UL; sum += px[i]; }
+    if (mostlyBlack) *mostlyBlack = (sum / (64.0 * 64.0)) < 8.0;
     return h;
 }
 
@@ -1081,7 +1081,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(pixels, 32, 32, 8, 32 * 4, cs, kCGImageAlphaPremultipliedLast);
     if (!ctx) { CGColorSpaceRelease(cs); return NO; }
-    CGContextDrawImage(ctx, CGRectMake(0, 0, 32, 32), image.CGImage);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 64, 64), image.CGImage);
     CGContextRelease(ctx);
     CGColorSpaceRelease(cs);
     double sum = 0;
@@ -1093,7 +1093,7 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     CGSize size = window.bounds.size;
     if (size.width < 10 || size.height < 10) return nil;
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-    fmt.scale = LCAutoClickMirrorActive() ? 1.0 : 1.5;   // 降像素量，减少解码/OCR 开销
+    fmt.scale = 2.0;   // 精确优先：2 倍截图保证小字 OCR 与点击坐标准确
     fmt.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
@@ -1497,13 +1497,11 @@ static CGRect LCRegionROI(NSString *region) {
 
     VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
     self.scanCount += 1;
-    BOOL accuratePass = (self.scanCount % 4 == 0);
-    request.recognitionLevel = accuratePass ? VNRequestTextRecognitionLevelAccurate
-                                            : VNRequestTextRecognitionLevelFast;
-    request.usesLanguageCorrection = accuratePass;
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;   // 精确优先
+    request.usesLanguageCorrection = YES;
     request.regionOfInterest = CGRectMake(0, 0.02, 1, 0.96);
     request.minimumTextHeight = 0.004;
-    request.recognitionLanguages = @[@"zh-Hant", @"ja-JP", @"en-US"];
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
     request.customWords = words;
     if (@available(iOS 16.0, *)) request.automaticallyDetectsLanguage = YES;
     NSError *err = nil;
@@ -1661,7 +1659,7 @@ static CGRect LCRegionROI(NSString *region) {
                 NSArray *tc = [o topCandidates:1];
                 if (tc.count) [seen addObject:((VNRecognizedText *)tc.firstObject).string];
             }
-            self.scanBackoff = MIN(1.4, MAX(0.45, self.scanBackoff * 1.35));
+            self.scanBackoff = MIN(0.9, MAX(0.35, self.scanBackoff * 1.35));
             self.nextScanAt = CACurrentMediaTime() + self.scanBackoff;
             LCAutoClickLog(@"tree no match order=%ld need=%@ region=%@ seen=%@", (long)currentOrder, node[@"title"], node[@"region"] ?: @"full", [seen componentsJoinedByString:@" | "]);
             NSInteger retryMax = [node[@"retry"] integerValue];
@@ -1706,10 +1704,10 @@ static CGRect LCRegionROI(NSString *region) {
 
 - (NSArray<NSString *> *)recognizeAllTexts:(UIImage *)image {
     VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
-    request.recognitionLevel = VNRequestTextRecognitionLevelFast;   // 战斗判定不需要精确
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     request.usesLanguageCorrection = NO;
     request.regionOfInterest = CGRectMake(0, 0.04, 1.0, 0.92);
-    request.recognitionLanguages = @[@"zh-Hant", @"ja-JP", @"en-US"];
+    request.recognitionLanguages = @[@"zh-Hant", @"zh-Hans", @"ja-JP", @"en-US"];
     NSError *error = nil;
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.CGImage orientation:kCGImagePropertyOrientationUp options:@{}];
     [handler performRequests:@[request] error:&error];
