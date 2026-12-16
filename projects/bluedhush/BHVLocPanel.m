@@ -16,6 +16,7 @@
 //      由 BHVirtualLocation 的 BDLocationService hook 生效；
 //    · 全程独立 UIViewController，不往宿主视图树里塞东西。
 //
+#import <objc/message.h>
 #import <MapKit/MapKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import "BHVLocPanel.h"
@@ -32,6 +33,7 @@ static NSString *const kAltKey  = @"BHVLocAlt";
 static NSString *const kAltSim  = @"BHVLocAltSim";
 static NSString *const kHistKey = @"BHVLocHistory";
 static NSString *const kFavKey  = @"BHVLocFavorites";
+static NSUInteger gQuickIdx = 0;   // 076ALBUMCITY19：四控件最近点击索引（指示条位置）
 
 #pragma mark - 数据存取
 
@@ -83,6 +85,75 @@ void BHVLocSetAltitudeSim(BOOL on) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     [d setBool:on forKey:kAltSim];
     [d synchronize];
+}
+
+// ========== 076ALBUMCITY19 §5：液态玻璃（动态取类，不硬链接新符号）==========
+//  编译 SDK 是 16.5，没有 UIGlassEffect 头文件/符号 → 必须 NSClassFromString + 动态调用；
+//  取不到就按序降级：UIGlassEffect → UIVisualEffectView(material) → 半透明 tint。
+//  M-001：玻璃层 userInteractionEnabled = NO，不吃点击/长按；圆角加在自身 layer 上。
+static BOOL bhv_reduceMotion(void) {
+    if (NSClassFromString(@"UIAccessibility")) {
+        return UIAccessibilityIsReduceMotionEnabled();
+    }
+    return NO;
+}
+
+static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
+    // ① 尝试 UIGlassEffect
+    Class glassCls = NSClassFromString(@"UIGlassEffect");
+    if (glassCls) {
+        id eff = nil;
+        @try {
+            SEL s0 = NSSelectorFromString(@"effect");
+            SEL s1 = NSSelectorFromString(@"effectWithStyle:");
+            if ([glassCls respondsToSelector:s0]) {
+                eff = ((id (*)(id, SEL))objc_msgSend)(glassCls, s0);
+            } else if ([glassCls respondsToSelector:s1]) {
+                eff = ((id (*)(id, SEL, long))objc_msgSend)(glassCls, s1, 0);
+            }
+        } @catch (__unused NSException *e) {}
+        if (eff) {
+            Class vCls = NSClassFromString(@"UIVisualEffectView");
+            if (vCls) {
+                id v = ((id (*)(id, SEL, id))objc_msgSend)([vCls alloc],
+                                                           NSSelectorFromString(@"initWithEffect:"), eff);
+                if (v) {
+                    ((UIView *)v).userInteractionEnabled = NO;
+                    ((UIView *)v).layer.cornerRadius = radius;
+                    ((UIView *)v).layer.cornerCurve = kCACornerCurveContinuous;
+                    ((UIView *)v).clipsToBounds = YES;
+                    if (modeOut) *modeOut = @"UIGlassEffect";
+                    return (UIView *)v;
+                }
+            }
+        }
+    }
+
+    // ② 降级：系统材质
+    Class blurCls = NSClassFromString(@"UIBlurEffect");
+    Class vCls = NSClassFromString(@"UIVisualEffectView");
+    if (blurCls && vCls) {
+        UIBlurEffect *b = [blurCls effectWithStyle:UIBlurEffectStyleSystemMaterial];
+        if (b) {
+            UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:b];
+            v.userInteractionEnabled = NO;
+            v.layer.cornerRadius = radius;
+            v.layer.cornerCurve = kCACornerCurveContinuous;
+            v.clipsToBounds = YES;
+            if (modeOut) *modeOut = @"UIVisualEffectView-material";
+            return v;
+        }
+    }
+
+    // ③ 再降级：半透明 tint
+    UIView *tint = [[UIView alloc] init];
+    tint.backgroundColor = [[UIColor systemBackgroundColor] colorWithAlphaComponent:0.86];
+    tint.userInteractionEnabled = NO;
+    tint.layer.cornerRadius = radius;
+    tint.layer.cornerCurve = kCACornerCurveContinuous;
+    tint.clipsToBounds = YES;
+    if (modeOut) *modeOut = @"tint";
+    return tint;
 }
 
 #pragma mark - 历史 / 收藏
@@ -142,7 +213,10 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     self.tableView.tableFooterView = [UIView new];
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 16, 0, 16);
 }
-- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)closeTapped {
+    // 列表页是独立导航栈，直接关
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
 - (void)clearTapped {
     bhv_save(self.storeKey, @[]);
     [self.tableView reloadData];
@@ -219,6 +293,13 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 @property (nonatomic, strong) UILabel *locTitle;
 @property (nonatomic, strong) UILabel *altTitle;
 @property (nonatomic, assign) CGSize lastLayoutSize;
+@property (nonatomic, strong) UIView *dim;
+@property (nonatomic, strong) UIView *glassWrap;      // 玻璃容器（不接收触摸）
+@property (nonatomic, copy) NSString *glassMode;
+@property (nonatomic, strong) UIView *indicator;   // 四控件选中滑动指示
+- (void)bhv_pressDownWrap:(UIButton *)b;
+- (void)bhv_pressUpWrap:(UIButton *)b;
+- (void)moveIndicatorTo:(NSUInteger)idx animated:(BOOL)animated;
 @end
 
 @implementation BHVLocPanelVC
@@ -235,7 +316,13 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.35];
+    // 076ALBUMCITY19 §4：遮罩单独一层，便于与卡片同起同落淡入淡出
+    self.dim = [[UIView alloc] initWithFrame:self.view.bounds];
+    self.dim.backgroundColor = [UIColor blackColor];
+    self.dim.alpha = 0.0;
+    self.dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:self.dim];
+    self.view.backgroundColor = [UIColor clearColor];
 
     CGFloat W = self.view.bounds.size.width;
     CGFloat H = self.view.bounds.size.height;
@@ -252,13 +339,41 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, cardY, cardW, cardH)];
     /* frame 由 layoutCardForce 统一设置 */
     card.backgroundColor = [UIColor systemBackgroundColor];
-    card.layer.cornerRadius = 16;
-    card.clipsToBounds = YES;
+    // 076ALBUMCITY19 §5：连续圆角 28 + 发丝高光边 + 柔和阴影；圆角加在自身 layer，不用 clipsToBounds 裁祖先
+    card.layer.cornerRadius = 28;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.shadowColor = [UIColor blackColor].CGColor;
-    card.layer.shadowOpacity = 0.25;
-    card.layer.shadowOffset = CGSizeMake(0, 4);
-    card.layer.shadowRadius = 14;
+    card.layer.shadowOpacity = 0.28;
+    card.layer.shadowOffset = CGSizeMake(0, 8);
+    card.layer.shadowRadius = 24;
+    card.backgroundColor = [UIColor clearColor];
     [self.view addSubview:card];
+
+    // 玻璃垫在最底层：可读性靠上面的 tint 底 + 文字，玻璃本身不吃触摸
+    NSString *gm = nil;
+    UIView *glass = bhv_makeGlass(28, &gm);
+    self.glassMode = gm ?: @"none";
+    self.glassWrap = glass;
+    glass.frame = card.bounds;
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:glass];
+
+    // 内容底：保证玻璃上的文字可读（半透明，不盖住玻璃观感）
+    UIView *contentBg = [[UIView alloc] initWithFrame:card.bounds];
+    contentBg.backgroundColor = [[UIColor systemBackgroundColor] colorWithAlphaComponent:0.42];
+    contentBg.userInteractionEnabled = NO;
+    contentBg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:contentBg];
+
+    // 发丝高光边
+    UIView *hair = [[UIView alloc] initWithFrame:card.bounds];
+    hair.layer.cornerRadius = 28;
+    hair.layer.cornerCurve = kCACornerCurveContinuous;
+    hair.layer.borderWidth = 0.6;
+    hair.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.28].CGColor;
+    hair.userInteractionEnabled = NO;
+    hair.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:hair];
     _card = card;
 
     CGFloat cw = card.bounds.size.width;
@@ -315,6 +430,15 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     pill.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.06];
     self.pill = pill;
     [card addSubview:pill];
+
+    // 四控件选中滑动指示（放最底层，按钮在上面）
+    UIView *ind = [[UIView alloc] initWithFrame:CGRectMake(2, 2, (cw - 20) / 4.0 - 4, 30)];
+    ind.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.16];
+    ind.layer.cornerRadius = 13;
+    ind.layer.cornerCurve = kCACornerCurveContinuous;
+    ind.userInteractionEnabled = NO;
+    [pill insertSubview:ind atIndex:0];
+    self.indicator = ind;
     CGFloat bw = (cw - 20) / 4.0;
     NSArray *titles = @[ @"输入位置", @"输入海拔", @"历史记录", @"收藏夹" ];
     for (int i = 0; i < 4; i++) {
@@ -323,10 +447,8 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
         [b setTitle:titles[i] forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
         b.tag = 100 + i;
-        if (i == 0) {
-            b.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
-            b.layer.cornerRadius = 13;
-        }
+        [b addTarget:self action:@selector(bhv_pressDownWrap:) forControlEvents:UIControlEventTouchDown];
+        [b addTarget:self action:@selector(bhv_pressUpWrap:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
         [b addTarget:self action:@selector(quickTapped:) forControlEvents:UIControlEventTouchUpInside];
         [pill addSubview:b];
     }
@@ -340,8 +462,9 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
     self.map = [[MKMapView alloc] initWithFrame:CGRectMake(0, mapY, cw, mapH)];
     self.map.delegate = self;
-    self.map.layer.cornerRadius = 4;
+    self.map.layer.cornerRadius = 6;
     self.map.clipsToBounds = YES;
+    self.map.opaque = YES;   // 地图保持不透明可读，不盖玻璃
     [card addSubview:self.map];
     UILongPressGestureRecognizer *lp =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(mapLongPress:)];
@@ -406,6 +529,8 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     confirm.backgroundColor = [UIColor systemBlueColor];
     confirm.layer.cornerRadius = 10;
     [confirm addTarget:self action:@selector(confirmTapped) forControlEvents:UIControlEventTouchUpInside];
+    [confirm addTarget:self action:@selector(bhv_pressDownWrap:) forControlEvents:UIControlEventTouchDown];
+    [confirm addTarget:self action:@selector(bhv_pressUpWrap:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     self.confirmBtn = confirm;
     [card addSubview:confirm];
 
@@ -425,6 +550,122 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 }
 
 // 076ALBUMCITY18：把排版从 viewDidLoad 挪到布局阶段
+#pragma mark - 076ALBUMCITY19 §4 动效
+
+// 入场：scale 0.92→1 / alpha 0→1 / translateY 12→0，0.38s 弹簧（带轻微超调）
+- (void)playEnter {
+    BOOL reduce = bhv_reduceMotion();
+    self.dim.alpha = 0.0;
+    if (reduce) {
+        self.card.transform = CGAffineTransformIdentity;
+        self.card.alpha = 0.0;
+        [UIView animateWithDuration:0.24 animations:^{
+            self.dim.alpha = 1.0;
+            self.card.alpha = 1.0;
+        }];
+        return;
+    }
+    CGAffineTransform t = CGAffineTransformMakeScale(0.92, 0.92);
+    t = CGAffineTransformTranslate(t, 0, 12);
+    self.card.transform = t;
+    self.card.alpha = 0.0;
+    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.7
+                        options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.dim.alpha = 1.0;
+        self.card.transform = CGAffineTransformIdentity;
+        self.card.alpha = 1.0;
+    } completion:nil];
+}
+
+// 出场：0.22s 反向收回，遮罩同步淡出，完成后 dismiss
+- (void)playExit:(void (^)(void))done {
+    BOOL reduce = bhv_reduceMotion();
+    void (^finish)(BOOL) = ^(BOOL f) { if (done) done(); };
+    if (reduce) {
+        [UIView animateWithDuration:0.18 animations:^{
+            self.dim.alpha = 0.0;
+            self.card.alpha = 0.0;
+        } completion:finish];
+        return;
+    }
+    CGAffineTransform t = CGAffineTransformMakeScale(0.92, 0.92);
+    t = CGAffineTransformTranslate(t, 0, 12);
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.dim.alpha = 0.0;
+        self.card.transform = t;
+        self.card.alpha = 0.0;
+    } completion:finish];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self playEnter];
+}
+
+#pragma mark 按钮按压反馈（scale 0.97 + 高亮）
+
+- (void)bhv_pressDown:(UIButton *)b {
+    if (bhv_reduceMotion()) return;
+    [UIView animateWithDuration:0.10 animations:^{
+        b.transform = CGAffineTransformMakeScale(0.97, 0.97);
+        b.alpha = 0.86;
+    }];
+}
+- (void)bhv_pressUp:(UIButton *)b {
+    if (bhv_reduceMotion()) return;
+    [UIView animateWithDuration:0.18 delay:0 usingSpringWithDamping:0.6 initialSpringVelocity:0.5
+                        options:UIViewAnimationOptionCurveEaseOut animations:^{
+        b.transform = CGAffineTransformIdentity;
+        b.alpha = 1.0;
+    } completion:nil];
+}
+
+// 四控件选中指示：平滑滑过去，不硬跳
+- (void)moveIndicatorTo:(NSUInteger)idx animated:(BOOL)animated {
+    if (!self.indicator || !self.pill) return;
+    CGFloat bw = (self.pill.bounds.size.width) / 4.0;
+    CGRect target = CGRectMake(idx * bw + 2, 2, bw - 4, self.pill.bounds.size.height - 4);
+    if (bhv_reduceMotion() || !animated) {
+        self.indicator.frame = target;
+        return;
+    }
+    [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.4
+                        options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.indicator.frame = target;
+    } completion:nil];
+}
+
+// toast：淡入 + 上滑（替代硬切）
+- (void)bhv_toastText:(NSString *)msg {
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.card.bounds.size.width - 60, 40)];
+    t.text = msg;
+    t.textAlignment = NSTextAlignmentCenter;
+    t.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    t.textColor = [UIColor whiteColor];
+    t.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.8];
+    t.layer.cornerRadius = 20;
+    t.clipsToBounds = YES;
+    t.center = CGPointMake(self.card.bounds.size.width / 2.0, self.card.bounds.size.height - 110);
+    t.alpha = 0.0;
+    [self.card addSubview:t];
+    if (!bhv_reduceMotion()) {
+        t.transform = CGAffineTransformMakeTranslation(0, 14);
+        [UIView animateWithDuration:0.24 animations:^{
+            t.alpha = 1.0;
+            t.transform = CGAffineTransformIdentity;
+        } completion:^(BOOL f) {
+            [UIView animateWithDuration:0.24 delay:1.4 options:0 animations:^{ t.alpha = 0.0; }
+                             completion:^(BOOL f2) { [t removeFromSuperview]; }];
+        }];
+    } else {
+        [UIView animateWithDuration:0.18 animations:^{ t.alpha = 1.0; }
+                         completion:^(BOOL f) {
+            [UIView animateWithDuration:0.18 delay:1.4 options:0 animations:^{ t.alpha = 0.0; }
+                             completion:^(BOOL f2) { [t removeFromSuperview]; }];
+        }];
+    }
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self layoutCardForce:NO];
@@ -436,30 +677,53 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     self.lastLayoutSize = sz;
 
     CGFloat W = sz.width, H = sz.height;
+
+    // 076ALBUMCITY19 §3：安全区三级兜底，bot 不允许是 0
     CGFloat topInset = 20, botInset = 0;
     if ([self.view respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
         topInset = self.view.safeAreaInsets.top;
         botInset = self.view.safeAreaInsets.bottom;
     }
-    if (topInset < 20) {   // 仍未拿到就用状态栏高度兜底
-        UIWindow *kw = [UIApplication sharedApplication].keyWindow ?: [UIApplication sharedApplication].windows.firstObject;
-        if ([kw respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
-            topInset = kw.safeAreaInsets.top;
+    UIWindow *w0 = self.view.window ?: [UIApplication sharedApplication].keyWindow;
+    if (!w0) {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if (w.isKeyWindow) { w0 = w; break; }
         }
+    }
+    if (topInset < 20 && [w0 respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+        topInset = MAX(topInset, w0.safeAreaInsets.top);
+    }
+    if (botInset < 1 && [w0 respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+        botInset = w0.safeAreaInsets.bottom;
+    }
+    if (botInset < 1 && w0.rootViewController && [w0.rootViewController.view respondsToSelector:NSSelectorFromString(@"safeAreaInsets")]) {
+        botInset = w0.rootViewController.view.safeAreaInsets.bottom;
+    }
+    if (botInset < 1 && H >= 812) {
+        // 全面屏机型兜底（有 home indicator）
+        botInset = 34;
     }
 
     // ===== 中等悬浮卡：不顶状态栏、四周留边、高度不超过 620 =====
+    // 076ALBUMCITY19 §3：水平 + 垂直双居中；上下各留 ≥24；高 ≤620 且 ≤ 安全高-48
     CGFloat cardX = 20;
     CGFloat cardW = W - cardX * 2;
-    CGFloat cardH = H - topInset - botInset - 60;   // 上下各留 ~30
-    CGFloat maxH = 620;
-    if (cardH > maxH) cardH = maxH;
+    CGFloat safeH = H - topInset - botInset;
+    CGFloat cardH = MIN(620.0, safeH - 48.0);
     if (cardH < 460) cardH = 460;
-    CGFloat cardY = topInset + 24;
-    if (cardY + cardH > H - botInset - 16) cardY = H - botInset - 16 - cardH;
-    if (cardY < topInset + 12) cardY = topInset + 12;
+    CGFloat cardY = (H - cardH) / 2.0;                       // 垂直居中
+    if (cardY < topInset + 24) cardY = topInset + 24;        // 不顶状态栏
+    if (cardY + cardH > H - botInset - 24) cardY = H - botInset - 24 - cardH;
 
     self.card.frame = CGRectMake(cardX, cardY, cardW, cardH);
+    self.dim.frame = self.view.bounds;
+    if (self.glassWrap) self.glassWrap.frame = self.card.bounds;
+    for (UIView *v in self.card.subviews) {
+        if (v != self.glassWrap && v.frame.size.width >= cardW - 0.5 && v.frame.origin.x <= 0.5 &&
+            v.frame.size.height >= cardH - 0.5) {
+            v.frame = self.card.bounds;   // contentBg / hair 这类铺满层
+        }
+    }
 
     CGFloat cw = cardW, ch = cardH, y = 0;
 
@@ -489,6 +753,10 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
             idx++;
         }
     }
+    if (self.indicator) {
+        CGFloat ibw = (cw - 20) / 4.0;
+        self.indicator.frame = CGRectMake(gQuickIdx * ibw + 2, 2, ibw - 4, 30);
+    }
     y += 40;
 
     // 底部：两开关 34 + 确认 44 + 间距
@@ -513,8 +781,9 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
     static unsigned long sCardLog = 0;
     if (++sCardLog <= 4) {
-        BHLog(@"[BHVLoc] v18 card=({%.0f},{%.0f},{%.0f},{%.0f}) map=({%.0f},{%.0f}) top=%.0f bot=%.0f style=%ld",
-              cardX, cardY, cardW, cardH, mapY, mapH, topInset, botInset, (long)self.modalPresentationStyle);
+        BHLog(@"[BHVLoc] v19 card=({%.0f},{%.0f},{%.0f},{%.0f}) map=({%.0f},{%.0f}) top=%.0f bot=%.0f style=%ld glass=%@",
+              cardX, cardY, cardW, cardH, mapY, mapH, topInset, botInset, (long)self.modalPresentationStyle,
+              self.glassMode ?: @"none");
     }
 }
 
@@ -565,8 +834,13 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 
 #pragma mark 按钮
 
+- (void)bhv_pressDownWrap:(UIButton *)b { [self bhv_pressDown:b]; }
+- (void)bhv_pressUpWrap:(UIButton *)b { [self bhv_pressUp:b]; }
+
 - (void)quickTapped:(UIButton *)b {
     NSInteger i = b.tag - 100;
+    if (i >= 0 && i < 4) gQuickIdx = (NSUInteger)i;
+    [self moveIndicatorTo:gQuickIdx animated:YES];
     if (i == 0) [self askManualLocation];
     else if (i == 1) [self askManualAltitude];
     else if (i == 2) [self showList:kHistKey title:@"已保存的位置"];
@@ -653,7 +927,9 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     BHLog(@"[BHVLoc] favorite added lat=%.6f lng=%.6f", self.pickCoord.latitude, self.pickCoord.longitude);
 }
 
-- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)closeTapped {
+    [self playExit:^{ [self dismissViewControllerAnimated:NO completion:nil]; }];
+}
 
 - (void)locSwitchChanged:(UISwitch *)sw {
     BHSetSwitch(BHKeyVirtualLocation, sw.on);
@@ -672,17 +948,14 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
     bhv_add(kHistKey, lat, lng, self.pickName ?: self.pickAddr, self.pickAddr);
     if (!BHSwitchEnabled(BHKeyVirtualLocation)) { BHSetSwitch(BHKeyVirtualLocation, YES); }
     BHLog(@"[BHVLoc] confirm lat=%.6f lng=%.6f addr=%@", lat, lng, self.pickAddr ?: @"");
-    [self dismissViewControllerAnimated:YES completion:^{
-        BHVLocBarRefresh();
+    [self playExit:^{
+        [self dismissViewControllerAnimated:NO completion:^{ BHVLocBarRefresh(); }];
     }];
 }
 
 - (void)toast:(NSString *)m {
     BHLog(@"[BHVLoc] toast %@", m);
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:nil message:m
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
+    [self bhv_toastText:m];
 }
 
 #pragma mark 搜索
@@ -712,6 +985,21 @@ static NSString *bhv_short_addr(NSArray<CLPlacemark *> *marks) {
 }
 
 #pragma mark MKMapViewDelegate
+
+// 076ALBUMCITY19 §4：针落下回弹（不要瞬间出现）
+- (void)mapView:(MKMapView *)mv didAddAnnotationViews:(NSArray<MKAnnotationView *> *)views {
+    if (bhv_reduceMotion()) return;
+    for (MKAnnotationView *v in views) {
+        if (![v.annotation isKindOfClass:[MKPointAnnotation class]]) continue;
+        v.transform = CGAffineTransformMakeScale(0.55, 0.55);
+        v.alpha = 0.4;
+        [UIView animateWithDuration:0.42 delay:0.02 usingSpringWithDamping:0.58 initialSpringVelocity:0.9
+                            options:UIViewAnimationOptionCurveEaseOut animations:^{
+            v.transform = CGAffineTransformIdentity;
+            v.alpha = 1.0;
+        } completion:nil];
+    }
+}
 
 - (MKAnnotationView *)mapView:(MKMapView *)mv viewForAnnotation:(id<MKAnnotation>)anno {
     if (![anno isKindOfClass:[MKPointAnnotation class]]) return nil;
@@ -785,8 +1073,10 @@ void BHVLocPanelShow(void) {
 
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
     // 不包 UINavigationController —— 卡片自带标题栏，包了就会和系统导航栏重叠（EXP15 真机现象）
-    [top presentViewController:vc animated:YES completion:nil];
-    BHLog(@"[BHVLoc] panel shown v17 card mode");
+    // 076ALBUMCITY19 §4：present 不带动画，入场动画由 VC 的 playEnter 负责（弹簧 + 遮罩同步）
+    [top presentViewController:vc animated:NO completion:nil];
+    BHLog(@"[BHVLoc] panel shown v19 glass=%@", vc.glassMode ?: @"?");
+    BHLog(@"[BHVLoc] v19 glass mode=%@", vc.glassMode ?: @"none");
 }
 
 void BHVLocPanelInstall(void) {
