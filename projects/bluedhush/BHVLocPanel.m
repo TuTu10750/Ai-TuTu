@@ -109,18 +109,18 @@ static void bhv_add(NSString *key, double lat, double lng, NSString *name, NSStr
 
 #pragma mark - 环境判断
 
-// 076ALBUMCITY25 §2.3/§2.4：**本插件自有动效不门控**。
+// 076ALBUMCITY26 §2.3/§2.4：**本插件自有动效不门控**。
 //   真机 Arue 常开「减弱动态效果」（reduceMotion=1），前几轮把它当"预期降级"，效果全 0。
 //   任务书明确：效果照做，最多缩短时长，不许关。所以这里恒返回 YES（开启），
 //   而真实 reduceMotion 值仍会打进日志，便于核对环境。
 
 static BOOL bhv_reduceMotion(void) {
-    // 076ALBUMCITY25 §5：门控结果必须能证明（不许静默把水面/动效关掉）
+    // 076ALBUMCITY26 §5：门控结果必须能证明（不许静默把水面/动效关掉）
     static BOOL logged = NO;
     BOOL r = UIAccessibilityIsReduceMotionEnabled();
     if (!logged) {
         logged = YES;
-        BHLog(@"[BHVLoc] v25 reduceMotion=%d (若=1 水面/动效降级属预期)", r ? 1 : 0);
+        BHLog(@"[BHVLoc] v25 reduceMotion=%d", r ? 1 : 0);
     }
     return r;
 }
@@ -130,7 +130,7 @@ static BOOL bhv_reduceMotion(void) {
 //  动态取 UIGlassEffect（编译 SDK 16.5 没有该符号，绝不硬链接）：
 //    clear 优先 → regular 兜底 → UIBlurEffect material → 半透明 tint
 //  M-001：玻璃在内容之下、userInteractionEnabled=NO、alpha=1、圆角加自身 layer、不加祖先 clipsToBounds。
-// 076ALBUMCITY25 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
+// 076ALBUMCITY26 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
 //   判定依据（全部打日志）：宿主 Info.plist UIDesignRequiresCompatibility、主程序 SDK 版本、
 //                          Reduce Transparency、Reduce Motion
 //   结论：宿主 Blued 是旧 SDK 构建 → 真玻璃会被系统画成不透明填充（EXP21 真机 log 证明
@@ -230,7 +230,7 @@ static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
         BHLog(@"[BHVLoc] v25 glass route=real-failed -> fallback");
     }
 
-    // ── 路线 B：清透层（076ALBUMCITY25 §2.1：**弃用一切 blur**）
+    // ── 路线 B：清透层（076ALBUMCITY26 §2.1：**弃用一切 blur**）
     //   真机 exp24-fail-panel-milky.png 证明：ultraThinMaterial 本身就是奶白磨砂，
     //   tint 再低也透不出去（背后只剩色块轮廓）。定版 calm 图是真透明、靠边缘折射勾形。
     //   所以 fallback 不再用任何 UIVisualEffectView，直接一个极淡白层 + 自绘折射/高光。
@@ -420,7 +420,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     _dropCount = 0;
     for (CALayer *l in _dropLayers) [l removeFromSuperlayer];
     [_dropLayers removeAllObjects];
-    BHLog(@"[BHVLoc] v25 water stop frames=%lu", _frameCount);
+    BHLog(@"[BHVLoc] v26 water stop frames=%lu", _frameCount);
     _frameCount = 0;
     self.layer.contents = nil;
     _hasContent = NO;
@@ -487,7 +487,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         self.simulated = NO;
         self.layer.contents = nil;
         _hasContent = NO;
-        BHLog(@"[BHVLoc] v25 water stop (calm) frames=%lu", _frameCount);
+        BHLog(@"[BHVLoc] v26 water stop (calm) frames=%lu", _frameCount);
         _calm = 0;
     }
 }
@@ -589,7 +589,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         _knob.layer.shadowOffset = CGSizeMake(0, 3);
         [self addSubview:_knob];
 
-        // 076ALBUMCITY25：高光改用单层渐变（EXP21 真机旋钮里出现黄色叠层，去掉额外子视图）
+        // 076ALBUMCITY26：高光改用单层渐变（EXP21 真机旋钮里出现黄色叠层，去掉额外子视图）
         CAGradientLayer *g = [CAGradientLayer layer];
         g.frame = CGRectMake(0, 0, d, d);
         g.cornerRadius = d / 2.0;
@@ -794,7 +794,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 @property (nonatomic, assign) NSInteger segIndex;
 @property (nonatomic, assign) BOOL searchOpen;
 
-// ---- 076ALBUMCITY25 子卡（面板内浮层，不用独立 VC，避免跨类声明）----
+// ---- 076ALBUMCITY26 子卡（面板内浮层，不用独立 VC，避免跨类声明）----
 @property (nonatomic, strong) UIView *subCard;
 @property (nonatomic, assign) BHVSubKind subKind;
 @property (nonatomic, strong) UITableView *subTable;
@@ -825,7 +825,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    // 076ALBUMCITY25 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
+    // 076ALBUMCITY26 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
     [self playEnter];
 }
 
@@ -1100,7 +1100,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     for (UIView *v in self.card.subviews) {
         if (v.tag >= 9000 && v.tag <= 9001) v.frame = self.card.bounds;   // 色散环
     }
-    // 076ALBUMCITY25：清透层里的对角反射渐变跟随卡片尺寸
+    // 076ALBUMCITY26：清透层里的对角反射渐变跟随卡片尺寸
     for (CALayer *l in self.glassWrap.layer.sublayers) {
         if ([l.name isEqualToString:@"bhvReflect"]) l.frame = self.glassWrap.bounds;
     }
@@ -1151,14 +1151,14 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 
 #pragma mark 动效（§3）
 
-#pragma mark - 076ALBUMCITY25 子卡浮层
+#pragma mark - 076ALBUMCITY26 子卡浮层
 
 //  形态照 reference/exp25-subcard/*.svg：332 宽 / 圆角 38 / 清透层 white 0.05 /
 //  标题 18 Bold 左 + ✕ 玻璃圆钮右 / 输入框与按钮玻璃胶囊 / 列表项玻璃胶囊。
 //  主面板退后 scale .955 alpha .38；子卡 translateY 26→0 + scale .92→1 弹簧。
 - (void)openSubCard:(BHVSubKind)kind {
     if (self.subCard) {
-        BHLog(@"[BHVLoc] v25 subcard switch kind=%ld", (long)kind);
+        BHLog(@"[BHVLoc] v26 subcard switch kind=%ld", (long)kind);
         [self.subCard removeFromSuperview];
         self.subCard = nil;
     }
@@ -1179,20 +1179,54 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     [self.view addSubview:card];
     self.subCard = card;
 
-    UIView *clear = [[UIView alloc] initWithFrame:card.bounds];
-    clear.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.05];
-    clear.userInteractionEnabled = NO;
-    clear.layer.cornerRadius = 38;
-    clear.layer.cornerCurve = kCACornerCurveContinuous;
-    clear.clipsToBounds = YES;
-    clear.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [card addSubview:clear];
+    //  076ALBUMCITY26 §4：子卡**加磨砂衬底**（EXP25 失败图：三层文字糊在一起完全看不清）。
+    //  只糊子卡，主卡仍 clear-tint 0.05 —— 不许把主卡也糊上。
+    UIBlurEffect *subBlur = nil;
+    @try { subBlur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialLight]; }
+    @catch (__unused NSException *e) {}
+    if (!subBlur) {
+        @try { subBlur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]; }
+        @catch (__unused NSException *e) {}
+    }
+    UIView *clear = nil;
+    if (subBlur) {
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:subBlur];
+        blur.frame = card.bounds;
+        blur.userInteractionEnabled = NO;
+        blur.layer.cornerRadius = 38;
+        blur.layer.cornerCurve = kCACornerCurveContinuous;
+        blur.clipsToBounds = YES;
+        blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [card addSubview:blur];
+        // tint 必须加进 contentView（EXP23 踩过：直接 addSubview 到 UIVisualEffectView 本体抛异常）
+        UIView *tint = [[UIView alloc] initWithFrame:blur.bounds];
+        tint.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
+        tint.userInteractionEnabled = NO;
+        tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [blur.contentView addSubview:tint];
+        clear = blur;
+        BHLog(@"[BHVLoc] v26 subcard glass blur=thick tint=0.55");
+    } else {
+        clear = [[UIView alloc] initWithFrame:card.bounds];
+        clear.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
+        clear.userInteractionEnabled = NO;
+        clear.layer.cornerRadius = 38;
+        clear.layer.cornerCurve = kCACornerCurveContinuous;
+        clear.clipsToBounds = YES;
+        clear.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [card addSubview:clear];
+        BHLog(@"[BHVLoc] v26 subcard glass blur=none tint=0.72");
+    }
     bhv_applyEdgeFringe(card, 38);
 
     NSArray *titles = @[ @"手动输入位置", @"手动输入海拔", @"已保存的位置", @"坐标收藏夹", @"搜索地址或地点" ];
     UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(20, 16, cardW - 84, 26)];
-    t.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
+    t.font = [UIFont systemFontOfSize:18 weight:UIFontWeightHeavy];
     t.textColor = [UIColor labelColor];
+    t.layer.shadowColor = [UIColor whiteColor].CGColor;
+    t.layer.shadowOpacity = 0.9;
+    t.layer.shadowRadius = 1.5;
+    t.layer.shadowOffset = CGSizeZero;
     t.text = titles[kind];
     [card addSubview:t];
 
@@ -1280,23 +1314,18 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         }
     }
 
-    // 主面板退后
-    [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.card.transform = CGAffineTransformMakeScale(0.955, 0.955);
-        self.card.alpha = 0.38;
-    } completion:nil];
-
-    // 子卡入场 translateY 26→0 + scale .92→1 弹簧
+    //  076ALBUMCITY26 §3.4：子卡只淡入 + 轻微上浮（translateY 14→0），不缩放不弹簧；
+    //  主卡退后与子卡同一动画组、同一时长（0.35s），不交叉重影。主卡 alpha 更暗到 0.30 衬托子卡。
     card.alpha = 0.0;
-    card.transform = CGAffineTransformMakeTranslation(0, 26);
-    card.transform = CGAffineTransformScale(card.transform, 0.92, 0.92);
-    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.6
-                        options:UIViewAnimationOptionCurveEaseOut animations:^{
-        card.transform = CGAffineTransformIdentity;
+    card.transform = CGAffineTransformMakeTranslation(0, 14);
+    [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         card.alpha = 1.0;
+        card.transform = CGAffineTransformIdentity;
+        self.card.transform = CGAffineTransformMakeScale(0.955, 0.955);
+        self.card.alpha = 0.30;
     } completion:nil];
 
-    BHLog(@"[BHVLoc] v25 subcard open kind=%ld frame=({%.0f},{%.0f},{%.0f},{%.0f}) hostScale=0.955 hostAlpha=0.38",
+    BHLog(@"[BHVLoc] v26 subcard open kind=%ld frame=({%.0f},{%.0f},{%.0f},{%.0f}) hostScale=0.955 hostAlpha=0.38",
           (long)kind, x, y, cardW, cardH);
 
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -1311,7 +1340,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     t.font = [UIFont systemFontOfSize:20];
     t.textColor = [UIColor labelColor];
     t.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-    t.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.16];
+    t.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.62];
     t.layer.cornerRadius = 26;
     t.layer.cornerCurve = kCACornerCurveContinuous;
     t.layer.borderWidth = 1.0;
@@ -1330,7 +1359,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     [b setTitleColor:blue ? [UIColor systemBlueColor] : [UIColor secondaryLabelColor]
             forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:17 weight:blue ? UIFontWeightBold : UIFontWeightMedium];
-    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.14];
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
     b.layer.cornerRadius = 24;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 1.2;
@@ -1345,8 +1374,8 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     self.subCard = nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:UIKeyboardWillChangeFrameNotification object:nil];
     __weak typeof(self) ws = self;
-    [UIView animateWithDuration:0.24 animations:^{
-        card.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    [UIView animateWithDuration:0.20 animations:^{
+        card.transform = CGAffineTransformTranslate(card.transform, 0, 10);
         card.alpha = 0.0;
     } completion:^(BOOL f) {
         [card removeFromSuperview];
@@ -1354,12 +1383,12 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
             ws.card.transform = CGAffineTransformIdentity;
             ws.card.alpha = 1.0;
         } completion:nil];
-        BHLog(@"[BHVLoc] v25 subcard closed (host back)");
+        BHLog(@"[BHVLoc] v26 subcard closed (host back)");
     }];
 }
 
 - (void)subCloseTapped {
-    BHLog(@"[BHVLoc] v25 subcard close kind=%ld", (long)self.subKind);
+    BHLog(@"[BHVLoc] v26 subcard close kind=%ld", (long)self.subKind);
     [self closeSubCard];
 }
 
@@ -1368,24 +1397,25 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     bhv_save(key, @[]);
     self.subItems = [NSMutableArray array];
     [self.subTable reloadData];
-    BHLog(@"[BHVLoc] v25 subcard cleared key=%@", key);
+    BHLog(@"[BHVLoc] v26 subcard cleared key=%@", key);
 }
 
 - (void)subConfirmTapped {
     if (self.subKind == BHVSubCoord) {
         double la = self.subField1.text.doubleValue, ln = self.subField2.text.doubleValue;
         if (fabs(la) > 90.0 || fabs(ln) > 180.0 || (fabs(la) < 1e-6 && fabs(ln) < 1e-6)) {
-            BHLog(@"[BHVLoc] v25 subcard coord reject lat=%.6f lng=%.6f", la, ln);
+            BHLog(@"[BHVLoc] v26 subcard coord reject lat=%.6f lng=%.6f", la, ln);
             return;
         }
-        BHLog(@"[BHVLoc] v25 subcard coord ok lat=%.6f lng=%.6f", la, ln);
+        BHLog(@"[BHVLoc] v26 subcard coord ok lat=%.6f lng=%.6f", la, ln);
         [self applyCoord:la lng:ln name:nil];
     } else {
         double alt = self.subField1.text.doubleValue;
         BHVLocSetAltitude(alt);
-        BHLog(@"[BHVLoc] v25 subcard alt ok alt=%.2f", alt);
+        BHLog(@"[BHVLoc] v26 subcard alt ok alt=%.2f", alt);
         [self applyAltitude:alt];
     }
+    BHLog(@"[BHVLoc] v26 confirm check");
     [self closeSubCard];
 }
 
@@ -1405,7 +1435,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         self.subCard.transform = dy > 0 ? CGAffineTransformMakeTranslation(0, -dy)
                                         : CGAffineTransformIdentity;
     }];
-    BHLog(@"[BHVLoc] v25 keyboard shift=%.0f", dy);
+    BHLog(@"[BHVLoc] v26 keyboard shift=%.0f", dy);
 }
 
 - (void)applyCoord:(double)lat lng:(double)lng name:(NSString *)name {
@@ -1415,17 +1445,20 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
                animated:YES];
     [self updateInfo];
     if (self.water) [self.water splashAt:CGPointMake(CGRectGetMidX(self.map.bounds), CGRectGetMidY(self.map.bounds))];
-    BHLog(@"[BHVLoc] v25 apply coord lat=%.6f lng=%.6f name=%@", lat, lng, name ?: @"-");
+    BHLog(@"[BHVLoc] v26 apply coord lat=%.6f lng=%.6f name=%@", lat, lng, name ?: @"-");
+    //  076ALBUMCITY26 §2：设点后立即让 bar 反地理回写地址（单一入口）
+    extern void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src);
+    BHVLocBarSetVirtualAddr(lat, lng, @"confirm");
 }
 
 - (void)applyAltitude:(double)alt {
     [self updateInfo];
-    BHLog(@"[BHVLoc] v25 apply alt=%.2f", alt);
+    BHLog(@"[BHVLoc] v26 apply alt=%.2f", alt);
 }
 
 - (void)stopWaterAndClear {
     if (!self.water) return;
-    BHLog(@"[BHVLoc] v25 water stop (calm)");   // stopAll 内部已打 frames
+    BHLog(@"[BHVLoc] v26 water stop (calm)");   // stopAll 内部已打 frames
     [self.water stopAll];
 }
 
@@ -1447,13 +1480,13 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         c.backgroundColor = [UIColor clearColor];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         UIView *bg = [[UIView alloc] init];
-        bg.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.14];
+        bg.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
         bg.layer.cornerRadius = 18;
         bg.layer.cornerCurve = kCACornerCurveContinuous;
         bg.tag = 8801;
         [c.contentView addSubview:bg];
         c.textLabel.textColor = [UIColor labelColor];
-        c.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        c.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
         c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
         c.detailTextLabel.font = [UIFont systemFontOfSize:12];
     }
@@ -1477,7 +1510,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     NSDictionary *d = self.subItems[ip.row];
     NSString *nm = d[@"note"];
     if (![nm isKindOfClass:[NSString class]] || !nm.length) nm = d[@"addr"];
-    BHLog(@"[BHVLoc] v25 subcard pick kind=%ld", (long)self.subKind);
+    BHLog(@"[BHVLoc] v26 subcard pick kind=%ld", (long)self.subKind);
     [self applyCoord:[d[@"lat"] doubleValue] lng:[d[@"lng"] doubleValue] name:nm];
     [self closeSubCard];
 }
@@ -1508,7 +1541,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
             bhv_save(key, arr);
             ws.subItems = arr;
             [ws.subTable reloadData];
-            BHLog(@"[BHVLoc] v25 subcard note saved row=%lu", (unsigned long)row);
+            BHLog(@"[BHVLoc] v26 subcard note saved row=%lu", (unsigned long)row);
         }
     }]];
     [self presentViewController:ac animated:YES completion:nil];
@@ -1518,44 +1551,42 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 - (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
 
 - (void)playEnter {
-    //  076ALBUMCITY25 §3.1：一条连续 0.85s 动画，起点=灵动岛小胶囊，内容随卡一起缩放淡入
-    BHLog(@"[BHVLoc] v25 entrance start reduceMotion=%d effects=1", bhv_reduceMotion() ? 1 : 0);
+    //  076ALBUMCITY26 §3.2：**单一 spring 通道**——定版 frame 先摆好，只动 transform。
+    //  EXP25 乱飘根因：掉落位移 + 生长缩放 + Q 弹 + 高光 + 水面各自改 transform/alpha，
+    //  且动画过程中改 frame 导致锚点随尺寸漂移。现在 frame 恒定，只用 transform。
+    BHLog(@"[BHVLoc] v26 entrance start reduceMotion=%d effects=1", bhv_reduceMotion() ? 1 : 0);
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+
+    // 先清掉所有在跑的动画，并从 presentation 值接续
+    [self.card.layer removeAllAnimations];
     CGRect finalFrame = self.card.frame;
-    CGFloat cx = CGRectGetMidX(finalFrame);
-    CGRect island = CGRectMake(cx - 56, 12, 112, 30);
-    self.card.layer.cornerRadius = 15;
-    self.card.frame = island;
-    for (UIView *v in self.card.subviews) {
-        if (v == self.glassWrap) continue;
-        v.alpha = 0.0;
-    }
-    [UIView animateKeyframesWithDuration:0.85 delay:0
-                                   options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
-        [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.53 animations:^{
-            self.card.frame = finalFrame;
-            self.card.layer.cornerRadius = 38;
-            for (UIView *v in self.card.subviews) { if (v != self.glassWrap) v.alpha = 1.0; }
-        }];
-        [UIView addKeyframeWithRelativeStartTime:0.53 relativeDuration:0.18 animations:^{
-            self.card.transform = CGAffineTransformMakeScale(0.99, 1.03);
-        }];
-        [UIView addKeyframeWithRelativeStartTime:0.71 relativeDuration:0.16 animations:^{
-            self.card.transform = CGAffineTransformMakeScale(1.006, 0.985);
-        }];
-        [UIView addKeyframeWithRelativeStartTime:0.87 relativeDuration:0.13 animations:^{
-            self.card.transform = CGAffineTransformIdentity;
-        }];
+
+    // 起点：中心对齐灵动岛中心，scale 约 0.34（≈胶囊宽）
+    CGFloat islandY = 12 + 15;                 // 灵动岛中心 y
+    CGFloat dx = 0;
+    CGFloat dy = islandY - CGRectGetMidY(finalFrame);
+    CGAffineTransform start = CGAffineTransformMakeTranslation(dx, dy);
+    start = CGAffineTransformScale(start, 0.34, 0.34);
+    self.card.transform = start;
+    self.card.alpha = 0.0;
+    self.card.layer.cornerRadius = 38 / 0.34;   // 视觉上仍近似胶囊
+
+    // 单条 spring：transform → identity（Q 弹只靠 spring 过冲），alpha 前 40% 完成
+    [UIView animateWithDuration:0.7 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5
+                        options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.card.transform = CGAffineTransformIdentity;
     } completion:^(BOOL f) {
         self.card.transform = CGAffineTransformIdentity;
         self.card.frame = finalFrame;
         self.card.layer.cornerRadius = 38;
         double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
-        BHLog(@"[BHVLoc] v25 entrance landed dur=%.0fms frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+        BHLog(@"[BHVLoc] v26 entrance landed dur=%.0fms frame=({%.0f},{%.0f},{%.0f},{%.0f})",
               ms, finalFrame.origin.x, finalFrame.origin.y,
               finalFrame.size.width, finalFrame.size.height);
     }];
-    // 落定瞬间 0.5s 起扫光一次（0.6s 完成，与回弹重叠）
+    [UIView animateWithDuration:0.28 animations:^{ self.card.alpha = 1.0; }];
+
+    // 高光扫：0.5s 起，0.6s 完成（只动自己的 layer，不碰卡片 transform）
     __weak typeof(self) ws = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -1570,33 +1601,38 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor ];
         g.startPoint = CGPointMake(0, 0); g.endPoint = CGPointMake(1, 0.3);
         [hl.layer addSublayer:g];
-        hl.layer.compositingFilter = @"screenBlendMode";
         [ws.card addSubview:hl];
         [UIView animateWithDuration:0.6 animations:^{
             hl.frame = CGRectMake(ws.card.bounds.size.width, 0,
                                   ws.card.bounds.size.width * 0.6, ws.card.bounds.size.height);
-        } completion:^(BOOL f) {
+        } completion:^(BOOL f2) {
             [hl removeFromSuperview];
-            BHLog(@"[BHVLoc] v25 spec sweep done");
+            BHLog(@"[BHVLoc] v26 spec sweep done");
         }];
     });
 }
 
 - (void)playExit:(void (^)(void))done {
-    //  076ALBUMCITY25 §3.2：缩小吸回灵动岛、圆角收成胶囊、后段淡出；不许左滑/只淡出/残影
+    //  076ALBUMCITY26 §3.3：单条动画，中心移向灵动岛 + scale 缩到 0.34 + 后段淡出，
+    //  不许左滑、不许分段、不留残影；中途反向操作从当前值接续。
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [self stopWaterAndClear];
+    [self.card.layer removeAllAnimations];
     CGRect f = self.card.frame;
-    CGFloat cx = CGRectGetMidX(f);
+    CGFloat dy = (12 + 15) - CGRectGetMidY(f);
+    CGAffineTransform end = CGAffineTransformMakeTranslation(0, dy);
+    end = CGAffineTransformScale(end, 0.34, 0.34);
     [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        self.card.frame = CGRectMake(cx - 56, 12, 112, 30);
-        self.card.layer.cornerRadius = 15;
-        self.card.alpha = 0.0;
+        self.card.transform = end;
+        self.card.layer.cornerRadius = 38 / 0.34;
     } completion:^(BOOL fin) {
         double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
-        BHLog(@"[BHVLoc] v25 exit suck-to-island done dur=%.0fms", ms);
+        BHLog(@"[BHVLoc] v26 exit done dur=%.0fms", ms);
         if (done) done();
     }];
+    [UIView animateWithDuration:0.18 delay:0.27 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.card.alpha = 0.0;
+    } completion:nil];
 }
 
 - (void)pressDown:(UIButton *)b {
@@ -1657,7 +1693,15 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 - (void)hitLog:(NSString *)name { BHLog(@"[BHVLoc] v25 hit %@", name); }
 
 - (void)segTapped:(UIButton *)b {
-    if (self.subCard) return;
+    if (self.subCard) {
+        // 同一时刻只开一张：先关旧（0.2s 淡出）再开新
+        [self closeSubCard];
+        NSInteger ii = b.tag - 200;
+        __weak typeof(self) ws = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [ws openSubCard:(BHVSubKind)(ii < 0 ? 0 : ii)]; });
+        return;
+    }
     NSInteger i = b.tag - 200;
     if (self.segIndicator && self.segIndicator.superview) {
         CGFloat pw = self.segIndicator.superview.bounds.size.width;
@@ -1993,7 +2037,7 @@ void BHVLocPanelShow(void) {
         [top dismissViewControllerAnimated:NO completion:nil];
     }
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
-    // 076ALBUMCITY25 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
+    // 076ALBUMCITY26 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
     //  EXP22 就是这样把 "?"/"none" 当成结果打出去的）。结果统一在 completion 里打。
     [top presentViewController:vc animated:NO completion:^{
         BHLog(@"[BHVLoc] v25 panel present ok=1 topVC=%@ glass=%@",
@@ -2003,6 +2047,6 @@ void BHVLocPanelShow(void) {
 }
 
 void BHVLocPanelInstall(void) {
-    BHLog(@"[BHVLoc] v25 panel install build=076ALBUMCITY25 hasTarget=%d target=%@",
+    BHLog(@"[BHVLoc] v26 panel install build=076ALBUMCITY26 hasTarget=%d target=%@",
           (int)BHVLocHasTarget(), BHVLocTargetText());
 }
