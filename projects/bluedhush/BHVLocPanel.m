@@ -1701,6 +1701,8 @@ static void bhg_rotY(double a, double R[3][3]) {
     if (xi) [closeBtn setImage:xi forState:UIControlStateNormal];
     closeBtn.tintColor = [UIColor labelColor];
     [closeBtn addTarget:self action:@selector(subCloseTapped) forControlEvents:UIControlEventTouchUpInside];
+    [closeBtn addTarget:self action:@selector(pressDown:) forControlEvents:UIControlEventTouchDown];
+    [closeBtn addTarget:self action:@selector(pressUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     [card addSubview:closeBtn];
 
     CGFloat contentY = 52.0, bottomH = 58.0;
@@ -1828,6 +1830,8 @@ static void bhg_rotY(double a, double R[3][3]) {
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 1.2;
     b.layer.borderColor = [UIColor colorWithWhite:0.45 alpha:0.38].CGColor;
+    [b addTarget:self action:@selector(pressDown:) forControlEvents:UIControlEventTouchDown];
+    [b addTarget:self action:@selector(pressUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     return b;
 }
 
@@ -2438,6 +2442,8 @@ static void bhg_rotY(double a, double R[3][3]) {
     if (xi) [xb setImage:xi forState:UIControlStateNormal];
     xb.tintColor = [UIColor colorWithWhite:0.18 alpha:1];
     [xb addTarget:self action:@selector(globeCloseTapped) forControlEvents:UIControlEventTouchUpInside];
+    [xb addTarget:self action:@selector(globeBtnDown:) forControlEvents:UIControlEventTouchDown];
+    [xb addTarget:self action:@selector(globeBtnUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     [ov addSubview:xb];
 
     // 地球
