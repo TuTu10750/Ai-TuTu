@@ -110,12 +110,12 @@ static void bhv_add(NSString *key, double lat, double lng, NSString *name, NSStr
 #pragma mark - 环境判断
 
 static BOOL bhv_reduceMotion(void) {
-    // 076ALBUMCITY22 §5：门控结果必须能证明（不许静默把水面/动效关掉）
+    // 076ALBUMCITY23 §5：门控结果必须能证明（不许静默把水面/动效关掉）
     static BOOL logged = NO;
     BOOL r = UIAccessibilityIsReduceMotionEnabled();
     if (!logged) {
         logged = YES;
-        BHLog(@"[BHVLoc] v22 reduceMotion=%d (若=1 水面/动效降级属预期)", r ? 1 : 0);
+        BHLog(@"[BHVLoc] v23 reduceMotion=%d (若=1 水面/动效降级属预期)", r ? 1 : 0);
     }
     return r;
 }
@@ -125,7 +125,7 @@ static BOOL bhv_reduceMotion(void) {
 //  动态取 UIGlassEffect（编译 SDK 16.5 没有该符号，绝不硬链接）：
 //    clear 优先 → regular 兜底 → UIBlurEffect material → 半透明 tint
 //  M-001：玻璃在内容之下、userInteractionEnabled=NO、alpha=1、圆角加自身 layer、不加祖先 clipsToBounds。
-// 076ALBUMCITY22 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
+// 076ALBUMCITY23 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
 //   判定依据（全部打日志）：宿主 Info.plist UIDesignRequiresCompatibility、主程序 SDK 版本、
 //                          Reduce Transparency、Reduce Motion
 //   结论：宿主 Blued 是旧 SDK 构建 → 真玻璃会被系统画成不透明填充（EXP21 真机 log 证明
@@ -164,7 +164,7 @@ static void bhv_judgeEnvironment(void) {
     } @catch (__unused NSException *e) {}
     gBHReduceTransparency = UIAccessibilityIsReduceTransparencyEnabled();
     gBHReduceMotion = UIAccessibilityIsReduceMotionEnabled();
-    BHLog(@"[BHVLoc] v22 judge compat=%@ sdk=%d reduceTransparency=%d reduceMotion=%d",
+    BHLog(@"[BHVLoc] v23 judge compat=%@ sdk=%d reduceTransparency=%d reduceMotion=%d",
           gBHCompat ?: @"none", gBHSdkMajor,
           gBHReduceTransparency ? 1 : 0, gBHReduceMotion ? 1 : 0);
 }
@@ -215,57 +215,78 @@ static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
                         vv.layer.cornerRadius = radius;
                         vv.layer.cornerCurve = kCACornerCurveContinuous;
                     }
-                    BHLog(@"[BHVLoc] v22 glass route=real effect=UIGlassEffect style=1(clear) cornerCfg=%d",
+                    BHLog(@"[BHVLoc] v23 glass route=real effect=UIGlassEffect style=1(clear) cornerCfg=%d",
                           cfgOK ? 1 : 0);
                     if (modeOut) *modeOut = @"UIGlassEffect-clear";
                     return vv;
                 }
             }
         }
-        BHLog(@"[BHVLoc] v22 glass route=real requested but failed -> fallback");
+        BHLog(@"[BHVLoc] v23 glass route=real-failed -> fallback");
     }
 
     // ── 路线 B：降级（宿主旧 SDK / 兼容键存在 / 降低透明度 → 直接到这里）
-    //    用 UltraThinMaterialLight（绝不用 SystemMaterial，浅色下会白死）
-    UIView *base = nil;
-    Class bCls = NSClassFromString(@"UIBlurEffect");
-    if (bCls && vCls) {
-        NSArray *styles = @[ @(UIBlurEffectStyleSystemUltraThinMaterialLight),
-                             @(UIBlurEffectStyleSystemUltraThinMaterial) ];
-        for (NSNumber *st in styles) {
-            UIBlurEffect *b = nil;
-            @try { b = [bCls effectWithStyle:(UIBlurEffectStyle)[st integerValue]]; }
-            @catch (__unused NSException *e) {}
-            if (!b) continue;
-            UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:b];
-            v.userInteractionEnabled = NO;
-            v.alpha = 1.0;
-            v.layer.cornerRadius = radius;
-            v.layer.cornerCurve = kCACornerCurveContinuous;
-            v.clipsToBounds = YES;
-            base = v;
-            if (modeOut) *modeOut = [NSString stringWithFormat:@"blur-ultrathin-%ld", (long)[st integerValue]];
-            break;
+    //  076ALBUMCITY23 §2.1 关键修复：EXP22 往 **UIVisualEffectView 本体** addSubview:tint →
+    //  Apple 规则要求子视图必须加进 contentView，直接 add 会抛异常/令 effect 失效，
+    //  viewDidLoad 中断 → card 没建成 → 面板打不开（真机 log：glass route/card/entrance/hit 全 0 行）。
+    UIView *base = nil;      // 提到 @try 外，catch 后仍可使用
+    @try {
+        Class bCls = NSClassFromString(@"UIBlurEffect");
+        if (bCls && vCls) {
+            NSArray *styles = @[ @(UIBlurEffectStyleSystemUltraThinMaterialLight),
+                                 @(UIBlurEffectStyleSystemUltraThinMaterial) ];
+            for (NSNumber *st in styles) {
+                UIBlurEffect *b = nil;
+                @try { b = [bCls effectWithStyle:(UIBlurEffectStyle)[st integerValue]]; }
+                @catch (__unused NSException *e) {}
+                if (!b) continue;
+                UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:b];
+                v.userInteractionEnabled = NO;
+                v.alpha = 1.0;
+                v.layer.cornerRadius = radius;
+                v.layer.cornerCurve = kCACornerCurveContinuous;
+                v.clipsToBounds = YES;
+                base = v;
+                if (modeOut) *modeOut = [NSString stringWithFormat:@"blur-ultrathin-%ld", (long)[st integerValue]];
+                break;
+            }
         }
-    }
-    if (!base) {
+        if (!base) {
+            UIView *t = [[UIView alloc] init];
+            t.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.06];
+            t.userInteractionEnabled = NO;
+            t.layer.cornerRadius = radius;
+            t.layer.cornerCurve = kCACornerCurveContinuous;
+            base = t;
+            if (modeOut) *modeOut = @"tint-0.06-only";
+        }
+
+        // tint 只按类型决定挂载位置：UIVisualEffectView → contentView；普通 UIView → 直接 add
+        UIView *tint = [[UIView alloc] init];
+        tint.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.06];
+        tint.userInteractionEnabled = NO;
+        tint.tag = 9100;
+        [base layoutIfNeeded];
+        tint.frame = base.bounds;
+        tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        if ([base isKindOfClass:[UIVisualEffectView class]]) {
+            [((UIVisualEffectView *)base).contentView addSubview:tint];   // ← 必须 contentView
+        } else {
+            [base addSubview:tint];
+        }
+    } @catch (NSException *e) {
+        // 任何一步抛异常都落到 tint-0.06 半透明档 —— viewDidLoad 必须走完
+        BHLog(@"[BHVLoc] v23 glass exception=%@ fallback=tint", e.name ?: @"unknown");
         UIView *t = [[UIView alloc] init];
         t.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.06];
         t.userInteractionEnabled = NO;
         t.layer.cornerRadius = radius;
         t.layer.cornerCurve = kCACornerCurveContinuous;
-        base = t;
-        if (modeOut) *modeOut = @"tint-0.06";
+        if (modeOut) *modeOut = @"tint-0.06-exception";
+        return t;
     }
 
-    // 降级档上叠一层极淡 tint（≤0.10，任务书上限），保证文字可读但不压掉透明度
-    UIView *tint = [[UIView alloc] init];
-    tint.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.06];
-    tint.userInteractionEnabled = NO;
-    tint.tag = 9100;
-    [base addSubview:tint];
-
-    BHLog(@"[BHVLoc] v22 glass route=fallback mode=%@ tint=0.06 (no SystemMaterial, no white backing)",
+    BHLog(@"[BHVLoc] v23 glass route=fallback mode=%@ tint=0.06 (tint in contentView, no SystemMaterial)",
           (modeOut && *modeOut) ? *modeOut : @"?");
     return base;
 }
@@ -423,7 +444,7 @@ typedef struct {
     _dropCount = 0;
     for (CALayer *l in _dropLayers) [l removeFromSuperlayer];
     [_dropLayers removeAllObjects];
-    BHLog(@"[BHVLoc] v22 water stop frames=%lu", _frameCount);
+    BHLog(@"[BHVLoc] v23 water stop frames=%lu", _frameCount);
     _frameCount = 0;
     self.layer.contents = nil;
     _hasContent = NO;
@@ -479,7 +500,7 @@ typedef struct {
 
     _frameCount++;
     if ((_frameCount % 30) == 0) {
-        BHLog(@"[BHVLoc] v22 water frames=%lu maxA=%.4f drops=%d",
+        BHLog(@"[BHVLoc] v23 water frames=%lu maxA=%.4f drops=%d",
               _frameCount, maxA, _dropCount);
     }
 
@@ -489,7 +510,7 @@ typedef struct {
         self.simulated = NO;
         self.layer.contents = nil;
         _hasContent = NO;
-        BHLog(@"[BHVLoc] v22 water stop (calm) frames=%lu", _frameCount);
+        BHLog(@"[BHVLoc] v23 water stop (calm) frames=%lu", _frameCount);
     }
 }
 
@@ -590,7 +611,7 @@ typedef struct {
         _knob.layer.shadowOffset = CGSizeMake(0, 3);
         [self addSubview:_knob];
 
-        // 076ALBUMCITY22：高光改用单层渐变（EXP21 真机旋钮里出现黄色叠层，去掉额外子视图）
+        // 076ALBUMCITY23：高光改用单层渐变（EXP21 真机旋钮里出现黄色叠层，去掉额外子视图）
         CAGradientLayer *g = [CAGradientLayer layer];
         g.frame = CGRectMake(0, 0, d, d);
         g.cornerRadius = d / 2.0;
@@ -809,7 +830,7 @@ typedef struct {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    // 076ALBUMCITY22 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
+    // 076ALBUMCITY23 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
     [self playEnter];
 }
 
@@ -874,7 +895,7 @@ typedef struct {
     wtap.delegate = self;
     [self.card addGestureRecognizer:wtap];
 
-    BHLog(@"[BHVLoc] v22 card built glass=%@ dimAlpha=%.1f cardBg=clear glassAlpha=1", self.glassMode, self.dim.alpha);
+    BHLog(@"[BHVLoc] v23 card built glass=%@ dimAlpha=%.1f cardBg=clear glassAlpha=1", self.glassMode, self.dim.alpha);
 }
 
 #pragma mark 内容
@@ -1123,7 +1144,7 @@ typedef struct {
 
     static unsigned long sLog = 0;
     if (++sLog <= 3) {
-        BHLog(@"[BHVLoc] v22 card=({%.0f},{%.0f},{%.0f},{%.0f}) top=%.0f bot=%.0f dimAlpha=%.1f glass=%@ water=%@",
+        BHLog(@"[BHVLoc] v23 card=({%.0f},{%.0f},{%.0f},{%.0f}) top=%.0f bot=%.0f dimAlpha=%.1f glass=%@ water=%@",
               cardX, cardY, cardW, cardH, topInset, botInset, self.dim.alpha,
               self.glassMode ?: @"?", self.water.route ?: @"cpu");
     }
@@ -1133,7 +1154,7 @@ typedef struct {
 
 - (void)playEnter {
     BOOL reduce = bhv_reduceMotion();
-    BHLog(@"[BHVLoc] v22 entrance reduceMotion=%d", reduce ? 1 : 0);
+    BHLog(@"[BHVLoc] v23 entrance reduceMotion=%d", reduce ? 1 : 0);
     if (reduce) {
         self.card.alpha = 0;
         [UIView animateWithDuration:0.24 animations:^{ self.card.alpha = 1; }];
@@ -1221,14 +1242,14 @@ typedef struct {
     [self.water splashAt:c];
     UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [g impactOccurred];
-    BHLog(@"[BHVLoc] v22 drop at switch x=%.0f y=%.0f", c.x, c.y);
+    BHLog(@"[BHVLoc] v23 drop at switch x=%.0f y=%.0f", c.x, c.y);
 }
 
 - (void)cardTapped:(UITapGestureRecognizer *)g {
     if (!self.water || bhv_reduceMotion()) return;
     CGPoint p = [g locationInView:self.card];
     [self.water disturbAt:p radius:7 strength:5.0f];
-    BHLog(@"[BHVLoc] v22 tap ripple x=%.0f y=%.0f water=%@", p.x, p.y, self.water.route);
+    BHLog(@"[BHVLoc] v23 tap ripple x=%.0f y=%.0f water=%@", p.x, p.y, self.water.route);
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
@@ -1250,7 +1271,7 @@ typedef struct {
 
 #pragma mark 交互
 
-- (void)hitLog:(NSString *)name { BHLog(@"[BHVLoc] v22 hit %@", name); }
+- (void)hitLog:(NSString *)name { BHLog(@"[BHVLoc] v23 hit %@", name); }
 
 - (void)segTapped:(UIButton *)b {
     [self hitLog:[NSString stringWithFormat:@"seg%ld", (long)(b.tag - 200)]];
@@ -1596,13 +1617,16 @@ void BHVLocPanelShow(void) {
         [top dismissViewControllerAnimated:NO completion:nil];
     }
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
-    [top presentViewController:vc animated:NO completion:nil];
-    BHLog(@"[BHVLoc] v22 panel shown glass=%@", vc.glassMode ?: @"?");
-    BHLog(@"[BHVLoc] v22 glass mode=%@", vc.glassMode ?: @"none");
+    // 076ALBUMCITY23 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
+    //  EXP22 就是这样把 "?"/"none" 当成结果打出去的）。结果统一在 completion 里打。
+    [top presentViewController:vc animated:NO completion:^{
+        BHLog(@"[BHVLoc] v23 panel present ok=1 topVC=%@ glass=%@",
+              NSStringFromClass([top class]), vc.glassMode ?: @"pending");
+    }];
     BHLog(@"[BHVLoc] v21 water route=%@", vc.water.route ?: @"cpu");
 }
 
 void BHVLocPanelInstall(void) {
-    BHLog(@"[BHVLoc] v22 panel install build=076ALBUMCITY22 hasTarget=%d target=%@",
+    BHLog(@"[BHVLoc] v23 panel install build=076ALBUMCITY23 hasTarget=%d target=%@",
           (int)BHVLocHasTarget(), BHVLocTargetText());
 }
