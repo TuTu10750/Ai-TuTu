@@ -97,3 +97,4 @@
 | 2026-12-15 18:15 UTC | beta | failure | 019f78bf7e437373e9bb5dcea5e7e3c16638d2d5 |
 | 2026-12-15 18:32 UTC | beta | failure | a3f5de35d0ac577d733a67f13e85cac7bfd4e40e |
 | 2026-12-16 05:16 UTC | beta | failure | 528863ae219e7c2830c91307862306ffad88ce6c |
+| 2026-12-16 08:08 UTC | beta | failure | dbac9b5c500f25c0b68ded82d86ba7fc53b74696 |
