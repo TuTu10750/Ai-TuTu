@@ -47,13 +47,14 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         _label = [[UILabel alloc] initWithFrame:CGRectMake(22, 1, f.size.width - 28, f.size.height - 2)];
         _label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
         _label.textAlignment = NSTextAlignmentCenter;   // 076ALBUMCITY19 §2：两行文字居中
-        _label.textColor = [UIColor whiteColor];   // 深色界面下用白字；_dot 区分状态
+        // 076ALBUMCITY21 §3：改深色文字 + 浅色描边阴影，浅色背景上也能读清
+        _label.textColor = [UIColor labelColor];
         _label.numberOfLines = 2;
         _label.lineBreakMode = NSLineBreakByTruncatingTail;
         // 透明底色 → 用双向阴影保证可读性
-        _label.layer.shadowColor = [UIColor blackColor].CGColor;
-        _label.layer.shadowOpacity = 0.55;
-        _label.layer.shadowRadius = 1.2;
+        _label.layer.shadowColor = [UIColor whiteColor].CGColor;   // 浅阴影（浅底可读）
+        _label.layer.shadowOpacity = 0.85;
+        _label.layer.shadowRadius = 1.4;
         _label.layer.shadowOffset = CGSizeZero;
         [self addSubview:_label];
 
@@ -66,14 +67,14 @@ extern void BHSetSwitch(NSString *key, BOOL on);
     return self;
 }
 - (void)tapped:(id)s {
-    BHLog(@"[BHVLoc] v20 bar tap frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v21 bar tap frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
     BHVLocBarToggle(BHSwitchEnabled(BHKeyVirtualLocation) ? NO : YES);
 }
 - (void)longPressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
-    BHLog(@"[BHVLoc] v20 bar long-press frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v21 bar long-press frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
     BHLog(@"[BHVLoc] bar long-press -> open panel");
@@ -129,6 +130,17 @@ static BOOL gBarShown = NO;   // 076ALBUMCITY19：上一状态（判定不明时
 //   算出来的 x 就变了 → 视觉上"文字会飘"。修法：首次算一次 W/topInset 作为基准（gRefW/gRefTop），
 //   之后 frame 恒定；只有屏幕尺寸真的变了（旋转/分屏）才更新基准。
 //   同时记 gBarHost，只在这个窗口里挂 bar，换窗口才重挂。
+// 076ALBUMCITY21 §3：基准只认宿主 App 主窗口
+//   真机证据（exp21-fail-bar-drift.png）：菜单球展开后顶部文字跑到左上角并被截断。
+//   原因：EXP20 的 tick 里 `if (|ΔW|>1) gRefW = kw.bounds.size.width;` —— 球窗宽度只有 40/56，
+//   一旦 fallback 落到球窗，基准就被改成 40 → x=(40-178)/2 为负 → 文字飞到左上。
+//   修：只有"宽≥300 且 高≥500"的窗口才算主窗口，才允许更新基准与承载 bar。
+static BOOL bhv_isMainWindow(UIWindow *w) {
+    if (!w) return NO;
+    CGSize s = w.bounds.size;
+    return (s.width >= 300.0 && s.height >= 500.0);
+}
+
 static UIWindow *gBarHost = nil;
 static CGFloat gRefW = 0, gRefTop = 0;
 
@@ -317,6 +329,16 @@ static void bhv_tick(void) {
     if (!gBar) return;
     gTick++;
     UIWindow *kw = bhv_keyWindow();
+    if (!bhv_isMainWindow(kw)) {
+        // 球窗/菜单窗/FLEX 窗一律不算，回退到上次的主窗口
+        if (bhv_isMainWindow(gBarHost)) {
+            kw = gBarHost;
+        } else {
+            for (UIWindow *w in [UIApplication sharedApplication].windows) {
+                if (bhv_isMainWindow(w)) { kw = w; break; }
+            }
+        }
+    }
     if (!kw) return;
 
     // 076ALBUMCITY19 §1：判定换成"整条链找 Nearby"，不确定时保持上次状态（不闪）
@@ -352,19 +374,21 @@ static void bhv_tick(void) {
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
         gBarHost = kw;
-        BHLog(@"[BHVLoc] v20 bar base W=%.0f top=%.0f host=%@",
+        BHLog(@"[BHVLoc] v21 bar base W=%.0f top=%.0f host=%@ src=main",
               gRefW, gRefTop, NSStringFromClass([kw class]));
     }
-    if (kw.bounds.size.width > 1 && fabs(kw.bounds.size.width - gRefW) > 1.0) {
-        // 真的换了屏幕尺寸（旋转）才更新基准
-        BHLog(@"[BHVLoc] v20 bar base updated W=%.0f -> %.0f", gRefW, kw.bounds.size.width);
+    if (bhv_isMainWindow(kw) && fabs(kw.bounds.size.width - gRefW) > 1.0) {
+        // 只有主窗口尺寸真的变（旋转/分屏）才更新基准；球窗永不参与
+        BHLog(@"[BHVLoc] v21 bar base updated src=mainWindow W=%.0f -> %.0f",
+              gRefW, kw.bounds.size.width);
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
     }
-    if (gBar.superview != gBarHost && gBarHost) {
-        BHLog(@"[BHVLoc] v20 bar rehost -> %@", NSStringFromClass([gBarHost class]));
+    if (bhv_isMainWindow(kw) && gBar.superview != kw) {
+        BHLog(@"[BHVLoc] v21 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
         [gBar removeFromSuperview];
-        [gBarHost addSubview:gBar];
+        gBarHost = kw;
+        [kw addSubview:gBar];
     }
 
     CGFloat w = 178;
@@ -378,7 +402,7 @@ static void bhv_tick(void) {
         // 只在"被外部动过"时打，正常情况下不会出现
         static unsigned long sReset = 0;
         if (++sReset <= 12) {
-            BHLog(@"[BHVLoc] v20 bar reset from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
+            BHLog(@"[BHVLoc] v21 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
                   from.origin.x, from.origin.y, from.size.width, from.size.height,
                   target.origin.x, target.origin.y, gBar.center.x);
         }
@@ -386,7 +410,7 @@ static void bhv_tick(void) {
 
     static unsigned long sFrameLog = 0;
     if (++sFrameLog <= 3) {
-        BHLog(@"[BHVLoc] bar v20 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d W=%.0f center=%.1f",
+        BHLog(@"[BHVLoc] bar v21 frame=({%.0f},{%.0f},{%.0f},{%.0f}) nearby=%d W=%.0f center=%.1f",
               gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height,
               (int)onNearby, gRefW, gBar.center.x);
     }
@@ -443,6 +467,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] v20 bar installed build=076ALBUMCITY20 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v21 bar installed build=076ALBUMCITY21 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }

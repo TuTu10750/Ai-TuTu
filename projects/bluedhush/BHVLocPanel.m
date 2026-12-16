@@ -121,53 +121,80 @@ static BOOL bhv_reduceMotion(void) {
 static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
     Class gCls = NSClassFromString(@"UIGlassEffect");
     Class vCls = NSClassFromString(@"UIVisualEffectView");
-    if (gCls && vCls) {
-        const char *names[] = { "effectWithStyle:", "effect" };
-        for (int n = 0; n < 2; n++) {
-            SEL s = NSSelectorFromString([NSString stringWithUTF8String:names[n]]);
-            if (![gCls respondsToSelector:s]) continue;
-            for (long style = 0; style < 2; style++) {   // 0=clear 优先, 1=regular
-                id eff = nil;
-                @try {
-                    if (strcmp(names[n], "effect") == 0) {
-                        eff = ((id (*)(id, SEL))objc_msgSend)(gCls, s);
-                    } else {
-                        eff = ((id (*)(id, SEL, long))objc_msgSend)(gCls, s, style);
-                    }
-                } @catch (__unused NSException *e) {}
-                if (!eff) continue;
-                id v = ((id (*)(id, SEL, id))objc_msgSend)([vCls alloc],
-                                                           NSSelectorFromString(@"initWithEffect:"), eff);
-                if (!v) continue;
-                UIView *vv = (UIView *)v;
-                vv.userInteractionEnabled = NO;
-                vv.alpha = 1.0;
-                vv.layer.cornerRadius = radius;
-                vv.layer.cornerCurve = kCACornerCurveContinuous;
-                if (modeOut) *modeOut = (style == 0) ? @"UIGlassEffect-clear" : @"UIGlassEffect-regular";
-                return vv;
-            }
+
+    if (gCls) {
+        // 076ALBUMCITY21 §1：不再"试 0/1 碰运气" —— 运行时反射列出该类全部类方法打进日志，
+        // 再按方法名语义挑选调用（日志给出真实 API，下一轮可据此精确定）。
+        Class meta = object_getClass(gCls);
+        unsigned int n = 0;
+        Method *ms = class_copyMethodList(meta, &n);
+        NSMutableArray *names = [NSMutableArray array];
+        for (unsigned int i2 = 0; i2 < n; i2++) {
+            NSString *nm = NSStringFromSelector(method_getName(ms[i2]));
+            if (nm.length) [names addObject:nm];
         }
+        free(ms);
+        BHLog(@"[BHVLoc] v21 UIGlassEffect meta methods(%u): %@", n,
+              [names componentsJoinedByString:@","]);
+
+        NSArray *cands = @[ @"effect", @"clearEffect", @"glassEffect",
+                            @"effectWithStyle:", @"effectWithVariant:" ];
+        for (NSString *cn in cands) {
+            if (![names containsObject:cn]) continue;
+            SEL sel = NSSelectorFromString(cn);
+            if (![gCls respondsToSelector:sel]) continue;
+            id eff = nil;
+            @try {
+                if ([cn hasSuffix:@":"]) {
+                    eff = ((id (*)(id, SEL, long))objc_msgSend)(gCls, sel, 0L);
+                } else {
+                    eff = ((id (*)(id, SEL))objc_msgSend)(gCls, sel);
+                }
+            } @catch (__unused NSException *e) {}
+            if (!eff || !vCls) continue;
+            id v = ((id (*)(id, SEL, id))objc_msgSend)([vCls alloc],
+                                                       NSSelectorFromString(@"initWithEffect:"), eff);
+            if (!v) continue;
+            UIView *vv = (UIView *)v;
+            vv.userInteractionEnabled = NO;
+            vv.alpha = 1.0;
+            vv.layer.cornerRadius = radius;
+            vv.layer.cornerCurve = kCACornerCurveContinuous;
+            BHLog(@"[BHVLoc] v21 glass picked +%s effectCls=%@", [cn UTF8String], NSStringFromClass([eff class]));
+            if (modeOut) *modeOut = [@"UIGlassEffect-" stringByAppendingString:cn];
+            return vv;
+        }
+        BHLog(@"[BHVLoc] v21 glass UIGlassEffect present, no usable factory");
+    } else {
+        BHLog(@"[BHVLoc] v21 glass UIGlassEffect absent");
     }
+
+    // 降级：**不用 SystemMaterial**（浅色外观下接近纯白 —— exp21-fail-panel-white.png 即此现象）
     Class bCls = NSClassFromString(@"UIBlurEffect");
     if (bCls && vCls) {
-        UIBlurEffect *b = [bCls effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-        if (b) {
+        NSArray *styles = @[ @(UIBlurEffectStyleSystemUltraThinMaterialLight),
+                             @(UIBlurEffectStyleSystemUltraThinMaterial) ];
+        for (NSNumber *st in styles) {
+            UIBlurEffect *b = nil;
+            @try { b = [bCls effectWithStyle:(UIBlurEffectStyle)[st integerValue]]; } @catch (__unused NSException *e) {}
+            if (!b) continue;
             UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:b];
             v.userInteractionEnabled = NO;
             v.alpha = 1.0;
             v.layer.cornerRadius = radius;
             v.layer.cornerCurve = kCACornerCurveContinuous;
-            if (modeOut) *modeOut = @"UIVisualEffectView-ultraThinMaterial";
+            if (modeOut) *modeOut = [NSString stringWithFormat:@"blur-%ld", (long)[st integerValue]];
             return v;
         }
     }
+
     UIView *tint = [[UIView alloc] init];
     tint.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.10];
     tint.userInteractionEnabled = NO;
+    tint.alpha = 1.0;
     tint.layer.cornerRadius = radius;
     tint.layer.cornerCurve = kCACornerCurveContinuous;
-    if (modeOut) *modeOut = @"tint";
+    if (modeOut) *modeOut = @"tint-0.10";
     return tint;
 }
 
@@ -481,7 +508,7 @@ typedef struct {
     // 开态：蓝色玻璃水滴；关态：清水滴
     void (^style)(void) = ^{
         if (on) {
-            self->_knob.backgroundColor = [UIColor colorWithRed:0.09 green:0.47 blue:1.0 alpha:1];
+            self->_knob.backgroundColor = [UIColor colorWithRed:0.16 green:0.55 blue:0.98 alpha:1];
             self->_knob.layer.shadowColor = [UIColor colorWithRed:0.09 green:0.47 blue:1.0 alpha:1].CGColor;
             self->_knob.layer.shadowOpacity = 0.42;
         } else {
@@ -538,7 +565,8 @@ typedef struct {
     lp.minimumPressDuration = 0.45;
     [self.tableView addGestureRecognizer:lp];
 }
-- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)closeTapped {
+    [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)clearTapped {
     bhv_save(self.storeKey, @[]);
     [self.tableView reloadData];
@@ -712,12 +740,22 @@ typedef struct {
     self.water.layer.cornerCurve = kCACornerCurveContinuous;
     self.water.clipsToBounds = YES;
     [self.card addSubview:self.water];
+    // 076ALBUMCITY21 §2：水面/玻璃绝不吃触摸，卡片与控件全部可达
+    self.card.userInteractionEnabled = YES;
+    self.water.userInteractionEnabled = NO;
+    self.glassWrap.userInteractionEnabled = NO;
 
     // 点卡片任意处起波（§4）
     UITapGestureRecognizer *wtap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cardTapped:)];
+    // 076ALBUMCITY21 §2：默认 cancelsTouchesInView=YES 会取消子控件触摸 ——
+    // 真机「开关点不了」（exp21-fail-switch-dead.png）的直接原因。全部关掉。
+    wtap.cancelsTouchesInView = NO;
+    wtap.delaysTouchesBegan = NO;
+    wtap.delaysTouchesEnded = NO;
+    wtap.delegate = self;
     [self.card addGestureRecognizer:wtap];
 
-    BHLog(@"[BHVLoc] v20 card built glass=%@ dimAlpha=%.1f", self.glassMode, self.dim.alpha);
+    BHLog(@"[BHVLoc] v21 card built glass=%@ dimAlpha=%.1f cardBg=clear glassAlpha=1", self.glassMode, self.dim.alpha);
 }
 
 #pragma mark 内容
@@ -821,6 +859,7 @@ typedef struct {
     self.locSwitch.on = BHSwitchEnabled(BHKeyVirtualLocation);
     __weak typeof(self) ws = self;
     self.locSwitch.onChange = ^(BOOL on) {
+        [ws hitLog:@"locSwitch"];
         BHSetSwitch(BHKeyVirtualLocation, on);
         [ws splashOnSwitch:ws.locSwitch];
         UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
@@ -836,6 +875,7 @@ typedef struct {
     self.altSwitch = [[BHVGlassSwitch alloc] initWithFrame:CGRectMake(332 - 16 - 54, 300, 54, 32)];
     self.altSwitch.on = BHVLocAltitudeSim();
     self.altSwitch.onChange = ^(BOOL on) {
+        [ws hitLog:@"altSwitch"];
         BHVLocSetAltitudeSim(on);
         [ws splashOnSwitch:ws.altSwitch];
         UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
@@ -964,7 +1004,7 @@ typedef struct {
 
     static unsigned long sLog = 0;
     if (++sLog <= 3) {
-        BHLog(@"[BHVLoc] v20 card=({%.0f},{%.0f},{%.0f},{%.0f}) top=%.0f bot=%.0f dimAlpha=%.1f glass=%@ water=%@",
+        BHLog(@"[BHVLoc] v21 card=({%.0f},{%.0f},{%.0f},{%.0f}) top=%.0f bot=%.0f dimAlpha=%.1f glass=%@ water=%@",
               cardX, cardY, cardW, cardH, topInset, botInset, self.dim.alpha,
               self.glassMode ?: @"?", self.water.route ?: @"cpu");
     }
@@ -1072,14 +1112,28 @@ typedef struct {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
-    // 卡片内的触摸不触发"点空白关闭"
-    if ([t.view isDescendantOfView:self.card]) return NO;
+    UIView *v = t.view;
+    if ([g.view isEqual:self.dim]) {
+        // 点空白关闭：只接受 card 之外的触摸
+        return ![v isDescendantOfView:self.card];
+    }
+    // card 波纹手势：落在任何 UIControl / 搜索框 / 地图上就不触发，绝不抢触摸
+    UIView *p = v;
+    while (p && p != self.card) {
+        if ([p isKindOfClass:[UIControl class]]) return NO;
+        if ([p isKindOfClass:[UISearchBar class]]) return NO;
+        if ([p isKindOfClass:[MKMapView class]]) return NO;
+        p = p.superview;
+    }
     return YES;
 }
 
 #pragma mark 交互
 
+- (void)hitLog:(NSString *)name { BHLog(@"[BHVLoc] v21 hit %@", name); }
+
 - (void)segTapped:(UIButton *)b {
+    [self hitLog:[NSString stringWithFormat:@"seg%ld", (long)(b.tag - 200)]];
     NSInteger i = b.tag - 200;
     self.segIndex = i;
     CGFloat cw = (self.segWrap.bounds.size.width) / 4.0;
@@ -1102,6 +1156,7 @@ typedef struct {
 }
 
 - (void)searchTapped {
+    [self hitLog:@"search"];
     if (!self.searchOpen) {
         self.searchOpen = YES;
         [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5
@@ -1193,6 +1248,7 @@ typedef struct {
 }
 
 - (void)favTapped {
+    [self hitLog:@"fav"];
     if (!self.hasPick) { [self toast:@"请先在地图上选点"]; return; }
     bhv_add(kFavKey, self.pickCoord.latitude, self.pickCoord.longitude,
             self.pickName ?: self.pickAddr, self.pickAddr);
@@ -1203,10 +1259,12 @@ typedef struct {
 }
 
 - (void)closeTapped {
+    [self hitLog:@"close"];
     [self playExit:^{ [self dismissViewControllerAnimated:NO completion:nil]; }];
 }
 
 - (void)confirmTapped {
+    [self hitLog:@"confirm"];
     if (!self.hasPick) { [self toast:@"请先在地图上选点"]; return; }
     double lat = self.pickCoord.latitude, lng = self.pickCoord.longitude;
     BHVLocSetTarget(lat, lng);
@@ -1324,6 +1382,7 @@ typedef struct {
 }
 
 - (void)mapLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) [self hitLog:@"map"];
     if (g.state != UIGestureRecognizerStateBegan) return;
     CGPoint p = [g locationInView:self.map];
     CLLocationCoordinate2D c = [self.map convertPoint:p toCoordinateFromView:self.map];
@@ -1418,12 +1477,12 @@ void BHVLocPanelShow(void) {
     }
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
     [top presentViewController:vc animated:NO completion:nil];
-    BHLog(@"[BHVLoc] v20 panel shown glass=%@", vc.glassMode ?: @"?");
-    BHLog(@"[BHVLoc] v20 glass mode=%@", vc.glassMode ?: @"none");
-    BHLog(@"[BHVLoc] v20 water route=%@", vc.water.route ?: @"cpu");
+    BHLog(@"[BHVLoc] v21 panel shown glass=%@", vc.glassMode ?: @"?");
+    BHLog(@"[BHVLoc] v21 glass mode=%@", vc.glassMode ?: @"none");
+    BHLog(@"[BHVLoc] v21 water route=%@", vc.water.route ?: @"cpu");
 }
 
 void BHVLocPanelInstall(void) {
-    BHLog(@"[BHVLoc] v20 panel install build=076ALBUMCITY20 hasTarget=%d target=%@",
+    BHLog(@"[BHVLoc] v21 panel install build=076ALBUMCITY21 hasTarget=%d target=%@",
           (int)BHVLocHasTarget(), BHVLocTargetText());
 }
