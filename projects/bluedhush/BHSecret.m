@@ -143,7 +143,7 @@ static void bh_send_read_ack(id self, SEL _cmd, unsigned long long mid, unsigned
 static void bh_send_message(id self, SEL _cmd, id content, unsigned char mt, unsigned char st,
                             unsigned int sid, id av, id name, unsigned int fromUid, id extra, id comp) {
     bh_mark_self((int)sid);
-    BHLog(@"[BHSecret] v31 secret selfsend sessionHash=%04x type=%u (read receipts恢复该会话)", (unsigned)(sid & 0xffff), mt);
+    BHLog(@"[BHSecret] v31 secret selfsend sessionHash=%04x type=%u (receipts resumed)", (unsigned)(sid & 0xffff), mt);
     if (origSendMessage)
         ((void (*)(id, SEL, id, unsigned char, unsigned char, unsigned int, id, id, unsigned int, id, id))origSendMessage)(self, _cmd, content, mt, st, sid, av, name, fromUid, extra, comp);
 }
@@ -158,7 +158,7 @@ static id bh_init_push(id self, SEL _cmd, id pkg) {
         v = [obj valueForKey:@"toId"];   if ([v respondsToSelector:@selector(intValue)]) to = [v intValue];
         if (from > 0) bh_mark_incoming(from);
         if (to > 0) bh_mark_incoming(to);
-        BHLog(@"[BHSecret] v31 secret incoming from=%04x to=%04x (re-arm抑制)", (unsigned)(from & 0xffff), (unsigned)(to & 0xffff));
+        BHLog(@"[BHSecret] v31 secret incoming from=%04x to=%04x (re-arm suppress)", (unsigned)(from & 0xffff), (unsigned)(to & 0xffff));
     } @catch (__unused NSException *e) {}
     return obj;
 }
