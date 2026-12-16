@@ -630,7 +630,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         _knobGrad.cornerRadius = d / 2.0;
         _knobGrad.colors = @[ (id)[[UIColor whiteColor] colorWithAlphaComponent:1.0].CGColor,
                               (id)[[UIColor whiteColor] colorWithAlphaComponent:0.80].CGColor,
-                              (id)[[UIColor colorWithWhite:0.80 alpha:0.80].CGColor] ];
+                              (id)[[UIColor colorWithWhite:0.80 alpha:0.80] CGColor] ];
         _knobGrad.locations = @[ @0.0, @0.45, @1.0 ];
         _knobGrad.startPoint = CGPointMake(0.30, 0.22);
         _knobGrad.endPoint = CGPointMake(0.72, 0.82);
