@@ -1307,6 +1307,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     self.searchField.alpha = 0.0;
     for (UIView *v in self.searchField.subviews) v.backgroundColor = [UIColor clearColor];
     self.searchField.backgroundImage = [[UIImage alloc] init];
+    self.searchField.tintColor = [UIColor colorWithWhite:0.25 alpha:1];
     [self.card addSubview:self.searchField];
 
     // ── 分段：坐标 / 海拔 / 历史 / 收藏（exp20-detail-top）
@@ -1742,6 +1743,7 @@ static void bhg_rotY(double a, double R[3][3]) {
             self.subSearch.placeholder = @"搜索地址或地点";
             self.subSearch.delegate = (id)self;
             self.subSearch.backgroundImage = [[UIImage alloc] init];
+            self.subSearch.tintColor = [UIColor colorWithWhite:0.25 alpha:1];
             [card addSubview:self.subSearch];
         }
         CGFloat ty = (kind == BHVSubSearch) ? contentY + 46 : contentY;
@@ -1904,7 +1906,8 @@ static void bhg_rotY(double a, double R[3][3]) {
     [self.map setRegion:MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(lat, lng), 1200, 1200)
                animated:YES];
     [self updateInfo];
-    if (self.water) [self.water splashAt:CGPointMake(CGRectGetMidX(self.map.bounds), CGRectGetMidY(self.map.bounds))];
+    CGPoint mpc = [self.map convertPoint:CGPointMake(CGRectGetMidX(self.map.bounds), CGRectGetMidY(self.map.bounds)) toView:self.card];
+    [self rippleAt:mpc at:@"tap" rings:4];
     BHLog(@"[BHVLoc] v28 apply coord lat=%.6f lng=%.6f name=%@", lat, lng, name ?: @"-");
     //  076ALBUMCITY28 §2：设点后立即让 bar 反地理回写地址（单一入口）
     extern void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src);
@@ -2032,7 +2035,6 @@ static void bhg_rotY(double a, double R[3][3]) {
         BHLog(@"[BHVLoc] v28 entrance landed dur=%ldms frame=({%.0f},{%.0f},{%.0f},{%.0f})",
               ms, f.origin.x, f.origin.y, f.size.width, f.size.height);
         [self sweepOnce];
-        [self.water startIfNeeded];
     }];
 }
 
@@ -2309,7 +2311,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     if (!BHSwitchEnabled(BHKeyVirtualLocation)) BHSetSwitch(BHKeyVirtualLocation, YES);
 
     // §6.2：按下水面起波 + 文字变对勾 + 吸回灵动岛
-    if (self.water) [self.water rippleAt:CGPointMake(self.confirmBtn.center.x, self.confirmBtn.center.y) rings:4];
+    [self rippleAt:self.confirmBtn.center at:@"confirm" rings:4];
     UIImpactFeedbackGenerator *gv = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
     [gv impactOccurred];
     [self.confirmBtn setTitle:@"✓" forState:UIControlStateNormal];
