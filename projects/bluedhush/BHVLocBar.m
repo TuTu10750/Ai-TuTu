@@ -482,6 +482,6 @@ void BHVLocBarInstall(void) {
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
-    BHLog(@"[BHVLoc] v24 bar installed build=076ALBUMCITY24 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v25 bar installed build=076ALBUMCITY25 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
