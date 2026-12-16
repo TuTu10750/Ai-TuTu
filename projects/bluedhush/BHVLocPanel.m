@@ -109,18 +109,18 @@ static void bhv_add(NSString *key, double lat, double lng, NSString *name, NSStr
 
 #pragma mark - 环境判断
 
-// 076ALBUMCITY29 §2.3/§2.4：**本插件自有动效不门控**。
+// 076ALBUMCITY30 §2.3/§2.4：**本插件自有动效不门控**。
 //   真机 Arue 常开「减弱动态效果」（reduceMotion=1），前几轮把它当"预期降级"，效果全 0。
 //   任务书明确：效果照做，最多缩短时长，不许关。所以这里恒返回 YES（开启），
 //   而真实 reduceMotion 值仍会打进日志，便于核对环境。
 
 static BOOL bhv_reduceMotion(void) {
-    // 076ALBUMCITY29 §5：门控结果必须能证明（不许静默把水面/动效关掉）
+    // 076ALBUMCITY30 §5：门控结果必须能证明（不许静默把水面/动效关掉）
     static BOOL logged = NO;
     BOOL r = UIAccessibilityIsReduceMotionEnabled();
     if (!logged) {
         logged = YES;
-        BHLog(@"[BHVLoc] v29 reduceMotion=%d", r ? 1 : 0);
+        BHLog(@"[BHVLoc] v30 reduceMotion=%d", r ? 1 : 0);
     }
     return r;
 }
@@ -130,7 +130,7 @@ static BOOL bhv_reduceMotion(void) {
 //  动态取 UIGlassEffect（编译 SDK 16.5 没有该符号，绝不硬链接）：
 //    clear 优先 → regular 兜底 → UIBlurEffect material → 半透明 tint
 //  M-001：玻璃在内容之下、userInteractionEnabled=NO、alpha=1、圆角加自身 layer、不加祖先 clipsToBounds。
-// 076ALBUMCITY29 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
+// 076ALBUMCITY30 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
 //   判定依据（全部打日志）：宿主 Info.plist UIDesignRequiresCompatibility、主程序 SDK 版本、
 //                          Reduce Transparency、Reduce Motion
 //   结论：宿主 Blued 是旧 SDK 构建 → 真玻璃会被系统画成不透明填充（EXP21 真机 log 证明
@@ -169,7 +169,7 @@ static void bhv_judgeEnvironment(void) {
     } @catch (__unused NSException *e) {}
     gBHReduceTransparency = UIAccessibilityIsReduceTransparencyEnabled();
     gBHReduceMotion = UIAccessibilityIsReduceMotionEnabled();
-    BHLog(@"[BHVLoc] v29 judge compat=%@ sdk=%d reduceTransparency=%d reduceMotion=%d",
+    BHLog(@"[BHVLoc] v30 judge compat=%@ sdk=%d reduceTransparency=%d reduceMotion=%d",
           gBHCompat ?: @"none", gBHSdkMajor,
           gBHReduceTransparency ? 1 : 0, gBHReduceMotion ? 1 : 0);
 }
@@ -220,17 +220,17 @@ static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
                         vv.layer.cornerRadius = radius;
                         vv.layer.cornerCurve = kCACornerCurveContinuous;
                     }
-                    BHLog(@"[BHVLoc] v29 glass route=real effect=UIGlassEffect style=1(clear) cornerCfg=%d",
+                    BHLog(@"[BHVLoc] v30 glass route=real effect=UIGlassEffect style=1(clear) cornerCfg=%d",
                           cfgOK ? 1 : 0);
                     if (modeOut) *modeOut = @"UIGlassEffect-clear";
                     return vv;
                 }
             }
         }
-        BHLog(@"[BHVLoc] v29 glass route=real-failed -> fallback");
+        BHLog(@"[BHVLoc] v30 glass route=real-failed -> fallback");
     }
 
-    // ── 路线 B：微透折射（076ALBUMCITY29 §2）
+    // ── 路线 B：微透折射（076ALBUMCITY30 §2）
     //  EXP28 白板根因：SystemThickMaterialLight + 白 tint 0.55 两层叠加 → 不透明白板。
     //  EXP29：ultraThinMaterialLight 模糊层 alpha=0.62（隐约透出后面列表轮廓）
     //        + 白色渐变 0.30 / 0.10 / 0.20（bhvTintGrad）
@@ -261,7 +261,7 @@ static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
             blurOK = YES;
         }
     } @catch (NSException *e) {
-        BHLog(@"[BHVLoc] v29 glass exception=%@ fallback=gradient", e.reason);
+        BHLog(@"[BHVLoc] v30 glass exception=%@ fallback=gradient", e.reason);
         blurOK = NO;
     }
 
@@ -297,7 +297,7 @@ static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
 
     if (modeOut) *modeOut = blurOK ? @"blur-ultraThin tint=0.20 alpha=0.62"
                                    : @"gradient tint=0.20 alpha=0.62";
-    BHLog(@"[BHVLoc] v29 glass route=%@ blur=%@ tint=0.20 alpha=0.62 grad=0.30/0.10/0.20",
+    BHLog(@"[BHVLoc] v30 glass route=%@ blur=%@ tint=0.20 alpha=0.62 grad=0.30/0.10/0.20",
           blurOK ? @"blur-ultraThin" : @"gradient",
           blurOK ? @"ultraThin" : @"none");
     return clear;
@@ -424,7 +424,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 }
 
 - (void)rippleAt:(CGPoint)p rings:(int)rings {
-    // 076ALBUMCITY29 §4：纯透明水波纹——白高光边 + 淡灰影边，无蓝、无水滴造型
+    // 076ALBUMCITY30 §4：纯透明水波纹——白高光边 + 淡灰影边，无蓝、无水滴造型
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     if (w < 2 || h < 2) return;
     int n = rings > 0 ? rings : 3;
@@ -477,7 +477,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
     _dropCount = 0;
     for (CALayer *l in _dropLayers) [l removeFromSuperlayer];
     [_dropLayers removeAllObjects];
-    BHLog(@"[BHVLoc] v29 water stop frames=%lu", _frameCount);
+    BHLog(@"[BHVLoc] v30 water stop frames=%lu", _frameCount);
     _frameCount = 0;
     self.layer.contents = nil;
     _hasContent = NO;
@@ -533,7 +533,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 
     _frameCount++;
     if ((_frameCount % 30) == 0) {
-        BHLog(@"[BHVLoc] v29 water frames=%lu maxA=%.4f drops=%d",
+        BHLog(@"[BHVLoc] v30 water frames=%lu maxA=%.4f drops=%d",
               _frameCount, maxA, _dropCount);
     }
 
@@ -544,7 +544,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
         self.simulated = NO;
         self.layer.contents = nil;
         _hasContent = NO;
-        BHLog(@"[BHVLoc] v29 water stop (calm) frames=%lu", _frameCount);
+        BHLog(@"[BHVLoc] v30 water stop (calm) frames=%lu", _frameCount);
         _calm = 0;
     }
 }
@@ -852,7 +852,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
             bhv_save(ws.storeKey, arr);
         }
         [ws.tableView reloadData];
-        BHLog(@"[BHVLoc] v29 note saved row=%ld note=%@", (long)ip.row, t);
+        BHLog(@"[BHVLoc] v30 note saved row=%ld note=%@", (long)ip.row, t);
     }]];
     [self presentViewController:ac animated:YES completion:nil];
 }
@@ -867,380 +867,6 @@ static NSString *bhv_subKindName(BHVSubKind k) {
         default: return @"search";
     }
 }
-
-#pragma mark - 076ALBUMCITY29 地球仪（无边框磨砂液态玻璃 + 360° 轨迹球 + 图钉选址）
-
-static void bhg_mul(double A[3][3], double B[3][3], double C[3][3]) {
-    for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-            C[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j];
-        }
-    }
-}
-static void bhg_rotX(double a, double R[3][3]) {
-    double c = cos(a), s = sin(a);
-    double t[3][3] = { {1, 0, 0}, {0, c, -s}, {0, s, c} };
-    memcpy(R, t, sizeof(t));
-}
-static void bhg_rotY(double a, double R[3][3]) {
-    double c = cos(a), s = sin(a);
-    double t[3][3] = { {c, 0, s}, {0, 1, 0}, {-s, 0, c} };
-    memcpy(R, t, sizeof(t));
-}
-
-@interface BHVGlobeView : UIView
-@property (nonatomic, assign) double pinLat;
-@property (nonatomic, assign) double pinLng;
-@property (nonatomic, assign) BOOL hasPin;
-@property (nonatomic, assign) CGFloat zoom;      // 1 = 整个地球，7 = 最大化当前位置
-@property (nonatomic, copy) void (^onPick)(double lat, double lng);
-@property (nonatomic, copy) void (^onZoomChange)(CGFloat zoom);
-@property (nonatomic, copy) void (^onZoomEnd)(CGFloat zoom);
-- (void)setCenterLat:(double)la lng:(double)ln;
-- (void)stopInertia;
-@end
-
-#define BHG_ZOOM_MIN  1.0
-#define BHG_ZOOM_MAX  7.0
-#define BHG_ZOOM_FULL 2.2
-
-@implementation BHVGlobeView {
-    double _M[3][3];
-    CADisplayLink *_link;
-    double _vx, _vy;
-    CFTimeInterval _lastT;
-    CGPoint _lastPan;
-    CGFloat _pinchStartZoom;
-    CGFloat _panTotalX, _panTotalY;
-}
-
-- (instancetype)initWithFrame:(CGRect)f {
-    if (self = [super initWithFrame:f]) {
-        self.backgroundColor = [UIColor clearColor];
-        self.opaque = NO;
-        self.userInteractionEnabled = YES;
-        self.contentMode = UIViewContentModeRedraw;
-        _zoom = BHG_ZOOM_MAX;                       // EXP29 §5：打开默认最大化当前位置
-        [self setCenterLat:31.2304 lng:121.4737];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
-        pan.maximumNumberOfTouches = 1;
-        [self addGestureRecognizer:pan];
-        UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handlePinch:)];
-        [self addGestureRecognizer:pinch];
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
-        [self addGestureRecognizer:tap];
-    }
-    return self;
-}
-
-- (void)dealloc { [_link invalidate]; }
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    [self setNeedsDisplay];
-}
-
-- (void)setZoom:(CGFloat)z {
-    if (z < BHG_ZOOM_MIN) z = BHG_ZOOM_MIN;
-    if (z > BHG_ZOOM_MAX) z = BHG_ZOOM_MAX;
-    if (fabs(z - _zoom) < 0.0005) return;
-    _zoom = z;
-    [self setNeedsDisplay];
-}
-
-- (void)setCenterLat:(double)la lng:(double)ln {
-    double RX[3][3], RY[3][3], T[3][3];
-    bhg_rotX(la * M_PI / 180.0, RX);
-    bhg_rotY(-ln * M_PI / 180.0, RY);
-    bhg_mul(RX, RY, T);
-    memcpy(_M, T, sizeof(_M));
-    [self setNeedsDisplay];
-}
-
-//  EXP29 §4：旋转灵敏度 = 0.020 / sqrt(zoom)（整球 0.02 rad/px，放大层级按比例降低）
-- (double)rotScale {
-    CGFloat z = MAX(BHG_ZOOM_MIN, MIN(BHG_ZOOM_MAX, _zoom));
-    return 0.020 / sqrt((double)z);
-}
-
-//  EXP29 §4 方向判据：手指右拖内容右移 / 下拖内容下移。
-//  改前（EXP28）：bhg_rotY(+dx*k) + bhg_rotX(-dy*k) → 下拖内容上移（反方向）。
-//  改后（EXP29）：bhg_rotY(+dx*k)（右拖右移，已数值验证）+ bhg_rotX(+dy*k)（下拖下移）。
-- (void)rotateByDX:(double)dx dy:(double)dy {
-    double k = [self rotScale];
-    double RX[3][3], RY[3][3], T[3][3];
-    bhg_rotY(dx * k, RY);
-    bhg_rotX(dy * k, RX);
-    bhg_mul(RY, _M, T);
-    memcpy(_M, T, sizeof(_M));
-    bhg_mul(RX, _M, T);
-    memcpy(_M, T, sizeof(_M));
-    [self setNeedsDisplay];
-}
-
-- (void)handlePan:(UIPanGestureRecognizer *)g {
-    CGPoint p = [g translationInView:self];
-    if (g.state == UIGestureRecognizerStateBegan) {
-        [self stopInertia];
-        _lastPan = CGPointZero;
-        _panTotalX = 0; _panTotalY = 0;
-    }
-    if (g.state == UIGestureRecognizerStateChanged) {
-        double dx = p.x - _lastPan.x, dy = p.y - _lastPan.y;
-        _lastPan = p;
-        _panTotalX += dx; _panTotalY += dy;
-        [self rotateByDX:dx dy:dy];
-    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        CGPoint v = [g velocityInView:self];
-        double k = [self rotScale];
-        _vx = v.x * k;
-        _vy = v.y * k;
-        if (fabs(_vx) > 0.05 || fabs(_vy) > 0.05) [self startInertia];
-        BHLog(@"[BHVLoc] v29 globe rotate dx=%.1f dy=%.1f zoom=%.2f",
-              _panTotalX, _panTotalY, _zoom);
-    }
-}
-
-- (void)handlePinch:(UIPinchGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) {
-        [self stopInertia];
-        _pinchStartZoom = _zoom;
-    }
-    if (g.state == UIGestureRecognizerStateChanged) {
-        CGFloat z = _pinchStartZoom * g.scale;
-        if (z < BHG_ZOOM_MIN) z = BHG_ZOOM_MIN;
-        if (z > BHG_ZOOM_MAX) z = BHG_ZOOM_MAX;
-        if (fabs(z - _zoom) > 0.001) {
-            _zoom = z;
-            [self setNeedsDisplay];
-            if (self.onZoomChange) self.onZoomChange(_zoom);
-        }
-    }
-    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
-        if (self.onZoomEnd) self.onZoomEnd(_zoom);
-    }
-}
-
-- (void)startInertia {
-    if (_link) return;
-    _lastT = CACurrentMediaTime();
-    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(inertiaStep)];
-    [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-}
-
-- (void)inertiaStep {
-    CFTimeInterval now = CACurrentMediaTime();
-    double dt = now - _lastT;
-    _lastT = now;
-    if (dt <= 0) return;
-    if (dt > 0.05) dt = 0.05;
-    double k = [self rotScale];
-    [self rotateByDX:(_vx * dt / k) dy:(_vy * dt / k)];
-    _vx *= exp(-2.4 * dt);
-    _vy *= exp(-2.4 * dt);
-    if (fabs(_vx) < 0.02 && fabs(_vy) < 0.02) [self stopInertia];
-}
-
-- (void)stopInertia {
-    if (_link) { [_link invalidate]; _link = nil; }
-    _vx = 0; _vy = 0;
-}
-
-- (CGFloat)globeRadiusForScale:(CGFloat)u {
-    CGFloat z = MAX(BHG_ZOOM_MIN, MIN(BHG_ZOOM_MAX, _zoom));
-    return 148.0 * z * u;
-}
-
-- (CGPoint)projectLat:(double)lat lng:(double)lng R:(CGFloat)R center:(CGPoint)c z:(double *)zOut {
-    double la = lat * M_PI / 180.0, lo = lng * M_PI / 180.0;
-    double vx = cos(la) * sin(lo), vy = sin(la), vz = cos(la) * cos(lo);
-    double x = _M[0][0] * vx + _M[0][1] * vy + _M[0][2] * vz;
-    double y = _M[1][0] * vx + _M[1][1] * vy + _M[1][2] * vz;
-    double z = _M[2][0] * vx + _M[2][1] * vy + _M[2][2] * vz;
-    if (zOut) *zOut = z;
-    return CGPointMake(c.x + x * R, c.y - y * R);
-}
-
-- (void)handleTap:(UITapGestureRecognizer *)g {
-    CGPoint p = [g locationInView:self];
-    CGFloat S = MIN(self.bounds.size.width, self.bounds.size.height);
-    CGFloat u = S / 360.0;
-    CGFloat R = [self globeRadiusForScale:u];
-    CGPoint c = CGPointMake(self.bounds.size.width / 2.0, self.bounds.size.height / 2.0);
-    double sx = (p.x - c.x) / R, sy = -(p.y - c.y) / R;
-    double d2 = sx * sx + sy * sy;
-    CGFloat z = MAX(BHG_ZOOM_MIN, MIN(BHG_ZOOM_MAX, _zoom));
-    if (z < BHG_ZOOM_FULL) {
-        if (d2 > 0.96) return;
-    } else {
-        if (d2 > 1.0) d2 = 0.999;
-    }
-    double sz = sqrt(MAX(0.0, 1.0 - d2));
-    double wx = _M[0][0] * sx + _M[1][0] * sy + _M[2][0] * sz;
-    double wy = _M[0][1] * sx + _M[1][1] * sy + _M[2][1] * sz;
-    double wz = _M[0][2] * sx + _M[1][2] * sy + _M[2][2] * sz;
-    double lat = asin(MAX(-1.0, MIN(1.0, wy))) * 180.0 / M_PI;
-    double lng = atan2(wx, wz) * 180.0 / M_PI;
-    self.pinLat = lat;
-    self.pinLng = lng;
-    self.hasPin = YES;
-    [self setNeedsDisplay];
-    if (self.onPick) self.onPick(lat, lng);
-}
-
-- (void)drawRect:(CGRect)rect {
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    if (!ctx) return;
-    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    CGFloat S = MIN(w, h);
-    CGFloat u = S / 360.0;
-    CGPoint c = CGPointMake(w / 2.0, h / 2.0);
-    CGFloat zoom = MAX(BHG_ZOOM_MIN, MIN(BHG_ZOOM_MAX, _zoom));
-    CGFloat R = 148.0 * zoom * u;
-    BOOL full = (zoom >= BHG_ZOOM_FULL);          // 放大层级：铺满矩形，不画球缘
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-
-    // 光晕（仅整球层级）
-    if (!full) {
-        CGFloat comps[] = { 200/255.0,230/255.0,255/255.0,0.0, 200/255.0,230/255.0,255/255.0,0.35, 200/255.0,230/255.0,255/255.0,0.0 };
-        CGFloat locs[] = { 0.0, 0.86, 1.0 };
-        CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
-        CGContextSaveGState(ctx);
-        CGContextAddArc(ctx, c.x, c.y, R * 1.16, 0, 2 * M_PI, 1);
-        CGContextClip(ctx);
-        CGContextDrawRadialGradient(ctx, g, c, R * 0.90, c, R * 1.16, 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(g);
-    }
-
-    CGContextSaveGState(ctx);
-    if (full) {
-        CGContextClipToRect(ctx, self.bounds);
-    } else {
-        CGContextAddArc(ctx, c.x, c.y, R, 0, 2 * M_PI, 1);
-        CGContextClip(ctx);
-    }
-
-    // 海洋
-    {
-        CGFloat comps[] = { 235/255.0,248/255.0,255/255.0,0.90, 168/255.0,216/255.0,246/255.0,0.74,
-                            106/255.0,178/255.0,232/255.0,0.68, 70/255.0,140/255.0,205/255.0,0.80 };
-        CGFloat locs[] = { 0.0, 0.45, 0.80, 1.0 };
-        CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, locs, 4);
-        CGContextDrawRadialGradient(ctx, g, CGPointMake(c.x - R * 0.4, c.y - R * 0.45), 16 * u, c, R * 1.05, 0);
-        CGGradientRelease(g);
-    }
-
-    // 陆地（照 exp29-panel.html 的 18 块 blob 算法，含当前区域加密块）
-    {
-        static const double land[18][4] = {
-            {35,105,26,17},{48,90,30,12},{22,78,12,13},{5,20,17,20},{-12,134,13,9},{40,-100,24,14},
-            {55,-110,22,10},{-12,-60,13,17},{50,15,15,9},{36,138,7,8},{60,60,26,10},{18,45,11,9},
-            {31,121,4,3},{30,120,5,4},{32,118,5,4},{29,113,5,4},{34,108,5,4},{39,116,4,3}
-        };
-        for (int L = 0; L < 18; L++) {
-            for (int i = 0; i < 30; i++) {
-                double la = land[L][0] + sin(i * 12.9898) * 0.5 * land[L][3] * 1.5;
-                double lo = land[L][1] + cos(i * 78.233) * 0.5 * land[L][2] * 1.5;
-                double z = 0;
-                CGPoint p = [self projectLat:la lng:lo R:R center:c z:&z];
-                if (z < 0.02) continue;
-                if (full && (p.x < -60 * u || p.x > w + 60 * u || p.y < -60 * u || p.y > h + 60 * u)) continue;
-                double rr = (8 + ((i * 37) % 10)) * zoom * u * sqrt(MAX(z, 0.08));
-                CGContextSetRGBFillColor(ctx, 126/255.0, 205/255.0, 150/255.0, 0.34 + 0.4 * z);
-                CGContextFillEllipseInRect(ctx, CGRectMake(p.x - rr, p.y - rr, 2 * rr, 2 * rr));
-                CGContextSetRGBFillColor(ctx, 1, 1, 1, 0.16 * z);
-                CGContextFillEllipseInRect(ctx, CGRectMake(p.x - rr * 0.3 - rr * 0.55, p.y - rr * 0.35 - rr * 0.55, 1.1 * rr, 1.1 * rr));
-            }
-        }
-    }
-
-    // 经纬线（放大层级网格加密：step 5，采样 2°）
-    CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 0.50);
-    CGContextSetLineWidth(ctx, 1.0);
-    int step = (zoom > 3.0) ? 5 : 30;
-    for (int la2 = -85; la2 <= 85; la2 += step) {
-        BOOL started = NO;
-        for (int lo2 = -180; lo2 <= 180; lo2 += 2) {
-            double z = 0;
-            CGPoint p = [self projectLat:la2 lng:lo2 R:R center:c z:&z];
-            if (z < 0) { started = NO; continue; }
-            if (!started) { CGContextMoveToPoint(ctx, p.x, p.y); started = YES; }
-            else CGContextAddLineToPoint(ctx, p.x, p.y);
-        }
-        CGContextStrokePath(ctx);
-    }
-    for (int lo3 = -180; lo3 < 180; lo3 += step) {
-        BOOL started = NO;
-        for (int la3 = -85; la3 <= 85; la3 += 2) {
-            double z = 0;
-            CGPoint p = [self projectLat:la3 lng:lo3 R:R center:c z:&z];
-            if (z < 0) { started = NO; continue; }
-            if (!started) { CGContextMoveToPoint(ctx, p.x, p.y); started = YES; }
-            else CGContextAddLineToPoint(ctx, p.x, p.y);
-        }
-        CGContextStrokePath(ctx);
-    }
-
-    // 磨砂层
-    {
-        CGFloat comps[] = { 1,1,1,0.42, 1,1,1,0.06, 1,1,1,0.02, 120/255.0,170/255.0,220/255.0,0.20 };
-        CGFloat locs[] = { 0.0, 0.35, 0.70, 1.0 };
-        CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, locs, 4);
-        CGContextDrawLinearGradient(ctx, g, CGPointMake(0, 0), CGPointMake(w, h), 0);
-        CGGradientRelease(g);
-    }
-    if (!full) {
-        // 高光反射
-        CGFloat comps[] = { 1,1,1,0.95, 1,1,1,0.36, 1,1,1,0.0 };
-        CGFloat locs[] = { 0.0, 0.35, 1.0 };
-        CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, locs, 3);
-        CGContextSaveGState(ctx);
-        CGContextTranslateCTM(ctx, c.x - 62 * u, c.y - 78 * u);
-        CGContextScaleCTM(ctx, 1.0, 0.62);
-        CGContextRotateCTM(ctx, -0.6);
-        CGContextDrawRadialGradient(ctx, g, CGPointZero, 4 * u, CGPointZero, 86 * u, 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(g);
-        // 边缘光晕
-        CGFloat comps2[] = { 1,1,1,0.0, 1,1,1,0.12, 1,1,1,0.75 };
-        CGFloat locs2[] = { 0.0, 0.90, 1.0 };
-        CGGradientRef g2 = CGGradientCreateWithColorComponents(cs, comps2, locs2, 3);
-        CGContextDrawRadialGradient(ctx, g2, c, R * 0.80, c, R * 1.02, 0);
-        CGGradientRelease(g2);
-    }
-    CGContextRestoreGState(ctx);
-
-    if (!full) {
-        CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 0.95);
-        CGContextSetLineWidth(ctx, 2.0);
-        CGContextAddArc(ctx, c.x, c.y, R, 0, 2 * M_PI, 1);
-        CGContextStrokePath(ctx);
-    }
-
-    // 图钉（转到背面隐藏；放大层级出画也隐藏）
-    if (self.hasPin) {
-        double z = 0;
-        CGPoint pp = [self projectLat:self.pinLat lng:self.pinLng R:R center:c z:&z];
-        BOOL inView = YES;
-        if (full) inView = (pp.x > -30 * u && pp.x < w + 30 * u && pp.y > -30 * u && pp.y < h + 30 * u);
-        if (z > 0.05 && inView) {
-            CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.22);
-            CGContextFillEllipseInRect(ctx, CGRectMake(pp.x - 7 * u, pp.y + 1 * u, 14 * u, 6 * u));
-            CGContextSetRGBFillColor(ctx, 232/255.0, 35/255.0, 15/255.0, 1);
-            CGContextFillEllipseInRect(ctx, CGRectMake(pp.x - 10 * u, pp.y - 23 * u, 20 * u, 20 * u));
-            CGContextMoveToPoint(ctx, pp.x - 7 * u, pp.y - 7 * u);
-            CGContextAddLineToPoint(ctx, pp.x + 7 * u, pp.y - 7 * u);
-            CGContextAddLineToPoint(ctx, pp.x, pp.y + 2 * u);
-            CGContextClosePath(ctx);
-            CGContextFillPath(ctx);
-            CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
-            CGContextFillEllipseInRect(ctx, CGRectMake(pp.x - 4 * u, pp.y - 17 * u, 8 * u, 8 * u));
-        }
-    }
-    CGColorSpaceRelease(cs);
-}
-@end
 
 #pragma mark - 面板（照 exp20-panel-calm.svg 布局）
 
@@ -1270,7 +896,7 @@ static void bhg_rotY(double a, double R[3][3]) {
 @property (nonatomic, assign) NSInteger segIndex;
 @property (nonatomic, assign) BOOL searchOpen;
 
-// ---- 076ALBUMCITY29 子卡（面板内浮层，不用独立 VC，避免跨类声明）----
+// ---- 076ALBUMCITY30 子卡（面板内浮层，不用独立 VC，避免跨类声明）----
 @property (nonatomic, strong) UIView *subCard;
 @property (nonatomic, assign) BHVSubKind subKind;
 @property (nonatomic, strong) UITableView *subTable;
@@ -1280,16 +906,22 @@ static void bhg_rotY(double a, double R[3][3]) {
 @property (nonatomic, strong) UISearchBar *subSearch;
 @property (nonatomic, strong) UIView *subArrow;
 @property (nonatomic, assign) CGPoint subAnchor;
-// ---- 076ALBUMCITY29 地球仪选址 ----
-@property (nonatomic, strong) UIView *globeOverlay;
-@property (nonatomic, strong) BHVGlobeView *globeView;
-@property (nonatomic, strong) UILabel *globeAddrLabel;
-@property (nonatomic, strong) UILabel *globeCoordLabel;
-@property (nonatomic, strong) CLGeocoder *globeGeocoder;
-@property (nonatomic, assign) CLLocationCoordinate2D globePick;
-@property (nonatomic, copy) NSString *globeAddr;
-@property (nonatomic, strong) UILabel *globeHint;
+// ---- 076ALBUMCITY30 子卡水波 ----
+@property (nonatomic, strong) BHVWaterView *subWater;
+// ---- 076ALBUMCITY30 地图选址放大悬浮卡（复用主面板 self.map）----
+@property (nonatomic, strong) UIView *bigOverlay;
+@property (nonatomic, strong) UIView *bigMapBox;
+@property (nonatomic, strong) UILabel *bigAddrLabel;
+@property (nonatomic, strong) UILabel *bigCoordLabel;
+@property (nonatomic, strong) UITapGestureRecognizer *bigMapTap;
+@property (nonatomic, assign) NSInteger bigMapIndex;
+@property (nonatomic, assign) CLLocationCoordinate2D bigOrigCoord;
+@property (nonatomic, assign) BOOL bigOrigHasPick;
+@property (nonatomic, copy) NSString *bigOrigName;
+@property (nonatomic, copy) NSString *bigOrigAddr;
 - (void)openSubCard:(BHVSubKind)kind;
+- (void)relayoutBubbleTable;
+- (void)updateBigLabels;
 - (void)closeSubCard;
 - (void)applyCoord:(double)lat lng:(double)lng name:(NSString *)name;
 - (void)applyAltitude:(double)alt;
@@ -1312,7 +944,7 @@ static void bhg_rotY(double a, double R[3][3]) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    // 076ALBUMCITY29 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
+    // 076ALBUMCITY30 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
     [self playEnter];
 }
 
@@ -1377,7 +1009,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     wtap.delegate = self;
     [self.card addGestureRecognizer:wtap];
 
-    BHLog(@"[BHVLoc] v29 card built glass=%@ dimAlpha=%.1f cardBg=clear glassAlpha=1", self.glassMode, self.dim.alpha);
+    BHLog(@"[BHVLoc] v30 card built glass=%@ dimAlpha=%.1f cardBg=clear glassAlpha=1", self.glassMode, self.dim.alpha);
 }
 
 #pragma mark 内容
@@ -1459,7 +1091,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     lp.minimumPressDuration = 0.35;
     [self.map addGestureRecognizer:lp];
 
-    // ── 076ALBUMCITY29 §5：地图右下放大图标键（只要图标，无文字）
+    // ── 076ALBUMCITY30 §5：地图右下放大图标键（只要图标，无文字）
     UIButton *expBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     expBtn.tag = 1005;
     expBtn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.92];
@@ -1516,7 +1148,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         BHSetSwitch(BHKeyVirtualLocation, on);
         UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
         [g impactOccurred];
-        BHLog(@"[BHVLoc] v29 locSwitch=%d", on ? 1 : 0);
+        BHLog(@"[BHVLoc] v30 locSwitch=%d", on ? 1 : 0);
         [ws updateInfo];
     };
     [self.card addSubview:self.locSwitch];
@@ -1537,7 +1169,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         BHVLocSetAltitudeSim(on);
         UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
         [g impactOccurred];
-        BHLog(@"[BHVLoc] v29 altSwitch=%d", on ? 1 : 0);
+        BHLog(@"[BHVLoc] v30 altSwitch=%d", on ? 1 : 0);
         [ws updateInfo];
     };
     [self.card addSubview:self.altSwitch];
@@ -1625,7 +1257,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     for (UIView *v in self.card.subviews) {
         if (v.tag >= 9000 && v.tag <= 9002) v.frame = self.card.bounds;   // 色散环 + 白内高光
     }
-    // 076ALBUMCITY29：清透层里的对角反射渐变跟随卡片尺寸
+    // 076ALBUMCITY30：清透层里的对角反射渐变跟随卡片尺寸
     for (CALayer *l in self.glassWrap.layer.sublayers) {
         if ([l.name isEqualToString:@"bhvReflect"] || [l.name isEqualToString:@"bhvTintGrad"])
             l.frame = self.glassWrap.bounds;
@@ -1672,7 +1304,7 @@ static void bhg_rotY(double a, double R[3][3]) {
 
     static unsigned long sLog = 0;
     if (++sLog <= 3) {
-        BHLog(@"[BHVLoc] v29 card=({%.0f},{%.0f},{%.0f},{%.0f}) top=%.0f bot=%.0f dimAlpha=%.1f glass=%@ water=%@",
+        BHLog(@"[BHVLoc] v30 card=({%.0f},{%.0f},{%.0f},{%.0f}) top=%.0f bot=%.0f dimAlpha=%.1f glass=%@ water=%@",
               cardX, cardY, cardW, cardH, topInset, botInset, self.dim.alpha,
               self.glassMode ?: @"?", self.water.route ?: @"cpu");
     }
@@ -1680,15 +1312,16 @@ static void bhg_rotY(double a, double R[3][3]) {
 
 #pragma mark 动效（§3）
 
-#pragma mark - 076ALBUMCITY29 子卡浮层
+#pragma mark - 076ALBUMCITY30 子卡浮层
 
 //  形态照 reference/exp25-subcard/*.svg：332 宽 / 圆角 38 / 清透层 white 0.05 /
 //  标题 18 Bold 左 + ✕ 玻璃圆钮右 / 输入框与按钮玻璃胶囊 / 列表项玻璃胶囊。
 //  主面板退后 scale .955 alpha .38；子卡 translateY 26→0 + scale .92→1 弹簧。
 - (void)openSubCard:(BHVSubKind)kind {
-    //  076ALBUMCITY29 §3：气泡子卡从所点选项正下方冒出，箭头对准选项中心；
-    //  主卡全程 alpha=1 / scale=1（禁止 EXP27 的 hostAlpha=0.38 淡化重影）。
+    //  076ALBUMCITY30 §2：气泡宽 252、圆角 24、内边距 12；标题 14 / 正文 12 / 副文 9.5 /
+    //  按钮 12.5 / 关闭键 26；高度按内容收紧（列表最多 5 行滚动）。
     if (self.subCard) {
+        if (self.subWater) { [self.subWater stopAll]; self.subWater = nil; }
         [self.subCard removeFromSuperview];
         self.subCard = nil;
     }
@@ -1697,12 +1330,31 @@ static void bhg_rotY(double a, double R[3][3]) {
     self.subKind = kind;
     CGSize vs = self.view.bounds.size;
     CGFloat W = vs.width, H = vs.height;
-    CGFloat bw = 292.0;
+    CGFloat bw = 252.0;
     if (bw > W - 24.0) bw = W - 24.0;
-    CGFloat bh = 336.0;
-    if (kind == BHVSubAlt) bh = 276.0;
-    else if (kind == BHVSubHist || kind == BHVSubFav) bh = 392.0;
-    else if (kind == BHVSubSearch) bh = 340.0;
+
+    NSString *key = (kind == BHVSubHist) ? kHistKey : kFavKey;
+    if (kind == BHVSubSearch) self.subItems = [NSMutableArray array];
+    else if (kind == BHVSubHist || kind == BHVSubFav) self.subItems = [bhv_list(key) mutableCopy];
+
+    CGFloat contentY = 42.0, pad = 12.0, btnH = 34.0;
+    CGFloat tableH = 0.0;
+    NSInteger rowCount = (NSInteger)self.subItems.count;
+    NSInteger vis = MIN(MAX(rowCount, 1), 5);
+    CGFloat bh = 0.0;
+    if (kind == BHVSubCoord) {
+        bh = 212.0;
+    } else if (kind == BHVSubAlt) {
+        bh = 152.0;
+    } else if (kind == BHVSubHist || kind == BHVSubFav) {
+        tableH = vis * 46.0;
+        bh = contentY + tableH + 10.0 + btnH + pad;
+    } else {
+        tableH = vis * 46.0;
+        bh = contentY + 36.0 + 4.0 + tableH + pad;
+    }
+    if (bh > 340.0) bh = 340.0;
+    if (bh > self.card.bounds.size.height) bh = self.card.bounds.size.height;
 
     CGPoint anchor = CGPointZero;
     if (kind == BHVSubSearch) {
@@ -1720,95 +1372,105 @@ static void bhg_rotY(double a, double R[3][3]) {
     if (bx < 10.0) bx = 10.0;
     if (bx + bw > W - 10.0) bx = W - 10.0 - bw;
     if (bx < 10.0) bx = 10.0;
-    CGFloat by = segBottom + 16.0;
+    CGFloat by = segBottom + 12.0;
     if (by + bh > H - 40.0) by = MAX(40.0, H - 40.0 - bh);
     CGFloat arrowLocal = anchor.x - bx;
-    if (arrowLocal < 18.0) arrowLocal = 18.0;
-    if (arrowLocal > bw - 18.0) arrowLocal = bw - 18.0;
+    if (arrowLocal < 15.0) arrowLocal = 15.0;
+    if (arrowLocal > bw - 15.0) arrowLocal = bw - 15.0;
     CGFloat arrowX = bx + arrowLocal;
     self.subAnchor = anchor;
 
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(bx, by, bw, bh)];
     card.backgroundColor = [UIColor clearColor];
-    card.layer.cornerRadius = 28;
+    card.layer.cornerRadius = 24;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.shadowColor = [UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor;
     card.layer.shadowOpacity = 0.30;
-    card.layer.shadowOffset = CGSizeMake(0, 16);
-    card.layer.shadowRadius = 30;
+    card.layer.shadowOffset = CGSizeMake(0, 14);
+    card.layer.shadowRadius = 26;
     self.subCard = card;
-    // 076ALBUMCITY29 §3 根因修复：EXP28 从未把气泡 card 加进视图层级（动画/日志全对空气播）
     [self.view addSubview:card];
     [self.view bringSubviewToFront:card];
 
-    // 气泡箭头（先加，下半被磨砂衬底盖住，上半露出）
-    UIView *arrow = [[UIView alloc] initWithFrame:CGRectMake(arrowLocal - 9, -9, 18, 18)];
-    arrow.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.80];
-    arrow.layer.cornerRadius = 4;
+    // 箭头 15×15
+    UIView *arrow = [[UIView alloc] initWithFrame:CGRectMake(arrowLocal - 7.5, -7.5, 15, 15)];
+    arrow.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.55];
+    arrow.layer.cornerRadius = 3;
     arrow.transform = CGAffineTransformMakeRotation(M_PI / 4.0);
     arrow.userInteractionEnabled = NO;
     [card addSubview:arrow];
     self.subArrow = arrow;
 
-    // 微透折射衬底（同主卡方向，略实一档）：ultraThin blur alpha=0.86 + 白 0.42
-    UIView *clear = nil;
+    // 子卡玻璃：与主卡同款微透折射（ultraThin 0.72 + 白渐变 0.42/0.24/0.34 + 斜向反射 + 色散边）
+    UIView *glass = [[UIView alloc] initWithFrame:card.bounds];
+    glass.tag = 8820;
+    glass.backgroundColor = [UIColor clearColor];
+    glass.layer.cornerRadius = 24;
+    glass.layer.cornerCurve = kCACornerCurveContinuous;
+    glass.clipsToBounds = YES;
+    glass.userInteractionEnabled = NO;
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:glass];
+    BOOL blurOK = NO;
     @try {
         UIBlurEffect *be = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
         UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:be];
-        blur.frame = card.bounds;
+        blur.frame = glass.bounds;
         blur.userInteractionEnabled = NO;
-        blur.alpha = 0.86;
-        blur.layer.cornerRadius = 28;
+        blur.alpha = 0.72;
+        blur.layer.cornerRadius = 24;
         blur.layer.cornerCurve = kCACornerCurveContinuous;
         blur.clipsToBounds = YES;
         blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [card addSubview:blur];
-        UIView *tint = [[UIView alloc] initWithFrame:blur.bounds];
-        tint.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.42];
-        tint.userInteractionEnabled = NO;
-        tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [blur.contentView addSubview:tint];
-        clear = blur;
-        BHLog(@"[BHVLoc] v29 bubble glass route=blur-ultraThin blur=ultraThin tint=0.42 alpha=0.86");
-    } @catch (NSException *e) {
-        clear = nil;
-    }
-    if (!clear) {
-        clear = [[UIView alloc] initWithFrame:card.bounds];
-        clear.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.72];
-        clear.userInteractionEnabled = NO;
-        clear.layer.cornerRadius = 28;
-        clear.layer.cornerCurve = kCACornerCurveContinuous;
-        clear.clipsToBounds = YES;
-        clear.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [card addSubview:clear];
-        BHLog(@"[BHVLoc] v29 bubble glass route=tint-0.72 blur=none");
-    }
-    UIView *edge = [[UIView alloc] initWithFrame:card.bounds];
-    edge.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    edge.userInteractionEnabled = NO;
-    edge.backgroundColor = [UIColor clearColor];
-    edge.layer.cornerRadius = 28;
-    edge.layer.cornerCurve = kCACornerCurveContinuous;
-    edge.layer.borderWidth = 1.5;
-    edge.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.9].CGColor;
-    [card addSubview:edge];
+        [glass addSubview:blur];
+        blurOK = YES;
+    } @catch (__unused NSException *e) { blurOK = NO; }
+    @try {
+        CAGradientLayer *tg = [CAGradientLayer layer];
+        tg.frame = glass.bounds;
+        tg.cornerRadius = 24;
+        tg.colors = @[ (id)[[UIColor whiteColor] colorWithAlphaComponent:0.42].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.24].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.34].CGColor ];
+        tg.locations = @[ @0.0, @0.5, @1.0 ];
+        tg.startPoint = CGPointMake(0.0, 0.0);
+        tg.endPoint = CGPointMake(0.75, 1.0);
+        tg.name = @"bhvBubbleTint";
+        [glass.layer addSublayer:tg];
+    } @catch (__unused NSException *e) {}
+    @try {
+        CAGradientLayer *rf = [CAGradientLayer layer];
+        rf.frame = glass.bounds;
+        rf.cornerRadius = 24;
+        rf.colors = @[ (id)[[UIColor whiteColor] colorWithAlphaComponent:0.22].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.12].CGColor ];
+        rf.locations = @[ @0.0, @0.55, @1.0 ];
+        rf.startPoint = CGPointMake(0.0, 0.0);
+        rf.endPoint = CGPointMake(1.0, 1.0);
+        rf.name = @"bhvBubbleReflect";
+        [glass.layer addSublayer:rf];
+    } @catch (__unused NSException *e) {}
+    bhv_applyEdgeFringe(card, 24);
+    BHLog(@"[BHVLoc] v30 bubble glass route=%@ blur=%@ tint=0.34 alpha=0.72 grad=0.42/0.24/0.34",
+          blurOK ? @"blur-ultraThin" : @"gradient",
+          blurOK ? @"ultraThin" : @"none");
 
     NSArray *titles = @[ @"手动输入位置", @"手动输入海拔", @"已保存的位置", @"坐标收藏夹", @"搜索地址或地点" ];
-    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, bw - 70, 26)];
-    t.font = [UIFont systemFontOfSize:18 weight:UIFontWeightHeavy];
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, bw - 12 - 26 - 8, 22)];
+    t.font = [UIFont systemFontOfSize:14 weight:UIFontWeightHeavy];
     t.textColor = [UIColor labelColor];
     t.layer.shadowColor = [UIColor whiteColor].CGColor;
     t.layer.shadowOpacity = 0.9;
-    t.layer.shadowRadius = 1.5;
-    t.layer.shadowOffset = CGSizeZero;
+    t.layer.shadowRadius = 4;
+    t.layer.shadowOffset = CGSizeMake(0, 1);
     t.text = titles[kind];
     [card addSubview:t];
 
     UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    closeBtn.frame = CGRectMake(bw - 14 - 34, 12, 34, 34);
-    closeBtn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.30];
-    closeBtn.layer.cornerRadius = 17;
+    closeBtn.frame = CGRectMake(bw - 12 - 26, 9, 26, 26);
+    closeBtn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.5];
+    closeBtn.layer.cornerRadius = 13;
     closeBtn.layer.borderWidth = 1.0;
     closeBtn.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
     UIImage *xi = [UIImage systemImageNamed:@"xmark"];
@@ -1819,52 +1481,57 @@ static void bhg_rotY(double a, double R[3][3]) {
     [closeBtn addTarget:self action:@selector(pressUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     [card addSubview:closeBtn];
 
-    CGFloat contentY = 52.0, bottomH = 58.0;
-    CGFloat contentH = bh - contentY - bottomH - 8.0;
-
     if (kind == BHVSubCoord || kind == BHVSubAlt) {
         double la = 0, ln = 0;
         BHVLocGetTarget(&la, &ln);
-        UILabel *l1 = [[UILabel alloc] initWithFrame:CGRectMake(16, contentY + 2, bw - 32, 18)];
+        UILabel *l1 = [[UILabel alloc] initWithFrame:CGRectMake(12, contentY, bw - 24, 14)];
         l1.text = (kind == BHVSubCoord) ? @"纬度" : @"海拔（米）";
-        l1.font = [UIFont systemFontOfSize:12];
+        l1.font = [UIFont systemFontOfSize:10];
         l1.textColor = [UIColor secondaryLabelColor];
         [card addSubview:l1];
-        self.subField1 = [self subField:CGRectMake(16, contentY + 22, bw - 32, 48)
+        self.subField1 = [self subField:CGRectMake(12, contentY + 16, bw - 24, 36)
                                    hint:(kind == BHVSubCoord) ? @"纬度 (-90 ~ 90)" : @"海拔（米）"];
         self.subField1.text = (kind == BHVSubCoord) ? [NSString stringWithFormat:@"%.6f", la]
                                                     : [NSString stringWithFormat:@"%.2f", BHVLocAltitude()];
         [card addSubview:self.subField1];
         if (kind == BHVSubCoord) {
-            UILabel *l2 = [[UILabel alloc] initWithFrame:CGRectMake(16, contentY + 80, bw - 32, 18)];
+            UILabel *l2 = [[UILabel alloc] initWithFrame:CGRectMake(12, contentY + 60, bw - 24, 14)];
             l2.text = @"经度";
-            l2.font = [UIFont systemFontOfSize:12];
+            l2.font = [UIFont systemFontOfSize:10];
             l2.textColor = [UIColor secondaryLabelColor];
             [card addSubview:l2];
-            self.subField2 = [self subField:CGRectMake(16, contentY + 100, bw - 32, 48)
+            self.subField2 = [self subField:CGRectMake(12, contentY + 76, bw - 24, 36)
                                        hint:@"经度 (-180 ~ 180)"];
             self.subField2.text = [NSString stringWithFormat:@"%.6f", ln];
             [card addSubview:self.subField2];
         }
-        CGFloat bw2 = (bw - 32 - 10) / 2.0;
-        UIButton *cancel = [self subCapsule:@"取消" frame:CGRectMake(16, bh - 14 - 44, bw2, 44) blue:NO];
+        CGFloat bw2 = (bw - 24 - 8) / 2.0;
+        CGFloat btnY = bh - pad - btnH;
+        UIButton *cancel = [self subCapsule:@"取消" frame:CGRectMake(12, btnY, bw2, btnH) blue:NO];
+        cancel.tag = 8810;
         [cancel addTarget:self action:@selector(subCloseTapped) forControlEvents:UIControlEventTouchUpInside];
-        UIButton *ok = [self subCapsule:@"确认" frame:CGRectMake(16 + bw2 + 10, bh - 14 - 44, bw2, 44) blue:YES];
+        UIButton *ok = [self subCapsule:@"确认" frame:CGRectMake(12 + bw2 + 8, btnY, bw2, btnH) blue:YES];
+        ok.tag = 8811;
         [ok addTarget:self action:@selector(subConfirmTapped) forControlEvents:UIControlEventTouchUpInside];
         [card addSubview:cancel];
         [card addSubview:ok];
     } else {
         if (kind == BHVSubSearch) {
-            self.subSearch = [[UISearchBar alloc] initWithFrame:CGRectMake(12, contentY, bw - 24, 42)];
+            self.subSearch = [[UISearchBar alloc] initWithFrame:CGRectMake(12, contentY, bw - 24, 36)];
             self.subSearch.placeholder = @"搜索地址或地点";
             self.subSearch.delegate = (id)self;
             self.subSearch.backgroundImage = [[UIImage alloc] init];
             self.subSearch.tintColor = [UIColor colorWithWhite:0.25 alpha:1];
+            @try {
+                if ([self.subSearch respondsToSelector:NSSelectorFromString(@"searchTextField")]) {
+                    UITextField *tf = [self.subSearch valueForKey:@"searchTextField"];
+                    tf.font = [UIFont systemFontOfSize:12];
+                }
+            } @catch (__unused NSException *e) {}
             [card addSubview:self.subSearch];
         }
-        CGFloat ty = (kind == BHVSubSearch) ? contentY + 46 : contentY;
-        CGFloat th = (kind == BHVSubSearch) ? contentH - 46 : contentH;
-        self.subTable = [[UITableView alloc] initWithFrame:CGRectMake(10, ty, bw - 20, th)
+        CGFloat ty = (kind == BHVSubSearch) ? contentY + 40.0 : contentY;
+        self.subTable = [[UITableView alloc] initWithFrame:CGRectMake(12, ty, bw - 24, tableH)
                                                       style:UITableViewStylePlain];
         self.subTable.backgroundColor = [UIColor clearColor];
         self.subTable.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -1872,32 +1539,55 @@ static void bhg_rotY(double a, double R[3][3]) {
         self.subTable.delegate = (id)self;
         self.subTable.showsVerticalScrollIndicator = NO;
         [card addSubview:self.subTable];
-        NSString *key = (kind == BHVSubHist) ? kHistKey : kFavKey;
-        self.subItems = (kind == BHVSubSearch) ? [NSMutableArray array]
-                                               : [bhv_list(key) mutableCopy];
         if (kind == BHVSubHist || kind == BHVSubFav) {
             UILongPressGestureRecognizer *lp =
                 [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(subCellLongPress:)];
             lp.minimumPressDuration = 0.45;
             [self.subTable addGestureRecognizer:lp];
-            CGFloat bw2 = (bw - 32 - 10) / 2.0;
-            UIButton *back = [self subCapsule:@"返回" frame:CGRectMake(16, bh - 14 - 44, bw2, 44) blue:NO];
+            CGFloat bw2 = (bw - 24 - 8) / 2.0;
+            CGFloat btnY = contentY + tableH + 10.0;
+            UIButton *back = [self subCapsule:@"返回" frame:CGRectMake(12, btnY, bw2, btnH) blue:NO];
+            back.tag = 8810;
             [back addTarget:self action:@selector(subCloseTapped) forControlEvents:UIControlEventTouchUpInside];
-            UIButton *clr = [self subCapsule:@"清除" frame:CGRectMake(16 + bw2 + 10, bh - 14 - 44, bw2, 44) blue:NO];
+            UIButton *clr = [self subCapsule:@"清除" frame:CGRectMake(12 + bw2 + 8, btnY, bw2, btnH) blue:NO];
+            clr.tag = 8811;
             [clr addTarget:self action:@selector(subClearTapped) forControlEvents:UIControlEventTouchUpInside];
             [card addSubview:back];
             [card addSubview:clr];
-            self.subTable.frame = CGRectMake(10, ty, bw - 20, th - bottomH);
+        }
+        if (rowCount == 0) {
+            UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(12, ty, bw - 24, tableH)];
+            empty.tag = 8812;
+            empty.text = @"暂无记录";
+            empty.textAlignment = NSTextAlignmentCenter;
+            empty.font = [UIFont systemFontOfSize:11];
+            empty.textColor = [UIColor secondaryLabelColor];
+            [card addSubview:empty];
         }
     }
 
-    // 从选项中心长出来（transformOrigin = 选项中心）：scale 0.25→1 + alpha 0→1，0.42s 弹性
+    // 子卡水波：复用 BHVWaterView 同一套绘制/参数（不改波纹本体），只新增子卡触发面
+    BHVWaterView *bwWater = [[BHVWaterView alloc] initWithFrame:card.bounds];
+    bwWater.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    bwWater.layer.cornerRadius = 24;
+    bwWater.layer.cornerCurve = kCACornerCurveContinuous;
+    bwWater.clipsToBounds = YES;
+    bwWater.userInteractionEnabled = NO;
+    [card addSubview:bwWater];
+    self.subWater = bwWater;
+    UITapGestureRecognizer *btap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bubbleTapped:)];
+    btap.cancelsTouchesInView = NO;
+    btap.delaysTouchesBegan = NO;
+    btap.delaysTouchesEnded = NO;
+    [card addGestureRecognizer:btap];
+
+    // 从选项中心长出来
     CGFloat axRel = arrowLocal / bw;
     card.layer.anchorPoint = CGPointMake(axRel, 0.0);
     card.layer.position = CGPointMake(bx + axRel * bw, by);
     card.alpha = 0.0;
     card.transform = CGAffineTransformMakeScale(0.25, 0.25);
-    [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.74 initialSpringVelocity:0.45
+    [UIView animateWithDuration:0.40 delay:0 usingSpringWithDamping:0.74 initialSpringVelocity:0.45
                         options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
                      animations:^{
         card.alpha = 1.0;
@@ -1905,8 +1595,8 @@ static void bhg_rotY(double a, double R[3][3]) {
     } completion:nil];
 
     BOOL inHier = (card.superview != nil);
-    BHLog(@"[BHVLoc] v29 bubble open kind=%@ anchorX=%.1f arrowX=%.1f inHierarchy=%d",
-          bhv_subKindName(kind), anchor.x, arrowX, inHier ? 1 : 0);
+    BHLog(@"[BHVLoc] v30 bubble open kind=%@ w=%.0f h=%.0f anchorX=%.1f arrowX=%.1f inHierarchy=%d",
+          bhv_subKindName(kind), bw, bh, anchor.x, arrowX, inHier ? 1 : 0);
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(subKbChange:)
@@ -1914,18 +1604,61 @@ static void bhg_rotY(double a, double R[3][3]) {
                                                object:nil];
 }
 
+- (void)bubbleTapped:(UITapGestureRecognizer *)g {
+    if (!self.subWater || !self.subCard) return;
+    CGPoint p = [g locationInView:self.subWater];
+    [self.subWater rippleAt:p rings:4];
+    BHLog(@"[BHVLoc] v30 ripple at=bubble rings=4");
+}
+
+- (void)relayoutBubbleTable {
+    if (!self.subCard || !self.subTable) return;
+    BOOL searchKind = (self.subKind == BHVSubSearch);
+    BOOL listKind = (self.subKind == BHVSubHist || self.subKind == BHVSubFav);
+    if (!searchKind && !listKind) return;
+    NSInteger rows = (NSInteger)self.subItems.count;
+    NSInteger vis = MIN(MAX(rows, 1), 5);
+    CGFloat tableH = vis * 46.0;
+    CGFloat contentY = 42.0, pad = 12.0, btnH = 34.0;
+    CGFloat bh = searchKind ? (contentY + 36.0 + 4.0 + tableH + pad)
+                            : (contentY + tableH + 10.0 + btnH + pad);
+    if (bh > 340.0) bh = 340.0;
+    if (bh > self.card.bounds.size.height) bh = self.card.bounds.size.height;
+    CGFloat ty = searchKind ? contentY + 40.0 : contentY;
+    CGFloat bwNow = self.subCard.bounds.size.width;
+    self.subTable.frame = CGRectMake(12, ty, bwNow - 24, tableH);
+    CGRect b = self.subCard.bounds;
+    b.size.height = bh;
+    self.subCard.bounds = b;
+    for (UIView *v in self.subCard.subviews) {
+        if (v.tag == 8810 || v.tag == 8811) {
+            CGRect f = v.frame;
+            f.origin.y = bh - pad - btnH;
+            v.frame = f;
+        } else if (v.tag == 8812) {
+            v.frame = CGRectMake(12, ty, bwNow - 24, tableH);
+            v.hidden = (rows > 0);
+        } else if (v.tag == 8820) {
+            for (CALayer *l in v.layer.sublayers) {
+                if ([l.name isEqualToString:@"bhvBubbleTint"] || [l.name isEqualToString:@"bhvBubbleReflect"])
+                    l.frame = v.bounds;
+            }
+        }
+    }
+}
+
 - (UITextField *)subField:(CGRect)f hint:(NSString *)hint {
     UITextField *t = [[UITextField alloc] initWithFrame:f];
     t.placeholder = hint;
-    t.font = [UIFont systemFontOfSize:20];
+    t.font = [UIFont systemFontOfSize:14];
     t.textColor = [UIColor labelColor];
     t.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-    t.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.62];
-    t.layer.cornerRadius = 24;
+    t.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
+    t.layer.cornerRadius = 18;
     t.layer.cornerCurve = kCACornerCurveContinuous;
     t.layer.borderWidth = 1.0;
     t.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.7].CGColor;
-    t.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 16, 1)];
+    t.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 1)];
     t.leftViewMode = UITextFieldViewModeAlways;
     t.returnKeyType = UIReturnKeyDone;
     t.delegate = (id)self;
@@ -1936,12 +1669,12 @@ static void bhg_rotY(double a, double R[3][3]) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.frame = f;
     [b setTitle:title forState:UIControlStateNormal];
-    // 076ALBUMCITY29 §4：一点蓝不要 —— 确认/取消都用深灰字 + 透明玻璃胶囊
+    // 076ALBUMCITY30 §4：一点蓝不要 —— 确认/取消都用深灰字 + 透明玻璃胶囊
     [b setTitleColor:blue ? [UIColor colorWithWhite:0.14 alpha:1] : [UIColor colorWithWhite:0.35 alpha:1]
             forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:16 weight:blue ? UIFontWeightBold : UIFontWeightMedium];
-    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:blue ? 0.62 : 0.48];
-    b.layer.cornerRadius = 22;
+    b.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:blue ? UIFontWeightBold : UIFontWeightMedium];
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:blue ? 0.56 : 0.46];
+    b.layer.cornerRadius = f.size.height / 2.0;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 1.2;
     b.layer.borderColor = [UIColor colorWithWhite:0.45 alpha:0.38].CGColor;
@@ -1961,11 +1694,16 @@ static void bhg_rotY(double a, double R[3][3]) {
         card.transform = CGAffineTransformMakeScale(0.25, 0.25);
         card.alpha = 0.0;
     } completion:^(BOOL f) {
+        if (ws.subWater) {
+            BHLog(@"[BHVLoc] v30 water stop (calm)");
+            [ws.subWater stopAll];
+            ws.subWater = nil;
+        }
         [card removeFromSuperview];
         ws.card.alpha = 1.0;
         ws.card.transform = CGAffineTransformIdentity;
-        BHLog(@"[BHVLoc] v29 bubble close kind=%@", bhv_subKindName(kind));
-        BHLog(@"[BHVLoc] v29 bubble returned hostAlpha=1.0");
+        BHLog(@"[BHVLoc] v30 bubble close kind=%@", bhv_subKindName(kind));
+        BHLog(@"[BHVLoc] v30 bubble returned hostAlpha=1.0");
     }];
 }
 
@@ -1978,25 +1716,26 @@ static void bhg_rotY(double a, double R[3][3]) {
     bhv_save(key, @[]);
     self.subItems = [NSMutableArray array];
     [self.subTable reloadData];
-    BHLog(@"[BHVLoc] v29 bubble cleared key=%@", key);
+    [self relayoutBubbleTable];
+    BHLog(@"[BHVLoc] v30 bubble cleared key=%@", key);
 }
 
 - (void)subConfirmTapped {
     if (self.subKind == BHVSubCoord) {
         double la = self.subField1.text.doubleValue, ln = self.subField2.text.doubleValue;
         if (fabs(la) > 90.0 || fabs(ln) > 180.0 || (fabs(la) < 1e-6 && fabs(ln) < 1e-6)) {
-            BHLog(@"[BHVLoc] v29 bubble coord reject lat=%.6f lng=%.6f", la, ln);
+            BHLog(@"[BHVLoc] v30 bubble coord reject lat=%.6f lng=%.6f", la, ln);
             return;
         }
-        BHLog(@"[BHVLoc] v29 bubble coord ok lat=%.6f lng=%.6f", la, ln);
+        BHLog(@"[BHVLoc] v30 bubble coord ok lat=%.6f lng=%.6f", la, ln);
         [self applyCoord:la lng:ln name:nil];
     } else {
         double alt = self.subField1.text.doubleValue;
         BHVLocSetAltitude(alt);
-        BHLog(@"[BHVLoc] v29 bubble alt ok alt=%.2f", alt);
+        BHLog(@"[BHVLoc] v30 bubble alt ok alt=%.2f", alt);
         [self applyAltitude:alt];
     }
-    BHLog(@"[BHVLoc] v29 confirm check");
+    BHLog(@"[BHVLoc] v30 confirm check");
     [self closeSubCard];
 }
 
@@ -2016,7 +1755,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         self.subCard.transform = dy > 0 ? CGAffineTransformMakeTranslation(0, -dy)
                                         : CGAffineTransformIdentity;
     }];
-    BHLog(@"[BHVLoc] v29 keyboard shift=%.0f", dy);
+    BHLog(@"[BHVLoc] v30 keyboard shift=%.0f", dy);
 }
 
 - (void)applyCoord:(double)lat lng:(double)lng name:(NSString *)name {
@@ -2027,20 +1766,20 @@ static void bhg_rotY(double a, double R[3][3]) {
     [self updateInfo];
     CGPoint mpc = [self.map convertPoint:CGPointMake(CGRectGetMidX(self.map.bounds), CGRectGetMidY(self.map.bounds)) toView:self.card];
     [self rippleAt:mpc at:@"tap" rings:4];
-    BHLog(@"[BHVLoc] v29 apply coord lat=%.6f lng=%.6f name=%@", lat, lng, name ?: @"-");
-    //  076ALBUMCITY29 §2：设点后立即让 bar 反地理回写地址（单一入口）
+    BHLog(@"[BHVLoc] v30 apply coord lat=%.6f lng=%.6f name=%@", lat, lng, name ?: @"-");
+    //  076ALBUMCITY30 §2：设点后立即让 bar 反地理回写地址（单一入口）
     extern void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src);
     BHVLocBarSetVirtualAddr(lat, lng, @"confirm");
 }
 
 - (void)applyAltitude:(double)alt {
     [self updateInfo];
-    BHLog(@"[BHVLoc] v29 apply alt=%.2f", alt);
+    BHLog(@"[BHVLoc] v30 apply alt=%.2f", alt);
 }
 
 - (void)stopWaterAndClear {
     if (!self.water) return;
-    BHLog(@"[BHVLoc] v29 water stop (calm)");   // stopAll 内部已打 frames
+    BHLog(@"[BHVLoc] v30 water stop (calm)");   // stopAll 内部已打 frames
     [self.water stopAll];
 }
 
@@ -2051,7 +1790,7 @@ static void bhg_rotY(double a, double R[3][3]) {
 }
 
 - (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip {
-    return (tv == self.subTable) ? 58 : 0;
+    return (tv == self.subTable) ? 46 : 0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -2062,18 +1801,18 @@ static void bhg_rotY(double a, double R[3][3]) {
         c.backgroundColor = [UIColor clearColor];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         UIView *bg = [[UIView alloc] init];
-        bg.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
-        bg.layer.cornerRadius = 18;
+        bg.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.52];
+        bg.layer.cornerRadius = 15;
         bg.layer.cornerCurve = kCACornerCurveContinuous;
         bg.tag = 8801;
         [c.contentView addSubview:bg];
         c.textLabel.textColor = [UIColor labelColor];
-        c.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        c.textLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
         c.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-        c.detailTextLabel.font = [UIFont systemFontOfSize:12];
+        c.detailTextLabel.font = [UIFont systemFontOfSize:9.5];
     }
     UIView *bg = [c.contentView viewWithTag:8801];
-    bg.frame = CGRectMake(0, 2, tv.bounds.size.width, 52);
+    bg.frame = CGRectMake(0, 2, tv.bounds.size.width, 42);
     if (ip.row < (NSInteger)self.subItems.count) {
         NSDictionary *d = self.subItems[ip.row];
         NSString *note = d[@"note"], *addr = d[@"addr"];
@@ -2092,7 +1831,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     NSDictionary *d = self.subItems[ip.row];
     NSString *nm = d[@"note"];
     if (![nm isKindOfClass:[NSString class]] || !nm.length) nm = d[@"addr"];
-    BHLog(@"[BHVLoc] v29 bubble pick kind=%@", bhv_subKindName(self.subKind));
+    BHLog(@"[BHVLoc] v30 bubble pick kind=%@", bhv_subKindName(self.subKind));
     [self applyCoord:[d[@"lat"] doubleValue] lng:[d[@"lng"] doubleValue] name:nm];
     [self closeSubCard];
 }
@@ -2123,7 +1862,7 @@ static void bhg_rotY(double a, double R[3][3]) {
             bhv_save(key, arr);
             ws.subItems = arr;
             [ws.subTable reloadData];
-            BHLog(@"[BHVLoc] v29 bubble note saved row=%lu", (unsigned long)row);
+            BHLog(@"[BHVLoc] v30 bubble note saved row=%lu", (unsigned long)row);
         }
     }]];
     [self presentViewController:ac animated:YES completion:nil];
@@ -2133,10 +1872,10 @@ static void bhg_rotY(double a, double R[3][3]) {
 - (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
 
 - (void)playEnter {
-    //  076ALBUMCITY29 §2：单条动画、从 presentation 值接续、终态 identity + 定版 frame；
+    //  076ALBUMCITY30 §2：单条动画、从 presentation 值接续、终态 identity + 定版 frame；
     //  reduceMotion 照打但效果照做。
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
-    BHLog(@"[BHVLoc] v29 entrance start reduceMotion=%d", bhv_reduceMotion() ? 1 : 0);
+    BHLog(@"[BHVLoc] v30 entrance start reduceMotion=%d", bhv_reduceMotion() ? 1 : 0);
     CGRect f = self.card.frame;
     if (self.card.alpha <= 0.01) {
         self.card.transform = CGAffineTransformMakeScale(0.94, 0.94);
@@ -2151,7 +1890,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         self.card.transform = CGAffineTransformIdentity;
         self.card.alpha = 1.0;
         long ms = (long)((CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
-        BHLog(@"[BHVLoc] v29 entrance landed dur=%ldms frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+        BHLog(@"[BHVLoc] v30 entrance landed dur=%ldms frame=({%.0f},{%.0f},{%.0f},{%.0f})",
               ms, f.origin.x, f.origin.y, f.size.width, f.size.height);
         [self sweepOnce];
     }];
@@ -2177,12 +1916,12 @@ static void bhg_rotY(double a, double R[3][3]) {
                               self.card.bounds.size.width * 0.5, self.card.bounds.size.height);
     } completion:^(BOOL f2) {
         [hl removeFromSuperview];
-        BHLog(@"[BHVLoc] v29 spec sweep done");
+        BHLog(@"[BHVLoc] v30 spec sweep done");
     }];
 }
 
 - (void)playExit:(void (^)(void))done {
-    //  076ALBUMCITY29 §2：反向 alpha→0、scale→0.94，0.35s，从当前 presentation 值接续，结束才 dismiss。
+    //  076ALBUMCITY30 §2：反向 alpha→0、scale→0.94，0.35s，从当前 presentation 值接续，结束才 dismiss。
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [self stopWaterAndClear];
     [self.card.layer removeAllAnimations];
@@ -2191,7 +1930,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         self.card.alpha = 0.0;
     } completion:^(BOOL f) {
         long ms = (long)((CFAbsoluteTimeGetCurrent() - t0) * 1000.0);
-        BHLog(@"[BHVLoc] v29 exit done dur=%ldms", ms);
+        BHLog(@"[BHVLoc] v30 exit done dur=%ldms", ms);
         self.card.transform = CGAffineTransformIdentity;
         if (done) done();
     }];
@@ -2247,9 +1986,14 @@ static void bhg_rotY(double a, double R[3][3]) {
     return YES;
 }
 
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    if (g == self.bigMapTap || other == self.bigMapTap) return YES;
+    return NO;
+}
+
 #pragma mark 交互
 
-- (void)hitLog:(NSString *)name { BHLog(@"[BHVLoc] v29 hit %@ t=%.3f", name, CFAbsoluteTimeGetCurrent()); }
+- (void)hitLog:(NSString *)name { BHLog(@"[BHVLoc] v30 hit %@ t=%.3f", name, CFAbsoluteTimeGetCurrent()); }
 
 - (NSString *)hitNameForTag:(NSInteger)tag {
     if (tag == 1002) return @"search";
@@ -2287,7 +2031,7 @@ static void bhg_rotY(double a, double R[3][3]) {
 - (void)rippleAt:(CGPoint)p at:(NSString *)src rings:(int)n {
     if (!self.water) return;
     [self.water rippleAt:p rings:n];
-    BHLog(@"[BHVLoc] v29 ripple at=%@ rings=%d", src ?: @"tap", n);
+    BHLog(@"[BHVLoc] v30 ripple at=%@ rings=%d", src ?: @"tap", n);
 }
 
 - (void)segTapped:(UIButton *)b {
@@ -2332,7 +2076,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         return;
     }
     [self openSubCard:BHVSubSearch];
-    BHLog(@"[BHVLoc] v29 searchOpen=1");
+    BHLog(@"[BHVLoc] v30 searchOpen=1");
 }
 
 - (void)showList:(NSString *)key title:(NSString *)t {
@@ -2434,7 +2178,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     UIImpactFeedbackGenerator *gv = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
     [gv impactOccurred];
     [self.confirmBtn setTitle:@"✓" forState:UIControlStateNormal];
-    BHLog(@"[BHVLoc] v29 confirm check (btn -> ✓)");
+    BHLog(@"[BHVLoc] v30 confirm check (btn -> ✓)");
     BHLog(@"[BHVLoc] confirm lat=%.6f lng=%.6f", lat, lng);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self playExit:^{
@@ -2443,11 +2187,11 @@ static void bhg_rotY(double a, double R[3][3]) {
     });
 }
 
-#pragma mark - 076ALBUMCITY29 地图放大键 → 地球仪选址
+#pragma mark - 076ALBUMCITY30 地图放大键 → 地图选址放大悬浮卡（复用 self.map）
 
 - (void)expandTapped {
     [self hitLog:@"mapExpand"];
-    [self openGlobe];
+    [self openBigMap];
 }
 
 - (UIView *)glassCapsuleWithFrame:(CGRect)f radius:(CGFloat)r {
@@ -2490,7 +2234,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     return v;
 }
 
-- (UIView *)globeCapsuleButton:(NSString *)title frame:(CGRect)f action:(SEL)sel {
+- (UIView *)capsuleButton:(NSString *)title frame:(CGRect)f action:(SEL)sel {
     UIView *c = [self glassCapsuleWithFrame:f radius:f.size.height / 2.0];
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.frame = c.bounds;
@@ -2500,23 +2244,90 @@ static void bhg_rotY(double a, double R[3][3]) {
     [b setTitleColor:[UIColor colorWithWhite:0.15 alpha:1] forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-    [b addTarget:self action:@selector(globeBtnDown:) forControlEvents:UIControlEventTouchDown];
-    [b addTarget:self action:@selector(globeBtnUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [b addTarget:self action:@selector(capBtnDown:) forControlEvents:UIControlEventTouchDown];
+    [b addTarget:self action:@selector(capBtnUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     [c addSubview:b];
     return c;
 }
 
-- (void)globeBtnDown:(UIButton *)b {
+- (void)capBtnDown:(UIButton *)b {
     [UIView animateWithDuration:0.08 animations:^{ b.transform = CGAffineTransformMakeScale(0.94, 0.94); b.alpha = 0.86; }];
 }
-- (void)globeBtnUp:(UIButton *)b {
+- (void)capBtnUp:(UIButton *)b {
     [UIView animateWithDuration:0.2 delay:0 usingSpringWithDamping:0.6 initialSpringVelocity:0.5
                         options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
                      animations:^{ b.transform = CGAffineTransformIdentity; b.alpha = 1.0; } completion:nil];
 }
 
-- (void)openGlobe {
-    if (self.globeOverlay) return;
+// 地图选址放大悬浮卡玻璃：与主面板同款微透折射（ultraThin 0.62 + 白渐变 0.30/0.10/0.20 + 反射 + 色散边）
+- (UIView *)microGlassCardWithFrame:(CGRect)f radius:(CGFloat)r {
+    UIView *card = [[UIView alloc] initWithFrame:f];
+    card.backgroundColor = [UIColor clearColor];
+    card.layer.cornerRadius = r;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.shadowColor = [UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor;
+    card.layer.shadowOpacity = 0.32;
+    card.layer.shadowOffset = CGSizeMake(0, 22);
+    card.layer.shadowRadius = 44;
+
+    UIView *glass = [[UIView alloc] initWithFrame:card.bounds];
+    glass.backgroundColor = [UIColor clearColor];
+    glass.layer.cornerRadius = r;
+    glass.layer.cornerCurve = kCACornerCurveContinuous;
+    glass.clipsToBounds = YES;
+    glass.userInteractionEnabled = NO;
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [card addSubview:glass];
+
+    BOOL blurOK = NO;
+    @try {
+        UIBlurEffect *be = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:be];
+        blur.frame = glass.bounds;
+        blur.userInteractionEnabled = NO;
+        blur.alpha = 0.62;
+        blur.layer.cornerRadius = r;
+        blur.layer.cornerCurve = kCACornerCurveContinuous;
+        blur.clipsToBounds = YES;
+        blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [glass addSubview:blur];
+        blurOK = YES;
+    } @catch (__unused NSException *e) { blurOK = NO; }
+    @try {
+        CAGradientLayer *tg = [CAGradientLayer layer];
+        tg.frame = glass.bounds;
+        tg.cornerRadius = r;
+        tg.colors = @[ (id)[[UIColor whiteColor] colorWithAlphaComponent:0.30].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.10].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.20].CGColor ];
+        tg.locations = @[ @0.0, @0.45, @1.0 ];
+        tg.startPoint = CGPointMake(0.0, 0.0);
+        tg.endPoint = CGPointMake(0.75, 1.0);
+        tg.name = @"bhvBigTint";
+        [glass.layer addSublayer:tg];
+    } @catch (__unused NSException *e) {}
+    @try {
+        CAGradientLayer *rf = [CAGradientLayer layer];
+        rf.frame = glass.bounds;
+        rf.cornerRadius = r;
+        rf.colors = @[ (id)[[UIColor whiteColor] colorWithAlphaComponent:0.28].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor,
+                       (id)[[UIColor whiteColor] colorWithAlphaComponent:0.14].CGColor ];
+        rf.locations = @[ @0.0, @0.55, @1.0 ];
+        rf.startPoint = CGPointMake(0.0, 0.0);
+        rf.endPoint = CGPointMake(1.0, 1.0);
+        rf.name = @"bhvBigReflect";
+        [glass.layer addSublayer:rf];
+    } @catch (__unused NSException *e) {}
+    bhv_applyEdgeFringe(card, r);
+    BHLog(@"[BHVLoc] v30 mapbig glass route=%@ blur=%@ tint=0.20 alpha=0.62",
+          blurOK ? @"blur-ultraThin" : @"gradient",
+          blurOK ? @"ultraThin" : @"none");
+    return card;
+}
+
+- (void)openBigMap {
+    if (self.bigOverlay) return;
     if (self.subCard) [self closeSubCard];
     CGSize vs = self.view.bounds.size;
     CGFloat W = vs.width, H = vs.height;
@@ -2539,192 +2350,211 @@ static void bhg_rotY(double a, double R[3][3]) {
     } else if (BHVLocHasTarget()) {
         BHVLocGetTarget(&la, &ln);
     }
-    BHLog(@"[BHVLoc] v29 globe open zoom=max lat=%.6f lng=%.6f", la, ln);
+    BHLog(@"[BHVLoc] v30 mapbig open lat=%.6f lng=%.6f", la, ln);
 
-    // 无面板边框：主卡隐藏，地球直接悬浮在页面之上
+    self.bigOrigCoord = self.hasPick ? self.pickCoord : CLLocationCoordinate2DMake(la, ln);
+    self.bigOrigHasPick = self.hasPick;
+    self.bigOrigName = self.pickName;
+    self.bigOrigAddr = self.pickAddr;
+
     self.card.hidden = YES;
     UIView *ov = [[UIView alloc] initWithFrame:self.view.bounds];
     ov.backgroundColor = [UIColor clearColor];
     ov.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:ov];
-    self.globeOverlay = ov;
+    self.bigOverlay = ov;
 
-    // 关闭圆键（玻璃）
-    UIButton *xb = [UIButton buttonWithType:UIButtonTypeSystem];
-    xb.frame = CGRectMake(W - 18 - 36, topInset + 14, 36, 36);
-    xb.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.58];
-    xb.layer.cornerRadius = 18;
-    xb.layer.cornerCurve = kCACornerCurveContinuous;
-    xb.layer.borderWidth = 1.2;
-    xb.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.9].CGColor;
-    xb.layer.shadowColor = [UIColor blackColor].CGColor;
-    xb.layer.shadowOpacity = 0.16;
-    xb.layer.shadowOffset = CGSizeMake(0, 4);
-    xb.layer.shadowRadius = 10;
-    UIImage *xi = [UIImage systemImageNamed:@"xmark"];
-    if (xi) [xb setImage:xi forState:UIControlStateNormal];
-    xb.tintColor = [UIColor colorWithWhite:0.18 alpha:1];
-    [xb addTarget:self action:@selector(globeCloseTapped) forControlEvents:UIControlEventTouchUpInside];
-    [xb addTarget:self action:@selector(globeBtnDown:) forControlEvents:UIControlEventTouchDown];
-    [xb addTarget:self action:@selector(globeBtnUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-    [ov addSubview:xb];
+    CGFloat CW = MIN(340.0, W - 24.0);
+    CGFloat cardX = (W - CW) / 2.0;
+    CGFloat cardY = topInset + 30.0;
+    CGFloat fixedH = 54.0 + 12.0 + 46.0 + 10.0 + 36.0 + 14.0;
+    CGFloat maxCardH = H - cardY - 20.0;
+    CGFloat mapH = 380.0;
+    if (fixedH + mapH > maxCardH) mapH = MAX(180.0, maxCardH - fixedH);
+    CGFloat cardH = fixedH + mapH;
+    UIView *bigCard = [self microGlassCardWithFrame:CGRectMake(cardX, cardY, CW, cardH) radius:34.0];
+    [ov addSubview:bigCard];
 
-    // 提示行（当前缩放层级）
-    self.globeHint = [[UILabel alloc] initWithFrame:CGRectMake(20, topInset + 84, W - 40, 18)];
-    self.globeHint.font = [UIFont systemFontOfSize:12];
-    self.globeHint.textColor = [UIColor colorWithWhite:0.42 alpha:1];
-    self.globeHint.textAlignment = NSTextAlignmentCenter;
-    self.globeHint.text = @"当前位置（最大）· 双指缩小看整球";
-    self.globeHint.layer.shadowColor = [UIColor whiteColor].CGColor;
-    self.globeHint.layer.shadowOpacity = 0.9;
-    self.globeHint.layer.shadowRadius = 4;
-    self.globeHint.layer.shadowOffset = CGSizeZero;
-    [ov addSubview:self.globeHint];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, 12, CW - 70, 26)];
+    title.text = @"地图选址";
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightHeavy];
+    title.textColor = [UIColor labelColor];
+    bhv_textShadow(title);
+    [bigCard addSubview:title];
 
-    // 地球：打开默认 zoom=7（最大化当前位置，与外面小面板同一位置）
-    CGFloat S = MIN(360.0, W - 24.0);
-    BHVGlobeView *g = [[BHVGlobeView alloc] initWithFrame:CGRectMake((W - S) / 2.0, H * 0.44 - S / 2.0, S, S)];
-    g.zoom = BHG_ZOOM_MAX;
-    g.pinLat = la;
-    g.pinLng = ln;
-    g.hasPin = YES;
-    [g setCenterLat:la lng:ln];
-    __weak typeof(self) ws = self;
-    g.onPick = ^(double plat, double plng) { [ws globePicked:plat lng:plng]; };
-    g.onZoomChange = ^(CGFloat z) { [ws updateGlobeHint:z]; };
-    g.onZoomEnd = ^(CGFloat z) {
-        [ws updateGlobeHint:z];
-        BHLog(@"[BHVLoc] v29 globe zoom=%.2f", z);
-    };
-    [ov addSubview:g];
-    self.globeView = g;
-    self.globePick = CLLocationCoordinate2DMake(la, ln);
-    self.globeAddr = self.hasPick ? (self.pickAddr ?: @"") : @"";
+    UIButton *collapse = [UIButton buttonWithType:UIButtonTypeSystem];
+    collapse.frame = CGRectMake(CW - 14 - 34, 10, 34, 34);
+    collapse.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.5];
+    collapse.layer.cornerRadius = 17;
+    collapse.layer.borderWidth = 1.0;
+    collapse.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
+    UIImage *cimg = [UIImage systemImageNamed:@"arrow.down.right.and.arrow.up.left"];
+    if (!cimg) cimg = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right"];
+    if (!cimg) cimg = [UIImage systemImageNamed:@"xmark"];
+    if (cimg) [collapse setImage:cimg forState:UIControlStateNormal];
+    collapse.tintColor = [UIColor labelColor];
+    [collapse addTarget:self action:@selector(bigMapCancelTapped) forControlEvents:UIControlEventTouchUpInside];
+    [collapse addTarget:self action:@selector(capBtnDown:) forControlEvents:UIControlEventTouchDown];
+    [collapse addTarget:self action:@selector(capBtnUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [bigCard addSubview:collapse];
 
-    // 位置信息悬浮胶囊（小巧：高 46，宽按文字自适应，最大 W-100）
-    NSString *addrText = self.globeAddr.length ? self.globeAddr : @"解析中…";
+    UIView *mapBox = [[UIView alloc] initWithFrame:CGRectMake(14, 54, CW - 28, mapH)];
+    mapBox.backgroundColor = [UIColor clearColor];
+    mapBox.layer.cornerRadius = 26;
+    mapBox.layer.cornerCurve = kCACornerCurveContinuous;
+    mapBox.clipsToBounds = YES;
+    [bigCard addSubview:mapBox];
+    self.bigMapBox = mapBox;
+
+    // 复用主面板同一地图视图 self.map（同源坐标/图钉/代理/逆地理）
+    self.bigMapIndex = [self.card.subviews indexOfObject:self.map];
+    if (self.bigMapIndex == NSNotFound || self.bigMapIndex < 0) self.bigMapIndex = 0;
+    [self.map removeFromSuperview];
+    self.map.frame = mapBox.bounds;
+    self.map.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.map.layer.cornerRadius = 26;
+    self.map.layer.cornerCurve = kCACornerCurveContinuous;
+    self.map.clipsToBounds = YES;
+    [mapBox addSubview:self.map];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bigMapTapped:)];
+    tap.cancelsTouchesInView = NO;
+    tap.delegate = self;
+    [self.map addGestureRecognizer:tap];
+    self.bigMapTap = tap;
+
+    UIView *tagBg = [self glassCapsuleWithFrame:CGRectMake(10, mapH - 34, 186, 24) radius:12];
+    UILabel *tagL = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 186, 24)];
+    tagL.text = @"拖动平移 · 双指缩放 · 点按选址";
+    tagL.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+    tagL.textColor = [UIColor colorWithWhite:0.2 alpha:1];
+    tagL.textAlignment = NSTextAlignmentCenter;
+    [tagBg addSubview:tagL];
+    [mapBox addSubview:tagBg];
+
+    NSString *addrText = @"已选位置";
+    if (self.hasPick) {
+        addrText = self.pickAddr.length ? self.pickAddr : (self.pickName.length ? self.pickName : @"已选位置");
+    } else if (BHVLocHasTarget()) {
+        addrText = @"当前选点";
+    }
     NSString *coordText = [NSString stringWithFormat:@"%.6f, %.6f", la, ln];
     CGFloat addrW = [addrText sizeWithAttributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:12.5 weight:UIFontWeightBold] }].width;
     CGFloat coordW = [coordText sizeWithAttributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:10] }].width;
     CGFloat infoW = MAX(addrW, coordW) + 34.0;
     if (infoW < 150.0) infoW = 150.0;
-    if (infoW > W - 100.0) infoW = W - 100.0;
+    if (infoW > CW - 40.0) infoW = CW - 40.0;
     CGFloat infoH = 46.0;
-
-    // 取消 / 确认 小胶囊（78×36，底部距安全区 26）
-    CGFloat bwid = 78.0, bhgt = 36.0, bgap = 10.0;
-    CGFloat btnBottom = botInset + 26.0;
-    CGFloat btnY = H - btnBottom - bhgt;
-    CGFloat infoY = btnY - 10.0 - infoH;
-
-    UIView *info = [self glassCapsuleWithFrame:CGRectMake((W - infoW) / 2.0, infoY, infoW, infoH)
+    CGFloat infoY = 54.0 + mapH + 12.0;
+    UIView *info = [self glassCapsuleWithFrame:CGRectMake((CW - infoW) / 2.0, infoY, infoW, infoH)
                                         radius:infoH / 2.0];
-    self.globeAddrLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 6, infoW - 24, 18)];
-    self.globeAddrLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightBold];
-    self.globeAddrLabel.textColor = [UIColor labelColor];
-    self.globeAddrLabel.textAlignment = NSTextAlignmentCenter;
-    self.globeAddrLabel.adjustsFontSizeToFitWidth = YES;
-    self.globeAddrLabel.minimumScaleFactor = 0.78;
-    self.globeAddrLabel.text = addrText;
-    [info addSubview:self.globeAddrLabel];
-    self.globeCoordLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 24, infoW - 24, 14)];
-    self.globeCoordLabel.font = [UIFont systemFontOfSize:10];
-    self.globeCoordLabel.textColor = [UIColor secondaryLabelColor];
-    self.globeCoordLabel.textAlignment = NSTextAlignmentCenter;
-    self.globeCoordLabel.text = coordText;
-    [info addSubview:self.globeCoordLabel];
-    [ov addSubview:info];
+    self.bigAddrLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 6, infoW - 24, 18)];
+    self.bigAddrLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightBold];
+    self.bigAddrLabel.textColor = [UIColor labelColor];
+    self.bigAddrLabel.textAlignment = NSTextAlignmentCenter;
+    self.bigAddrLabel.adjustsFontSizeToFitWidth = YES;
+    self.bigAddrLabel.minimumScaleFactor = 0.78;
+    self.bigAddrLabel.text = addrText;
+    [info addSubview:self.bigAddrLabel];
+    self.bigCoordLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 24, infoW - 24, 14)];
+    self.bigCoordLabel.font = [UIFont systemFontOfSize:10];
+    self.bigCoordLabel.textColor = [UIColor secondaryLabelColor];
+    self.bigCoordLabel.textAlignment = NSTextAlignmentCenter;
+    self.bigCoordLabel.text = coordText;
+    [info addSubview:self.bigCoordLabel];
+    [bigCard addSubview:info];
 
-    [ov addSubview:[self globeCapsuleButton:@"取消"
-                                      frame:CGRectMake(W / 2.0 - bwid - bgap / 2.0, btnY, bwid, bhgt)
-                                     action:@selector(globeCancelTapped)]];
-    [ov addSubview:[self globeCapsuleButton:@"确认"
-                                      frame:CGRectMake(W / 2.0 + bgap / 2.0, btnY, bwid, bhgt)
-                                     action:@selector(globeConfirmTapped)]];
+    CGFloat btnY = infoY + infoH + 10.0;
+    CGFloat bwid = 78.0, bhgt = 36.0, bgap = 10.0;
+    [bigCard addSubview:[self capsuleButton:@"取消"
+                                      frame:CGRectMake(CW / 2.0 - bwid - bgap / 2.0, btnY, bwid, bhgt)
+                                     action:@selector(bigMapCancelTapped)]];
+    [bigCard addSubview:[self capsuleButton:@"确认"
+                                      frame:CGRectMake(CW / 2.0 + bgap / 2.0, btnY, bwid, bhgt)
+                                     action:@selector(bigMapConfirmTapped)]];
 }
 
-- (void)updateGlobeHint:(CGFloat)z {
-    if (!self.globeHint) return;
-    if (z >= 6.5) self.globeHint.text = @"当前位置（最大）· 双指缩小看整球";
-    else if (z <= 1.05) self.globeHint.text = @"整个地球（最小）· 双指放大回当前位置";
-    else self.globeHint.text = @"中间缩放层级 · 双指捏合缩放";
+- (void)updateBigLabels {
+    if (!self.bigOverlay) return;
+    if (!self.hasPick) return;
+    self.bigCoordLabel.text = [NSString stringWithFormat:@"%.6f, %.6f",
+                               self.pickCoord.latitude, self.pickCoord.longitude];
+    NSString *a = self.pickAddr.length ? self.pickAddr
+                  : (self.pickName.length ? self.pickName : @"已选位置");
+    self.bigAddrLabel.text = a;
 }
 
-- (void)globePicked:(double)lat lng:(double)lng {
-    self.globePick = CLLocationCoordinate2DMake(lat, lng);
-    BHLog(@"[BHVLoc] v29 globe pick lat=%.6f lng=%.6f zoom=%.2f",
-          lat, lng, self.globeView ? self.globeView.zoom : 0.0);
-    self.globeAddr = @"";
-    self.globeCoordLabel.text = [NSString stringWithFormat:@"%.6f, %.6f", lat, lng];
-    self.globeAddrLabel.text = @"解析中…";
-    self.globeGeocoder = [CLGeocoder new];
-    CLLocation *loc = [[CLLocation alloc] initWithLatitude:lat longitude:lng];
-    __weak typeof(self) ws = self;
-    [self.globeGeocoder reverseGeocodeLocation:loc completionHandler:^(NSArray<CLPlacemark *> *marks, NSError *e) {
-        NSString *a = @"";
-        if (marks.count) {
-            CLPlacemark *p = marks.firstObject;
-            NSMutableArray *parts = [NSMutableArray array];
-            if (p.locality.length) [parts addObject:p.locality];
-            if (p.subLocality.length) [parts addObject:p.subLocality];
-            if (p.thoroughfare.length) [parts addObject:p.thoroughfare];
-            if (!parts.count && p.name.length) [parts addObject:p.name];
-            a = [parts componentsJoinedByString:@" "];
-        }
-        if (!a.length) a = [NSString stringWithFormat:@"%.4f, %.4f", lat, lng];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ws.globeAddr = a;
-            ws.globeAddrLabel.text = a;
-            BHLog(@"[BHVLoc] v29 globe addr lat=%.6f lng=%.6f addr=%@", lat, lng, a);
-        });
-    }];
-}
-
-- (void)dismissGlobe {
-    UIView *ov = self.globeOverlay;
-    if (!ov) return;
-    self.globeOverlay = nil;
-    [self.globeView stopInertia];
-    self.globeView = nil;
-    __weak typeof(self) ws = self;
-    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState
-                     animations:^{
-        ov.alpha = 0.0;
-        ov.transform = CGAffineTransformMakeScale(0.96, 0.96);
-    } completion:^(BOOL f) {
-        [ov removeFromSuperview];
-        ws.card.hidden = NO;
-        ws.card.alpha = 1.0;
-        ws.card.transform = CGAffineTransformIdentity;
-        BHLog(@"[BHVLoc] v29 globe close");
-    }];
-}
-
-- (void)globeConfirmTapped {
-    double lat = self.globePick.latitude, lng = self.globePick.longitude;
-    BHLog(@"[BHVLoc] v29 globe confirm lat=%.6f lng=%.6f", lat, lng);
-    CLLocationCoordinate2D c = CLLocationCoordinate2DMake(lat, lng);
-    BHVLocSetTarget(lat, lng);
-    self.pickCoord = c;
-    self.hasPick = YES;
-    self.pickName = nil;
-    self.pickAddr = self.globeAddr ?: @"";
+- (void)bigMapTapped:(UITapGestureRecognizer *)g {
+    if (!self.map) return;
+    CGPoint p = [g locationInView:self.map];
+    CLLocationCoordinate2D c = [self.map convertPoint:p toCoordinateFromView:self.map];
+    self.pickAddr = @"";
     [self dropPin:c];
-    [self.map setRegion:MKCoordinateRegionMakeWithDistance(c, 2000, 2000) animated:YES];
+    BHLog(@"[BHVLoc] v30 mapbig pick lat=%.6f lng=%.6f", c.latitude, c.longitude);
+}
+
+- (void)restoreBigMapSnapshot {
+    if (self.pickAnno) { [self.map removeAnnotation:self.pickAnno]; self.pickAnno = nil; }
+    self.pickCoord = self.bigOrigCoord;
+    self.hasPick = self.bigOrigHasPick;
+    self.pickName = self.bigOrigName;
+    self.pickAddr = self.bigOrigAddr;
+    if (self.bigOrigHasPick) {
+        MKPointAnnotation *a = [[MKPointAnnotation alloc] init];
+        a.coordinate = self.bigOrigCoord;
+        self.pickAnno = a;
+        [self.map addAnnotation:a];
+    }
+    [self updateInfo];
+}
+
+- (void)dismissBigMap {
+    UIView *ov = self.bigOverlay;
+    if (!ov) return;
+    self.bigOverlay = nil;
+    if (self.bigMapTap) {
+        [self.map removeGestureRecognizer:self.bigMapTap];
+        self.bigMapTap = nil;
+    }
+    [self.map removeFromSuperview];
+    self.map.autoresizingMask = UIViewAutoresizingNone;
+    self.map.layer.cornerRadius = 26;
+    self.map.layer.cornerCurve = kCACornerCurveContinuous;
+    self.map.clipsToBounds = YES;
+    NSInteger idx = self.bigMapIndex;
+    if (idx < 0) idx = 0;
+    if (idx > (NSInteger)self.card.subviews.count) idx = (NSInteger)self.card.subviews.count;
+    [self.card insertSubview:self.map atIndex:(NSUInteger)idx];
+    [self layoutCardForce:YES];
+    self.card.hidden = NO;
+    self.card.alpha = 1.0;
+    self.card.transform = CGAffineTransformIdentity;
+    [ov removeFromSuperview];
+    self.bigMapBox = nil;
+    self.bigAddrLabel = nil;
+    self.bigCoordLabel = nil;
+    BHLog(@"[BHVLoc] v30 mapbig close");
+}
+
+- (void)bigMapCancelTapped {
+    BHLog(@"[BHVLoc] v30 mapbig cancel");
+    [self restoreBigMapSnapshot];
+    [self dismissBigMap];
+}
+
+- (void)bigMapConfirmTapped {
+    double lat = self.hasPick ? self.pickCoord.latitude : self.bigOrigCoord.latitude;
+    double lng = self.hasPick ? self.pickCoord.longitude : self.bigOrigCoord.longitude;
+    BHLog(@"[BHVLoc] v30 mapbig confirm lat=%.6f lng=%.6f", lat, lng);
+    BHVLocSetTarget(lat, lng);
+    if (!self.hasPick) {
+        self.pickCoord = CLLocationCoordinate2DMake(lat, lng);
+        self.hasPick = YES;
+    }
     [self updateInfo];
     extern void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src);
-    BHVLocBarSetVirtualAddr(lat, lng, @"globe");
-    [self dismissGlobe];
-}
-
-- (void)globeCancelTapped {
-    BHLog(@"[BHVLoc] v29 globe cancel");
-    [self dismissGlobe];
-}
-
-- (void)globeCloseTapped {
-    BHLog(@"[BHVLoc] v29 globe cancel");
-    [self dismissGlobe];
+    BHVLocBarSetVirtualAddr(lat, lng, @"mapbig");
+    [self dismissBigMap];
 }
 
 - (void)toast:(NSString *)m {
@@ -2756,7 +2586,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     NSString *q = sb.text;
     if (!q.length) return;
     if (sb == self.subSearch) {
-        BHLog(@"[BHVLoc] v29 subcard search q=%@", q);
+        BHLog(@"[BHVLoc] v30 subcard search q=%@", q);
         __weak typeof(self) ws = self;
         [self.geocoder geocodeAddressString:q completionHandler:^(NSArray<CLPlacemark *> *marks, NSError *e) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -2776,7 +2606,8 @@ static void bhg_rotY(double a, double R[3][3]) {
                 }
                 ws.subItems = arr;
                 [ws.subTable reloadData];
-                BHLog(@"[BHVLoc] v29 subcard search results=%lu", (unsigned long)arr.count);
+                [ws relayoutBubbleTable];
+                BHLog(@"[BHVLoc] v30 subcard search results=%lu", (unsigned long)arr.count);
             });
         }];
         return;
@@ -2809,6 +2640,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     self.pickCoord = c;
     self.hasPick = YES;
     [self updateInfo];
+    [self updateBigLabels];
 
     CLLocation *loc = [[CLLocation alloc] initWithLatitude:c.latitude longitude:c.longitude];
     __weak typeof(self) ws = self;
@@ -2826,6 +2658,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             ws.pickAddr = a;
             [ws updateInfo];
+            [ws updateBigLabels];
             BHLog(@"[BHVLoc] reverse geocode lat=%.6f lng=%.6f addr=%@", c.latitude, c.longitude, a);
         });
     }];
@@ -2855,7 +2688,7 @@ static void bhg_rotY(double a, double R[3][3]) {
     // §5：点地图位置也要起波
     if (self.water) [self.water disturbAt:[self.map convertPoint:p toView:self.card] radius:7 strength:5.5f];
     [self dropPin:c];
-    BHLog(@"[BHVLoc] v29 map long-press lat=%.6f lng=%.6f", c.latitude, c.longitude);
+    BHLog(@"[BHVLoc] v30 map long-press lat=%.6f lng=%.6f", c.latitude, c.longitude);
 }
 
 // §5：图钉弧线跳 + 落地压扁回弹 + 双圈涟漪
@@ -2935,22 +2768,22 @@ void BHVLocPanelShow(void) {
         if (top.presentedViewController) { top = top.presentedViewController; continue; }
         break;
     }
-    if (!top) { BHLog(@"[BHVLoc] v29 panel no top VC"); return; }
+    if (!top) { BHLog(@"[BHVLoc] v30 panel no top VC"); return; }
     if (top.presentedViewController) {
-        BHLog(@"[BHVLoc] v29 dismiss existing %@", NSStringFromClass([top.presentedViewController class]));
+        BHLog(@"[BHVLoc] v30 dismiss existing %@", NSStringFromClass([top.presentedViewController class]));
         [top dismissViewControllerAnimated:NO completion:nil];
     }
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
-    // 076ALBUMCITY29 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
+    // 076ALBUMCITY30 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
     //  EXP22 就是这样把 "?"/"none" 当成结果打出去的）。结果统一在 completion 里打。
     [top presentViewController:vc animated:NO completion:^{
-        BHLog(@"[BHVLoc] v29 panel present ok=1 topVC=%@ glass=%@",
+        BHLog(@"[BHVLoc] v30 panel present ok=1 topVC=%@ glass=%@",
               NSStringFromClass([top class]), vc.glassMode ?: @"pending");
     }];
     BHLog(@"[BHVLoc] v21 water route=%@", vc.water.route ?: @"cpu");
 }
 
 void BHVLocPanelInstall(void) {
-    BHLog(@"[BHVLoc] v29 panel install build=076ALBUMCITY29 hasTarget=%d target=%@",
+    BHLog(@"[BHVLoc] v30 panel install build=076ALBUMCITY30 hasTarget=%d target=%@",
           (int)BHVLocHasTarget(), BHVLocTargetText());
 }

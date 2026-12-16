@@ -51,7 +51,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         self.layer.cornerRadius = 0;
         self.userInteractionEnabled = YES;
 
-        // 076ALBUMCITY29 §2：开=绿点+光晕脉冲 / 关=灰点收缩
+        // 076ALBUMCITY30 §2：开=绿点+光晕脉冲 / 关=灰点收缩
         _halo = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
         _halo.backgroundColor = [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:0.22];
         _halo.layer.cornerRadius = 9;
@@ -99,7 +99,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 }
 
 - (void)tapped:(id)s {
-    BHLog(@"[BHVLoc] v29 bar tap t=%.3f frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v30 bar tap t=%.3f frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
           CFAbsoluteTimeGetCurrent(),
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
@@ -107,7 +107,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
 }
 - (void)longPressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
-    BHLog(@"[BHVLoc] v29 bar long-press t=%.3f frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
+    BHLog(@"[BHVLoc] v30 bar long-press t=%.3f frame=({%.1f},{%.1f},{%.1f},{%.1f}) center=(%.1f,%.1f)",
           CFAbsoluteTimeGetCurrent(),
           self.frame.origin.x, self.frame.origin.y, self.frame.size.width, self.frame.size.height,
           self.center.x, self.center.y);
@@ -195,7 +195,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
             self->_addrLabel.transform = CGAffineTransformIdentity;
         } completion:nil];
     }];
-    BHLog(@"[BHVLoc] v29 bar anim state=%@ dur=380", on ? @"on" : @"off");
+    BHLog(@"[BHVLoc] v30 bar anim state=%@ dur=380", on ? @"on" : @"off");
 }
 @end
 
@@ -221,7 +221,7 @@ static UIWindow *bhv_keyWindow(void) {
 static BHVLocBarView *gBar = nil;
 static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
-// 076ALBUMCITY29 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
+// 076ALBUMCITY30 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
 // 坐标只允许在反地理返回前临时兜底，成功后必须立即回写。
 static NSString *gVirtualAddr = nil;
 static NSInteger gGeoRetry = 0;
@@ -282,7 +282,7 @@ static CGFloat gRefW = 0, gRefTop = 0;
 
 static BHVLocBarHelper *gHelper = nil;
 
-//  076ALBUMCITY29 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
+//  076ALBUMCITY30 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
 static void bhv_setBarAddr(NSString *addr, NSString *src) {
     BHVLocBarRefreshSource(src);
     return;
@@ -467,7 +467,7 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
     return 2;
 }
 
-//  076ALBUMCITY29 §2：bar 状态的**单一数据源**。
+//  076ALBUMCITY30 §2：bar 状态的**单一数据源**。
 //  开关值（BHSwitch_virtual_location 持久值）是唯一真相：
 //    on  → 第一行「虚拟定位开」+ 绿点 + 第二行虚拟地址
 //    off → 第一行「虚拟定位关」+ 灰点 + 第二行真实实时地址
@@ -484,7 +484,7 @@ static void bhv_applyBarText(BOOL on, NSString *addr, NSString *src) {
     gBarLastOn = on ? 1 : 0;
     [gBar applyState:on addr:addr animated:animated];
     gBarAddrCache = [addr copy];
-    BHLog(@"[BHVLoc] v29 bar state=%@ dot=%@ addr=%@ src=%@",
+    BHLog(@"[BHVLoc] v30 bar state=%@ dot=%@ addr=%@ src=%@",
           on ? @"on" : @"off", on ? @"green" : @"gray", addr ?: @"-", src ?: @"-");
 }
 
@@ -541,9 +541,9 @@ static void bhv_tick(void) {
     if (onNearby != gBarShown) {
         gBarShown = onNearby;
         if (onNearby) {
-            BHLog(@"[BHVLoc] v29 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+            BHLog(@"[BHVLoc] v30 bar show reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
         } else {
-            BHLog(@"[BHVLoc] v29 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
+            BHLog(@"[BHVLoc] v30 bar hide reason=%@ topVC=%@", reason ?: @"-", topCls ?: @"-");
         }
     }
     gBar.hidden = !onNearby;
@@ -563,18 +563,18 @@ static void bhv_tick(void) {
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
         gBarHost = kw;
-        BHLog(@"[BHVLoc] v29 bar base W=%.0f top=%.0f host=%@ src=main",
+        BHLog(@"[BHVLoc] v30 bar base W=%.0f top=%.0f host=%@ src=main",
               gRefW, gRefTop, NSStringFromClass([kw class]));
     }
     if (bhv_isMainWindow(kw) && fabs(kw.bounds.size.width - gRefW) > 1.0) {
         // 只有主窗口尺寸真的变（旋转/分屏）才更新基准；球窗永不参与
-        BHLog(@"[BHVLoc] v29 bar base updated src=mainWindow W=%.0f -> %.0f",
+        BHLog(@"[BHVLoc] v30 bar base updated src=mainWindow W=%.0f -> %.0f",
               gRefW, kw.bounds.size.width);
         gRefW = kw.bounds.size.width;
         gRefTop = topInset;
     }
     if (bhv_isMainWindow(kw) && gBar.superview != kw) {
-        BHLog(@"[BHVLoc] v29 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
+        BHLog(@"[BHVLoc] v30 bar rehost -> %@ (main)", NSStringFromClass([kw class]));
         [gBar removeFromSuperview];
         gBarHost = kw;
         [kw addSubview:gBar];
@@ -591,7 +591,7 @@ static void bhv_tick(void) {
         // 只在"被外部动过"时打，正常情况下不会出现
         static unsigned long sReset = 0;
         if (++sReset <= 12) {
-            BHLog(@"[BHVLoc] v29 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
+            BHLog(@"[BHVLoc] v30 bar reset src=external from=({%.1f},{%.1f},{%.1f},{%.1f}) to=({%.1f},{%.1f}) center=%.1f",
                   from.origin.x, from.origin.y, from.size.width, from.size.height,
                   target.origin.x, target.origin.y, gBar.center.x);
         }
@@ -657,6 +657,6 @@ void BHVLocBarInstall(void) {
 
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
-    BHLog(@"[BHVLoc] v29 bar installed build=076ALBUMCITY29 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY30 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
