@@ -1128,7 +1128,7 @@ static void bhg_rotY(double a, double R[3][3]) {
         CGFloat locs[] = { 0.0, 0.45, 0.80, 1.0 };
         CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, locs, 4);
         CGContextDrawRadialGradient(ctx, g, CGPointMake(c.x - R * 0.4, c.y - R * 0.45), 16 * u, c, R * 1.05, 0);
-        CGContextRelease(g);
+        CGGradientRelease(g);
     }
 
     // 陆地（照 exp29-panel.html 的 18 块 blob 算法，含当前区域加密块）
