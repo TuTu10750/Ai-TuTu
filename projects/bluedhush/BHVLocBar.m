@@ -514,7 +514,7 @@ void BHVLocBarSetRealAddr(NSString *addr, NSString *src) {
     }
 }
 
-static void bhv_tick(void) {
+__attribute__((unused)) static void bhv_tick(void) {
     if (!gBar) return;
     gTick++;
     UIWindow *kw = bhv_keyWindow();
