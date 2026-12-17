@@ -11,6 +11,7 @@
 
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
+extern "C" void BHVLocPrimeHost(void);
 #else
 extern void BHLog(NSString *fmt, ...);
 #endif
@@ -1535,6 +1536,9 @@ void BHPhotoHiQualityInstall(void) {
 // ============================================================
 %ctor {
     NSLog(@"[BLUEDHOOK] Loaded.");
+    // 076ALBUMCITY56: location hooks+prime immediately in ctor, before host first nearby request (was 1.5s delayed; first builder only on manual refresh)
+    BHVirtualLocationInstall(); BHVLocPrimeHost();
+    BHCityRemoveInstall();   // 076ALBUMCITY60: same-city source hooks before host builds nearby page (was 1.5s delayed, page already built)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [BHOverlay install];

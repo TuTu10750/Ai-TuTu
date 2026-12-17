@@ -149,7 +149,7 @@ static void cr_hideCityViews(UIView *root, int depth) {
             }
             if (hit && !v.hidden) {
                 v.hidden = YES;
-                BHLog(@"[BHCityRemove] v59 samecity hide-view cls=%@ where=nav-or-view", cn);
+                BHLog(@"[BHCityRemove] v60 samecity hide-view cls=%@ where=nav-or-view", cn);
             }
         } @catch (__unused NSException *e) {}
         cr_hideCityViews(v, depth + 1);
@@ -182,7 +182,7 @@ static void cr_hideCityViewsInstall(UIView *self, const char *where) {
                     CGRect fa=[a convertRect:a.bounds toView:tv], fb=[b convertRect:b.bounds toView:tv];
                     return fa.origin.x<fb.origin.x?NSOrderedAscending:(fa.origin.x>fb.origin.x?NSOrderedDescending:NSOrderedSame); }];
                 if(btns.count>=2){ UIView *cityBtn=btns[1]; if(!cityBtn.hidden){ cityBtn.hidden=YES;
-                    BHLog(@"[BHCityRemove] v59 samecity title-tab hidden btns=%lu frame=%@",(unsigned long)btns.count,NSStringFromCGRect(cityBtn.frame)); } }
+                    BHLog(@"[BHCityRemove] v60 samecity title-tab hidden btns=%lu frame=%@",(unsigned long)btns.count,NSStringFromCGRect(cityBtn.frame)); } }
             }
         }
     } @catch (__unused NSException *e) {}
@@ -279,7 +279,7 @@ static void cr_refreshUI(id self, SEL _cmd) {
 static BOOL (*gCROrigFloatAfter)(id, SEL) = NULL;
 static BOOL cr_floatAfter(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyNoNearbyAd)) {
-        BHLog(@"[BHCityRemove] v59 welcome floating blocked hook=showFloatingLayerAfterNearbyPageShown");
+        BHLog(@"[BHCityRemove] v60 welcome floating blocked hook=showFloatingLayerAfterNearbyPageShown");
         return NO;
     }
     return gCROrigFloatAfter ? gCROrigFloatAfter(self, _cmd) : NO;
@@ -287,7 +287,7 @@ static BOOL cr_floatAfter(id self, SEL _cmd) {
 static void (*gCROrigFloatAds)(id, SEL, id, id, id) = NULL;
 static void cr_floatAds(id self, SEL _cmd, id model, id image, id finished) {
     if (BHSwitchEnabled(BHKeyNoNearbyAd)) {
-        BHLog(@"[BHCityRemove] v59 welcome floating blocked hook=p_showFloatingLayerAds modelCls=%@", model?NSStringFromClass([model class]):@"-");
+        BHLog(@"[BHCityRemove] v60 welcome floating blocked hook=p_showFloatingLayerAds modelCls=%@", model?NSStringFromClass([model class]):@"-");
         if (finished) { void (^fin)(void) = finished; fin(); }
         return;
     }
@@ -296,7 +296,7 @@ static void cr_floatAds(id self, SEL _cmd, id model, id image, id finished) {
 static void (*gCROrigFloatALink)(id, SEL, id, id, id, id) = NULL;
 static void cr_floatALink(id self, SEL _cmd, id model, id image, id extro, id finished) {
     if (BHSwitchEnabled(BHKeyNoNearbyAd)) {
-        BHLog(@"[BHCityRemove] v59 welcome floating blocked hook=p_showALinkFloatingLayerAds modelCls=%@", model?NSStringFromClass([model class]):@"-");
+        BHLog(@"[BHCityRemove] v60 welcome floating blocked hook=p_showALinkFloatingLayerAds modelCls=%@", model?NSStringFromClass([model class]):@"-");
         if (finished) { void (^fin)(void) = finished; fin(); }
         return;
     }
@@ -308,7 +308,7 @@ static void cr_floatALink(id self, SEL _cmd, id model, id image, id extro, id fi
 static BOOL (*gCROrigSameCityAB)(id, SEL) = NULL;
 static BOOL cr_sameCityAB(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        static unsigned long sN=0; if(++sN<=5) BHLog(@"[BHCityRemove] v59 samecity AB forced=1 n=%lu", sN);
+        static unsigned long sN=0; if(++sN<=5) BHLog(@"[BHCityRemove] v60 samecity AB forced=1 n=%lu", sN);
         return YES;
     }
     return gCROrigSameCityAB ? gCROrigSameCityAB(self, _cmd) : NO;
@@ -316,14 +316,61 @@ static BOOL cr_sameCityAB(id self, SEL _cmd) {
 static BOOL (*gCROrigSameCityShow)(id, SEL) = NULL;
 static BOOL cr_sameCityShow(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        static unsigned long sN=0; if(++sN<=5) BHLog(@"[BHCityRemove] v59 samecity source blocked hook=p_sameCityShow n=%lu", sN);
+        static unsigned long sN=0; if(++sN<=5) BHLog(@"[BHCityRemove] v60 samecity source blocked hook=p_sameCityShow n=%lu", sN);
         return NO;
     }
     return gCROrigSameCityShow ? gCROrigSameCityShow(self, _cmd) : NO;
 }
+// v60 source: same-city dynamic page must never join nearby tabs (original: never appears at launch).
+// Evidence: BDNearbyDynamicPageViewController (same-city dynamic, _light) + BDNearbyBViewController
+// p_addChildViewControllers / dynamicIndex / localIndexTab (class table). EXP59 hooks installed
+// 1.5s after ctor, host had already built the page (initData/viewDidLoad hits=0, only layout).
+static void (*gCROrigAddChild)(id, SEL, id) = NULL;
+static void cr_addChild(id self, SEL _cmd, id child) {
+    NSString *cn = child ? NSStringFromClass([child class]) : @"-";
+    if (BHSwitchEnabled(BHKeyNoSameCityAd) && [cn isEqualToString:@"BDNearbyDynamicPageViewController"]) {
+        BHLog(@"[BHCityRemove] v60 samecity child blocked cls=%@ parent=%@", cn, NSStringFromClass([self class]));
+        return;
+    }
+    if (gCROrigAddChild) gCROrigAddChild(self, _cmd, child);
+}
+static void cr_purgeDynamicChild(id self, const char *where) {
+    if (!BHSwitchEnabled(BHKeyNoSameCityAd) || ![self isKindOfClass:[UIViewController class]]) return;
+    @try {
+        for (UIViewController *ch in [((UIViewController *)self).childViewControllers copy]) {
+            if ([NSStringFromClass([ch class]) isEqualToString:@"BDNearbyDynamicPageViewController"]) {
+                [ch willMoveToParentViewController:nil];
+                [ch.view removeFromSuperview];
+                [ch removeFromParentViewController];
+                BHLog(@"[BHCityRemove] v60 samecity child purged where=%s", where);
+            }
+        }
+    } @catch (__unused NSException *e) {}
+}
+static void (*gCROrigAddChildren)(id, SEL) = NULL;
+static void cr_addChildren(id self, SEL _cmd) {
+    if (gCROrigAddChildren) gCROrigAddChildren(self, _cmd);
+    cr_purgeDynamicChild(self, "p_addChildViewControllers");
+    cr_tryRemove(self, "p_addChildViewControllers");
+    BHLog(@"[BHCityRemove] v60 samecity addChildren done children=%lu", (unsigned long)((UIViewController *)self).childViewControllers.count);
+}
 static void (*gCROrigSetLocalTab)(id, SEL, id) = NULL;
 static void cr_setLocalIndexTab(id self, SEL _cmd, id tab) {
-    if (gCROrigSetLocalTab) gCROrigSetLocalTab(self, _cmd, tab);
+    id useTab = tab;
+    if (BHSwitchEnabled(BHKeyNoSameCityAd) && [tab isKindOfClass:[NSArray class]]) {
+        NSMutableArray *keep = [NSMutableArray array];
+        for (id e in tab) {
+            NSString *desc = [e description] ?: @"";
+            BOOL city = [desc containsString:@"同城"] || [desc containsString:@"SameCity"] || [desc containsString:@"BDNearbyDynamicPage"];
+            BHLog(@"[BHCityRemove] v60 samecity localIndexTab entry cls=%@ city=%d", NSStringFromClass([e class]), city?1:0);
+            if (!city) [keep addObject:e];
+        }
+        if (keep.count != ((NSArray *)tab).count) {
+            BHLog(@"[BHCityRemove] v60 samecity localIndexTab filtered %lu->%lu", (unsigned long)((NSArray *)tab).count, (unsigned long)keep.count);
+            useTab = keep;
+        }
+    }
+    if (gCROrigSetLocalTab) gCROrigSetLocalTab(self, _cmd, useTab);
     cr_tryRemove(self, "setLocalIndexTab");
     cr_hideCityViewsInstall((UIView *)self, "setLocalIndexTab");
 }
@@ -331,7 +378,10 @@ static void cr_setLocalIndexTab(id self, SEL _cmd, id tab) {
 #pragma mark - 安装
 
 void BHCityRemoveInstall(void) {
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY59 cityKey=%@", BHKeyNoSameCityAd);
+    static BOOL sInstalled = NO;
+    if (sInstalled) { BHLog(@"[BHCityRemove] v60 install skipped already-installed"); return; }
+    sInstalled = YES;
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY60 cityKey=%@", BHKeyNoSameCityAd);
 
     CRInstall(@"BDNearbyBViewController", @"viewDidLoad", @"v@:", (IMP)cr_viewDidLoad, (IMP *)&gCROrigViewDidLoad, @"city.viewDidLoad(early remove)");
     CRInstall(@"BDNearbyBViewController", @"viewWillAppear:", @"v@:B", (IMP)cr_willAppear, (IMP *)&gCROrigWillAppear, @"city.viewWillAppear(early remove)");
@@ -361,5 +411,13 @@ void BHCityRemoveInstall(void) {
       else BHLog(@"[BHCityRemove] install city.ABTest_SameCityMoveToDiscoveryExperiment installed=0"); }
     CRInstall(@"BDNewFindListViewController", @"p_sameCityShow", @"B@:", (IMP)cr_sameCityShow, (IMP *)&gCROrigSameCityShow, @"city.p_sameCityShow(source)");
     CRInstall(@"BDNearbyBViewController", @"setLocalIndexTab:", @"v@:@", (IMP)cr_setLocalIndexTab, (IMP *)&gCROrigSetLocalTab, @"city.setLocalIndexTab(early remove)");
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY59");
+    CRInstall(@"BDNearbyBViewController", @"p_addChildViewControllers", @"v@:", (IMP)cr_addChildren, (IMP *)&gCROrigAddChildren, @"city.p_addChildViewControllers(source)");
+    { // subclass-only override of addChildViewController: (class_addMethod, never touch UIViewController)
+      Class bc = NSClassFromString(@"BDNearbyBViewController"); SEL ac = NSSelectorFromString(@"addChildViewController:");
+      Method sup = bc ? class_getInstanceMethod([UIViewController class], ac) : NULL;
+      if (bc && sup) { gCROrigAddChild = (void (*)(id, SEL, id))method_getImplementation(sup);
+        BOOL added = class_addMethod(bc, ac, (IMP)cr_addChild, method_getTypeEncoding(sup));
+        BHLog(@"[BHCityRemove] install city.addChildViewController(source) added=%d", added?1:0); }
+      else BHLog(@"[BHCityRemove] install city.addChildViewController(source) added=0"); }
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY60");
 }
