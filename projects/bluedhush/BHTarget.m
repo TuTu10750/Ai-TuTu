@@ -149,7 +149,7 @@ static void TGStep(void){
             Class ucls=objc_getClass("UserHTTPRequest"); id req=ucls?((id(*)(id,SEL))objc_msgSend)(ucls,NSSelectorFromString(@"sharedInstance")):nil; SEL usel=NSSelectorFromString(@"getUserInformationWithUID:success:failure:");
             if(req&&[req respondsToSelector:usel]){
                 BHLog(@"[BHTarget] v38 visit request uid=%04lx",(unsigned long)(c.uid&0xffff));
-                NSString *nm=name; NSInteger uid=c.uid; NSString *dst=dist;
+                NSString *nm=name; NSInteger uid=c.uid; NSString *dst=(c.dist>=0?[NSString stringWithFormat:@"%.2f",c.dist]:@"?");
                 @try{((void(*)(id,SEL,id,id,id))objc_msgSend)(req,usel,[NSString stringWithFormat:@"%ld",(long)uid],^(id resp){ dispatch_async(dispatch_get_main_queue(),^{ gDone++; TGRecordVisit(uid); TGEntryProgress([NSString stringWithFormat:@"访问 %@ 成功-%@ km（%ld/%ld）",nm,dst,(long)gDone,(long)gLimit]); BHLog(@"[BHTarget] v38 visit success done=%ld",(long)gDone); }); },^(id err){ dispatch_async(dispatch_get_main_queue(),^{ TGEntryProgress([NSString stringWithFormat:@"访问 %@ 失败（%ld/%ld）",nm,(long)gDone,(long)gLimit]); BHLog(@"[BHTarget] v38 visit failure", nil); }); });}@catch(NSException*e){BHLog(@"[BHTarget] v38 visit exception=%@",e.reason);}
             } else { BHLog(@"[BHTarget] v38 visit unavailable uid=%04lx",(unsigned long)(c.uid&0xffff)); }
         } else {
@@ -292,7 +292,6 @@ static id TGParamBuilder(id self,SEL _cmd,id sort,long long off,unsigned long lo
     double tla=0,tln=0; BHVLocHasTarget()?BHVLocGetTarget(&tla,&tln):(void)0;
     double rla=[lat respondsToSelector:@selector(doubleValue)]?[lat doubleValue]:-999;
     double rln=[lon respondsToSelector:@selector(doubleValue)]?[lon doubleValue]:-999;
-    BOOL match=(fabs(rla-tla)<0.01&&fabs(rln-tln)<0.01);
     BHLog(@"[BHTarget] v38 locate builder offset=%lld latMatch=%d lngMatch=%d hasTarget=%d",off,(fabs(rla-tla)<0.01)?1:0,(fabs(rln-tln)<0.01)?1:0,BHVLocHasTarget()?1:0);
     id r=origParamBuilder?((id(*)(id,SEL,id,long long,unsigned long long,id,int,id,id,BOOL,id,id,id))origParamBuilder)(self,_cmd,sort,off,batch,excl,scroll,src,cond,special,lat,lon,reqid):nil;
     if([r isKindOfClass:[NSDictionary class]]&&TGB(@"BHFindHookLocate",YES)){ NSDictionary *d=r; BOOL latk=NO,lonk=NO; for(NSString *k in d){ if([k.lowercaseString containsString:@"lat"]) latk=YES; if([k.lowercaseString containsString:@"lon"]) lonk=YES; } BHLog(@"[BHTarget] v38 locate params latKey=%d lngKey=%d keys=%lu",latk?1:0,lonk?1:0,(unsigned long)d.count); }
