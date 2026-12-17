@@ -1536,7 +1536,7 @@ void BHPhotoHiQualityInstall(void) {
 // ============================================================
 %ctor {
     NSLog(@"[BLUEDHOOK] Loaded.");
-    // 076ALBUMCITY52: location hooks+prime immediately in ctor, before host first nearby request (was 1.5s delayed; first builder only on manual refresh)
+    // 076ALBUMCITY53: location hooks+prime immediately in ctor, before host first nearby request (was 1.5s delayed; first builder only on manual refresh)
     BHVirtualLocationInstall(); BHVLocPrimeHost();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
