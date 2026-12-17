@@ -1,0 +1,6 @@
+# EXP55 backup manifest
+tag 076ALBUMCITY55
+deb 677950 sha256 796540e5401f7fa41e3f01423ff0db8c7cf6166e1241cd8c692a88aea76ca186
+dylib 739624 sha256 2515d5b6b815e4fb3af01ac3d7d09d9c7dd93e246ca7fb7c48eda5bfd19460f4
+plist 76 sha256 8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5
+like probe hook removed; manual like path untouched

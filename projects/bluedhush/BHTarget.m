@@ -1,4 +1,4 @@
-//  BHTarget.m — 076ALBUMCITY48「痒了么？」寻找目标 + 自动点赞（探针版）
+//  BHTarget.m — 076ALBUMCITY55「痒了么？」寻找目标 + 自动点赞（探针版）
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
@@ -92,15 +92,15 @@ static UIView *TGFindSortBar(UIView *v,int d){
     return nil;
 }
 void BHTargetRefreshEntry(void){ if(!gEntry)return; UIWindow *kw=[UIApplication sharedApplication].keyWindow; if(!kw)return; if(kw!=gHost){[gEntry removeFromSuperview]; gHost=kw; [kw addSubview:gEntry];}
-    UIViewController *nv=TGNearbyVC(); BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&TGIsNearby(TGTopVC());
+    UIViewController *nv=TGNearbyVC(); UIViewController *topVC=TGTopVC(); BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&TGIsNearby(topVC); // v50 strict: nearbyVC-in-tab is not enough (transition re-showed on other pages)
     CGRect sf=CGRectZero; UIView *sort=nv?TGFindSortBar(nv.view,0):nil;
     if(sort&&kw){ sf=[sort convertRect:sort.bounds toView:kw]; }
     CGFloat W=kw.bounds.size.width, top=44; if([kw respondsToSelector:@selector(safeAreaInsets)]) top=kw.safeAreaInsets.top+2;
     CGFloat x=W/2-48, y=top+56;
     if(sf.size.height>4){ x=MIN(MAX(W/2-48,sf.origin.x+8),W-104); y=sf.origin.y+sf.size.height/2-16; }
     gEntry.frame=CGRectMake(x,y,96,32); gEntry.hidden=!show; if(show)[kw bringSubviewToFront:gEntry];
-    static NSUInteger sLog=0; if(show&&sLog<6){sLog++; BHLog(@"[BHTarget] v48 entry frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} reason=sortbar",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height);}
-    if(!show&&sLog<12){sLog++; BHLog(@"[BHTarget] v48 entry hide reason=not-nearby-or-off");}
+    static NSUInteger sLog=0; if(show&&sLog<6){sLog++; BHLog(@"[BHTarget] v50 entry frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} reason=sortbar",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height);}
+    if(!show&&sLog<12){sLog++; BHLog(@"[BHTarget] v50 entry hide reason=not-nearby-or-off topVC=%@ nearbyVC=%d switch=%d",topVC?NSStringFromClass([topVC class]):@"-",nv?1:0,BHSwitchEnabled(BHKeyFindTarget)?1:0);}
 }
 __attribute__((unused)) static void TGTick(void){ UIViewController *t=TGTopVC(); NSString *cn=t?NSStringFromClass([t class]):@""; if(!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; } return; } BHTargetRefreshEntry(); }
 
@@ -132,8 +132,54 @@ static BOOL TGSkip(TGCand *c){ NSString *uid=[NSString stringWithFormat:@"%ld",(
     return NO; }
 static void TGRecordVisit(NSInteger uid){ NSMutableDictionary *d=TGD(kVisitedAuto); d[[NSString stringWithFormat:@"%ld",(long)uid]]=@([[NSDate date] timeIntervalSince1970]); TGSD(kVisitedAuto,d); }
 static void TGPop(void){ UIViewController *t=TGTopVC(); if(!t)return; if(t.presentedViewController){[t dismissViewControllerAnimated:NO completion:nil];return;} UINavigationController *n=t.navigationController; if(n&&n.viewControllers.count>1)[n popViewControllerAnimated:NO]; }
-void TGEntryProgress(NSString *s); void TGEntryProgress(NSString *s){ if(gEntry)gEntry.sub.text=s?:@""; }
-static void TGLike(NSInteger uid){ if(!TGB(kLikeOn,YES))return; if(uid<=0)return; NSMutableDictionary *d=TGD(kLikeTimes); double now=[[NSDate date] timeIntervalSince1970],w=TGF(kLikeVal,1)*TGUnitSec(TGI(kLikeUnit,1)==0?1:2); double t=[d[[NSString stringWithFormat:@"%ld",(long)uid]] doubleValue]; if(t>0&&now-t<=w){BHLog(@"[BHTarget] v48 like cooldown %04lx",(unsigned long)(uid&0xffff));return;} BHLog(@"[BHTarget] v48 like unconfirmed %04lx reason=no-dynamic-id",(unsigned long)(uid&0xffff)); }
+void TGEntryProgress(NSString *s); void TGEntryProgress(NSString *s){ if(!gEntry)return; if(gState==0){gEntry.sub.text=@"";return;} gEntry.sub.text=s?:@""; }
+static BOOL gLikeToastShown=NO;
+static void TGLikeToast(void){ if(gLikeToastShown)return; gLikeToastShown=YES; dispatch_async(dispatch_get_main_queue(),^{ UIWindow *kw=[UIApplication sharedApplication].keyWindow; if(!kw)return; UILabel *l=[[UILabel alloc] initWithFrame:CGRectMake(kw.bounds.size.width/2-90,kw.safeAreaInsets.top+96,180,34)]; l.text=@"自动点赞已生效"; l.textAlignment=NSTextAlignmentCenter; l.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold]; l.textColor=[UIColor whiteColor]; l.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.72]; l.layer.cornerRadius=17; l.clipsToBounds=YES; [kw addSubview:l]; [UIView animateWithDuration:.4 delay:1.6 options:0 animations:^{l.alpha=0;} completion:^(BOOL f){[l removeFromSuperview];}]; }); }
+static id TGFirstDynamic(id resp,int depth){
+    if(!resp||depth>4)return nil;
+    if([resp isKindOfClass:[NSArray class]]){ for(id x in resp){ id r=TGFirstDynamic(x,depth+1); if(r)return r; } return nil; }
+    NSString *fid=TGStr(resp,@[@"feed_id",@"dynamic_id",@"tt_id",@"id"]);
+    if(fid.length&&[fid integerValue]>0) return resp;
+    for(NSString *k in @[@"data",@"list",@"items",@"result",@"dynamics",@"feeds"]){ id v=nil; @try{ v=[resp valueForKey:k]; }@catch(NSException*e){} id r=TGFirstDynamic(v,depth+1); if(r)return r; }
+    return nil;
+}
+
+static id TGFindFeed(id resp,NSString *fid,int depth){
+    if(!resp||depth>6)return nil;
+    if([resp isKindOfClass:[NSArray class]]){ for(id x in resp){ id r=TGFindFeed(x,fid,depth+1); if(r)return r; } return nil; }
+    NSString *f=TGStr(resp,@[@"feed_id",@"dynamic_id",@"tt_id",@"id"]);
+    if(f.length&&[f isEqualToString:fid])return resp;
+    for(NSString *k in @[@"data",@"list",@"items",@"result",@"dynamics",@"feeds"]){ id v=nil; @try{ v=[resp valueForKey:k]; }@catch(NSException*e){} id r=TGFindFeed(v,fid,depth+1); if(r)return r; }
+    return nil;
+}
+static NSInteger TGRespCode(id r){ if(!r)return -999; for(NSString *k in @[@"code",@"status",@"errno",@"ret"]){ id v=nil; @try{ v=[r valueForKey:k]; }@catch(NSException*e){} if(v&&([v isKindOfClass:[NSNumber class]]||[v isKindOfClass:[NSString class]]))return [v integerValue]; } return -999; }
+static void TGLike(NSInteger uid,NSString *name){
+    if(!TGB(kLikeOn,YES)||uid<=0)return;
+    NSMutableDictionary *d=TGD(kLikeTimes); double now=[[NSDate date] timeIntervalSince1970],w=TGF(kLikeVal,1)*TGUnitSec(TGI(kLikeUnit,1)==0?1:2);
+    double t=[d[[NSString stringWithFormat:@"%ld",(long)uid]] doubleValue];
+    if(t>0&&now-t<=w){ BHLog(@"[BHTarget] v55 like cooldown uid=%04lx",(unsigned long)(uid&0xffff)); TGEntryProgress([NSString stringWithFormat:@"♥ 冷却中不重复点 %@（%ld/%ld）",name?:@"",(long)gDone,(long)gLimit]); return; }
+    Class dc=objc_getClass("BDDynamicHttpRequest"); if(!dc){ BHLog(@"[BHTarget] v55 like unconfirmed reason=no-class"); TGEntryProgress(@"♥ 未确认（无点赞类）"); return; }
+    id req=[[dc alloc] init]; SEL listSel=NSSelectorFromString(@"getMyDynamicListWithID:pageNumber:success:failure:");
+    if(![req respondsToSelector:listSel]){ BHLog(@"[BHTarget] v55 like unconfirmed reason=no-list-sel"); TGEntryProgress(@"♥ 未确认（无动态列表）"); return; }
+    BHLog(@"[BHTarget] v55 like list request uid=%04lx",(unsigned long)(uid&0xffff));
+    NSString *uidStr=[NSString stringWithFormat:@"%ld",(long)uid]; NSString *nm=name?:@"";
+    @try{ ((void(*)(id,SEL,id,unsigned long long,id,id))objc_msgSend)(req,listSel,uidStr,(unsigned long long)0,
+      ^(id resp){ dispatch_async(dispatch_get_main_queue(),^{
+        id dyn=TGFirstDynamic(resp,0);
+        if(!dyn){ BHLog(@"[BHTarget] v55 like no-dynamic uid=%04lx respCls=%@",(unsigned long)(uid&0xffff),resp?NSStringFromClass([resp class]):@"-"); TGEntryProgress([NSString stringWithFormat:@"无动态跳过 %@（%ld/%ld）",nm,(long)gDone,(long)gLimit]); return; }
+        NSString *fid=TGStr(dyn,@[@"feed_id",@"dynamic_id",@"tt_id",@"id"]); NSInteger iliked=TGInt(dyn,@[@"iliked",@"is_liked",@"hasLiked"],0);
+        unsigned long long tp=(unsigned long long)TGInt(dyn,@[@"type"],0);
+        BHLog(@"[BHTarget] v55 like dynamic uid=%04lx feed=%04lx iliked=%ld type=%llu dynCls=%@ feedCls=%@",(unsigned long)(uid&0xffff),(unsigned long)(fid.hash&0xffff),(long)iliked,tp,NSStringFromClass([dyn class]),fid?NSStringFromClass([fid class]):@"-");
+        SEL likeSel=NSSelectorFromString(@"markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:");
+        if(![req respondsToSelector:likeSel]){ BHLog(@"[BHTarget] v55 like unconfirmed reason=no-like-sel"); TGEntryProgress(@"♥ 未确认（无点赞方法）"); return; }
+        @try{ ((void(*)(id,SEL,id,unsigned long long,BOOL,id,id,id))objc_msgSend)(req,likeSel,fid,tp,NO,nil,
+          ^(id r){ dispatch_async(dispatch_get_main_queue(),^{ NSInteger rc=TGRespCode(r); BHLog(@"[BHTarget] v55 like resp uid=%04lx respCls=%@ code=%ld",(unsigned long)(uid&0xffff),r?NSStringFromClass([r class]):@"-",(long)rc); if(rc!=-999&&rc!=200&&rc!=0){ BHLog(@"[BHTarget] v55 like unconfirmed reason=resp-code code=%ld",(long)rc); TGEntryProgress([NSString stringWithFormat:@"♥ 未确认（响应码%ld）%@（%ld/%ld）",(long)rc,nm,(long)gDone,(long)gLimit]); return; } @try{ ((void(*)(id,SEL,id,unsigned long long,id,id))objc_msgSend)(req,listSel,uidStr,(unsigned long long)0,^(id resp2){ dispatch_async(dispatch_get_main_queue(),^{ id dyn2=TGFindFeed(resp2,fid,0); NSInteger il2=dyn2?TGInt(dyn2,@[@"iliked",@"is_liked",@"hasLiked"],0):-1; BHLog(@"[BHTarget] v55 like verify uid=%04lx found=%d iliked=%ld",(unsigned long)(uid&0xffff),dyn2?1:0,(long)il2); if(il2==1){ gLikeOK++; NSMutableDictionary *dd=TGD(kLikeTimes); dd[uidStr]=@([[NSDate date] timeIntervalSince1970]); TGSD(kLikeTimes,dd); BHLog(@"[BHTarget] v55 like success uid=%04lx iliked=%ld ok=%ld",(unsigned long)(uid&0xffff),(long)iliked,(long)gLikeOK); TGEntryProgress([NSString stringWithFormat:@"%@ %@（%ld/%ld）",iliked?@"♥ 已赞再点一次":@"♥ 点赞成功",nm,(long)gDone,(long)gLimit]); TGLikeToast(); } else { BHLog(@"[BHTarget] v55 like unconfirmed reason=verify-not-liked iliked=%ld",(long)il2); TGEntryProgress([NSString stringWithFormat:@"♥ 未确认（回查未点上）%@（%ld/%ld）",nm,(long)gDone,(long)gLimit]); } }); },^(id e2){ dispatch_async(dispatch_get_main_queue(),^{ BHLog(@"[BHTarget] v55 like unconfirmed reason=verify-failure"); TGEntryProgress([NSString stringWithFormat:@"♥ 未确认（回查失败）%@（%ld/%ld）",nm,(long)gDone,(long)gLimit]); }); }); }@catch(NSException*e){ BHLog(@"[BHTarget] v55 like unconfirmed reason=verify-exception=%@",e.reason); } }); },
+          ^(id e){ dispatch_async(dispatch_get_main_queue(),^{ BHLog(@"[BHTarget] v55 like failure uid=%04lx",(unsigned long)(uid&0xffff)); TGEntryProgress([NSString stringWithFormat:@"♥ 点赞失败 %@（%ld/%ld）",nm,(long)gDone,(long)gLimit]); }); });
+        }@catch(NSException*e){ BHLog(@"[BHTarget] v55 like exception=%@",e.reason); TGEntryProgress(@"♥ 未确认（点赞异常）"); }
+      }); },
+      ^(id e){ dispatch_async(dispatch_get_main_queue(),^{ BHLog(@"[BHTarget] v55 like list failure uid=%04lx",(unsigned long)(uid&0xffff)); TGEntryProgress([NSString stringWithFormat:@"♥ 未确认（动态列表失败）%@（%ld/%ld）",nm,(long)gDone,(long)gLimit]); }); });
+    }@catch(NSException*e){ BHLog(@"[BHTarget] v55 like list exception=%@",e.reason); TGEntryProgress(@"♥ 未确认（动态列表异常）"); }
+}
 static void TGFooter(void){ if(!gTable)return; if(!TGIsNearby(TGTopVC())){ BHLog(@"[BHTarget] v48 footer skip not-nearby"); return; } @try{id f=[gTable valueForKey:@"mj_footer"]; if(f&&[f respondsToSelector:@selector(beginRefreshing)]){((void(*)(id,SEL))objc_msgSend)(f,NSSelectorFromString(@"beginRefreshing")); BHLog(@"[BHTarget] v48 footer refresh rows=%ld",(long)gRows);return;}}@catch(NSException*e){BHLog(@"[BHTarget] v48 footer exception=%@",e.reason);} }
 static void TGStep(void){
     if(gState!=1||gStepBusy)return; gStepBusy=YES;
@@ -151,13 +197,12 @@ static void TGStep(void){
             if(req&&[req respondsToSelector:usel]){
                 BHLog(@"[BHTarget] v48 visit request uid=%04lx",(unsigned long)(c.uid&0xffff));
                 NSString *nm=name; NSInteger uid=c.uid; NSString *dst=(c.dist>=0?[NSString stringWithFormat:@"%.2f",c.dist]:@"?");
-                @try{((void(*)(id,SEL,id,id,id))objc_msgSend)(req,usel,[NSString stringWithFormat:@"%ld",(long)uid],^(id resp){ dispatch_async(dispatch_get_main_queue(),^{ gDone++; TGRecordVisit(uid); TGEntryProgress([NSString stringWithFormat:@"访问 %@ 成功-%@ km（%ld/%ld）",nm,dst,(long)gDone,(long)gLimit]); BHLog(@"[BHTarget] v48 visit success done=%ld",(long)gDone); }); },^(id err){ dispatch_async(dispatch_get_main_queue(),^{ TGEntryProgress([NSString stringWithFormat:@"访问 %@ 失败（%ld/%ld）",nm,(long)gDone,(long)gLimit]); BHLog(@"[BHTarget] v48 visit failure", nil); }); });}@catch(NSException*e){BHLog(@"[BHTarget] v48 visit exception=%@",e.reason);}
+                @try{((void(*)(id,SEL,id,id,id))objc_msgSend)(req,usel,[NSString stringWithFormat:@"%ld",(long)uid],^(id resp){ dispatch_async(dispatch_get_main_queue(),^{ gDone++; TGRecordVisit(uid); TGEntryProgress([NSString stringWithFormat:@"访问 %@ 成功-%@ km（%ld/%ld）",nm,dst,(long)gDone,(long)gLimit]); BHLog(@"[BHTarget] v48 visit success done=%ld",(long)gDone); TGLike(uid,nm); }); },^(id err){ dispatch_async(dispatch_get_main_queue(),^{ TGEntryProgress([NSString stringWithFormat:@"访问 %@ 失败（%ld/%ld）",nm,(long)gDone,(long)gLimit]); BHLog(@"[BHTarget] v48 visit failure", nil); }); });}@catch(NSException*e){BHLog(@"[BHTarget] v48 visit exception=%@",e.reason);}
             } else { BHLog(@"[BHTarget] v48 visit unavailable uid=%04lx",(unsigned long)(c.uid&0xffff)); }
         } else {
             @try{id dg=gTable.delegate; if(dg&&[dg respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)]){[dg tableView:gTable didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:0]]; gTGPageOpened=YES;}}@catch(NSException*e){BHLog(@"[BHTarget] v48 visit exception=%@",e.reason);}
         }
         NSString *dist=c.dist>=0?[NSString stringWithFormat:@"%.2f",c.dist]:@"?";
-        TGLike(c.uid);
         BHLog(@"[BHTarget] v48 visit %04lx name=%@ dist=%@ done=%ld/%ld",(unsigned long)(c.uid&0xffff),name,dist,(long)gDone,(long)gLimit);
         NSInteger iv=TGI(kInterval,1500); if(iv<500)iv=500;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(iv/1000.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(gTGPageOpened){ gTGPageOpened=NO; TGPop(); } else { BHLog(@"[BHTarget] v48 no auto-pop silent visit"); } TGStep(); });
@@ -227,7 +272,7 @@ void BHTargetPanelShow(void){
         if(i==4)c.onToggle=^(BOOL o){TGSI(kSkipManual,o?1:0);}; if(i==5)c.onToggle=^(BOOL o){TGSI(kSilent,o?1:0);}; if(i==6)c.onToggle=^(BOOL o){TGSI(kSkipShadowOn,o?1:0);};
         c.sub.hidden=(i==0||i==1); [gPanel addSubview:c]; gCell[i]=c; if(i==2)gSubVisited=c.sub; if(i==4)gSubManual=c.sub; if(i==3){gSubSkip=c.sub; [c addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(skipLP)]];}
     }
-    gLike=[[TGCell alloc] initWithFrame:CGRectMake(gx,gy+4*(ch+gapY)+2,W-2*gx,34)]; gLike.title.text=@"自动点赞"; gLike.on=TGB(kLikeOn,YES); gLike.isToggle=YES; gLike.sub.text=@"已点赞 0 · 冷却中 0"; gLike.sub.frame=CGRectMake(140,9,110,14); gLike.field.hidden=NO; gLike.field.frame=CGRectMake(58,8,26,15); gLike.field.text=[NSString stringWithFormat:@"%ld",(long)TGI(kLikeVal,1)]; gLike.unit.hidden=NO; gLike.unit.frame=CGRectMake(86,7,26,15); [gLike.unit setTitle:TGLikeUnits()[TGI(kLikeUnit,1)] forState:UIControlStateNormal]; gLike.onUnit=^{ NSInteger u=(TGI(kLikeUnit,1)+1)%2; TGSI(kLikeUnit,u); [gLike.unit setTitle:TGLikeUnits()[u] forState:UIControlStateNormal]; }; gLike.onToggle=^(BOOL o){TGSI(kLikeOn,o?1:0);}; gLike.userInteractionEnabled=NO; gLike.field.enabled=NO; gLike.unit.enabled=NO; TGSI(kLikeUnit,1); [gLike.unit setTitle:@"天" forState:UIControlStateNormal]; [gPanel addSubview:gLike]; BHLog(@"[BHTarget] v48 like card frozen=1 unit=day interaction=disabled"); gSubLike=gLike.sub;
+    gLike=[[TGCell alloc] initWithFrame:CGRectMake(gx,gy+4*(ch+gapY)+2,W-2*gx,34)]; gLike.title.text=@"自动点赞"; gLike.on=TGB(kLikeOn,YES); gLike.isToggle=YES; gLike.sub.text=@"已点赞 0 · 冷却中 0"; gLike.sub.frame=CGRectMake(140,9,110,14); gLike.field.hidden=NO; gLike.field.frame=CGRectMake(58,8,26,15); gLike.field.text=[NSString stringWithFormat:@"%ld",(long)TGI(kLikeVal,1)]; gLike.unit.hidden=NO; gLike.unit.frame=CGRectMake(86,7,26,15); [gLike.unit setTitle:TGLikeUnits()[TGI(kLikeUnit,1)] forState:UIControlStateNormal]; gLike.onUnit=^{ NSInteger u=(TGI(kLikeUnit,1)+1)%2; TGSI(kLikeUnit,u); [gLike.unit setTitle:TGLikeUnits()[u] forState:UIControlStateNormal]; }; gLike.onToggle=^(BOOL o){TGSI(kLikeOn,o?1:0);}; [gPanel addSubview:gLike]; BHLog(@"[BHTarget] v55 like card frozen=0 unit=%ld interaction=enabled",(long)TGI(kLikeUnit,1)); gSubLike=gLike.sub;
     UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem]; cancel.frame=CGRectMake(gx,H-40,(W-2*gx-8)/2,32); [cancel setTitle:@"取消" forState:UIControlStateNormal]; [cancel setTitleColor:[UIColor colorWithWhite:.2 alpha:1] forState:UIControlStateNormal]; cancel.titleLabel.font=[UIFont systemFontOfSize:13]; cancel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.14]; cancel.layer.cornerRadius=17; cancel.layer.borderWidth=1; cancel.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.35].CGColor; [cancel addTarget:gOverlay action:@selector(tgCancel) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:cancel];
     UIButton *go=[UIButton buttonWithType:UIButtonTypeSystem]; go.frame=CGRectMake(gx+(W-2*gx-8)/2+8,H-40,(W-2*gx-8)/2,32); [go setTitle:@"开始" forState:UIControlStateNormal]; [go setTitleColor:[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1] forState:UIControlStateNormal]; go.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold]; go.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.92]; go.layer.cornerRadius=17; [go addTarget:gOverlay action:@selector(tgStart) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:go];
     TGCounts(); gPanel.transform=CGAffineTransformMakeScale(.86,.86); gPanel.alpha=0; [UIView animateWithDuration:.55 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.5 options:UIViewAnimationOptionCurveEaseOut animations:^{ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; } completion:nil];
@@ -244,21 +289,49 @@ void BHTargetPanelShow(void){
 @implementation UIView (TGOverlayAct) - (void)tgCancel{TGClosePanel();} - (void)tgStart{TGStart();} @end
 
 #pragma mark - hooks + install
-static void (*origLike)(id,SEL,id,unsigned long long,BOOL,id,id,id);
-static void TGLikeEntry(id self,SEL _cmd,id did,unsigned long long type,BOOL circle,id img,id ok,id bad){
-    BHLog(@"[BHTarget] v48 like probe entry dynamic=%ld",(long)[did longValue]);
-    id okb=^(id r){ BHLog(@"[BHTarget] v48 like probe success dynamic=%ld",(long)[did longValue]); if(ok)((void(^)(id))ok)(r); };
-    id bdb=^(id r){ BHLog(@"[BHTarget] v48 like probe failure dynamic=%ld",(long)[did longValue]); if(bad)((void(^)(id))bad)(r); };
-    if(origLike)((void(*)(id,SEL,id,unsigned long long,BOOL,id,id,id))origLike)(self,_cmd,did,type,circle,img,okb,bdb);
-}
+// EXP55: like probe hook removed entirely. Manual like path zero intervention; auto-like calls host method directly and verifies iliked before counting.
 static void (*origBlock)(id,SEL,id);
 static void TGBlock(id self,SEL _cmd,id snd){
     NSString *uid=TGStr(self,@[@"uid",@"targetUid"]); if(!uid.length){@try{id u=[self valueForKey:@"userInfo"]; uid=TGStr(u,@[@"target_uid",@"uid"]);}@catch(NSException*e){}}
     BHLog(@"[BHTarget] v48 block entry uid=%@",uid.length?[NSString stringWithFormat:@"%04lx",(unsigned long)(uid.hash&0xffff)]:@"-"); if(uid.length)TGSkipAdd(uid,nil); if(origBlock)((void(*)(id,SEL,id))origBlock)(self,_cmd,snd);
 }
 static IMP origNearAppear=NULL, origSetList=NULL, origFeed=NULL;
-static void TGNearAppear(id self,SEL _cmd,BOOL animated){ gHitNear++; if(gHitNear==1||gHitNear%5==0) BHLog(@"[BHTarget] v48 capture nearby hit=%ld",(long)gHitNear); if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHTargetRefreshEntry(); Class sw=objc_getClass("BHRemoveSweep"); SEL ss=NSSelectorFromString(@"sweepNow"); if(sw&&[sw respondsToSelector:ss]) ((void(*)(id,SEL))objc_msgSend)(sw,ss);
-    Class bc2=objc_getClass("BHVLocBar"); if(bc2){ SEL ra=NSSelectorFromString(@"barReattachIfNeeded"); if([bc2 respondsToSelector:ra]) ((void(*)(id,SEL))objc_msgSend)(bc2,ra); } BHLog(@"[BHTarget] v48 nav appear Nearby"); }
+extern void BHVLocBarEnsureVisible(NSString *src);
+extern void BHVLocBarHide(NSString *src);
+static BOOL gBuilderAligned=NO, gAutoRefreshed=NO;
+static void TGHideTop(NSString *src){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; BHLog(@"[BHTarget] v50 entry hide src=%@ reason=leave-nearby topVC=%@",src,TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); } BHVLocBarHide(src); }
+static void TGFirstScreen(NSString *src){
+    // v50: Nearby lifecycle also fires during tab transitions away; only show when current top is really Nearby.
+    if(!TGIsNearby(TGTopVC())){ TGHideTop(src); return; }
+    BHTargetRefreshEntry(); BHVLocBarEnsureVisible(src);
+}
+static void TGAutoRefreshOnce(id vc){
+    if(gAutoRefreshed||gBuilderAligned) return;
+    if(!BHSwitchEnabled(BHKeyVirtualLocation)||!BHVLocHasTarget()) return;
+    gAutoRefreshed=YES;
+    @try{
+        UITableView *tv=TGFindTable(((UIViewController*)vc).view,0);
+        id hdr=tv?[tv valueForKey:@"mj_header"]:nil;
+        if(hdr&&[hdr respondsToSelector:NSSelectorFromString(@"beginRefreshing")]){
+            BHLog(@"[BHTarget] v50 auto-refresh once reason=builder-not-aligned table=%d header=%@",tv?1:0,NSStringFromClass([hdr class]));
+            ((void(*)(id,SEL))objc_msgSend)(hdr,NSSelectorFromString(@"beginRefreshing"));
+        } else BHLog(@"[BHTarget] v50 auto-refresh skipped table=%d header=%@",tv?1:0,hdr?NSStringFromClass([hdr class]):@"-");
+    }@catch(NSException*e){ BHLog(@"[BHTarget] v50 auto-refresh exception=%@",e.reason); }
+}
+static void TGNearAppear(id self,SEL _cmd,BOOL animated){ gHitNear++; if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHLog(@"[BHTarget] v50 nav appear cls=%@ topVC=%@",NSStringFromClass([self class]),TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); TGFirstScreen(@"appear"); if(TGIsNearby(TGTopVC())) TGAutoRefreshOnce(self); Class sw=objc_getClass("BHRemoveSweep"); SEL ss=NSSelectorFromString(@"sweepNow"); if(sw&&[sw respondsToSelector:ss]) ((void(*)(id,SEL))objc_msgSend)(sw,ss); }
+static IMP origNearLoad=NULL,origNearWill=NULL,origNearLayout=NULL;
+static void TGNearLoad(id self,SEL _cmd){ if(origNearLoad)((void(*)(id,SEL))origNearLoad)(self,_cmd); BHLog(@"[BHTarget] v50 nav load cls=%@",NSStringFromClass([self class])); TGFirstScreen(@"load"); }
+static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); TGFirstScreen(@"willAppear"); }
+static void TGNearLayout(id self,SEL _cmd){ if(origNearLayout)((void(*)(id,SEL))origNearLayout)(self,_cmd); TGFirstScreen(@"layout"); }
+// generic page appear log (mine/chat/home/visitor): log only, no UI action
+static NSMutableDictionary *gOrigAppear=nil;
+static void TGPageAppear(id self,SEL _cmd,BOOL a){ NSString *cn=NSStringFromClass([self class]); BHLog(@"[BHTarget] v50 nav appear cls=%@",cn); IMP o=gOrigAppear[cn]?[gOrigAppear[cn] pointerValue]:NULL; if(o)((void(*)(id,SEL,BOOL))o)(self,_cmd,a); if(!TGIsNearby(self)) TGHideTop(@"pageAppear"); }
+static IMP origNearWillDis=NULL, origNearDidDis=NULL;
+static void TGNearWillDis(id self,SEL _cmd,BOOL a){ if(TGIsNearby(self)){ BHLog(@"[BHTarget] v50 nav willDisappear cls=%@",NSStringFromClass([self class])); TGHideTop(@"willDisappear"); } if(origNearWillDis)((void(*)(id,SEL,BOOL))origNearWillDis)(self,_cmd,a); }
+static void TGNearDidDis(id self,SEL _cmd,BOOL a){ TGHideTop(@"didDisappear"); if(origNearDidDis)((void(*)(id,SEL,BOOL))origNearDidDis)(self,_cmd,a); }
+static NSMutableDictionary *gOrigWillAppear=nil;
+static void TGPageWillAppear(id self,SEL _cmd,BOOL a){ NSString *cn=NSStringFromClass([self class]); if(!TGIsNearby(self)){ BHLog(@"[BHTarget] v50 nav willAppear cls=%@",cn); TGHideTop(@"pageWillAppear"); } IMP o=gOrigWillAppear[cn]?[gOrigWillAppear[cn] pointerValue]:NULL; if(o)((void(*)(id,SEL,BOOL))o)(self,_cmd,a); }
+static Method TGOwnMethod(Class c,SEL sel){ unsigned n=0; Method *ms=class_copyMethodList(c,&n); Method found=NULL; for(unsigned i=0;i<n;i++){ if(method_getName(ms[i])==sel){ found=ms[i]; break; } } if(ms) free(ms); return found; }
 static void TGSetList(id self,SEL _cmd,id arr){ if([arr isKindOfClass:[NSArray class]]){ gListArray=[arr copy]; gHitSetList++; BHLog(@"[BHTarget] v48 capture listArray hit=%ld count=%lu",(long)gHitSetList,(unsigned long)gListArray.count); if(gListArray.count&&gState==1) TGStep(); } if(origSetList)((void(*)(id,SEL,id))origSetList)(self,_cmd,arr); @try{ id la=[self valueForKey:@"listArray"]; id ga=[self valueForKey:@"gridArray"]; NSInteger n1=[la respondsToSelector:@selector(count)]?[la count]:-1; NSInteger n2=[ga respondsToSelector:@selector(count)]?[ga count]:-1; BHLog(@"[BHTarget] v48 adapter list=%ld grid=%ld equal=%d",(long)n1,(long)n2,n1==n2?1:0);}@catch(NSException*e){} }
 static void TGFeed(id self,SEL _cmd,id url,id params,id info,id sender,id cb){ static int once=0; if(once<3){ once++; NSArray *keys=[params isKindOfClass:[NSDictionary class]]?[(NSDictionary*)params allKeys]:@[]; gHitFeed++; BHLog(@"[BHTarget] v48 template feed hit=%ld paramKeys=%@",(long)gHitFeed,[keys componentsJoinedByString:@","]); gTplCaptured=YES; } if(origFeed)((void(*)(id,SEL,id,id,id,id,id))origFeed)(self,_cmd,url,params,info,sender,cb); }
 static void TGParseUsers(id resp){ if(!resp)return; id arr=nil; if([resp isKindOfClass:[NSArray class]]) arr=resp; else if([resp isKindOfClass:[NSDictionary class]]){ for(NSString *k in @[@"data",@"list",@"users",@"result",@"items"]){ id v=((NSDictionary*)resp)[k]; if([v isKindOfClass:[NSArray class]]){arr=v;break;} if([v isKindOfClass:[NSDictionary class]]){ id vv=((NSDictionary*)v)[@"list"]; if([vv isKindOfClass:[NSArray class]]){arr=vv;break;} } } }
@@ -269,14 +342,14 @@ static IMP origListReq=NULL;
 static void TGListReq(id self,SEL _cmd,id sort,long long off,unsigned long long batch,id excl,int scroll,id src,id cond,id ok,id bad){
     gHitList++; if(gHitList==1||gHitList%5==0) BHLog(@"[BHTarget] v48 request chain hit=%ld sort=%@ offset=%lld batch=%llu scroll=%d condCls=%@",(long)gHitList,sort,off,batch,scroll,cond?NSStringFromClass([cond class]):@"-");
     gTplSort=sort; gTplSource=src; gTplCondition=cond; gTplExclude=excl; gTplCaptured=YES;
-    id okb=^(id r){ dispatch_async(dispatch_get_main_queue(),^{ TGParseUsers(r); }); if(ok)((void(^)(id))ok)(r); };
+    id okb=[^(id r){ dispatch_async(dispatch_get_main_queue(),^{ TGParseUsers(r); }); if(ok)((void(^)(id))ok)(r); } copy];
     if(origListReq)((void(*)(id,SEL,id,long long,unsigned long long,id,int,id,id,id,id))origListReq)(self,_cmd,sort,off,batch,excl,scroll,src,cond,okb,bad);
 }
 static IMP origListLong=NULL;
 static void TGListLong(id self,SEL _cmd,id sort,unsigned long long style,long long off,unsigned long long batch,id excl,int scroll,id src,id cond,id lat,id lon,id reqid,id ok,id bad){
     gHitLong++; if(gHitLong==1||gHitLong%5==0) BHLog(@"[BHTarget] v48 request long hit=%ld sort=%@ off=%lld condCls=%@",(long)gHitLong,sort,off,cond?NSStringFromClass([cond class]):@"-");
     gTplSort=sort; gTplSource=src; gTplCondition=cond; gTplExclude=excl; gTplCaptured=YES;
-    id okb=^(id r){ dispatch_async(dispatch_get_main_queue(),^{ TGParseUsers(r); }); if(ok)((void(^)(id))ok)(r); };
+    id okb=[^(id r){ dispatch_async(dispatch_get_main_queue(),^{ TGParseUsers(r); }); if(ok)((void(^)(id))ok)(r); } copy];
     if(origListLong)((void(*)(id,SEL,id,unsigned long long,long long,unsigned long long,id,int,id,id,id,id,id,id,id))origListLong)(self,_cmd,sort,style,off,batch,excl,scroll,src,cond,lat,lon,reqid,okb,bad);
 }
 static void TGDumpAdapter(id ad){ if(![NSStringFromClass([ad class]) containsString:@"BDNearbyDataAdapter"]) return; @try{ id la=[ad valueForKey:@"listArray"]; id ga=[ad valueForKey:@"gridArray"]; NSInteger n1=[la respondsToSelector:@selector(count)]?[la count]:-1; NSInteger n2=[ga respondsToSelector:@selector(count)]?[ga count]:-1; BHLog(@"[BHTarget] v48 adapter list=%ld grid=%ld equal=%d",(long)n1,(long)n2,(n1==n2)?1:0);}@catch(NSException*e){ BHLog(@"[BHTarget] v48 adapter count exception=%@",e.reason); } }
@@ -300,7 +373,25 @@ static id TGParamBuilder(id self,SEL _cmd,id sort,long long off,unsigned long lo
     double tla=0,tln=0; BHVLocHasTarget()?BHVLocGetTarget(&tla,&tln):(void)0;
     double rla=[lat respondsToSelector:@selector(doubleValue)]?[lat doubleValue]:-999;
     double rln=[lon respondsToSelector:@selector(doubleValue)]?[lon doubleValue]:-999;
-    BHLog(@"[BHTarget] v48 locate builder offset=%lld latMatch=%d lngMatch=%d hasTarget=%d",off,(fabs(rla-tla)<0.01)?1:0,(fabs(rln-tln)<0.01)?1:0,BHVLocHasTarget()?1:0);
+    BOOL match=(fabs(rla-tla)<0.01&&fabs(rln-tln)<0.01);
+    BHLog(@"[BHTarget] v51 locate builder offset=%lld latMatch=%d lngMatch=%d hasTarget=%d latCls=%@ lonCls=%@",off,(fabs(rla-tla)<0.01)?1:0,(fabs(rln-tln)<0.01)?1:0,BHVLocHasTarget()?1:0,lat?NSStringFromClass([lat class]):@"nil",lon?NSStringFromClass([lon class]):@"nil");
+    // EXP51: EXP50 replaced lat/lon with NSNumber even when already aligned;
+    // host builder sends -isValid to the original (string-typed) value and
+    // crashed on refresh (-[__NSCFNumber isValid]). Only rewrite on mismatch
+    // and preserve the original type; unknown/nil types pass through untouched
+    // (prime host cache already carries the virtual coordinate).
+    if(BHSwitchEnabled(BHKeyVirtualLocation)&&BHVLocHasTarget()){
+        if(match){ gBuilderAligned=YES; }
+        else{
+            id nlat=lat, nlon=lon; BOOL okLat=NO, okLon=NO;
+            if([lat isKindOfClass:[NSString class]]){ nlat=[NSString stringWithFormat:@"%.6f",tla]; okLat=YES; }
+            else if([lat isKindOfClass:[NSNumber class]]){ nlat=@(tla); okLat=YES; }
+            if([lon isKindOfClass:[NSString class]]){ nlon=[NSString stringWithFormat:@"%.6f",tln]; okLon=YES; }
+            else if([lon isKindOfClass:[NSNumber class]]){ nlon=@(tln); okLon=YES; }
+            if(okLat&&okLon){ lat=nlat; lon=nlon; gBuilderAligned=YES; BHLog(@"[BHTarget] v51 builder forced virtual lat/lon offset=%lld type-preserved=1",off); }
+            else BHLog(@"[BHTarget] v51 builder skip-force unknown lat/lon type offset=%lld okLat=%d okLon=%d",off,okLat?1:0,okLon?1:0);
+        }
+    } else if(match) gBuilderAligned=YES;
     id r=origParamBuilder?((id(*)(id,SEL,id,long long,unsigned long long,id,int,id,id,BOOL,id,id,id))origParamBuilder)(self,_cmd,sort,off,batch,excl,scroll,src,cond,special,lat,lon,reqid):nil;
     if([r isKindOfClass:[NSDictionary class]]&&TGB(@"BHFindHookLocate",YES)){ NSDictionary *d=r; BOOL latk=NO,lonk=NO; for(NSString *k in d){ if([k.lowercaseString containsString:@"lat"]) latk=YES; if([k.lowercaseString containsString:@"lon"]) lonk=YES; } BHLog(@"[BHTarget] v48 locate params latKey=%d lngKey=%d keys=%lu",latk?1:0,lonk?1:0,(unsigned long)d.count); }
     return r;
@@ -310,28 +401,52 @@ static void TGPopProbe(id self,SEL _cmd,BOOL a){ gHitPop++; NSString *before=@""
 static void TGDismissProbe(id self,SEL _cmd,BOOL a,id c){ gHitDismiss++; if(gHitDismiss==1||gHitDismiss%5==0) BHLog(@"[BHTarget] v48 nav dismiss hit=%ld",(long)gHitDismiss); if(origDismiss)((void(*)(id,SEL,BOOL,id))origDismiss)(self,_cmd,a,c); }
 __attribute__((unused)) static void TGTabSelProbe(id self,SEL _cmd,id v){ gHitTabSel++; NSString *before=@""; if([self isKindOfClass:[UITabBarController class]]){ UIViewController *s=((UITabBarController*)self).selectedViewController; if(s) before=NSStringFromClass([s class]); } BHLog(@"[BHTarget] v48 nav tabselect hit=%ld idx=%@ topBefore=%@",(long)gHitTabSel,[v description],before); if(origTabSel)((void(*)(id,SEL,id))origTabSel)(self,_cmd,v); }
 static void TGProbe(const char *c,const char *s,BOOL cls){ Class k=objc_getClass(c); SEL x=NSSelectorFromString([NSString stringWithUTF8String:s]); Method m=k?(cls?class_getClassMethod(k,x):class_getInstanceMethod(k,x)):NULL; BHLog(@"[BHTarget] v48 probe %s.%s class=%d exists=%d enc=%s",c,s,cls?1:0,m?1:0,m?method_getTypeEncoding(m):"-"); }
-static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v48 crash exception name=%@ reason=%@",e.name,e.reason); NSArray *st=[NSThread callStackSymbols]; for(NSUInteger i=0;i<st.count&&i<24;i++) BHLog(@"[BHTarget] v48 crash frame %@",st[i]); }@catch(NSException *x){} }
-static void TGSignalHandler(int sig){ int fd=open("/tmp/bh_v48_crash.txt",O_WRONLY|O_CREAT|O_APPEND,0644); if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"v48 signal=%d\n",sig); write(fd,b,n); close(fd);} signal(sig,SIG_DFL); raise(sig); }
+static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 crash exception name=%@ reason=%@",e.name,e.reason); NSArray *st=[NSThread callStackSymbols]; for(NSUInteger i=0;i<st.count&&i<24;i++) BHLog(@"[BHTarget] v49 crash frame %@",st[i]); }@catch(NSException *x){} }
+#import <execinfo.h>
+#include <fcntl.h>
+#include <unistd.h>
+static char gTGLogPath[1024]={0};
+static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
 void BHTargetInstall(void){
-    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v48 install build=076ALBUMCITY48");
+    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY55");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
     TGProbe("BDNearbyBViewController","viewDidAppear:",NO); TGProbe("BDNearbyDataAdapter","setListArray:",NO); TGProbe("URPNearbyFeedService","handleUrl:params:otherInfo:sender:callback:",NO); TGProbe("UserHTTPRequest","getUserInformationWithUID:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:",YES); TGProbe("BDNearbyListTableViewCell","setUser:",NO); TGProbe("BDNearbyDataAdapter","insertNewUerListWithModel:sortType:hasMore:",NO);
     TGProbe("BDDynamicHttpRequest","markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:",NO);
     TGProbe("BDDynamicCell","zanPressed:isDouble:",NO); TGProbe("BDHomePageBlockController","onBlock:",NO);
     Class uc=objc_getClass("UserHTTPRequest"); SEL us=NSSelectorFromString(@"ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:"); Method um=TGB(@"BHFindHookList",NO)?(uc?class_getInstanceMethod(uc,us):NULL):NULL; if(um){origListReq=(void*)method_setImplementation(um,(IMP)TGListReq); BHLog(@"[BHTarget] v48 hook list request instance ok=1");} SEL us2=NSSelectorFromString(@"ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:"); Method um2=TGB(@"BHFindHookList",NO)?(uc?class_getInstanceMethod(uc,us2):NULL):NULL; if(um2){origListLong=(void*)method_setImplementation(um2,(IMP)TGListLong); BHLog(@"[BHTarget] v48 hook list request long ok=1");}
-    Class nc=objc_getClass("BDNearbyBViewController"); Method nm=nc?class_getInstanceMethod(nc,NSSelectorFromString(@"viewDidAppear:")):NULL; if(nm){origNearAppear=(void*)method_setImplementation(nm,(IMP)TGNearAppear); BHLog(@"[BHTarget] v48 hook nearby appear ok=1");}
+    Class nc=objc_getClass("BDNearbyBViewController"); Method nm=nc?class_getInstanceMethod(nc,NSSelectorFromString(@"viewDidAppear:")):NULL; if(nm){origNearAppear=(void*)method_setImplementation(nm,(IMP)TGNearAppear); BHLog(@"[BHTarget] v50 hook nearby appear ok=1");}
+    { struct{const char *sel; IMP imp; IMP *orig;} lh[]={{"viewDidLoad",(IMP)TGNearLoad,&origNearLoad},{"viewWillAppear:",(IMP)TGNearWill,&origNearWill},{"viewDidLayoutSubviews",(IMP)TGNearLayout,&origNearLayout}};
+      for(int i=0;i<3;i++){ Method m=nc?class_getInstanceMethod(nc,NSSelectorFromString([NSString stringWithUTF8String:lh[i].sel])):NULL; BHLog(@"[BHTarget] v50 probe nearby %s exists=%d enc=%s",lh[i].sel,m?1:0,m?method_getTypeEncoding(m):"-"); if(m){ *lh[i].orig=(IMP)method_setImplementation(m,lh[i].imp); } } }
+    { struct{const char *sel; IMP imp; IMP *orig;} dh[]={{"viewWillDisappear:",(IMP)TGNearWillDis,&origNearWillDis},{"viewDidDisappear:",(IMP)TGNearDidDis,&origNearDidDis}};
+      for(int i=0;i<2;i++){ Method m=nc?TGOwnMethod(nc,NSSelectorFromString([NSString stringWithUTF8String:dh[i].sel])):NULL; BHLog(@"[BHTarget] v50 probe nearby %s own=%d enc=%s",dh[i].sel,m?1:0,m?method_getTypeEncoding(m):"-"); if(m){ *dh[i].orig=(IMP)method_setImplementation(m,dh[i].imp); } }
+      // Nearby may not override disappear; then hook UIViewController disappear gated by class check in handler path via TGPageWillAppear classes below.
+      if(!origNearWillDis){ Class vc=objc_getClass("UIViewController"); Method m=vc?TGOwnMethod(vc,@selector(viewWillDisappear:)):NULL; if(m){ origNearWillDis=(IMP)method_setImplementation(m,(IMP)TGNearWillDis); BHLog(@"[BHTarget] v50 hook UIViewController willDisappear fallback=1"); } }
+    }
+    { gOrigWillAppear=[NSMutableDictionary dictionary];
+      for(NSString *cn in @[@"BDMineViewController",@"BDMineViewController2",@"BDMineViewController3",@"BDSessionPageController",@"BDSessionListViewController",@"BDHomeViewController",@"BDRecentlyVisitorViewController",@"BDVisitorViewController"]){
+        Class c=objc_getClass([cn UTF8String]); Method m=c?TGOwnMethod(c,@selector(viewWillAppear:)):NULL;
+        BHLog(@"[BHTarget] v50 probe page %@ viewWillAppear: own=%d enc=%s",cn,m?1:0,m?method_getTypeEncoding(m):"-");
+        if(c&&m&&!gOrigWillAppear[cn]){ IMP o=method_setImplementation(m,(IMP)TGPageWillAppear); gOrigWillAppear[cn]=[NSValue valueWithPointer:(void*)o]; }
+      } }
+    { gOrigAppear=[NSMutableDictionary dictionary];
+      for(NSString *cn in @[@"BDMineViewController",@"BDSessionListViewController",@"BDHomeViewController",@"BDRecentlyVisitorViewController",@"BDVisitorViewController"]){
+        Class c=objc_getClass([cn UTF8String]); Method m=c?class_getInstanceMethod(c,NSSelectorFromString(@"viewDidAppear:")):NULL;
+        BHLog(@"[BHTarget] v50 probe page %@ viewDidAppear: exists=%d enc=%s",cn,m?1:0,m?method_getTypeEncoding(m):"-");
+        if(c&&m&&!gOrigAppear[cn]){ IMP o=method_setImplementation(m,(IMP)TGPageAppear); gOrigAppear[cn]=[NSValue valueWithPointer:(void*)o]; }
+      } }
+    { NSArray *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES); NSString *lp=[docs.firstObject stringByAppendingPathComponent:@"BHOverlay.log"]; strncpy(gTGLogPath,[lp UTF8String],sizeof(gTGLogPath)-1); }
     Class ad=objc_getClass("BDNearbyDataAdapter"); Method am=TGB(@"BHFindHookSetList",NO)?(ad?class_getInstanceMethod(ad,NSSelectorFromString(@"setListArray:")):NULL):NULL; if(am){origSetList=(void*)method_setImplementation(am,(IMP)TGSetList); BHLog(@"[BHTarget] v48 hook listArray ok=1");}
     Class fs=objc_getClass("URPNearbyFeedService"); Method fm=TGB(@"BHFindHookFeed",NO)?(fs?class_getInstanceMethod(fs,NSSelectorFromString(@"handleUrl:params:otherInfo:sender:callback:")):NULL):NULL; if(fm){origFeed=(void*)method_setImplementation(fm,(IMP)TGFeed); BHLog(@"[BHTarget] v48 hook feed template ok=1");}
     Class lc=objc_getClass("BDNearbyListTableViewCell"); Method lm=lc?class_getInstanceMethod(lc,NSSelectorFromString(@"setUser:")):NULL; if(lm&&TGB(@"BHFindHookSetUser",YES)){origSetUser=(void*)method_setImplementation(lm,(IMP)TGSetUser); BHLog(@"[BHTarget] v48 hook setUser ok=1");}
     Class da=objc_getClass("BDNearbyDataAdapter"); Method im=da?class_getInstanceMethod(da,NSSelectorFromString(@"insertNewUerListWithModel:sortType:hasMore:")):NULL; if(im&&TGB(@"BHFindHookInsert",YES)){origInsertUser=(void*)method_setImplementation(im,(IMP)TGInsertUser); BHLog(@"[BHTarget] v48 hook insertUser ok=1");}
-    if(TGB(@"BHFindHookNav",YES)){ Class nc2=objc_getClass("UINavigationController"); Method pm2=nc2?class_getInstanceMethod(nc2,NSSelectorFromString(@"popViewControllerAnimated:")):NULL; if(pm2){origPop=(void*)method_setImplementation(pm2,(IMP)TGPopProbe); BHLog(@"[BHTarget] v48 hook nav pop ok=1");} Class vc3=objc_getClass("UIViewController"); Method dm=vc3?class_getInstanceMethod(vc3,NSSelectorFromString(@"dismissViewControllerAnimated:completion:")):NULL; if(dm){origDismiss=(void*)method_setImplementation(dm,(IMP)TGDismissProbe); BHLog(@"[BHTarget] v48 hook nav dismiss ok=1");} /* 076ALBUMCITY48：tabselect 三轮 0 命中，删盲探针 */ }
+    if(TGB(@"BHFindHookNav",YES)){ Class nc2=objc_getClass("UINavigationController"); Method pm2=nc2?class_getInstanceMethod(nc2,NSSelectorFromString(@"popViewControllerAnimated:")):NULL; if(pm2){origPop=(void*)method_setImplementation(pm2,(IMP)TGPopProbe); BHLog(@"[BHTarget] v48 hook nav pop ok=1");} Class vc3=objc_getClass("UIViewController"); Method dm=vc3?class_getInstanceMethod(vc3,NSSelectorFromString(@"dismissViewControllerAnimated:completion:")):NULL; if(dm){origDismiss=(void*)method_setImplementation(dm,(IMP)TGDismissProbe); BHLog(@"[BHTarget] v48 hook nav dismiss ok=1");} /* 076ALBUMCITY49：tabselect 三轮 0 命中，删盲探针 */ }
     Class pc=objc_getClass("UserHTTPRequest"); SEL ps=NSSelectorFromString(@"ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:"); Method pm=pc?class_getClassMethod(pc,ps):NULL; if(pm&&TGB(@"BHFindHookLocate",YES)){origParamBuilder=(void*)method_setImplementation(pm,(IMP)TGParamBuilder); BHLog(@"[BHTarget] v48 hook paramBuilder ok=1");}
-    Class dc=objc_getClass("BDDynamicHttpRequest"); SEL ds=NSSelectorFromString(@"markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:"); if(dc){Method m=class_getInstanceMethod(dc,ds); if(m){origLike=(void*)method_setImplementation(m,(IMP)TGLikeEntry); BHLog(@"[BHTarget] v48 hook like probe ok=1");}}
+    BHLog(@"[BHTarget] v55 like probe hook removed manual-path untouched");
     Class bc=objc_getClass("BDHomePageBlockController"); SEL bs=NSSelectorFromString(@"onBlock:"); if(bc){Method m=class_getInstanceMethod(bc,bs); if(m){origBlock=(void*)method_setImplementation(m,(IMP)TGBlock); BHLog(@"[BHTarget] v48 hook block ok=1");}}
     gEntry=[[TGEntry alloc] initWithFrame:CGRectMake(0,0,96,32)]; UIWindow *kw=[UIApplication sharedApplication].keyWindow; if(kw){gHost=kw;[kw addSubview:gEntry];} gEntry.hidden=YES;
-    // 076ALBUMCITY48：入口周期 timer 删除，改通知事件刷新
+    // 076ALBUMCITY49：入口周期 timer 删除，改通知事件刷新
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHTargetRefreshEntry(); }];
-    BHVLocPrimeHost(); BHTargetRefreshEntry(); BHLog(@"[BHTarget] v48 hooksw setUser=%d list=%d insert=%d setList=%d feed=%d nearby=%d like=%d block=%d actual=%d%d%d%d%d%d%d%d",TGB(@"BHFindHookSetUser",YES)?1:0,TGB(@"BHFindHookList",NO)?1:0,TGB(@"BHFindHookInsert",YES)?1:0,TGB(@"BHFindHookSetList",NO)?1:0,TGB(@"BHFindHookFeed",NO)?1:0,TGB(@"BHFindHookNearby",YES)?1:0,TGB(@"BHFindHookLike",YES)?1:0,TGB(@"BHFindHookBlock",YES)?1:0,(origListReq?1:0),(origListLong?1:0),(origSetUser?1:0),(origInsertUser?1:0),(origSetList?1:0),(origFeed?1:0),(origLike?1:0),(origBlock?1:0)); { NSArray *ks=@[@"BHSwitch_no_samecity_ad",@"BHSwitch_no_visitor_ad",@"BHSwitch_read_receipt",@"BHSwitch_secret_view_all",@"BHSwitch_find_target"];
-      NSMutableString *ms=[NSMutableString stringWithString:@"[BHTarget] v48 switches"]; for(NSString *k in ks){ [ms appendFormat:@" %@=%d",k,BHSwitchEnabled(k)?1:0]; } BHLog(@"%@",ms); }
+    BHVLocPrimeHost(); BHTargetRefreshEntry(); BHLog(@"[BHTarget] v48 hooksw setUser=%d list=%d insert=%d setList=%d feed=%d nearby=%d like=%d block=%d actual=%d%d%d%d%d%d%d%d",TGB(@"BHFindHookSetUser",YES)?1:0,TGB(@"BHFindHookList",NO)?1:0,TGB(@"BHFindHookInsert",YES)?1:0,TGB(@"BHFindHookSetList",NO)?1:0,TGB(@"BHFindHookFeed",NO)?1:0,TGB(@"BHFindHookNearby",YES)?1:0,0,TGB(@"BHFindHookBlock",YES)?1:0,(origListReq?1:0),(origListLong?1:0),(origSetUser?1:0),(origInsertUser?1:0),(origSetList?1:0),(origFeed?1:0),0,(origBlock?1:0)); { NSArray *ks=@[BHKeyMsgRecall,BHKeyMsgLabel,BHKeyNoSplash,BHKeyNoNearbyAd,BHKeyNoDatingBanner,BHKeyNoCarousel,BHKeyNoNearbyListAd,BHKeyNoVisitorAd,BHKeyCleanTabbar,BHKeyLocalSVIP,BHKeyPrivilegeAll,BHKeyAlbumSave,BHKeyTouchTrail,BHKeyNoMineVip,BHKeyNoMineService,BHKeyNoCallModule,BHKeyNoSessionCallCard,BHKeyNoChatHeart,BHKeyNoOfficialAcct,BHKeyNoSameCityAd,BHKeyPrivacyAlbum,BHKeySaveNoWatermark,BHKeyScreenshotOff,BHKeyPhotoIndexFix,BHKeyPhotoSwipeFix,BHKeyHiQuality,BHKeyChatScreenshotOff,BHKeyLocalCache,BHKeyVirtualLocation,BHKeyFlexDebug,BHKeyFindTarget,BHKeyReadReceipt,BHKeySecretViewAll];
+      for(NSString *k in ks) BHLog(@"[BHTarget] v50 switch %@=%d",k,BHSwitchEnabled(k)?1:0); }
     BHLog(@"[BHTarget] v48 install done");
 }
