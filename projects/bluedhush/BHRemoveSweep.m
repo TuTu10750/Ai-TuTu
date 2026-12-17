@@ -723,19 +723,36 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 
 // REV20 P1（L-4）：sweepThrottled 已删除（0 调用点，didAddSubview 改走 scheduleDeferredSweep 合并调度）。
 
-static BOOL BHR43IsNearbyTop(void){
+static UIViewController *BHR46TopVC(void){
     UIViewController *vc=[UIApplication sharedApplication].keyWindow.rootViewController;
-    for(int i=0;i<10&&vc;i++){
+    for(int i=0;i<16&&vc;i++){
         if(vc.presentedViewController){ vc=vc.presentedViewController; continue; }
-        if([vc isKindOfClass:[UITabBarController class]]){ UIViewController *s=((UITabBarController*)vc).selectedViewController; if(s&&s!=vc){ vc=s; continue; } }
-        if([vc isKindOfClass:[UINavigationController class]]){ UIViewController *t=((UINavigationController*)vc).topViewController; if(t&&t!=vc){ vc=t; continue; } }
+        if([vc isKindOfClass:[UITabBarController class]]){
+            UIViewController *s=((UITabBarController*)vc).selectedViewController;
+            if(s&&s!=vc){ vc=s; continue; }
+        }
+        if([vc isKindOfClass:[UINavigationController class]]){
+            UIViewController *t=((UINavigationController*)vc).topViewController;
+            if(t&&t!=vc){ vc=t; continue; }
+        }
+        // 自定义容器：取最后一个可见 child（宿主主容器常见）
+        UIViewController *pick=nil;
+        for(UIViewController *c in vc.childViewControllers){ if(c.view && !c.view.hidden) pick=c; }
+        if(pick&&pick!=vc){ vc=pick; continue; }
         break;
     }
+    return vc;
+}
+static BOOL BHR43IsNearbyTop(void){
+    UIViewController *vc=BHR46TopVC();
     NSString *cn=vc?NSStringFromClass([vc class]):@"";
-    return [cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"];
+    static NSInteger sLog=0;
+    if(!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])){ if(++sLog<=5||sLog%100==0) BHLog(@"[BHRemove] v46 top not-nearby cls=%@",cn); return NO; }
+    return YES;
 }
 + (void)sweepNow {
     // 076ALBUMCITY45：离开身边页暂停一切 UI sweep/walk（只留访问/计数）
+    if(!BHSwitchEnabled(@"BHSwitch_sweep_ui")){ static NSInteger sSw=0; if(++sSw<=5) BHLog(@"[BHRemove] v46 sweep disabled by switch"); return; }
     if(!BHR43IsNearbyTop()){ static NSInteger sSkip43=0; sSkip43++; if(sSkip43<=5||sSkip43%50==0) BHLog(@"[BHRemove] v45 sweep skip not-nearby n=%ld",(long)sSkip43); return; }
     UIWindow *host = nil;
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
@@ -782,6 +799,7 @@ static void BHSweepRouteProbes(UIView *host) {
 
 + (void)walk:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 40) return;
+    if (!BHSwitchEnabled(@"BHSwitch_sweep_ui")) { static NSInteger wSw=0; if(++wSw<=5) BHLog(@"[BHRemove] v46 walk disabled by switch"); return; }
     if (!BHR43IsNearbyTop()) { static NSInteger wSkip=0; wSkip++; if(wSkip<=5||wSkip%50==0) BHLog(@"[BHRemove] v45 walk skip not-nearby n=%ld",(long)wSkip); return; }
     for (UIView *sub in view.subviews) {
         NSString *cls = NSStringFromClass([sub class]);

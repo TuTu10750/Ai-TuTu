@@ -31,6 +31,7 @@
 #define BHKeyLocalCache        @"BHSwitch_local_cache"        // 076ALBUMCITY12i：收到的媒体本地永久缓存
 #define BHKeyVirtualLocation   @"BHSwitch_virtual_location"  // 076ALBUMCITY13：虚拟定位（应用层）
 #define BHKeyFlexDebug         @"BHSwitch_flex_debug"         // REV22：FLEX 调试球（默认关，不进 BHAllKeys）
+#define BHKeySweepUI      @"BHSwitch_sweep_ui"      // EXP46 白块 sweep/walk 总开关（默认关=安全态）
 #define BHKeyLocPanelFx    @"BHSwitch_loc_panel_fx"   // EXP45 水波 displaylink 开关（默认关=安全态）
 #define BHKeyLocBarTimer   @"BHSwitch_loc_bar_timer"  // EXP45 定位条 timer 开关
 #define BHKeyFindTarget        @"BHSwitch_find_target"      // 076ALBUMCITY33：寻找目标入口（筛选球）
