@@ -298,7 +298,7 @@ static id TGParamBuilder(id self,SEL _cmd,id sort,long long off,unsigned long lo
     return r;
 }
 static IMP origPop=NULL,origDismiss=NULL,origTabSel=NULL;
-static void TGPopProbe(id self,SEL _cmd,BOOL a){ gHitPop++; if(gHitPop==1||gHitPop%5==0) BHLog(@"[BHTarget] v41 nav pop hit=%ld our=%d",(long)gHitPop,[[NSThread callStackSymbols] description].length?([[NSThread callStackSymbols] description].rangeOfString:@"BluedHush").location!=NSNotFound:0); if(origPop)((void(*)(id,SEL,BOOL))origPop)(self,_cmd,a); }
+static void TGPopProbe(id self,SEL _cmd,BOOL a){ gHitPop++; if(gHitPop==1||gHitPop%5==0){ NSString *st=[[NSThread callStackSymbols] description]; BOOL our=[st rangeOfString:@"BluedHush"].location!=NSNotFound; BHLog(@"[BHTarget] v41 nav pop hit=%ld our=%d",(long)gHitPop,our?1:0); } if(origPop)((void(*)(id,SEL,BOOL))origPop)(self,_cmd,a); }
 static void TGDismissProbe(id self,SEL _cmd,BOOL a,id c){ gHitDismiss++; if(gHitDismiss==1||gHitDismiss%5==0) BHLog(@"[BHTarget] v41 nav dismiss hit=%ld",(long)gHitDismiss); if(origDismiss)((void(*)(id,SEL,BOOL,id))origDismiss)(self,_cmd,a,c); }
 static void TGTabSelProbe(id self,SEL _cmd,id v){ gHitTabSel++; if(gHitTabSel==1||gHitTabSel%5==0) BHLog(@"[BHTarget] v41 nav tabselect hit=%ld",(long)gHitTabSel); if(origTabSel)((void(*)(id,SEL,id))origTabSel)(self,_cmd,v); }
 static void TGProbe(const char *c,const char *s,BOOL cls){ Class k=objc_getClass(c); SEL x=NSSelectorFromString([NSString stringWithUTF8String:s]); Method m=k?(cls?class_getClassMethod(k,x):class_getInstanceMethod(k,x)):NULL; BHLog(@"[BHTarget] v41 probe %s.%s class=%d exists=%d enc=%s",c,s,cls?1:0,m?1:0,m?method_getTypeEncoding(m):"-"); }
