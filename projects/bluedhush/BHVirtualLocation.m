@@ -133,7 +133,7 @@ static BOOL BVInstall(Class cls, NSString *selName, NSString *expect, IMP repl, 
 
 void BHVirtualLocationInstall(void) {
     static BOOL sDone=NO; if(sDone) return; sDone=YES;
-    BHLog(@"[BHVLoc] install begin build=076ALBUMCITY53 key=%@ hasTarget=%d target=%@",
+    BHLog(@"[BHVLoc] install begin build=076ALBUMCITY54 key=%@ hasTarget=%d target=%@",
           BHKeyVirtualLocation, (int)BHVLocHasTarget(), BHVLocTargetText());
     Class svc = NSClassFromString(@"BDLocationService");
     BVInstall(svc, @"latitude", @"@16@0:8", (IMP)bhv_latitude, (IMP *)&gBVOrigLatitude, @"vloc.latitude");
