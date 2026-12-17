@@ -248,7 +248,7 @@ static void cr_refreshUI(id self, SEL _cmd) {
 #pragma mark - 安装
 
 void BHCityRemoveInstall(void) {
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY49 cityKey=%@", BHKeyNoSameCityAd);
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY50 cityKey=%@", BHKeyNoSameCityAd);
 
     CRInstall(@"BDNearbyBViewController", @"viewDidLoad", @"v@:", (IMP)cr_viewDidLoad, (IMP *)&gCROrigViewDidLoad, @"city.viewDidLoad(early remove)");
     CRInstall(@"BDNearbyBViewController", @"viewWillAppear:", @"v@:B", (IMP)cr_willAppear, (IMP *)&gCROrigWillAppear, @"city.viewWillAppear(early remove)");
@@ -268,5 +268,5 @@ void BHCityRemoveInstall(void) {
     CRInstall(@"BDNearbyMakeFriendsController", @"switchToSubpage:", @"v@:@",
               (IMP)cr_switchToSubpage, (IMP *)&gCROrigSwitchSub, @"city.switchToSubpage(guard)");
 
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY49");
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY50");
 }
