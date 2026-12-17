@@ -296,7 +296,7 @@ static void cr_setLocalIndexTab(id self, SEL _cmd, id tab) {
 #pragma mark - 安装
 
 void BHCityRemoveInstall(void) {
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY57 cityKey=%@", BHKeyNoSameCityAd);
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY58 cityKey=%@", BHKeyNoSameCityAd);
 
     CRInstall(@"BDNearbyBViewController", @"viewDidLoad", @"v@:", (IMP)cr_viewDidLoad, (IMP *)&gCROrigViewDidLoad, @"city.viewDidLoad(early remove)");
     CRInstall(@"BDNearbyBViewController", @"viewWillAppear:", @"v@:B", (IMP)cr_willAppear, (IMP *)&gCROrigWillAppear, @"city.viewWillAppear(early remove)");
@@ -321,5 +321,5 @@ void BHCityRemoveInstall(void) {
     CRInstall(@"BDIndexPageCoversManager", @"p_showALinkFloatingLayerAds:image:extroInfo:finished:", @"v@:@@@@?", (IMP)cr_floatALink, (IMP *)&gCROrigFloatALink, @"welcome.p_showALinkFloatingLayerAds");
     CRInstall(@"BDNewFindListViewController", @"p_sameCityShow", @"B@:", (IMP)cr_sameCityShow, (IMP *)&gCROrigSameCityShow, @"city.p_sameCityShow(source)");
     CRInstall(@"BDNearbyBViewController", @"setLocalIndexTab:", @"v@:@", (IMP)cr_setLocalIndexTab, (IMP *)&gCROrigSetLocalTab, @"city.setLocalIndexTab(early remove)");
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY57");
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY58");
 }

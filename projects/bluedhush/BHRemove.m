@@ -324,11 +324,18 @@ static void BHShrinkNearbyHeader(UIView *container) {
 static BOOL BHCellHasLiveText(UIView *v,int depth){ if(!v||depth>6)return NO;
     if([v isKindOfClass:[UILabel class]]){ NSString *t=((UILabel*)v).text; if(t&&[t containsString:@"看直播"])return YES; }
     for(UIView *sv in v.subviews) if(BHCellHasLiveText(sv,depth+1))return YES; return NO; }
+// v58: nearby recommended-users banner (想要聊天…此刻在线等你say hi + avatar strip)
+static BOOL BHCellHasRecommendText(UIView *v,int depth){ if(!v||depth>8)return NO;
+    if([v isKindOfClass:[UILabel class]]){ NSString *t=((UILabel*)v).text;
+        if(t&&([t containsString:@"想要聊天"]||[t containsString:@"此刻在线"]||[t containsString:@"等你say"]||[t containsString:@"等你Say"]))return YES; }
+    for(UIView *sv in v.subviews) if(BHCellHasRecommendText(sv,depth+1))return YES; return NO; }
 + (void)handleTableCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)ip container:(UITableView *)tv {
     if (!cell) return;
     NSString *cls = NSStringFromClass([cell class]);
     if(BHSwitchEnabled(BHKeyNoNearbyAd)&&BHCellHasLiveText(cell,0)){ [self markTarget:cell group:BHGroupNearbyAd container:tv indexPath:ip];
-        static NSInteger sLive=0; if(++sLive<=5) BHLog(@"[BHRemove] v57 live card blocked cls=%@ ip=%@",cls,BHIndexKey(ip)); return; }
+        static NSInteger sLive=0; if(++sLive<=5) BHLog(@"[BHRemove] v58 live card blocked cls=%@ ip=%@",cls,BHIndexKey(ip)); return; }
+    if(BHSwitchEnabled(BHKeyNoNearbyAd)&&BHCellHasRecommendText(cell,0)){ [self markTarget:cell group:BHGroupNearbyAd container:tv indexPath:ip];
+        static NSInteger sRec=0; if(++sRec<=5) BHLog(@"[BHRemove] v58 recommend banner blocked cls=%@ ip=%@",cls,BHIndexKey(ip)); return; }
     BHGroupMask g = BHGroupNone;
     if (BHShouldRemoveClass(cls, &g)) {
         [self markTarget:cell group:g container:tv indexPath:ip];
@@ -343,6 +350,8 @@ static BOOL BHCellHasLiveText(UIView *v,int depth){ if(!v||depth>6)return NO;
 + (void)handleCollectionCell:(UICollectionViewCell *)cell indexPath:(NSIndexPath *)ip container:(UICollectionView *)cv {
     if (!cell) return;
     NSString *cls = NSStringFromClass([cell class]);
+    if(BHSwitchEnabled(BHKeyNoNearbyAd)&&BHCellHasRecommendText(cell,0)){ [self markTarget:cell group:BHGroupNearbyAd container:cv indexPath:ip];
+        static NSInteger sRecC=0; if(++sRecC<=5) BHLog(@"[BHRemove] v58 recommend banner blocked cls=%@ ip=%@",cls,BHIndexKey(ip)); return; }
     BHGroupMask g = BHGroupNone;
     if (BHShouldRemoveClass(cls, &g)) {
         [self markTarget:cell group:g container:cv indexPath:ip];
