@@ -724,6 +724,15 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 // REV20 P1（L-4）：sweepThrottled 已删除（0 调用点，didAddSubview 改走 scheduleDeferredSweep 合并调度）。
 
 + (void)sweepNow {
+    // 076ALBUMCITY42：离开身边页暂停 UI sweep（只留访问/计数），回身边恢复；白块只在身边页生效
+    {
+        UIViewController *top=[UIApplication sharedApplication].keyWindow.rootViewController;
+        while (top.presentedViewController) top=top.presentedViewController;
+        if ([top isKindOfClass:[UITabBarController class]]) top=((UITabBarController*)top).selectedViewController;
+        if ([top isKindOfClass:[UINavigationController class]]) top=((UINavigationController*)top).topViewController;
+        NSString *cn=NSStringFromClass([top class]);
+        if (!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])) { static NSInteger sSkip=0; if(++sSkip<=5) BHLog(@"[BHRemove] v42 sweep skip not-nearby top=%@",cn); return; }
+    }
     UIWindow *host = nil;
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
         if (![s isKindOfClass:[UIWindowScene class]] ||
