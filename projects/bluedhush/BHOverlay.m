@@ -621,6 +621,10 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
            @"items": @[
                @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" },
                @{ @"key": BHKeyFlexDebug, @"short": @"调试" }   // REV22：FLEX 调试球开关（默认关）
+           ] },
+        @{ @"name": @"筛选", @"full": @"筛选", @"icon": @"slider.horizontal.3",
+           @"items": @[
+               @{ @"key": BHKeyFindTarget, @"short": @"寻找目标" }   // 076ALBUMCITY33
            ] }
     ];
 }

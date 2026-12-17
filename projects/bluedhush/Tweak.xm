@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 #import "BHVLocPanel.h"
 #import "BHSecret.h"
+#import "BHTarget.h"
 
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
@@ -1564,6 +1565,7 @@ void BHPhotoHiQualityInstall(void) {
         BHVLocPanelInstall();         // 076ALBUMCITY14
         BHVLocBarInstall();           // 076ALBUMCITY14
         BHSecretInstall();            // 076ALBUMCITY31 悄悄看
+        BHTargetInstall();            // 076ALBUMCITY33 寻找目标
     });
 }
 

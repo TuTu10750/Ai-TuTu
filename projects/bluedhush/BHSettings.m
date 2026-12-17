@@ -34,7 +34,8 @@ static void BHRegisterSwitchDefaults(void) {
     // 076ALBUMCITY31：悄悄看两个开关照原版默认关（原版 defaults_pairs 32/33 均为 0）
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         BHKeyReadReceipt: @NO,
-        BHKeySecretViewAll: @NO
+        BHKeySecretViewAll: @NO,
+        BHKeyFindTarget: @NO
     }];
 
     // REV22 §1④：启动时强制关掉 FLEX 的网络监听（防止历史设置把它打开）
