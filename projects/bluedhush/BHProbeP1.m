@@ -74,7 +74,7 @@ static void BHProbeResetCounters(void) {
     gP3Calls = 0;
 }
 
-static NSString *BHProbeJoinNumbers(NSArray<NSNumber *> *a) {
+__attribute__((unused)) static NSString *BHProbeJoinNumbers(NSArray<NSNumber *> *a) {
     NSMutableArray *s = [NSMutableArray array];
     for (NSNumber *n in a) [s addObject:[n stringValue]];
     return [s componentsJoinedByString:@","];
