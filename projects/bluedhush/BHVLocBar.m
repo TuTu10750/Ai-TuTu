@@ -339,7 +339,7 @@ void BHVLocBarEnsureVisible(NSString *src){
     if(!gBar){ BHVLocBarInstall(); if(!gBar) return; }
     NSString *reason=nil,*topCls=nil;
     int vis=bhv_visibility(kw,&reason,&topCls);
-    // 076ALBUMCITY60: strict nearby-only. vis!=1 (other/uncertain/transition) hides; Nearby lifecycle fires during tab transitions and previously re-showed on chat/mine/visitor.
+    // 076ALBUMCITY61: strict nearby-only. vis!=1 (other/uncertain/transition) hides; Nearby lifecycle fires during tab transitions and previously re-showed on chat/mine/visitor.
     if(vis!=1){ if(!gBar.hidden){ gBar.hidden=YES; gBarShown=NO; BHLog(@"[BHVLoc] v50 bar hide src=%@ reason=%@ vis=%d topVC=%@",src,reason?:@"-",vis,topCls?:@"-"); } return; }
     NSMutableArray *why=[NSMutableArray array];
     if(gBar.superview!=kw) [why addObject:@"superview-nil"];
@@ -687,11 +687,12 @@ void BHVLocBarInstall(void) {
 
     // 076ALBUMCITY49：定位条周期 timer 删除（原版日志 timer=0），改事件刷新
     [gTimer invalidate]; gTimer=nil;
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarRefreshSource(@"active"); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarEnsureVisible(@"active"); }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarRefreshSource(@"background"); }];
 
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
-    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY60 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHVLocBarEnsureVisible(@"install");
+    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY61 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
