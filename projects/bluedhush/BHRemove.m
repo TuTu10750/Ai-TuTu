@@ -321,9 +321,14 @@ static void BHShrinkNearbyHeader(UIView *container) {
     BHKickRelayoutIfNeeded(container, map.count);
 }
 
+static BOOL BHCellHasLiveText(UIView *v,int depth){ if(!v||depth>6)return NO;
+    if([v isKindOfClass:[UILabel class]]){ NSString *t=((UILabel*)v).text; if(t&&[t containsString:@"看直播"])return YES; }
+    for(UIView *sv in v.subviews) if(BHCellHasLiveText(sv,depth+1))return YES; return NO; }
 + (void)handleTableCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)ip container:(UITableView *)tv {
     if (!cell) return;
     NSString *cls = NSStringFromClass([cell class]);
+    if(BHSwitchEnabled(BHKeyNoNearbyAd)&&BHCellHasLiveText(cell,0)){ [self markTarget:cell group:BHGroupNearbyAd container:tv indexPath:ip];
+        static NSInteger sLive=0; if(++sLive<=5) BHLog(@"[BHRemove] v57 live card blocked cls=%@ ip=%@",cls,BHIndexKey(ip)); return; }
     BHGroupMask g = BHGroupNone;
     if (BHShouldRemoveClass(cls, &g)) {
         [self markTarget:cell group:g container:tv indexPath:ip];
