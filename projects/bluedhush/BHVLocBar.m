@@ -335,7 +335,7 @@ void BHVLocBarReattachIfNeeded(void){
     UIWindow *kw=[UIApplication sharedApplication].keyWindow;
     if(!kw) return;
     if(!BHVLocHasTarget()) return;
-    if(!gBar){ [BHVLocBarInstall(); return; }
+    if(!gBar){ BHVLocBarInstall(); return; }
     if(gBar.superview!=kw || gBar.hidden){
         [gBar removeFromSuperview]; [kw addSubview:gBar]; gBar.hidden=NO; [kw bringSubviewToFront:gBar];
         BHLog(@"[BHVLoc] v48 bar reattach src=appear superview=%@", NSStringFromClass([gBar.superview class]));
