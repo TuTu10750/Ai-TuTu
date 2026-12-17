@@ -67,7 +67,7 @@ static void TGStep(void);
 void TGTap(void);
 static BOOL gInstalled=NO; static NSInteger gState=0,gDone=0,gLimit=0,gRow=0; static BOOL gStepBusy=NO,gPending=NO;
 static NSInteger gLikeOK=0; static UITableView *gTable=nil; static NSInteger gRows=0;
-static NSArray *gListArray=nil; static id gTplSort,*gTplSource,*gTplCondition; static NSInteger gTplScroll=0; static id gTplExclude=nil; static BOOL gTplCaptured=NO, gHooksRun=NO;
+static NSArray *gListArray=nil; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static NSInteger gTplScroll=0; static BOOL gTplCaptured=NO; static BOOL gHooksRun=NO;
 
 // ---- entry ----
 @interface TGEntry : UIView @property(nonatomic,strong)UILabel *title,*sub; @end
@@ -252,7 +252,7 @@ static void TGBlock(id self,SEL _cmd,id snd){
 static IMP origNearAppear=NULL, origSetList=NULL, origFeed=NULL;
 static void TGNearAppear(id self,SEL _cmd,BOOL animated){ BHLog(@"[BHTarget] v34 capture nearby viewDidAppear=1"); if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHTargetRefreshEntry(); }
 static void TGSetList(id self,SEL _cmd,id arr){ if([arr isKindOfClass:[NSArray class]]){ gListArray=[arr copy]; BHLog(@"[BHTarget] v34 capture listArray count=%lu",(unsigned long)gListArray.count); if(gListArray.count&&gState==1) TGStep(); } if(origSetList)((void(*)(id,SEL,id))origSetList)(self,_cmd,arr); }
-static void TGFeed(id self,SEL _cmd,id url,id params,id info,id sender,id cb){ static int once=0; if(once<3){ once++; NSArray *keys=[params isKindOfClass:[NSDictionary class]]?params.allKeys:@[]; BHLog(@"[BHTarget] v34 template captured paramKeys=%@", [keys componentsJoinedByString:@","]); gTplCaptured=YES; } if(origFeed)((void(*)(id,SEL,id,id,id,id,id))origFeed)(self,_cmd,url,params,info,sender,cb); }
+static void TGFeed(id self,SEL _cmd,id url,id params,id info,id sender,id cb){ static int once=0; if(once<3){ once++; NSArray *keys=[params isKindOfClass:[NSDictionary class]]?[(NSDictionary*)params allKeys]:@[]; BHLog(@"[BHTarget] v34 template captured paramKeys=%@", [keys componentsJoinedByString:@","]); gTplCaptured=YES; } if(origFeed)((void(*)(id,SEL,id,id,id,id,id))origFeed)(self,_cmd,url,params,info,sender,cb); }
 static void TGProbe(const char *c,const char *s,BOOL cls){ Class k=objc_getClass(c); SEL x=NSSelectorFromString([NSString stringWithUTF8String:s]); Method m=k?(cls?class_getClassMethod(k,x):class_getInstanceMethod(k,x)):NULL; BHLog(@"[BHTarget] v34 probe %s.%s class=%d exists=%d enc=%s",c,s,cls?1:0,m?1:0,m?method_getTypeEncoding(m):"-"); }
 void BHTargetInstall(void){
     if(gInstalled)return; gInstalled=YES; BHLog(@"[BHTarget] v34 install build=076ALBUMCITY34");
