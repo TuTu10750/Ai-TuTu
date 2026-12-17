@@ -600,7 +600,9 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 @implementation BHRemoveSweep
 
 + (void)install {
+    /* 076ALBUMCITY47：拆除自创周期巡检（didAddSubview/activate 通知/安装即跑），改由身边页 viewDidAppear 事件调用 sweepNow */
     static dispatch_once_t once;
+    if (1) { static BOOL logged=NO; if(!logged){ logged=YES; BHLog(@"[BHRemove] v47 periodic sweep removed (event-driven only)"); } return; }
     dispatch_once(&once, ^{
         if (!gBHSweepLogged) gBHSweepLogged = [NSMutableSet set];
         Method m = class_getInstanceMethod([UIView class], @selector(didAddSubview:));
@@ -806,12 +808,7 @@ static void BHSweepRouteProbes(UIView *host) {
         // REV16 §1.6：残留行剔除必须真跑——REV15 有函数零调用点是死代码。
         // 落点选在 walk（而不是 markTarget）：markTarget 只处理「现在是目标」的行，
         // 残留行恰恰是「已经不是目标、但缓存里还记着」的那些，只有每轮遍历才看得到。
-        if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) {
-            NSInteger purged = [BHRemove purgeResidual:sub];
-            // REV18 §1.9：purged==0 也要留一句明文，别再靠「调用路径必跑 + 0 行」推理
-            if (purged > 0) BHLog(@"[BHRemove] walk purge residual %@ = %ld", cls, (long)purged);
-            else BHLog(@"[BHRemove] walk purge residual %@ = 0 (缓存为空)", cls);
-        }
+        /* 076ALBUMCITY47：原版日志 sweep/walk 全为 0，walk purge 整段删除，只保留事件驱动的身边页 header 校验 */
         BOOL hit = BHSweepClass(cls);
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
             if ([self isNearbyNavTitle:sub]) hit = YES;
