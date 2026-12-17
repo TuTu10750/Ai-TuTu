@@ -84,9 +84,6 @@ static NSString *BHProbeJoinNumbers(NSArray<NSNumber *> *a) {
 static void BHProbePrintSummaries(void) {
     BHLog(@"[BHProbeP1] probe cellHeight summary entry=%d calls=%d matchTopFix=%d ret101=%d retOther=%d",
           gP1Entry, gP1aCalls, gP1aMatch, gP1aRet101, gP1aRetOther);
-    if(0) BHLog(@"[BHProbeP1] probe heightForRow summary entry=%d calls=%d ret101rows=%@ retOtherRows=%@",
-          gP1Entry, gP1bCalls, BHProbeJoinNumbers(gP1bRet101Rows),
-          gP1bOtherRows.count ? [gP1bOtherRows componentsJoinedByString:@","] : @"");
     BHLog(@"[BHProbeP1] probe numberOfRows summary entry=%d sec0=%ld sec1=%ld",
           gP1Entry, gP1cSec0, gP1cSec1);
     BHLog(@"[BHProbeP1] probe recommendModule summary entry=%d calls=%d ret1=%d ret0=%d",
