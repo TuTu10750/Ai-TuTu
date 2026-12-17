@@ -1,4 +1,4 @@
-//  BHTarget.m — 076ALBUMCITY50「痒了么？」寻找目标 + 自动点赞（探针版）
+//  BHTarget.m — 076ALBUMCITY51「痒了么？」寻找目标 + 自动点赞（探针版）
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
@@ -335,10 +335,23 @@ static id TGParamBuilder(id self,SEL _cmd,id sort,long long off,unsigned long lo
     double rla=[lat respondsToSelector:@selector(doubleValue)]?[lat doubleValue]:-999;
     double rln=[lon respondsToSelector:@selector(doubleValue)]?[lon doubleValue]:-999;
     BOOL match=(fabs(rla-tla)<0.01&&fabs(rln-tln)<0.01);
-    BHLog(@"[BHTarget] v50 locate builder offset=%lld latMatch=%d lngMatch=%d hasTarget=%d",off,(fabs(rla-tla)<0.01)?1:0,(fabs(rln-tln)<0.01)?1:0,BHVLocHasTarget()?1:0);
+    BHLog(@"[BHTarget] v51 locate builder offset=%lld latMatch=%d lngMatch=%d hasTarget=%d latCls=%@ lonCls=%@",off,(fabs(rla-tla)<0.01)?1:0,(fabs(rln-tln)<0.01)?1:0,BHVLocHasTarget()?1:0,lat?NSStringFromClass([lat class]):@"nil",lon?NSStringFromClass([lon class]):@"nil");
+    // EXP51: EXP50 replaced lat/lon with NSNumber even when already aligned;
+    // host builder sends -isValid to the original (string-typed) value and
+    // crashed on refresh (-[__NSCFNumber isValid]). Only rewrite on mismatch
+    // and preserve the original type; unknown/nil types pass through untouched
+    // (prime host cache already carries the virtual coordinate).
     if(BHSwitchEnabled(BHKeyVirtualLocation)&&BHVLocHasTarget()){
-        if(!match) BHLog(@"[BHTarget] v50 builder forced virtual lat/lon offset=%lld",off);
-        lat=@(tla); lon=@(tln); gBuilderAligned=YES;
+        if(match){ gBuilderAligned=YES; }
+        else{
+            id nlat=lat, nlon=lon; BOOL okLat=NO, okLon=NO;
+            if([lat isKindOfClass:[NSString class]]){ nlat=[NSString stringWithFormat:@"%.6f",tla]; okLat=YES; }
+            else if([lat isKindOfClass:[NSNumber class]]){ nlat=@(tla); okLat=YES; }
+            if([lon isKindOfClass:[NSString class]]){ nlon=[NSString stringWithFormat:@"%.6f",tln]; okLon=YES; }
+            else if([lon isKindOfClass:[NSNumber class]]){ nlon=@(tln); okLon=YES; }
+            if(okLat&&okLon){ lat=nlat; lon=nlon; gBuilderAligned=YES; BHLog(@"[BHTarget] v51 builder forced virtual lat/lon offset=%lld type-preserved=1",off); }
+            else BHLog(@"[BHTarget] v51 builder skip-force unknown lat/lon type offset=%lld okLat=%d okLon=%d",off,okLat?1:0,okLon?1:0);
+        }
     } else if(match) gBuilderAligned=YES;
     id r=origParamBuilder?((id(*)(id,SEL,id,long long,unsigned long long,id,int,id,id,BOOL,id,id,id))origParamBuilder)(self,_cmd,sort,off,batch,excl,scroll,src,cond,special,lat,lon,reqid):nil;
     if([r isKindOfClass:[NSDictionary class]]&&TGB(@"BHFindHookLocate",YES)){ NSDictionary *d=r; BOOL latk=NO,lonk=NO; for(NSString *k in d){ if([k.lowercaseString containsString:@"lat"]) latk=YES; if([k.lowercaseString containsString:@"lon"]) lonk=YES; } BHLog(@"[BHTarget] v48 locate params latKey=%d lngKey=%d keys=%lu",latk?1:0,lonk?1:0,(unsigned long)d.count); }
@@ -356,7 +369,7 @@ static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 cra
 static char gTGLogPath[1024]={0};
 static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
 void BHTargetInstall(void){
-    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v50 install build=076ALBUMCITY50");
+    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v51 install build=076ALBUMCITY51");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
     TGProbe("BDNearbyBViewController","viewDidAppear:",NO); TGProbe("BDNearbyDataAdapter","setListArray:",NO); TGProbe("URPNearbyFeedService","handleUrl:params:otherInfo:sender:callback:",NO); TGProbe("UserHTTPRequest","getUserInformationWithUID:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:",YES); TGProbe("BDNearbyListTableViewCell","setUser:",NO); TGProbe("BDNearbyDataAdapter","insertNewUerListWithModel:sortType:hasMore:",NO);
     TGProbe("BDDynamicHttpRequest","markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:",NO);
