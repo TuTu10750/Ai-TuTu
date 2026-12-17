@@ -1,4 +1,4 @@
-//  BHTarget.m — 076ALBUMCITY62「痒了么？」寻找目标 + 自动点赞（探针版）
+//  BHTarget.m — 076ALBUMCITY63「痒了么？」寻找目标 + 自动点赞（探针版）
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
@@ -12,6 +12,7 @@ extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 extern BOOL BHSwitchEnabled(NSString *key);
 extern void BHSetSwitch(NSString *key, BOOL on);
 extern void BHVLocBarEnsureVisible(NSString *src);
+extern void BHVLocBarShowInWindow(UIWindow *kw,NSString *src);
 
 static NSString *const kLimit=@"BHFindLimit", *const kInterval=@"BHFindInterval";
 static NSString *const kSkipVal=@"BHFindSkipVisitedValue", *const kSkipUnit=@"BHFindSkipVisitedUnit";
@@ -34,9 +35,23 @@ static double TGF(NSString *k,double d){ id v=[[NSUserDefaults standardUserDefau
 static BOOL TGB(NSString *k,BOOL d){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v?[[NSUserDefaults standardUserDefaults] boolForKey:k]:d; }
 static void TGSI(NSString *k,NSInteger v){ [[NSUserDefaults standardUserDefaults] setInteger:v forKey:k]; [[NSUserDefaults standardUserDefaults] synchronize]; }
 
-static UIViewController *TGTopVC(void){
+static UIWindow *TGWindow(void){
     UIWindow *kw=[UIApplication sharedApplication].keyWindow;
-    if(!kw) for(UIWindow *w in [UIApplication sharedApplication].windows) if(w.isKeyWindow){kw=w;break;}
+    if(kw&&kw.bounds.size.width>=300&&kw.bounds.size.height>=500) return kw;
+    UIWindow *best=nil;
+    for(UIScene *sc in [UIApplication sharedApplication].connectedScenes){
+        if(![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for(UIWindow *w in ((UIWindowScene*)sc).windows){
+            if(w.isKeyWindow&&w.bounds.size.width>=300&&w.bounds.size.height>=500) return w;
+            if(!best&&!w.hidden&&w.bounds.size.width>=300&&w.bounds.size.height>=500&&w.rootViewController) best=w;
+        }
+    }
+    if(best) return best;
+    for(UIWindow *w in [UIApplication sharedApplication].windows) if(!w.hidden&&w.bounds.size.width>=300&&w.bounds.size.height>=500&&w.rootViewController) return w;
+    return kw;
+}
+static UIViewController *TGTopVC(void){
+    UIWindow *kw=TGWindow();
     UIViewController *vc=kw.rootViewController;
     for(int i=0;i<20&&vc;i++){
         if([vc isKindOfClass:[UITabBarController class]]){ UIViewController *s=((UITabBarController*)vc).selectedViewController; if(s&&s!=vc){vc=s;continue;} }
@@ -48,7 +63,7 @@ static UIViewController *TGTopVC(void){
 }
 static BOOL TGIsNearby(UIViewController *vc){ if(!vc)return NO; NSString *c=NSStringFromClass([vc class]); return [c containsString:@"Nearby"]||[c containsString:@"MakeFriends"]; }
 static UIViewController *TGNearbyVC(void){
-    UIWindow *kw=[UIApplication sharedApplication].keyWindow; if(!kw)return nil;
+    UIWindow *kw=TGWindow(); if(!kw)return nil;
     UIViewController *root=kw.rootViewController; UITabBarController *tb=nil;
     if([root isKindOfClass:[UITabBarController class]]) tb=(UITabBarController*)root;
     if(!tb)return nil;
@@ -92,17 +107,21 @@ static UIView *TGFindSortBar(UIView *v,int d){
     }
     return nil;
 }
-void BHTargetRefreshEntry(void){ if(!gEntry)return; UIWindow *kw=[UIApplication sharedApplication].keyWindow; if(!kw)return; if(kw!=gHost){[gEntry removeFromSuperview]; gHost=kw; [kw addSubview:gEntry];}
-    UIViewController *nv=TGNearbyVC(); UIViewController *topVC=TGTopVC(); BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&TGIsNearby(topVC); // v50 strict: nearbyVC-in-tab is not enough (transition re-showed on other pages)
+static void TGRefreshEntryIn(UIWindow *kw,UIViewController *nv,BOOL forceShow){
+    if(!gEntry)return; if(!kw)kw=TGWindow(); if(!kw)return;
+    if(gEntry.superview!=kw){[gEntry removeFromSuperview]; gHost=kw; [kw addSubview:gEntry];}
+    UIViewController *topVC=TGTopVC();
+    BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&(forceShow||TGIsNearby(topVC)||(nv&&TGIsNearby(nv)&&(!topVC||TGIsNearby(topVC))));
     CGRect sf=CGRectZero; UIView *sort=nv?TGFindSortBar(nv.view,0):nil;
-    if(sort&&kw){ sf=[sort convertRect:sort.bounds toView:kw]; }
+    if(sort){ sf=[sort convertRect:sort.bounds toView:kw]; }
     CGFloat W=kw.bounds.size.width, top=44; if([kw respondsToSelector:@selector(safeAreaInsets)]) top=kw.safeAreaInsets.top+2;
     CGFloat x=W/2-48, y=top+56;
     if(sf.size.height>4){ x=MIN(MAX(W/2-48,sf.origin.x+8),W-104); y=sf.origin.y+sf.size.height/2-16; }
-    gEntry.frame=CGRectMake(x,y,96,32); gEntry.hidden=!show; if(show)[kw bringSubviewToFront:gEntry];
-    static NSUInteger sLog=0; if(show&&sLog<6){sLog++; BHLog(@"[BHTarget] v50 entry frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} reason=sortbar",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height);}
-    if(!show&&sLog<12){sLog++; BHLog(@"[BHTarget] v50 entry hide reason=not-nearby-or-off topVC=%@ nearbyVC=%d switch=%d",topVC?NSStringFromClass([topVC class]):@"-",nv?1:0,BHSwitchEnabled(BHKeyFindTarget)?1:0);}
+    gEntry.frame=CGRectMake(x,y,96,32); gEntry.hidden=!show; gEntry.alpha=show?1:0; if(show)[kw bringSubviewToFront:gEntry];
+    static NSUInteger sLog=0; if(show&&sLog<8){sLog++; BHLog(@"[BHTarget] v63 entry show frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} force=%d topVC=%@",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height,forceShow?1:0,topVC?NSStringFromClass([topVC class]):@"-");}
+    if(!show&&sLog<14){sLog++; BHLog(@"[BHTarget] v63 entry hide reason=not-nearby-or-off topVC=%@ nearbyVC=%d switch=%d",topVC?NSStringFromClass([topVC class]):@"-",nv?1:0,BHSwitchEnabled(BHKeyFindTarget)?1:0);}
 }
+void BHTargetRefreshEntry(void){ TGRefreshEntryIn(nil,TGNearbyVC(),NO); }
 __attribute__((unused)) static void TGTick(void){ UIViewController *t=TGTopVC(); NSString *cn=t?NSStringFromClass([t class]):@""; if(!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; } return; } BHTargetRefreshEntry(); }
 
 // ---- skip helpers ----
@@ -285,7 +304,7 @@ static void TGRippleAt(UIView *host, CGPoint pt){
         [r addAnimation:g forKey:@"tgRipple"];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [r removeFromSuperlayer]; });
     }
-    BHLog(@"[BHTarget] v62 ripple at={%.0f,%.0f} dur=1150ms reduceMotion=%d gated=0",pt.x,pt.y,UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v63 ripple at={%.0f,%.0f} dur=1150ms reduceMotion=%d gated=0",pt.x,pt.y,UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 static void TGSurfHighlight(UIView *panel){
     if(!panel) return;
@@ -316,7 +335,7 @@ static void TGSurfHighlight(UIView *panel){
     CAAnimationGroup *g=[CAAnimationGroup animation]; g.animations=@[pos,sy]; g.duration=2.6; g.removedOnCompletion=YES;
     [wave addAnimation:g forKey:@"tgSurf"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.7*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [wave removeFromSuperlayer]; });
-    BHLog(@"[BHTarget] v62 surf highlight left-top-to-right-bottom dur=2600ms panelStill=1 blue=0 reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v63 surf highlight left-top-to-right-bottom dur=2600ms panelStill=1 blue=0 reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 @implementation TGCell
 - (instancetype)initWithFrame:(CGRect)f{ if(self=[super initWithFrame:f]){ self.layer.cornerRadius=14; self.layer.cornerCurve=kCACornerCurveContinuous; self.layer.borderWidth=1; self.clipsToBounds=YES;
@@ -325,10 +344,10 @@ static void TGSurfHighlight(UIView *panel){
     _field=[[UITextField alloc] initWithFrame:CGRectMake(8,15,52,16)]; _field.font=[UIFont systemFontOfSize:12 weight:UIFontWeightBold]; _field.borderStyle=UITextBorderStyleNone; _field.backgroundColor=[UIColor clearColor]; _field.keyboardType=UIKeyboardTypeNumberPad; _field.hidden=YES; [self addSubview:_field];
     _unit=[UIButton buttonWithType:UIButtonTypeSystem]; _unit.frame=CGRectMake(62,14,30,16); _unit.titleLabel.font=[UIFont systemFontOfSize:10.5 weight:UIFontWeightBold]; _unit.hidden=YES; [_unit addTarget:self action:@selector(unitTap) forControlEvents:UIControlEventTouchUpInside]; [self addSubview:_unit];
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]]; [self style]; } return self; }
-- (void)style{ if(self.on){self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.88]; self.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.9].CGColor; UIColor *b=[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1]; self.title.textColor=b; self.sub.textColor=[b colorWithAlphaComponent:.6]; self.field.textColor=b; [self.unit setTitleColor:b forState:UIControlStateNormal];} else {self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.09]; self.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.16].CGColor; self.title.textColor=[UIColor colorWithRed:.91 green:.93 blue:.96 alpha:1]; self.sub.textColor=[UIColor colorWithWhite:1 alpha:.55]; self.field.textColor=[UIColor whiteColor]; [self.unit setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];} }
+- (void)style{ if(self.on){self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.88]; self.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.9].CGColor; UIColor *b=[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1]; self.title.textColor=b; self.sub.textColor=[b colorWithAlphaComponent:.6]; self.field.textColor=b; [self.unit setTitleColor:b forState:UIControlStateNormal];} else {self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.46]; self.layer.borderColor=[[UIColor colorWithWhite:.45 alpha:.42] CGColor]; self.title.textColor=[UIColor colorWithWhite:.13 alpha:1]; self.sub.textColor=[UIColor colorWithWhite:.34 alpha:1]; self.field.textColor=[UIColor colorWithWhite:.13 alpha:1]; [self.unit setTitleColor:[UIColor colorWithWhite:.2 alpha:1] forState:UIControlStateNormal];} }
 - (void)tap:(UITapGestureRecognizer*)g{ CGPoint pt=[g locationInView:self]; UIView *panel=self.superview; CGPoint pp=[g locationInView:panel]; TGRippleAt(panel,pp); dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.28*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGSurfHighlight(panel); });
- if((!self.field.hidden&&CGRectContainsPoint(CGRectInset(self.field.frame,-6,-6),pt))||(!self.unit.hidden&&CGRectContainsPoint(CGRectInset(self.unit.frame,-6,-6),pt))){ BHLog(@"[BHTarget] v62 card tap on field/unit ripple only, toggle ignored"); return; }
- if(self.isToggle){ self.on=!self.on; [self style]; if(self.onToggle)self.onToggle(self.on); BHLog(@"[BHTarget] v62 card toggle on=%d",self.on?1:0); } }
+ if((!self.field.hidden&&CGRectContainsPoint(CGRectInset(self.field.frame,-6,-6),pt))||(!self.unit.hidden&&CGRectContainsPoint(CGRectInset(self.unit.frame,-6,-6),pt))){ BHLog(@"[BHTarget] v63 card tap on field/unit ripple only, toggle ignored"); return; }
+ if(self.isToggle){ self.on=!self.on; [self style]; if(self.onToggle)self.onToggle(self.on); BHLog(@"[BHTarget] v63 card toggle on=%d",self.on?1:0); } }
 - (void)unitTap{ if(self.onUnit)self.onUnit(); }
 - (void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesBegan:t withEvent:e]; BHLog(@"[BHTarget] v62 press card begin still=1"); }
 - (void)touchesEnded:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesEnded:t withEvent:e]; self.transform=CGAffineTransformIdentity; }
@@ -368,10 +387,10 @@ void BHTargetPanelShow(void){
     if(gOverlay)return; UIViewController *top=TGTopVC(); UIView *host=top.view; if(!host)return; CGRect b=host.bounds;
     gOverlay=[[UIView alloc] initWithFrame:b]; gOverlay.backgroundColor=[UIColor clearColor]; gOverlay.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [host addSubview:gOverlay];
     CGFloat W=278,H=334,x=(b.size.width-W)/2,y=(b.size.height-H)/2-24; if(y<70)y=70;
-    gPanel=[[UIView alloc] initWithFrame:CGRectMake(x,y,W,H)]; gPanel.layer.cornerRadius=26; gPanel.layer.cornerCurve=kCACornerCurveContinuous; gPanel.clipsToBounds=YES; gPanel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.08]; gPanel.layer.borderWidth=1; gPanel.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.35].CGColor; gPanel.layer.shadowColor=[UIColor blackColor].CGColor; gPanel.layer.shadowOpacity=.42; gPanel.layer.shadowOffset=CGSizeMake(0,18); gPanel.layer.shadowRadius=36; [gOverlay addSubview:gPanel];
-    @try{ UIBlurEffect *be=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]; UIVisualEffectView *bl=[UIVisualEffectView.alloc initWithEffect:be]; bl.frame=gPanel.bounds; bl.alpha=.95; UIView *tint=[[UIView alloc] initWithFrame:bl.contentView.bounds]; tint.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.12]; tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [bl.contentView addSubview:tint]; bl.userInteractionEnabled=NO; bl.layer.cornerRadius=26; bl.clipsToBounds=YES; bl.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [gPanel addSubview:bl]; }@catch(NSException*e){}
+    gPanel=[[UIView alloc] initWithFrame:CGRectMake(x,y,W,H)]; gPanel.layer.cornerRadius=26; gPanel.layer.cornerCurve=kCACornerCurveContinuous; gPanel.clipsToBounds=YES; gPanel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.55]; gPanel.layer.borderWidth=1; gPanel.layer.borderColor=[[UIColor colorWithWhite:.45 alpha:.45] CGColor]; gPanel.layer.shadowColor=[UIColor blackColor].CGColor; gPanel.layer.shadowOpacity=.42; gPanel.layer.shadowOffset=CGSizeMake(0,18); gPanel.layer.shadowRadius=36; [gOverlay addSubview:gPanel];
+    @try{ UIBlurEffect *be=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialLight]; UIVisualEffectView *bl=[UIVisualEffectView.alloc initWithEffect:be]; bl.frame=gPanel.bounds; bl.alpha=.95; UIView *tint=[[UIView alloc] initWithFrame:bl.contentView.bounds]; tint.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.42]; tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [bl.contentView addSubview:tint]; bl.userInteractionEnabled=NO; bl.layer.cornerRadius=26; bl.clipsToBounds=YES; bl.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [gPanel addSubview:bl]; }@catch(NSException*e){}
     CAGradientLayer *gr=[CAGradientLayer layer]; gr.frame=gPanel.bounds; gr.colors=@[(id)[UIColor colorWithWhite:1 alpha:.20].CGColor,(id)[UIColor colorWithWhite:1 alpha:.06].CGColor,(id)[UIColor colorWithWhite:1 alpha:.14].CGColor]; gr.locations=@[@0,@.45,@1]; gr.startPoint=CGPointMake(0,0); gr.endPoint=CGPointMake(1,1); [gPanel.layer addSublayer:gr];
-    UILabel *ti=[[UILabel alloc] initWithFrame:CGRectMake(0,9,W,22)]; ti.text=@"痒了么？"; ti.font=[UIFont systemFontOfSize:15 weight:UIFontWeightHeavy]; ti.textColor=[UIColor whiteColor]; ti.textAlignment=NSTextAlignmentCenter; ti.layer.shadowColor=[UIColor whiteColor].CGColor; ti.layer.shadowOpacity=.9; ti.layer.shadowRadius=4; [gPanel addSubview:ti];
+    UILabel *ti=[[UILabel alloc] initWithFrame:CGRectMake(0,9,W,22)]; ti.text=@"痒了么？"; ti.font=[UIFont systemFontOfSize:15 weight:UIFontWeightHeavy]; ti.textColor=[UIColor colorWithWhite:.1 alpha:1]; ti.textAlignment=NSTextAlignmentCenter; ti.layer.shadowColor=[UIColor whiteColor].CGColor; ti.layer.shadowOpacity=.35; ti.layer.shadowRadius=4; [gPanel addSubview:ti];
     NSArray *titles=@[@"人数上限",@"间隔毫秒",@"跳过已访",@"跳过 🚫",@"跳过手动访",@"静默运行",@"跳过影子人",@"仅在线"],*subs=@[@"",@"",@"该时段内已访 0人",@"标记的人 · 0人",@"手动访问过 · 0人",@"关则每100人弹窗",@"分身定位",@"内上线过才访问"];
     BOOL onf[8]={YES,YES,TGB(kSkipVisitedOn,YES),YES,TGB(kSkipManual,NO),TGB(kSilent,YES),TGB(kSkipShadowOn,NO),TGB(kOnlineOn,NO)};
     NSInteger vals[8]={TGI(kLimit,100000),TGI(kInterval,1500),TGI(kSkipVal,24),0,0,0,0,TGI(kOnlineVal,30)};
@@ -385,14 +404,14 @@ void BHTargetPanelShow(void){
         c.sub.hidden=(i==0||i==1); [gPanel addSubview:c]; gCell[i]=c; if(i==2)gSubVisited=c.sub; if(i==4)gSubManual=c.sub; if(i==3){gSubSkip=c.sub; [c addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(skipLP)]];}
     }
     gLike=[[TGCell alloc] initWithFrame:CGRectMake(gx,gy+4*(ch+gapY)+2,W-2*gx,36)]; gLike.title.text=@"自动点赞"; gLike.on=TGB(kLikeOn,YES); gLike.isToggle=YES; gLike.sub.text=@"已点赞 0 · 冷却中 0"; gLike.sub.frame=CGRectMake(140,9,110,14); gLike.field.hidden=NO; gLike.field.frame=CGRectMake(58,8,26,15); gLike.field.text=[NSString stringWithFormat:@"%ld",(long)TGI(kLikeVal,1)]; gLike.unit.hidden=NO; gLike.unit.frame=CGRectMake(86,7,26,15); [gLike.unit setTitle:TGLikeUnits()[TGI(kLikeUnit,1)] forState:UIControlStateNormal]; gLike.onUnit=^{ NSInteger u=(TGI(kLikeUnit,1)+1)%2; TGSI(kLikeUnit,u); [gLike.unit setTitle:TGLikeUnits()[u] forState:UIControlStateNormal]; }; gLike.onToggle=^(BOOL o){TGSI(kLikeOn,o?1:0);}; [gPanel addSubview:gLike]; BHLog(@"[BHTarget] v60 like card frozen=0 unit=%ld interaction=enabled",(long)TGI(kLikeUnit,1)); gSubLike=gLike.sub;
-    UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem]; cancel.frame=CGRectMake(gx,H-40,(W-2*gx-8)/2,32); [cancel setTitle:@"取消" forState:UIControlStateNormal];  [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal]; cancel.titleLabel.font=[UIFont systemFontOfSize:13]; cancel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.10]; cancel.layer.cornerRadius=17; cancel.layer.borderWidth=1; cancel.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.40].CGColor; [cancel addTarget:gOverlay action:@selector(tgCancel) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:cancel];
+    UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem]; cancel.frame=CGRectMake(gx,H-40,(W-2*gx-8)/2,32); [cancel setTitle:@"取消" forState:UIControlStateNormal];  [cancel setTitleColor:[UIColor colorWithWhite:.16 alpha:1] forState:UIControlStateNormal]; cancel.titleLabel.font=[UIFont systemFontOfSize:13]; cancel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.46]; cancel.layer.cornerRadius=17; cancel.layer.borderWidth=1; cancel.layer.borderColor=[[UIColor colorWithWhite:.45 alpha:.42] CGColor]; [cancel addTarget:gOverlay action:@selector(tgCancel) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:cancel];
     UIButton *go=[UIButton buttonWithType:UIButtonTypeSystem]; go.frame=CGRectMake(gx+(W-2*gx-8)/2+8,H-40,(W-2*gx-8)/2,32); [go setTitle:@"开始" forState:UIControlStateNormal]; [go setTitleColor:[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1] forState:UIControlStateNormal]; go.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold]; go.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.92]; go.layer.cornerRadius=17; [go addTarget:gOverlay action:@selector(tgStart) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:go];
     TGCounts(); gPanel.transform=CGAffineTransformMakeScale(.86,.86); gPanel.alpha=0; [UIView animateWithDuration:.55 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.5 options:UIViewAnimationOptionCurveEaseOut animations:^{ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; } completion:nil];
-    BHLog(@"[BHTarget] v62 panel open frame={%.0f,%.0f,%.0f,%.0f} material=ultraThin+white0.12 grad=0.20/0.06/0.14",x,y,W,H);
+    BHLog(@"[BHTarget] v63 panel open frame={%.0f,%.0f,%.0f,%.0f} material=thickLight+white0.42+panel0.55 darkText=1 grad=0.20/0.06/0.14",x,y,W,H);
     BHLog(@"[BHTarget] v48 panel fx open dur=550ms");
     TGRippleAt(gPanel,CGPointMake(W/2,18));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.32*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGSurfHighlight(gPanel); });
-    BHLog(@"[BHTarget] v62 panel final exp69 278x334 ripple+surf reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v63 panel final exp69 278x334 ripple+surf reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 
 // TGCell 长按管理 / overlay 动作
@@ -414,9 +433,16 @@ extern void BHVLocBarHide(NSString *src);
 static BOOL gBuilderAligned=NO, gAutoRefreshed=NO;
 static void TGHideTop(NSString *src){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; BHLog(@"[BHTarget] v50 entry hide src=%@ reason=leave-nearby topVC=%@",src,TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); } BHVLocBarHide(src); }
 static void TGFirstScreen(NSString *src){
-    // v50: Nearby lifecycle also fires during tab transitions away; only show when current top is really Nearby.
-    if(!TGIsNearby(TGTopVC())){ TGHideTop(src); return; }
+    if(!TGIsNearby(TGTopVC())&&!TGNearbyVC()){ TGHideTop(src); return; }
     BHTargetRefreshEntry(); BHVLocBarEnsureVisible(src);
+}
+static void TGFirstScreenVC(id vc,NSString *src){
+    // v63: cold start keyWindow/rootVC may still be nil at load/willAppear (log topVC=-);
+    // nearby VC's own view.window is authoritative, show synchronously in that window.
+    UIWindow *kw=((UIViewController*)vc).view.window?:TGWindow();
+    BHLog(@"[BHTarget] v63 top show src=%@ cls=%@ window=%d",src,NSStringFromClass([vc class]),kw?1:0);
+    TGRefreshEntryIn(kw,(UIViewController*)vc,YES);
+    BHVLocBarShowInWindow(kw,src);
 }
 static void TGAutoRefreshOnce(id vc){
     if(gAutoRefreshed||gBuilderAligned) return;
@@ -431,10 +457,10 @@ static void TGAutoRefreshOnce(id vc){
         } else BHLog(@"[BHTarget] v50 auto-refresh skipped table=%d header=%@",tv?1:0,hdr?NSStringFromClass([hdr class]):@"-");
     }@catch(NSException*e){ BHLog(@"[BHTarget] v50 auto-refresh exception=%@",e.reason); }
 }
-static void TGNearAppear(id self,SEL _cmd,BOOL animated){ gHitNear++; if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHLog(@"[BHTarget] v50 nav appear cls=%@ topVC=%@",NSStringFromClass([self class]),TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); TGFirstScreen(@"appear"); if(TGIsNearby(TGTopVC())) TGAutoRefreshOnce(self); Class sw=objc_getClass("BHRemoveSweep"); SEL ss=NSSelectorFromString(@"sweepNow"); if(sw&&[sw respondsToSelector:ss]) ((void(*)(id,SEL))objc_msgSend)(sw,ss); }
+static void TGNearAppear(id self,SEL _cmd,BOOL animated){ gHitNear++; if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHLog(@"[BHTarget] v50 nav appear cls=%@ topVC=%@",NSStringFromClass([self class]),TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); TGFirstScreenVC(self,@"appear"); TGAutoRefreshOnce(self); Class sw=objc_getClass("BHRemoveSweep"); SEL ss=NSSelectorFromString(@"sweepNow"); if(sw&&[sw respondsToSelector:ss]) ((void(*)(id,SEL))objc_msgSend)(sw,ss); }
 static IMP origNearLoad=NULL,origNearWill=NULL,origNearLayout=NULL;
-static void TGNearLoad(id self,SEL _cmd){ if(origNearLoad)((void(*)(id,SEL))origNearLoad)(self,_cmd); BHLog(@"[BHTarget] v50 nav load cls=%@",NSStringFromClass([self class])); TGFirstScreen(@"load"); }
-static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); TGFirstScreen(@"willAppear"); }
+static void TGNearLoad(id self,SEL _cmd){ if(origNearLoad)((void(*)(id,SEL))origNearLoad)(self,_cmd); BHLog(@"[BHTarget] v50 nav load cls=%@",NSStringFromClass([self class])); TGFirstScreenVC(self,@"load"); }
+static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); TGFirstScreenVC(self,@"willAppear"); }
 static void TGNearLayout(id self,SEL _cmd){ if(origNearLayout)((void(*)(id,SEL))origNearLayout)(self,_cmd); TGFirstScreen(@"layout"); }
 // generic page appear log (mine/chat/home/visitor): log only, no UI action
 static NSMutableDictionary *gOrigAppear=nil;
@@ -521,7 +547,7 @@ static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 cra
 static char gTGLogPath[1024]={0};
 static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
 void BHTargetInstall(void){
-    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY62");
+    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY63");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
     TGProbe("BDNearbyBViewController","viewDidAppear:",NO); TGProbe("BDNearbyDataAdapter","setListArray:",NO); TGProbe("URPNearbyFeedService","handleUrl:params:otherInfo:sender:callback:",NO); TGProbe("UserHTTPRequest","getUserInformationWithUID:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:",YES); TGProbe("BDNearbyListTableViewCell","setUser:",NO); TGProbe("BDNearbyDataAdapter","insertNewUerListWithModel:sortType:hasMore:",NO);
     TGProbe("BDDynamicHttpRequest","markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:",NO);
@@ -556,11 +582,13 @@ void BHTargetInstall(void){
     Class pc=objc_getClass("UserHTTPRequest"); SEL ps=NSSelectorFromString(@"ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:"); Method pm=pc?class_getClassMethod(pc,ps):NULL; if(pm&&TGB(@"BHFindHookLocate",YES)){origParamBuilder=(void*)method_setImplementation(pm,(IMP)TGParamBuilder); BHLog(@"[BHTarget] v48 hook paramBuilder ok=1");}
     BHLog(@"[BHTarget] v60 like probe hook removed manual-path untouched");
     Class bc=objc_getClass("BDHomePageBlockController"); SEL bs=NSSelectorFromString(@"onBlock:"); if(bc){Method m=class_getInstanceMethod(bc,bs); if(m){origBlock=(void*)method_setImplementation(m,(IMP)TGBlock); BHLog(@"[BHTarget] v48 hook block ok=1");}}
-    gEntry=[[TGEntry alloc] initWithFrame:CGRectMake(0,0,96,32)]; UIWindow *kw=[UIApplication sharedApplication].keyWindow; if(kw){gHost=kw;[kw addSubview:gEntry];} gEntry.hidden=YES;
+    gEntry=[[TGEntry alloc] initWithFrame:CGRectMake(0,0,96,32)]; UIWindow *kw=TGWindow(); if(kw){gHost=kw;[kw addSubview:gEntry];} gEntry.hidden=YES;
     // 076ALBUMCITY49：入口周期 timer 删除，改通知事件刷新
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"active"); BHLog(@"[BHTarget] v61 top ensure src=active"); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"active"); BHLog(@"[BHTarget] v63 top ensure src=active"); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"window-key"); BHLog(@"[BHTarget] v63 top ensure src=window-key"); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UISceneDidActivateNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"scene-active"); BHLog(@"[BHTarget] v63 top ensure src=scene-active"); }];
     BHVLocPrimeHost(); BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"install");
-    dispatch_async(dispatch_get_main_queue(), ^{ BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"ctor-async"); BHLog(@"[BHTarget] v61 top ensure src=ctor-async"); }); BHLog(@"[BHTarget] v48 hooksw setUser=%d list=%d insert=%d setList=%d feed=%d nearby=%d like=%d block=%d actual=%d%d%d%d%d%d%d%d",TGB(@"BHFindHookSetUser",YES)?1:0,TGB(@"BHFindHookList",NO)?1:0,TGB(@"BHFindHookInsert",YES)?1:0,TGB(@"BHFindHookSetList",NO)?1:0,TGB(@"BHFindHookFeed",NO)?1:0,TGB(@"BHFindHookNearby",YES)?1:0,0,TGB(@"BHFindHookBlock",YES)?1:0,(origListReq?1:0),(origListLong?1:0),(origSetUser?1:0),(origInsertUser?1:0),(origSetList?1:0),(origFeed?1:0),0,(origBlock?1:0)); { NSArray *ks=@[BHKeyMsgRecall,BHKeyMsgLabel,BHKeyNoSplash,BHKeyNoNearbyAd,BHKeyNoDatingBanner,BHKeyNoCarousel,BHKeyNoNearbyListAd,BHKeyNoVisitorAd,BHKeyCleanTabbar,BHKeyLocalSVIP,BHKeyPrivilegeAll,BHKeyAlbumSave,BHKeyTouchTrail,BHKeyNoMineVip,BHKeyNoMineService,BHKeyNoCallModule,BHKeyNoSessionCallCard,BHKeyNoChatHeart,BHKeyNoOfficialAcct,BHKeyNoSameCityAd,BHKeyPrivacyAlbum,BHKeySaveNoWatermark,BHKeyScreenshotOff,BHKeyPhotoIndexFix,BHKeyPhotoSwipeFix,BHKeyHiQuality,BHKeyChatScreenshotOff,BHKeyLocalCache,BHKeyVirtualLocation,BHKeyFlexDebug,BHKeyFindTarget,BHKeyReadReceipt,BHKeySecretViewAll];
+    dispatch_async(dispatch_get_main_queue(), ^{ BHTargetRefreshEntry(); BHVLocBarEnsureVisible(@"ctor-async"); BHLog(@"[BHTarget] v63 top ensure src=ctor-async"); }); BHLog(@"[BHTarget] v48 hooksw setUser=%d list=%d insert=%d setList=%d feed=%d nearby=%d like=%d block=%d actual=%d%d%d%d%d%d%d%d",TGB(@"BHFindHookSetUser",YES)?1:0,TGB(@"BHFindHookList",NO)?1:0,TGB(@"BHFindHookInsert",YES)?1:0,TGB(@"BHFindHookSetList",NO)?1:0,TGB(@"BHFindHookFeed",NO)?1:0,TGB(@"BHFindHookNearby",YES)?1:0,0,TGB(@"BHFindHookBlock",YES)?1:0,(origListReq?1:0),(origListLong?1:0),(origSetUser?1:0),(origInsertUser?1:0),(origSetList?1:0),(origFeed?1:0),0,(origBlock?1:0)); { NSArray *ks=@[BHKeyMsgRecall,BHKeyMsgLabel,BHKeyNoSplash,BHKeyNoNearbyAd,BHKeyNoDatingBanner,BHKeyNoCarousel,BHKeyNoNearbyListAd,BHKeyNoVisitorAd,BHKeyCleanTabbar,BHKeyLocalSVIP,BHKeyPrivilegeAll,BHKeyAlbumSave,BHKeyTouchTrail,BHKeyNoMineVip,BHKeyNoMineService,BHKeyNoCallModule,BHKeyNoSessionCallCard,BHKeyNoChatHeart,BHKeyNoOfficialAcct,BHKeyNoSameCityAd,BHKeyPrivacyAlbum,BHKeySaveNoWatermark,BHKeyScreenshotOff,BHKeyPhotoIndexFix,BHKeyPhotoSwipeFix,BHKeyHiQuality,BHKeyChatScreenshotOff,BHKeyLocalCache,BHKeyVirtualLocation,BHKeyFlexDebug,BHKeyFindTarget,BHKeyReadReceipt,BHKeySecretViewAll];
       for(NSString *k in ks) BHLog(@"[BHTarget] v50 switch %@=%d",k,BHSwitchEnabled(k)?1:0); }
     BHLog(@"[BHTarget] v48 install done");
 }
