@@ -67,7 +67,7 @@ static void TGStep(void);
 void TGTap(void);
 static BOOL gInstalled=NO; static NSInteger gState=0,gDone=0,gLimit=0,gRow=0; static BOOL gStepBusy=NO,gPending=NO;
 static NSInteger gLikeOK=0; static UITableView *gTable=nil; static NSInteger gRows=0;
-static NSArray *gListArray=nil; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static NSInteger gTplScroll=0; static BOOL gTplCaptured=NO; static BOOL gHooksRun=NO;
+static NSArray *gListArray=nil; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static BOOL gTplCaptured=NO;
 
 // ---- entry ----
 @interface TGEntry : UIView @property(nonatomic,strong)UILabel *title,*sub; @end
@@ -118,7 +118,6 @@ static BOOL TGCandAt(UITableView *tv,NSInteger row,TGCand *o){ if(!tv||row<0)ret
 static NSString *TGNameAt(UITableView *tv,NSInteger row){ @try{UITableViewCell *c=[tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]]; id u=TGUserFromCell(c); NSString *n=TGStr(u,@[@"name",@"nickname"]); if(n.length)return n; UILabel *l=[c valueForKey:@"nameLabel"]; if([l isKindOfClass:[UILabel class]]&&l.text.length)return l.text;}@catch(NSException*e){} return [NSString stringWithFormat:@"USER%ld",(long)row]; }
 static BOOL TGCandFromArray(NSInteger row,TGCand *o){ if(row<0||row>=(NSInteger)gListArray.count)return NO; id u=gListArray[row]; if(!u)return NO; if([u isKindOfClass:[NSDictionary class]]){ NSDictionary *d=u; NSInteger uid=[[d[@"target_uid"] ?: d[@"uid"] ?: d[@"user_id"] description] integerValue]; if(uid<=0)return NO; o->uid=uid; o->dist=[[d[@"distance"] description] doubleValue]; o->online=[[d[@"online_state"] description] integerValue]; o->last=[[d[@"last_operate"] description] doubleValue]; return YES; } NSInteger uid=TGInt(u,@[@"target_uid",@"uid",@"user_id"],0); if(uid<=0)return NO; o->uid=uid; o->dist=TGNum(u,@[@"distance"],-1); o->online=TGInt(u,@[@"online_state"],0); o->last=TGNum(u,@[@"last_operate"],0); o->shadow=TGInt(u,@[@"is_shadow",@"is_stealth"],0)!=0; return YES; }
 static NSString *TGNameFromArray(NSInteger row){ if(row<0||row>=(NSInteger)gListArray.count)return [NSString stringWithFormat:@"USER%ld",(long)row]; id u=gListArray[row]; NSString *n=TGStr(u,@[@"name",@"nickname"]); return n.length?n:[NSString stringWithFormat:@"USER%ld",(long)row]; }
-static void TGArrayCountLog(void);
 static BOOL TGSkip(TGCand *c){ NSString *uid=[NSString stringWithFormat:@"%ld",(long)c->uid]; if(TGSkipHas(uid)){BHLog(@"[BHTarget] v34 skip block %04lx",(unsigned long)(c->uid&0xffff));return YES;}
     NSDictionary *a=TGD(kVisitedAuto); double now=[[NSDate date] timeIntervalSince1970]; double w=TGF(kSkipVal,24)*TGUnitSec(TGI(kSkipUnit,1));
     if(TGB(kSkipVisitedOn,YES)){ double t=[a[uid] doubleValue]; if(t>0&&now-t<=w){BHLog(@"[BHTarget] v34 skip visited %04lx",(unsigned long)(c->uid&0xffff));return YES;} }
