@@ -649,12 +649,10 @@ void BHVLocBarInstall(void) {
     [gRealMgr requestWhenInUseAuthorization];
     [gRealMgr startUpdatingLocation];
 
-    [gTimer invalidate];
-    gTimer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
-        if (!BHSwitchEnabled(BHKeyLocBarTimer)) { static NSInteger sBt=0; if(++sBt<=3) BHLog(@"[BHVLoc] v45 bar timer disabled"); return; }
-        bhv_tick();
-    }];
-    [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
+    // 076ALBUMCITY47：定位条周期 timer 删除（原版日志 timer=0），改事件刷新
+    [gTimer invalidate]; gTimer=nil;
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarRefreshSource(@"active"); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarRefreshSource(@"background"); }];
 
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
