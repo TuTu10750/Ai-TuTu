@@ -168,10 +168,7 @@ static CGFloat bh_table_heightRow(id self, SEL _cmd, UITableView *tv, NSIndexPat
         NSString *hk = [NSString stringWithFormat:@"%ld/%ld", (long)ip.section, (long)ip.row];
         NSInteger cnt = gR16SceneHits[hk] ? [gR16SceneHits[hk] integerValue] + 1 : 1;
         gR16SceneHits[hk] = @(cnt);
-        BHLog(@"[BHRemove] heightRow probe: ip=%@ count=%ld target=%d ret=%.1f cached=%d",
-              hk, (long)cnt, isTarget ? 1 : 0, isTarget ? 0.0 : -1.0,
-              [BHRemove isTargetIndexPath:ip container:tv] ? 1 : 0);
-        if (isTarget) {
+                if (isTarget) {
             r = 0.0;
         } else {
             r = o ? ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))o)(self, _cmd, tv, ip)
