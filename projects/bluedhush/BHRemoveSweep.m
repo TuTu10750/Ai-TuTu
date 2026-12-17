@@ -723,15 +723,20 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 
 // REV20 P1（L-4）：sweepThrottled 已删除（0 调用点，didAddSubview 改走 scheduleDeferredSweep 合并调度）。
 
+static BOOL BHR43IsNearbyTop(void){
+    UIViewController *vc=[UIApplication sharedApplication].keyWindow.rootViewController;
+    for(int i=0;i<10&&vc;i++){
+        if(vc.presentedViewController){ vc=vc.presentedViewController; continue; }
+        if([vc isKindOfClass:[UITabBarController class]]){ UIViewController *s=((UITabBarController*)vc).selectedViewController; if(s&&s!=vc){ vc=s; continue; } }
+        if([vc isKindOfClass:[UINavigationController class]]){ UIViewController *t=((UINavigationController*)vc).topViewController; if(t&&t!=vc){ vc=t; continue; } }
+        break;
+    }
+    NSString *cn=vc?NSStringFromClass([vc class]):@"";
+    return [cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"];
+}
 + (void)sweepNow {
-    // 076ALBUMCITY42：离开身边页暂停 UI sweep（只留访问/计数），回身边恢复；白块只在身边页生效
-    {
-        UIViewController *top=[UIApplication sharedApplication].keyWindow.rootViewController;
-        while (top.presentedViewController) top=top.presentedViewController;
-        if ([top isKindOfClass:[UITabBarController class]]) top=((UITabBarController*)top).selectedViewController;
-        if ([top isKindOfClass:[UINavigationController class]]) top=((UINavigationController*)top).topViewController;
-        NSString *cn=NSStringFromClass([top class]);
-        if (!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])) { static NSInteger sSkip=0; if(++sSkip<=5) BHLog(@"[BHRemove] v42 sweep skip not-nearby top=%@",cn); return; }
+    // 076ALBUMCITY43：离开身边页暂停一切 UI sweep/walk（只留访问/计数）
+    if(!BHR43IsNearbyTop()){ static NSInteger sSkip43=0; if(++sSkip43<=5) BHLog(@"[BHRemove] v43 sweep skip not-nearby"); return; }
     }
     UIWindow *host = nil;
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
@@ -778,6 +783,7 @@ static void BHSweepRouteProbes(UIView *host) {
 
 + (void)walk:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 40) return;
+    if (!BHR43IsNearbyTop()) { static NSInteger wSkip=0; if(++wSkip<=5) BHLog(@"[BHRemove] v43 walk skip not-nearby"); return; }
     for (UIView *sub in view.subviews) {
         NSString *cls = NSStringFromClass([sub class]);
         // REV16 §1.6：残留行剔除必须真跑——REV15 有函数零调用点是死代码。
