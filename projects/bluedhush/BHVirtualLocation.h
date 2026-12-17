@@ -12,6 +12,7 @@ void BHVLocGetTarget(double *lat, double *lng);
 void BHVLocSetTarget(double lat, double lng);
 void BHVLocClearTarget(void);
 NSString *BHVLocTargetText(void);
+void BHVLocPrimeHost(void);
 
 #ifdef __cplusplus
 }
