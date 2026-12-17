@@ -270,7 +270,7 @@ void BHProbeP1Install(void) {
     // P-1a 类方法（元类）：+cellHeight d16@0:8
     BHProbeInstallOne(cellCls, @"cellHeight", YES, @"d@:", (IMP)p1a_cellHeight, (IMP *)&gOrigCellHeight, @"cellHeight");
     // P-1b / P-1c / P-2r / P-3r 实例方法
-    /* 076ALBUMCITY48：原版无 heightRow 周期探针，已删装钩 */
+    /* 076ALBUMCITY49：原版无 heightRow 周期探针，已删装钩 */
     BHProbeInstallOne(topFix, @"tableView:numberOfRowsInSection:", NO, @"q@:@q",
                       (IMP)p1c_numberOfRows, (IMP *)&gOrigNumberOfRows, @"numberOfRows");
     BHProbeInstallOne(topFix, @"p_shouldShowRecommendModule", NO, @"B@:",
