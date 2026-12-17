@@ -192,8 +192,9 @@ static void bh_bd_receipt_add(id self, SEL _cmd, unsigned char st, unsigned int 
     BHLog(@"[BHSecret] v32 secret receiptq entry cls=BD sessionHash=%04x ack=%d type=%llu sw=%d%d",
           (unsigned)(sid & 0xffff), ack ? 1 : 0, (unsigned long long)type,
           BHSwitchEnabled(BHKeyReadReceipt) ? 1 : 0, BHSwitchEnabled(BHKeySecretViewAll) ? 1 : 0);
-    if (on && ack && bh_should_suppress((int)sid)) {
-        BHLog(@"[BHSecret] v32 secret receiptq suppress cls=BD sessionHash=%04x ack=1", (unsigned)(sid & 0xffff));
+    // 已读回执方向以出口为准：只要本会话处于抑制态就丢弃（主动发消息后 state 已恢复，不会拦自己的送达 ACK）
+    if (on && bh_should_suppress((int)sid)) {
+        BHLog(@"[BHSecret] v32 secret receiptq suppress cls=BD sessionHash=%04x ack=%d", (unsigned)(sid & 0xffff), ack ? 1 : 0);
         return;
     }
     if (origBDReceiptAdd)
@@ -212,8 +213,8 @@ static void bh_gjim_receipt_add(id self, SEL _cmd, unsigned char st, unsigned in
     BHLog(@"[BHSecret] v32 secret receiptq entry cls=GJ sessionHash=%04x ack=%d sw=%d%d",
           (unsigned)(sid & 0xffff), ack ? 1 : 0,
           BHSwitchEnabled(BHKeyReadReceipt) ? 1 : 0, BHSwitchEnabled(BHKeySecretViewAll) ? 1 : 0);
-    if (on && ack && bh_should_suppress((int)sid)) {
-        BHLog(@"[BHSecret] v32 secret receiptq suppress cls=GJ sessionHash=%04x ack=1", (unsigned)(sid & 0xffff));
+    if (on && bh_should_suppress((int)sid)) {
+        BHLog(@"[BHSecret] v32 secret receiptq suppress cls=GJ sessionHash=%04x ack=%d", (unsigned)(sid & 0xffff), ack ? 1 : 0);
         return;
     }
     if (origGJIMReceiptAdd)
@@ -232,8 +233,8 @@ static void bh_gjim_send_receipt(id self, SEL _cmd, unsigned char st, unsigned i
     BHLog(@"[BHSecret] v32 secret sendReceipt entry sessionHash=%04x ack=%d sw=%d%d",
           (unsigned)(sid & 0xffff), ack ? 1 : 0,
           BHSwitchEnabled(BHKeyReadReceipt) ? 1 : 0, BHSwitchEnabled(BHKeySecretViewAll) ? 1 : 0);
-    if (on && ack && bh_should_suppress((int)sid)) {
-        BHLog(@"[BHSecret] v32 secret sendReceipt suppress sessionHash=%04x ack=1", (unsigned)(sid & 0xffff));
+    if (on && bh_should_suppress((int)sid)) {
+        BHLog(@"[BHSecret] v32 secret sendReceipt suppress sessionHash=%04x ack=%d", (unsigned)(sid & 0xffff), ack ? 1 : 0);
         return;
     }
     if (origGJIMSendReceipt)
