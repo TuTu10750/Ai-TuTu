@@ -102,7 +102,7 @@ void BHTargetRefreshEntry(void){ if(!gEntry)return; UIWindow *kw=[UIApplication 
     static NSUInteger sLog=0; if(show&&sLog<6){sLog++; BHLog(@"[BHTarget] v46 entry frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} reason=sortbar",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height);}
     if(!show&&sLog<12){sLog++; BHLog(@"[BHTarget] v46 entry hide reason=not-nearby-or-off");}
 }
-static void TGTick(void){ BHTargetRefreshEntry(); }
+static void TGTick(void){ UIViewController *t=TGTopVC(); NSString *cn=t?NSStringFromClass([t class]):@""; if(!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; } return; } BHTargetRefreshEntry(); }
 
 // ---- skip helpers ----
 static BOOL TGSkipHas(NSString *uid){ if(!uid.length)return NO; for(NSDictionary *d in TGA(kSkipList)) if([[d[@"uid"] description] isEqualToString:uid])return YES; return NO; }
