@@ -67,7 +67,7 @@ static void cr_initData(id self, SEL _cmd) {
     if (!BHSwitchEnabled(BHKeyNoSameCityAd)) return;
     SEL rm = NSSelectorFromString(@"p_removeSameCityFromLocalIndexTab");
     if (![self respondsToSelector:rm]) {
-        if (gCR_initN < 3) BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 initData: method absent");
+        if (gCR_initN < 3) BHLog(@"[BHCityRemove] samecity v49 initData: method absent");
         return;
     }
     // 与宿主自己的调用点同一阶段（还在建页，没上屏）
@@ -75,7 +75,7 @@ static void cr_initData(id self, SEL _cmd) {
         ((void (*)(id, SEL))objc_msgSend)(self, rm);
         gCR_initN++;
         if (gCR_initN <= 5) {
-            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 initData early-remove n=%lu", gCR_initN);
+            BHLog(@"[BHCityRemove] samecity v49 initData early-remove n=%lu", gCR_initN);
         }
     } @catch (__unused NSException *e) {}
 }
@@ -96,7 +96,7 @@ static void cr_tryRemove(id self, const char *where) {
         ((void (*)(id, SEL))objc_msgSend)(self, rm);
         gCR_earlyN++;
         if (gCR_earlyN <= 6) {
-            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 early-remove@%s n=%lu", where, gCR_earlyN);
+            BHLog(@"[BHCityRemove] samecity v49 early-remove@%s n=%lu", where, gCR_earlyN);
         }
     } @catch (__unused NSException *e) {}
 }
@@ -107,6 +107,20 @@ static void cr_viewDidLoad(id self, SEL _cmd) {
     cr_hideCityViewsInstall((UIView *)self, "viewDidLoad");
 }
 
+static void (*gCROrigWillAppear)(id, SEL, BOOL) = NULL;
+static void (*gCROrigLayout)(id, SEL) = NULL;
+static void cr_willAppear(id self, SEL _cmd, BOOL a) {
+    if (gCROrigWillAppear) gCROrigWillAppear(self, _cmd, a);
+    BHLog(@"[BHCityRemove] samecity v49 hit hook=viewWillAppear switch=%d action=remove+hide", BHSwitchEnabled(BHKeyNoSameCityAd)?1:0);
+    cr_tryRemove(self, "viewWillAppear");
+    cr_hideCityViewsInstall((UIView *)self, "viewWillAppear");
+}
+static void cr_layout(id self, SEL _cmd) {
+    if (gCROrigLayout) gCROrigLayout(self, _cmd);
+    static unsigned long sN=0; if(++sN<=3) BHLog(@"[BHCityRemove] samecity v49 hit hook=viewDidLayoutSubviews switch=%d action=remove+hide n=%lu", BHSwitchEnabled(BHKeyNoSameCityAd)?1:0, sN);
+    cr_tryRemove(self, "viewDidLayoutSubviews");
+    cr_hideCityViewsInstall((UIView *)self, "viewDidLayoutSubviews");
+}
 static void cr_initUI(id self, SEL _cmd) {
     if (gCROrigInitUI) gCROrigInitUI(self, _cmd);
     cr_tryRemove(self, "p_initUI");
@@ -129,9 +143,13 @@ static void cr_hideCityViews(UIView *root, int depth) {
                 NSString *t = ((UILabel *)v).text;
                 if (t.length && [t containsString:@"同城"]) hit = YES;
             }
+            if (!hit && [v isKindOfClass:[UIButton class]]) {
+                NSString *t = ((UIButton *)v).currentTitle ?: ((UIButton *)v).titleLabel.text;
+                if (t.length && [t containsString:@"同城"]) hit = YES;
+            }
             if (hit && !v.hidden) {
                 v.hidden = YES;
-                BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 hide-view cls=%@", cn);
+                BHLog(@"[BHCityRemove] v60 samecity hide-view cls=%@ where=nav-or-view", cn);
             }
         } @catch (__unused NSException *e) {}
         cr_hideCityViews(v, depth + 1);
@@ -146,6 +164,27 @@ static void cr_hideCityViewsInstall(UIView *self, const char *where) {
         if ([self respondsToSelector:hs]) header = ((id (*)(id, SEL))objc_msgSend)(self, hs);
         if (header) cr_hideCityViews(header, 0);
         cr_hideCityViews(self, 0);
+        // EXP59: same-city tab lives in navigationItem.titleView (BDNewNavigationTitleView),
+        // outside VC.view subtree; previous hide scan missed it and it hung on first screen.
+        if ([self isKindOfClass:[UIViewController class]]) {
+            UIViewController *vc = (UIViewController *)self;
+            if (vc.navigationItem.titleView) cr_hideCityViews(vc.navigationItem.titleView, 0);
+            if (vc.navigationController.navigationBar) cr_hideCityViews(vc.navigationController.navigationBar, 0);
+            // Hide the second tab button in the nearby title view (city tab next to 交友).
+            UIView *tv = vc.navigationItem.titleView;
+            if (tv && [NSStringFromClass([tv class]) containsString:@"BDNewNavigationTitleView"]) {
+                NSMutableArray *btns=[NSMutableArray array];
+                NSMutableArray *stack=[NSMutableArray arrayWithObject:tv];
+                while(stack.count){ UIView *v=[stack lastObject]; [stack removeLastObject];
+                    if([v isKindOfClass:[UIButton class]] && v!=tv) [btns addObject:v];
+                    for(UIView *sv in v.subviews)[stack addObject:sv]; }
+                [btns sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b){
+                    CGRect fa=[a convertRect:a.bounds toView:tv], fb=[b convertRect:b.bounds toView:tv];
+                    return fa.origin.x<fb.origin.x?NSOrderedAscending:(fa.origin.x>fb.origin.x?NSOrderedDescending:NSOrderedSame); }];
+                if(btns.count>=2){ UIView *cityBtn=btns[1]; if(!cityBtn.hidden){ cityBtn.hidden=YES;
+                    BHLog(@"[BHCityRemove] v60 samecity title-tab hidden btns=%lu frame=%@",(unsigned long)btns.count,NSStringFromCGRect(cityBtn.frame)); } }
+            }
+        }
     } @catch (__unused NSException *e) {}
 }
 
@@ -163,7 +202,7 @@ static BOOL cr_gestureShouldBegin(id self, SEL _cmd, UIGestureRecognizer *g) {
             if ([g isKindOfClass:[UIPanGestureRecognizer class]] && g == sv.panGestureRecognizer) {
                 gCR_gestN++;
                 if (gCR_gestN <= 10 || (gCR_gestN % 60) == 0) {
-                    BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 gesture blocked n=%lu", gCR_gestN);
+                    BHLog(@"[BHCityRemove] samecity v49 gesture blocked n=%lu", gCR_gestN);
                 }
                 return NO;
             }
@@ -181,7 +220,7 @@ static unsigned long gCR_offN = 0;
 static CGPoint cr_clamp(CGPoint p) {
     gCR_offN++;
     if (gCR_offN <= 10 || (gCR_offN % 120) == 0) {
-        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 offset x=%.1f->0 n=%lu", p.x, gCR_offN);
+        BHLog(@"[BHCityRemove] samecity v49 offset x=%.1f->0 n=%lu", p.x, gCR_offN);
     }
     return CGPointMake(0.0, p.y);
 }
@@ -202,7 +241,7 @@ static void (*gCROrigSwitchSub)(id, SEL, id) = NULL;
 
 static void cr_switchToSubpage(id self, SEL _cmd, id sender) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
-        BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 switchToSubpage blocked cls=%@", NSStringFromClass([self class]));
+        BHLog(@"[BHCityRemove] samecity v49 switchToSubpage blocked cls=%@", NSStringFromClass([self class]));
         return;
     }
     if (gCROrigSwitchSub) gCROrigSwitchSub(self, _cmd, sender);
@@ -217,7 +256,7 @@ static void cr_removeSameCity(id self, SEL _cmd) {
     if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
         gCR_removeN++;
         if (gCR_removeN <= 20 || (gCR_removeN % 60) == 0) {
-            BHLog(@"[BHCityRemove] samecity tag=076ALBUMCITY10 remove n=%lu cls=%@",
+            BHLog(@"[BHCityRemove] samecity v49 remove n=%lu cls=%@",
                   gCR_removeN, NSStringFromClass([self class]));
         }
     }
@@ -231,12 +270,122 @@ static void cr_refreshUI(id self, SEL _cmd) {
     cr_hideCityViewsInstall((UIView *)self, "refreshUI");
 }
 
+
+#pragma mark - EXP56 呼唤欢迎浮层 + 同城源头
+// Evidence: screenshot WKCompositingView full-screen H5 (欢迎来到/用呼唤/立即体验+20%曝光);
+// host BDIndexPageCoversManager showFloatingLayerAfterNearbyPageShown (B@:) is the nearby-page
+// floating-layer entry (original Purify hooks it + p_showFloatingLayerAds:); blocking here keeps
+// top bar/entry from being covered/hidden behind the presented web layer.
+static BOOL (*gCROrigFloatAfter)(id, SEL) = NULL;
+static BOOL cr_floatAfter(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyNoNearbyAd)) {
+        BHLog(@"[BHCityRemove] v60 welcome floating blocked hook=showFloatingLayerAfterNearbyPageShown");
+        return NO;
+    }
+    return gCROrigFloatAfter ? gCROrigFloatAfter(self, _cmd) : NO;
+}
+static void (*gCROrigFloatAds)(id, SEL, id, id, id) = NULL;
+static void cr_floatAds(id self, SEL _cmd, id model, id image, id finished) {
+    if (BHSwitchEnabled(BHKeyNoNearbyAd)) {
+        BHLog(@"[BHCityRemove] v60 welcome floating blocked hook=p_showFloatingLayerAds modelCls=%@", model?NSStringFromClass([model class]):@"-");
+        if (finished) { void (^fin)(void) = finished; fin(); }
+        return;
+    }
+    if (gCROrigFloatAds) gCROrigFloatAds(self, _cmd, model, image, finished);
+}
+static void (*gCROrigFloatALink)(id, SEL, id, id, id, id) = NULL;
+static void cr_floatALink(id self, SEL _cmd, id model, id image, id extro, id finished) {
+    if (BHSwitchEnabled(BHKeyNoNearbyAd)) {
+        BHLog(@"[BHCityRemove] v60 welcome floating blocked hook=p_showALinkFloatingLayerAds modelCls=%@", model?NSStringFromClass([model class]):@"-");
+        if (finished) { void (^fin)(void) = finished; fin(); }
+        return;
+    }
+    if (gCROrigFloatALink) gCROrigFloatALink(self, _cmd, model, image, extro, finished);
+}
+// Same-city source: BDNewFindListViewController p_sameCityShow (B@:) decides city tab visibility.
+// EXP59 source: host p_initData reads +[BDABTestManager ABTest_SameCityMoveToDiscoveryExperiment];
+// true -> host itself calls p_removeSameCityFromLocalIndexTab during page construction.
+static BOOL (*gCROrigSameCityAB)(id, SEL) = NULL;
+static BOOL cr_sameCityAB(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        static unsigned long sN=0; if(++sN<=5) BHLog(@"[BHCityRemove] v60 samecity AB forced=1 n=%lu", sN);
+        return YES;
+    }
+    return gCROrigSameCityAB ? gCROrigSameCityAB(self, _cmd) : NO;
+}
+static BOOL (*gCROrigSameCityShow)(id, SEL) = NULL;
+static BOOL cr_sameCityShow(id self, SEL _cmd) {
+    if (BHSwitchEnabled(BHKeyNoSameCityAd)) {
+        static unsigned long sN=0; if(++sN<=5) BHLog(@"[BHCityRemove] v60 samecity source blocked hook=p_sameCityShow n=%lu", sN);
+        return NO;
+    }
+    return gCROrigSameCityShow ? gCROrigSameCityShow(self, _cmd) : NO;
+}
+// v60 source: same-city dynamic page must never join nearby tabs (original: never appears at launch).
+// Evidence: BDNearbyDynamicPageViewController (same-city dynamic, _light) + BDNearbyBViewController
+// p_addChildViewControllers / dynamicIndex / localIndexTab (class table). EXP59 hooks installed
+// 1.5s after ctor, host had already built the page (initData/viewDidLoad hits=0, only layout).
+static void (*gCROrigAddChild)(id, SEL, id) = NULL;
+static void cr_addChild(id self, SEL _cmd, id child) {
+    NSString *cn = child ? NSStringFromClass([child class]) : @"-";
+    if (BHSwitchEnabled(BHKeyNoSameCityAd) && [cn isEqualToString:@"BDNearbyDynamicPageViewController"]) {
+        BHLog(@"[BHCityRemove] v60 samecity child blocked cls=%@ parent=%@", cn, NSStringFromClass([self class]));
+        return;
+    }
+    if (gCROrigAddChild) gCROrigAddChild(self, _cmd, child);
+}
+static void cr_purgeDynamicChild(id self, const char *where) {
+    if (!BHSwitchEnabled(BHKeyNoSameCityAd) || ![self isKindOfClass:[UIViewController class]]) return;
+    @try {
+        for (UIViewController *ch in [((UIViewController *)self).childViewControllers copy]) {
+            if ([NSStringFromClass([ch class]) isEqualToString:@"BDNearbyDynamicPageViewController"]) {
+                [ch willMoveToParentViewController:nil];
+                [ch.view removeFromSuperview];
+                [ch removeFromParentViewController];
+                BHLog(@"[BHCityRemove] v60 samecity child purged where=%s", where);
+            }
+        }
+    } @catch (__unused NSException *e) {}
+}
+static void (*gCROrigAddChildren)(id, SEL) = NULL;
+static void cr_addChildren(id self, SEL _cmd) {
+    if (gCROrigAddChildren) gCROrigAddChildren(self, _cmd);
+    cr_purgeDynamicChild(self, "p_addChildViewControllers");
+    cr_tryRemove(self, "p_addChildViewControllers");
+    BHLog(@"[BHCityRemove] v60 samecity addChildren done children=%lu", (unsigned long)((UIViewController *)self).childViewControllers.count);
+}
+static void (*gCROrigSetLocalTab)(id, SEL, id) = NULL;
+static void cr_setLocalIndexTab(id self, SEL _cmd, id tab) {
+    id useTab = tab;
+    if (BHSwitchEnabled(BHKeyNoSameCityAd) && [tab isKindOfClass:[NSArray class]]) {
+        NSMutableArray *keep = [NSMutableArray array];
+        for (id e in tab) {
+            NSString *desc = [e description] ?: @"";
+            BOOL city = [desc containsString:@"同城"] || [desc containsString:@"SameCity"] || [desc containsString:@"BDNearbyDynamicPage"];
+            BHLog(@"[BHCityRemove] v60 samecity localIndexTab entry cls=%@ city=%d", NSStringFromClass([e class]), city?1:0);
+            if (!city) [keep addObject:e];
+        }
+        if (keep.count != ((NSArray *)tab).count) {
+            BHLog(@"[BHCityRemove] v60 samecity localIndexTab filtered %lu->%lu", (unsigned long)((NSArray *)tab).count, (unsigned long)keep.count);
+            useTab = keep;
+        }
+    }
+    if (gCROrigSetLocalTab) gCROrigSetLocalTab(self, _cmd, useTab);
+    cr_tryRemove(self, "setLocalIndexTab");
+    cr_hideCityViewsInstall((UIView *)self, "setLocalIndexTab");
+}
+
 #pragma mark - 安装
 
 void BHCityRemoveInstall(void) {
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY10 cityKey=%@", BHKeyNoSameCityAd);
+    static BOOL sInstalled = NO;
+    if (sInstalled) { BHLog(@"[BHCityRemove] v60 install skipped already-installed"); return; }
+    sInstalled = YES;
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY62 cityKey=%@", BHKeyNoSameCityAd);
 
     CRInstall(@"BDNearbyBViewController", @"viewDidLoad", @"v@:", (IMP)cr_viewDidLoad, (IMP *)&gCROrigViewDidLoad, @"city.viewDidLoad(early remove)");
+    CRInstall(@"BDNearbyBViewController", @"viewWillAppear:", @"v@:B", (IMP)cr_willAppear, (IMP *)&gCROrigWillAppear, @"city.viewWillAppear(early remove)");
+    CRInstall(@"BDNearbyBViewController", @"viewDidLayoutSubviews", @"v@:", (IMP)cr_layout, (IMP *)&gCROrigLayout, @"city.viewDidLayoutSubviews(early remove)");
     CRInstall(@"BDNearbyBViewController", @"p_initUI", @"v@:", (IMP)cr_initUI, (IMP *)&gCROrigInitUI, @"city.p_initUI(early remove)");
     CRInstall(@"BDNearbyBViewController", @"p_initData", @"v@:", (IMP)cr_initData, (IMP *)&gCROrigInitData, @"city.p_initData(early remove)");
     CRInstall(@"BDNearbyBViewController", @"p_removeSameCityFromLocalIndexTab", @"v@:",
@@ -252,5 +401,23 @@ void BHCityRemoveInstall(void) {
     CRInstall(@"BDNearbyMakeFriendsController", @"switchToSubpage:", @"v@:@",
               (IMP)cr_switchToSubpage, (IMP *)&gCROrigSwitchSub, @"city.switchToSubpage(guard)");
 
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY10");
+    CRInstall(@"BDIndexPageCoversManager", @"showFloatingLayerAfterNearbyPageShown", @"B@:", (IMP)cr_floatAfter, (IMP *)&gCROrigFloatAfter, @"welcome.showFloatingLayerAfterNearbyPageShown");
+    CRInstall(@"BDIndexPageCoversManager", @"p_showFloatingLayerAds:image:finished:", @"v@:@@@?", (IMP)cr_floatAds, (IMP *)&gCROrigFloatAds, @"welcome.p_showFloatingLayerAds");
+    CRInstall(@"BDIndexPageCoversManager", @"p_showALinkFloatingLayerAds:image:extroInfo:finished:", @"v@:@@@@?", (IMP)cr_floatALink, (IMP *)&gCROrigFloatALink, @"welcome.p_showALinkFloatingLayerAds");
+    { Class abCls=NSClassFromString(@"BDABTestManager"); SEL abSel=NSSelectorFromString(@"ABTest_SameCityMoveToDiscoveryExperiment");
+      Method abM=abCls?class_getClassMethod(abCls,abSel):NULL;
+      if(abM){ gCROrigSameCityAB=(BOOL(*)(id,SEL))method_getImplementation(abM); method_setImplementation(abM,(IMP)cr_sameCityAB);
+        BHLog(@"[BHCityRemove] install city.ABTest_SameCityMoveToDiscoveryExperiment installed=1"); }
+      else BHLog(@"[BHCityRemove] install city.ABTest_SameCityMoveToDiscoveryExperiment installed=0"); }
+    CRInstall(@"BDNewFindListViewController", @"p_sameCityShow", @"B@:", (IMP)cr_sameCityShow, (IMP *)&gCROrigSameCityShow, @"city.p_sameCityShow(source)");
+    CRInstall(@"BDNearbyBViewController", @"setLocalIndexTab:", @"v@:@", (IMP)cr_setLocalIndexTab, (IMP *)&gCROrigSetLocalTab, @"city.setLocalIndexTab(early remove)");
+    CRInstall(@"BDNearbyBViewController", @"p_addChildViewControllers", @"v@:", (IMP)cr_addChildren, (IMP *)&gCROrigAddChildren, @"city.p_addChildViewControllers(source)");
+    { // subclass-only override of addChildViewController: (class_addMethod, never touch UIViewController)
+      Class bc = NSClassFromString(@"BDNearbyBViewController"); SEL ac = NSSelectorFromString(@"addChildViewController:");
+      Method sup = bc ? class_getInstanceMethod([UIViewController class], ac) : NULL;
+      if (bc && sup) { gCROrigAddChild = (void (*)(id, SEL, id))method_getImplementation(sup);
+        BOOL added = class_addMethod(bc, ac, (IMP)cr_addChild, method_getTypeEncoding(sup));
+        BHLog(@"[BHCityRemove] install city.addChildViewController(source) added=%d", added?1:0); }
+      else BHLog(@"[BHCityRemove] install city.addChildViewController(source) added=0"); }
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY62");
 }
