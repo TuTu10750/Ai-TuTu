@@ -119,7 +119,7 @@ static double p1a_cellHeight(id self, SEL _cmd) {
 
 // ===== P-1b：BDNearbyTopFixView tableView:heightForRowAtIndexPath:（d32@0:8@16@24）=====
 static double (*gOrigHeightForRow)(id, SEL, UITableView *, NSIndexPath *) = NULL;
-static double p1b_heightForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+__attribute__((unused)) static double p1b_heightForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
     double r = gOrigHeightForRow ? gOrigHeightForRow(self, _cmd, tv, ip) : -1.0;
     @try {
         long sec = ip ? (long)ip.section : -1;
