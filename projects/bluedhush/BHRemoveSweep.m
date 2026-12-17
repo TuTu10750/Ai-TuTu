@@ -735,8 +735,8 @@ static BOOL BHR43IsNearbyTop(void){
     return [cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"];
 }
 + (void)sweepNow {
-    // 076ALBUMCITY44：离开身边页暂停一切 UI sweep/walk（只留访问/计数）
-    if(!BHR43IsNearbyTop()){ static NSInteger sSkip43=0; if(++sSkip43<=5) BHLog(@"[BHRemove] v43 sweep skip not-nearby"); return; }
+    // 076ALBUMCITY45：离开身边页暂停一切 UI sweep/walk（只留访问/计数）
+    if(!BHR43IsNearbyTop()){ static NSInteger sSkip43=0; sSkip43++; if(sSkip43<=5||sSkip43%50==0) BHLog(@"[BHRemove] v45 sweep skip not-nearby n=%ld",(long)sSkip43); return; }
     UIWindow *host = nil;
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
         if (![s isKindOfClass:[UIWindowScene class]] ||
@@ -782,7 +782,7 @@ static void BHSweepRouteProbes(UIView *host) {
 
 + (void)walk:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 40) return;
-    if (!BHR43IsNearbyTop()) { static NSInteger wSkip=0; if(++wSkip<=5) BHLog(@"[BHRemove] v43 walk skip not-nearby"); return; }
+    if (!BHR43IsNearbyTop()) { static NSInteger wSkip=0; wSkip++; if(wSkip<=5||wSkip%50==0) BHLog(@"[BHRemove] v45 walk skip not-nearby n=%ld",(long)wSkip); return; }
     for (UIView *sub in view.subviews) {
         NSString *cls = NSStringFromClass([sub class]);
         // REV16 §1.6：残留行剔除必须真跑——REV15 有函数零调用点是死代码。

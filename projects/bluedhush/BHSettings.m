@@ -35,7 +35,9 @@ static void BHRegisterSwitchDefaults(void) {
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         BHKeyReadReceipt: @NO,
         BHKeySecretViewAll: @NO,
-        BHKeyFindTarget: @NO
+        BHKeyFindTarget: @NO,
+        BHKeyLocPanelFx: @NO,
+        BHKeyLocBarTimer: @YES
     }];
 
     // REV22 §1④：启动时强制关掉 FLEX 的网络监听（防止历史设置把它打开）

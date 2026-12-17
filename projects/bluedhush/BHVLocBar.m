@@ -51,7 +51,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         self.layer.cornerRadius = 0;
         self.userInteractionEnabled = YES;
 
-        // 076ALBUMCITY44 §2：开=绿点+光晕脉冲 / 关=灰点收缩
+        // 076ALBUMCITY45 §2：开=绿点+光晕脉冲 / 关=灰点收缩
         _halo = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
         _halo.backgroundColor = [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:0.22];
         _halo.layer.cornerRadius = 9;
@@ -221,7 +221,7 @@ static UIWindow *bhv_keyWindow(void) {
 static BHVLocBarView *gBar = nil;
 static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
-// 076ALBUMCITY44 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
+// 076ALBUMCITY45 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
 // 坐标只允许在反地理返回前临时兜底，成功后必须立即回写。
 static NSString *gVirtualAddr = nil;
 static NSInteger gGeoRetry = 0;
@@ -282,7 +282,7 @@ static CGFloat gRefW = 0, gRefTop = 0;
 
 static BHVLocBarHelper *gHelper = nil;
 
-//  076ALBUMCITY44 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
+//  076ALBUMCITY45 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
 static void bhv_setBarAddr(NSString *addr, NSString *src) {
     BHVLocBarRefreshSource(src);
     return;
@@ -467,7 +467,7 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
     return 2;
 }
 
-//  076ALBUMCITY44 §2：bar 状态的**单一数据源**。
+//  076ALBUMCITY45 §2：bar 状态的**单一数据源**。
 //  开关值（BHSwitch_virtual_location 持久值）是唯一真相：
 //    on  → 第一行「虚拟定位开」+ 绿点 + 第二行虚拟地址
 //    off → 第一行「虚拟定位关」+ 灰点 + 第二行真实实时地址
@@ -651,12 +651,13 @@ void BHVLocBarInstall(void) {
 
     [gTimer invalidate];
     gTimer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) {
+        if (!BHSwitchEnabled(BHKeyLocBarTimer)) { static NSInteger sBt=0; if(++sBt<=3) BHLog(@"[BHVLoc] v45 bar timer disabled"); return; }
         bhv_tick();
     }];
     [[NSRunLoop mainRunLoop] addTimer:gTimer forMode:NSRunLoopCommonModes];
 
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
-    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY44 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY45 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
