@@ -132,7 +132,9 @@ static void TGStep(void){
         NSInteger iv=TGI(kInterval,1500); if(iv<500)iv=500;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(iv/1000.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGPop(); TGStep(); });
     });
-}#pragma mark - panel
+}
+
+#pragma mark - panel
 @interface TGCell : UIView
 @property(nonatomic,strong) UILabel *title,*sub; @property(nonatomic,strong) UITextField *field; @property(nonatomic,strong) UIButton *unit;
 @property(nonatomic,assign) BOOL on,isToggle; @property(nonatomic,copy) void(^onUnit)(void); @property(nonatomic,copy) void(^onToggle)(BOOL);
