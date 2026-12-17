@@ -303,6 +303,7 @@ static id TGParamBuilder(id self,SEL _cmd,id sort,long long off,unsigned long lo
     if([r isKindOfClass:[NSDictionary class]]&&TGB(@"BHFindHookLocate",YES)){ NSDictionary *d=r; BOOL latk=NO,lonk=NO; for(NSString *k in d){ if([k.lowercaseString containsString:@"lat"]) latk=YES; if([k.lowercaseString containsString:@"lon"]) lonk=YES; } BHLog(@"[BHTarget] v39 locate params latKey=%d lngKey=%d keys=%lu",latk?1:0,lonk?1:0,(unsigned long)d.count); }
     return r;
 }
+static IMP origVisitorAppear=NULL, origHomeLoad=NULL;
 static NSInteger gHitVisitor=0,gHitHome=0;
 static void TGVisitorAppear(id self,SEL _cmd,BOOL a){ gHitVisitor++; if(gHitVisitor==1||gHitVisitor%5==0) BHLog(@"[BHTarget] v39 visitor appear hit=%ld",(long)gHitVisitor); if(origVisitorAppear)((void(*)(id,SEL,BOOL))origVisitorAppear)(self,_cmd,a); }
 static void TGHomeLoad(id self,SEL _cmd){ gHitHome++; if(gHitHome==1||gHitHome%5==0) BHLog(@"[BHTarget] v39 home vc load hit=%ld",(long)gHitHome); if(origHomeLoad)((void(*)(id,SEL))origHomeLoad)(self,_cmd); }
