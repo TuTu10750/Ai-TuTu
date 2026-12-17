@@ -118,7 +118,7 @@ static double p1a_cellHeight(id self, SEL _cmd) {
 }
 
 // ===== P-1b：BDNearbyTopFixView tableView:heightForRowAtIndexPath:（d32@0:8@16@24）=====
-static double (*gOrigHeightForRow)(id, SEL, UITableView *, NSIndexPath *) = NULL;
+__attribute__((unused)) static double (*gOrigHeightForRow)(id, SEL, UITableView *, NSIndexPath *) = NULL;
 
 // ===== P-1c：BDNearbyTopFixView tableView:numberOfRowsInSection:（q32@0:8@16q24）=====
 static NSInteger (*gOrigNumberOfRows)(id, SEL, UITableView *, NSInteger) = NULL;
