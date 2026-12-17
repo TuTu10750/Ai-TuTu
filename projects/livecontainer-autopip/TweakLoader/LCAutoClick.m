@@ -1117,9 +1117,10 @@ static BOOL LCImageMostlyBlack(UIImage *image) {
     BOOL wasHidden = overlay.hidden;
     overlay.hidden = YES;
     UIImage *image = [self snapshotWindow:window afterUpdates:NO];
-    for (int attempt = 1; attempt <= 3 && LCImageMostlyBlack(image); attempt++) {
+    for (int attempt = 1; attempt <= 2 && LCImageMostlyBlack(image); attempt++) {
         LCAutoClickLog(@"capture black, retry #%d afterScreenUpdates=YES", attempt);
-        if (attempt > 1) usleep(80000);   // 等一帧渲染再截
+        image = nil;                      // 先释放上一张，压住内存峰值
+        usleep(70000);                    // 等一帧渲染再截
         image = [self snapshotWindow:window afterUpdates:YES];
     }
     overlay.hidden = wasHidden;
@@ -1489,6 +1490,7 @@ static CGRect LCRegionROI(NSString *region) {
 }
 
 - (void)processFindNode:(NSMutableDictionary *)node image:(UIImage *)image window:(UIWindow *)win {
+    @autoreleasepool {
     NSInteger currentOrder = [node[@"order"] integerValue];
     NSArray *allNodes = self.tree[@"nodes"];
     NSMutableArray *cands = [NSMutableArray array];
@@ -1657,8 +1659,8 @@ static CGRect LCRegionROI(NSString *region) {
                     [self.rootVC showPanel:[NSString stringWithFormat:@"命中 %ld %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"] ?: @""]];
                 }
             } else [self.rootVC showPanel:@"命中·点不动"];
-            self.scanBackoff = 0.35;
-            self.nextScanAt = CACurrentMediaTime() + 0.35;
+            self.scanBackoff = 0.5;
+            self.nextScanAt = CACurrentMediaTime() + 0.5;
             double wait = ([bestNode[@"wait"] doubleValue] ?: 1.5) + [bestNode[@"linkWait"] doubleValue];
             [self scheduleNext:[self nextIdForNode:bestNode] after:wait];
             LCAutoClickLog(@"tree skip->step%ld %@ hit %@", (long)[bestNode[@"order"] integerValue], bestNode[@"title"], best[@"text"]);
@@ -1687,7 +1689,11 @@ static CGRect LCRegionROI(NSString *region) {
             }
         }
     });
+    self.lastImage = nil;   // 识别完立刻释放截图，压内存
+    }
+
 }
+
 - (void)testNode:(NSString *)nodeId {
     NSMutableDictionary *node = nodeId.length ? [self nodeById:nodeId] : nil;
     UIWindow *win = [self targetWindow];
