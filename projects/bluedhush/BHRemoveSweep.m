@@ -737,7 +737,6 @@ static BOOL BHR43IsNearbyTop(void){
 + (void)sweepNow {
     // 076ALBUMCITY43：离开身边页暂停一切 UI sweep/walk（只留访问/计数）
     if(!BHR43IsNearbyTop()){ static NSInteger sSkip43=0; if(++sSkip43<=5) BHLog(@"[BHRemove] v43 sweep skip not-nearby"); return; }
-    }
     UIWindow *host = nil;
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
         if (![s isKindOfClass:[UIWindowScene class]] ||
