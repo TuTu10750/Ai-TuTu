@@ -278,14 +278,17 @@ static void TGListLong(id self,SEL _cmd,id sort,unsigned long long style,long lo
     id okb=^(id r){ dispatch_async(dispatch_get_main_queue(),^{ TGParseUsers(r); }); if(ok)((void(^)(id))ok)(r); };
     if(origListLong)((void(*)(id,SEL,id,unsigned long long,long long,unsigned long long,id,int,id,id,id,id,id,id,id))origListLong)(self,_cmd,sort,style,off,batch,excl,scroll,src,cond,lat,lon,reqid,okb,bad);
 }
+static BOOL TGValidObj(id o){ uintptr_t p=(uintptr_t)o; return p>0x10000 && (p%8)==0; }
 static IMP origSetUser=NULL, origInsertUser=NULL;
 static void TGSetUser(id self,SEL _cmd,id user){
-    gHitSetUser++; if(gHitSetUser==1||gHitSetUser%10==0) BHLog(@"[BHTarget] v44 setUser hit=%ld modelCls=%@",(long)gHitSetUser,user?NSStringFromClass([user class]):@"-");
+    if(!TGValidObj(user)){ static NSInteger sBad=0; if(++sBad<=5) BHLog(@"[BHTarget] v44 setUser skip invalid ptr=%d",(int)(uintptr_t)user); if(origSetUser)((void(*)(id,SEL,id))origSetUser)(self,_cmd,user); return; }
+    gHitSetUser++; if(gHitSetUser==1||gHitSetUser%10==0) BHLog(@"[BHTarget] v44 setUser hit=%ld modelCls=%@",(long)gHitSetUser,NSStringFromClass([user class]));
     TGAddUser(user);
     if(origSetUser)((void(*)(id,SEL,id))origSetUser)(self,_cmd,user);
 }
 static void TGInsertUser(id self,SEL _cmd,id model,id sortType,BOOL hasMore){
-    BHLog(@"[BHTarget] v44 insertUser modelCls=%@ keyCount=%ld",model?NSStringFromClass([model class]):@"-",(long)([model isKindOfClass:[NSDictionary class]]?[(NSDictionary*)model count]:0));
+    if(!TGValidObj(model)){ static NSInteger sBad2=0; if(++sBad2<=5) BHLog(@"[BHTarget] v44 insertUser skip invalid ptr=%d",(int)(uintptr_t)model); if(origInsertUser)((void(*)(id,SEL,id,id,BOOL))origInsertUser)(self,_cmd,model,sortType,hasMore); return; }
+    BHLog(@"[BHTarget] v44 insertUser modelCls=%@ keyCount=%ld",NSStringFromClass([model class]),(long)([model isKindOfClass:[NSDictionary class]]?[(NSDictionary*)model count]:0));
     if(origInsertUser)((void(*)(id,SEL,id,id,BOOL))origInsertUser)(self,_cmd,model,sortType,hasMore);
 }
 static IMP origParamBuilder=NULL;
@@ -299,7 +302,7 @@ static id TGParamBuilder(id self,SEL _cmd,id sort,long long off,unsigned long lo
     return r;
 }
 static IMP origPop=NULL,origDismiss=NULL,origTabSel=NULL;
-static void TGPopProbe(id self,SEL _cmd,BOOL a){ gHitPop++; NSString *before=@""; if([self isKindOfClass:[UINavigationController class]]){ UIViewController *t=((UINavigationController*)self).topViewController; before=NSStringFromClass([t class]); } NSString *st=[[NSThread callStackSymbols] description]; NSInteger our=0; NSString *ourFirst=@""; for(NSString *ln in [st componentsSeparatedByString:@"\n"]) if([ln rangeOfString:@"BluedHush"].location!=NSNotFound){ our++; if(!ourFirst.length) ourFirst=ln; } BHLog(@"[BHTarget] v44 nav pop hit=%ld ourFrames=%ld topBefore=%@",(long)gHitPop,(long)our,before); if(origPop)((void(*)(id,SEL,BOOL))origPop)(self,_cmd,a); }
+static void TGPopProbe(id self,SEL _cmd,BOOL a){ gHitPop++; NSString *before=@""; if([self isKindOfClass:[UINavigationController class]]){ UIViewController *t=((UINavigationController*)self).topViewController; if(t) before=NSStringFromClass([t class]); } NSString *st=[[NSThread callStackSymbols] description]; NSInteger our=0; NSString *ourFirst=@""; for(NSString *ln in [st componentsSeparatedByString:@"\n"]) if([ln rangeOfString:@"BluedHush"].location!=NSNotFound){ our++; if(!ourFirst.length) ourFirst=ln; } BHLog(@"[BHTarget] v44 nav pop hit=%ld ourFrames=%ld topBefore=%@",(long)gHitPop,(long)our,before); if(origPop)((void(*)(id,SEL,BOOL))origPop)(self,_cmd,a); }
 static void TGDismissProbe(id self,SEL _cmd,BOOL a,id c){ gHitDismiss++; if(gHitDismiss==1||gHitDismiss%5==0) BHLog(@"[BHTarget] v44 nav dismiss hit=%ld",(long)gHitDismiss); if(origDismiss)((void(*)(id,SEL,BOOL,id))origDismiss)(self,_cmd,a,c); }
 static void TGTabSelProbe(id self,SEL _cmd,id v){ gHitTabSel++; if(gHitTabSel==1||gHitTabSel%5==0) BHLog(@"[BHTarget] v44 nav tabselect hit=%ld",(long)gHitTabSel); if(origTabSel)((void(*)(id,SEL,id))origTabSel)(self,_cmd,v); }
 static void TGProbe(const char *c,const char *s,BOOL cls){ Class k=objc_getClass(c); SEL x=NSSelectorFromString([NSString stringWithUTF8String:s]); Method m=k?(cls?class_getClassMethod(k,x):class_getInstanceMethod(k,x)):NULL; BHLog(@"[BHTarget] v44 probe %s.%s class=%d exists=%d enc=%s",c,s,cls?1:0,m?1:0,m?method_getTypeEncoding(m):"-"); }
