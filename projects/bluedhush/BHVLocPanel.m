@@ -462,7 +462,6 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 - (void)splashAt:(CGPoint)p { [self rippleAt:p rings:4]; }
 
 - (void)startIfNeeded {
-    if (!BHSwitchEnabled(BHKeyLocPanelFx)) { static NSInteger sFx=0; if(++sFx<=3) BHLog(@"[BHVLoc] v45 panel fx disabled by switch"); return; }
     if (_link) return;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(step)];
     [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];

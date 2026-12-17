@@ -36,7 +36,6 @@ static void BHRegisterSwitchDefaults(void) {
         BHKeyReadReceipt: @NO,
         BHKeySecretViewAll: @NO,
         BHKeyFindTarget: @NO,
-        BHKeyLocPanelFx: @NO,
         BHKeyLocBarTimer: @YES
     }];
 
