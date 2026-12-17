@@ -51,7 +51,7 @@ extern void BHSetSwitch(NSString *key, BOOL on);
         self.layer.cornerRadius = 0;
         self.userInteractionEnabled = YES;
 
-        // 076ALBUMCITY47 §2：开=绿点+光晕脉冲 / 关=灰点收缩
+        // 076ALBUMCITY48 §2：开=绿点+光晕脉冲 / 关=灰点收缩
         _halo = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 18, 18)];
         _halo.backgroundColor = [UIColor colorWithRed:0.13 green:0.77 blue:0.37 alpha:0.22];
         _halo.layer.cornerRadius = 9;
@@ -221,7 +221,7 @@ static UIWindow *bhv_keyWindow(void) {
 static BHVLocBarView *gBar = nil;
 static NSTimer *gTimer = nil;
 static NSString *gRealAddr = nil;
-// 076ALBUMCITY47 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
+// 076ALBUMCITY48 §2：虚拟地址（反地理得到的地址文字）——bar 第二行永远优先用它，
 // 坐标只允许在反地理返回前临时兜底，成功后必须立即回写。
 static NSString *gVirtualAddr = nil;
 static NSInteger gGeoRetry = 0;
@@ -282,7 +282,7 @@ static CGFloat gRefW = 0, gRefTop = 0;
 
 static BHVLocBarHelper *gHelper = nil;
 
-//  076ALBUMCITY47 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
+//  076ALBUMCITY48 §2：bar 文案**单一写入入口**——除本函数外任何地方不许直接写 bar 文字。
 static void bhv_setBarAddr(NSString *addr, NSString *src) {
     BHVLocBarRefreshSource(src);
     return;
@@ -331,6 +331,16 @@ void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src) {
     bhv_geocodeForBar(src ?: @"confirm");
 }
 
+void BHVLocBarReattachIfNeeded(void){
+    UIWindow *kw=[UIApplication sharedApplication].keyWindow;
+    if(!kw) return;
+    if(!BHVLocHasTarget()) return;
+    if(!gBar){ [BHVLocBarInstall(); return; }
+    if(gBar.superview!=kw || gBar.hidden){
+        [gBar removeFromSuperview]; [kw addSubview:gBar]; gBar.hidden=NO; [kw bringSubviewToFront:gBar];
+        BHLog(@"[BHVLoc] v48 bar reattach src=appear superview=%@", NSStringFromClass([gBar.superview class]));
+    }
+}
 void BHVLocBarRefresh(void) {
     BHVLocBarRefreshSource(@"refresh");
 }
@@ -467,7 +477,7 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
     return 2;
 }
 
-//  076ALBUMCITY47 §2：bar 状态的**单一数据源**。
+//  076ALBUMCITY48 §2：bar 状态的**单一数据源**。
 //  开关值（BHSwitch_virtual_location 持久值）是唯一真相：
 //    on  → 第一行「虚拟定位开」+ 绿点 + 第二行虚拟地址
 //    off → 第一行「虚拟定位关」+ 灰点 + 第二行真实实时地址
@@ -649,13 +659,13 @@ void BHVLocBarInstall(void) {
     [gRealMgr requestWhenInUseAuthorization];
     [gRealMgr startUpdatingLocation];
 
-    // 076ALBUMCITY47：定位条周期 timer 删除（原版日志 timer=0），改事件刷新
+    // 076ALBUMCITY48：定位条周期 timer 删除（原版日志 timer=0），改事件刷新
     [gTimer invalidate]; gTimer=nil;
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarRefreshSource(@"active"); }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHVLocBarRefreshSource(@"background"); }];
 
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
-    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY47 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY48 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }

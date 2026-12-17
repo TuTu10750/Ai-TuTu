@@ -109,13 +109,13 @@ static void bhv_add(NSString *key, double lat, double lng, NSString *name, NSStr
 
 #pragma mark - 环境判断
 
-// 076ALBUMCITY47 §2.3/§2.4：**本插件自有动效不门控**。
+// 076ALBUMCITY48 §2.3/§2.4：**本插件自有动效不门控**。
 //   真机 Arue 常开「减弱动态效果」（reduceMotion=1），前几轮把它当"预期降级"，效果全 0。
 //   任务书明确：效果照做，最多缩短时长，不许关。所以这里恒返回 YES（开启），
 //   而真实 reduceMotion 值仍会打进日志，便于核对环境。
 
 static BOOL bhv_reduceMotion(void) {
-    // 076ALBUMCITY47 §5：门控结果必须能证明（不许静默把水面/动效关掉）
+    // 076ALBUMCITY48 §5：门控结果必须能证明（不许静默把水面/动效关掉）
     static BOOL logged = NO;
     BOOL r = UIAccessibilityIsReduceMotionEnabled();
     if (!logged) {
@@ -130,7 +130,7 @@ static BOOL bhv_reduceMotion(void) {
 //  动态取 UIGlassEffect（编译 SDK 16.5 没有该符号，绝不硬链接）：
 //    clear 优先 → regular 兜底 → UIBlurEffect material → 半透明 tint
 //  M-001：玻璃在内容之下、userInteractionEnabled=NO、alpha=1、圆角加自身 layer、不加祖先 clipsToBounds。
-// 076ALBUMCITY47 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
+// 076ALBUMCITY48 §4：玻璃可用性判定（先判定，再决定走哪条，不再反射挑方法）
 //   判定依据（全部打日志）：宿主 Info.plist UIDesignRequiresCompatibility、主程序 SDK 版本、
 //                          Reduce Transparency、Reduce Motion
 //   结论：宿主 Blued 是旧 SDK 构建 → 真玻璃会被系统画成不透明填充（EXP21 真机 log 证明
@@ -230,7 +230,7 @@ static UIView *bhv_makeGlass(CGFloat radius, NSString **modeOut) {
         BHLog(@"[BHVLoc] v30 glass route=real-failed -> fallback");
     }
 
-    // ── 路线 B：微透折射（076ALBUMCITY47 §2）
+    // ── 路线 B：微透折射（076ALBUMCITY48 §2）
     //  EXP28 白板根因：SystemThickMaterialLight + 白 tint 0.55 两层叠加 → 不透明白板。
     //  EXP29：ultraThinMaterialLight 模糊层 alpha=0.62（隐约透出后面列表轮廓）
     //        + 白色渐变 0.30 / 0.10 / 0.20（bhvTintGrad）
@@ -424,7 +424,7 @@ typedef NS_ENUM(NSInteger, BHVSubKind) {
 }
 
 - (void)rippleAt:(CGPoint)p rings:(int)rings {
-    // 076ALBUMCITY47 §4：纯透明水波纹——白高光边 + 淡灰影边，无蓝、无水滴造型
+    // 076ALBUMCITY48 §4：纯透明水波纹——白高光边 + 淡灰影边，无蓝、无水滴造型
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     if (w < 2 || h < 2) return;
     int n = rings > 0 ? rings : 3;
@@ -897,7 +897,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
 @property (nonatomic, assign) NSInteger segIndex;
 @property (nonatomic, assign) BOOL searchOpen;
 
-// ---- 076ALBUMCITY47 子卡（面板内浮层，不用独立 VC，避免跨类声明）----
+// ---- 076ALBUMCITY48 子卡（面板内浮层，不用独立 VC，避免跨类声明）----
 @property (nonatomic, strong) UIView *subCard;
 @property (nonatomic, assign) BHVSubKind subKind;
 @property (nonatomic, strong) UITableView *subTable;
@@ -907,9 +907,9 @@ static NSString *bhv_subKindName(BHVSubKind k) {
 @property (nonatomic, strong) UISearchBar *subSearch;
 @property (nonatomic, strong) UIView *subArrow;
 @property (nonatomic, assign) CGPoint subAnchor;
-// ---- 076ALBUMCITY47 子卡水波 ----
+// ---- 076ALBUMCITY48 子卡水波 ----
 @property (nonatomic, strong) BHVWaterView *subWater;
-// ---- 076ALBUMCITY47 地图选址放大悬浮卡（复用主面板 self.map）----
+// ---- 076ALBUMCITY48 地图选址放大悬浮卡（复用主面板 self.map）----
 @property (nonatomic, strong) UIView *bigOverlay;
 @property (nonatomic, strong) UIView *bigMapBox;
 @property (nonatomic, strong) UILabel *bigAddrLabel;
@@ -945,7 +945,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    // 076ALBUMCITY47 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
+    // 076ALBUMCITY48 §5：EXP21 定义了 playEnter 却没有任何调用点 → 从灵动岛掉落从未发生
     [self playEnter];
 }
 
@@ -1092,7 +1092,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
     lp.minimumPressDuration = 0.35;
     [self.map addGestureRecognizer:lp];
 
-    // ── 076ALBUMCITY47 §5：地图右下放大图标键（只要图标，无文字）
+    // ── 076ALBUMCITY48 §5：地图右下放大图标键（只要图标，无文字）
     UIButton *expBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     expBtn.tag = 1005;
     expBtn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.92];
@@ -1258,7 +1258,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
     for (UIView *v in self.card.subviews) {
         if (v.tag >= 9000 && v.tag <= 9002) v.frame = self.card.bounds;   // 色散环 + 白内高光
     }
-    // 076ALBUMCITY47：清透层里的对角反射渐变跟随卡片尺寸
+    // 076ALBUMCITY48：清透层里的对角反射渐变跟随卡片尺寸
     for (CALayer *l in self.glassWrap.layer.sublayers) {
         if ([l.name isEqualToString:@"bhvReflect"] || [l.name isEqualToString:@"bhvTintGrad"])
             l.frame = self.glassWrap.bounds;
@@ -1313,13 +1313,13 @@ static NSString *bhv_subKindName(BHVSubKind k) {
 
 #pragma mark 动效（§3）
 
-#pragma mark - 076ALBUMCITY47 子卡浮层
+#pragma mark - 076ALBUMCITY48 子卡浮层
 
 //  形态照 reference/exp25-subcard/*.svg：332 宽 / 圆角 38 / 清透层 white 0.05 /
 //  标题 18 Bold 左 + ✕ 玻璃圆钮右 / 输入框与按钮玻璃胶囊 / 列表项玻璃胶囊。
 //  主面板退后 scale .955 alpha .38；子卡 translateY 26→0 + scale .92→1 弹簧。
 - (void)openSubCard:(BHVSubKind)kind {
-    //  076ALBUMCITY47 §2：气泡宽 252、圆角 24、内边距 12；标题 14 / 正文 12 / 副文 9.5 /
+    //  076ALBUMCITY48 §2：气泡宽 252、圆角 24、内边距 12；标题 14 / 正文 12 / 副文 9.5 /
     //  按钮 12.5 / 关闭键 26；高度按内容收紧（列表最多 5 行滚动）。
     if (self.subCard) {
         if (self.subWater) { [self.subWater stopAll]; self.subWater = nil; }
@@ -1670,7 +1670,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.frame = f;
     [b setTitle:title forState:UIControlStateNormal];
-    // 076ALBUMCITY47 §4：一点蓝不要 —— 确认/取消都用深灰字 + 透明玻璃胶囊
+    // 076ALBUMCITY48 §4：一点蓝不要 —— 确认/取消都用深灰字 + 透明玻璃胶囊
     [b setTitleColor:blue ? [UIColor colorWithWhite:0.14 alpha:1] : [UIColor colorWithWhite:0.35 alpha:1]
             forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:blue ? UIFontWeightBold : UIFontWeightMedium];
@@ -1768,7 +1768,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
     CGPoint mpc = [self.map convertPoint:CGPointMake(CGRectGetMidX(self.map.bounds), CGRectGetMidY(self.map.bounds)) toView:self.card];
     [self rippleAt:mpc at:@"tap" rings:4];
     BHLog(@"[BHVLoc] v30 apply coord lat=%.6f lng=%.6f name=%@", lat, lng, name ?: @"-");
-    //  076ALBUMCITY47 §2：设点后立即让 bar 反地理回写地址（单一入口）
+    //  076ALBUMCITY48 §2：设点后立即让 bar 反地理回写地址（单一入口）
     extern void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src);
     BHVLocBarSetVirtualAddr(lat, lng, @"confirm");
 }
@@ -1873,7 +1873,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
 - (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
 
 - (void)playEnter {
-    //  076ALBUMCITY47 §2：单条动画、从 presentation 值接续、终态 identity + 定版 frame；
+    //  076ALBUMCITY48 §2：单条动画、从 presentation 值接续、终态 identity + 定版 frame；
     //  reduceMotion 照打但效果照做。
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     BHLog(@"[BHVLoc] v30 entrance start reduceMotion=%d", bhv_reduceMotion() ? 1 : 0);
@@ -1922,7 +1922,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
 }
 
 - (void)playExit:(void (^)(void))done {
-    //  076ALBUMCITY47 §2：反向 alpha→0、scale→0.94，0.35s，从当前 presentation 值接续，结束才 dismiss。
+    //  076ALBUMCITY48 §2：反向 alpha→0、scale→0.94，0.35s，从当前 presentation 值接续，结束才 dismiss。
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     [self stopWaterAndClear];
     [self.card.layer removeAllAnimations];
@@ -2188,7 +2188,7 @@ static NSString *bhv_subKindName(BHVSubKind k) {
     });
 }
 
-#pragma mark - 076ALBUMCITY47 地图放大键 → 地图选址放大悬浮卡（复用 self.map）
+#pragma mark - 076ALBUMCITY48 地图放大键 → 地图选址放大悬浮卡（复用 self.map）
 
 - (void)expandTapped {
     [self hitLog:@"mapExpand"];
@@ -2775,7 +2775,7 @@ void BHVLocPanelShow(void) {
         [top dismissViewControllerAnimated:NO completion:nil];
     }
     BHVLocPanelVC *vc = [[BHVLocPanelVC alloc] init];
-    // 076ALBUMCITY47 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
+    // 076ALBUMCITY48 §2.1.4：glassMode 不许在 present 之后立刻读（那时 viewDidLoad 可能还没跑完，
     //  EXP22 就是这样把 "?"/"none" 当成结果打出去的）。结果统一在 completion 里打。
     [top presentViewController:vc animated:NO completion:^{
         BHLog(@"[BHVLoc] v30 panel present ok=1 topVC=%@ glass=%@",
@@ -2785,6 +2785,6 @@ void BHVLocPanelShow(void) {
 }
 
 void BHVLocPanelInstall(void) {
-    BHLog(@"[BHVLoc] v30 panel install build=076ALBUMCITY47 hasTarget=%d target=%@",
+    BHLog(@"[BHVLoc] v30 panel install build=076ALBUMCITY48 hasTarget=%d target=%@",
           (int)BHVLocHasTarget(), BHVLocTargetText());
 }

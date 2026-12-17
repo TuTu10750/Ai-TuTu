@@ -84,7 +84,7 @@ static NSString *BHProbeJoinNumbers(NSArray<NSNumber *> *a) {
 static void BHProbePrintSummaries(void) {
     BHLog(@"[BHProbeP1] probe cellHeight summary entry=%d calls=%d matchTopFix=%d ret101=%d retOther=%d",
           gP1Entry, gP1aCalls, gP1aMatch, gP1aRet101, gP1aRetOther);
-    BHLog(@"[BHProbeP1] probe heightForRow summary entry=%d calls=%d ret101rows=%@ retOtherRows=%@",
+    if(0) BHLog(@"[BHProbeP1] probe heightForRow summary entry=%d calls=%d ret101rows=%@ retOtherRows=%@",
           gP1Entry, gP1bCalls, BHProbeJoinNumbers(gP1bRet101Rows),
           gP1bOtherRows.count ? [gP1bOtherRows componentsJoinedByString:@","] : @"");
     BHLog(@"[BHProbeP1] probe numberOfRows summary entry=%d sec0=%ld sec1=%ld",
@@ -119,25 +119,6 @@ static double p1a_cellHeight(id self, SEL _cmd) {
 
 // ===== P-1b：BDNearbyTopFixView tableView:heightForRowAtIndexPath:（d32@0:8@16@24）=====
 static double (*gOrigHeightForRow)(id, SEL, UITableView *, NSIndexPath *) = NULL;
-__attribute__((unused)) static double p1b_heightForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
-    double r = gOrigHeightForRow ? gOrigHeightForRow(self, _cmd, tv, ip) : -1.0;
-    @try {
-        long sec = ip ? (long)ip.section : -1;
-        long row = ip ? (long)ip.row : -1;
-        long mc = -1;
-        if ([self respondsToSelector:@selector(nearbySceneMatchingModelArray)]) {
-            @try {
-                id arr = [self valueForKey:@"nearbySceneMatchingModelArray"];   // KVC 直取，禁 performSelector
-                if ([arr isKindOfClass:[NSArray class]]) mc = (long)[arr count];
-            } @catch (__unused NSException *e) {}
-        }
-        BHLog(@"[BHProbeP1] probe heightForRow sec=%ld row=%ld ret=%.1f modelCount=%ld", sec, row, r, mc);
-        gP1bCalls++;
-        if (fabs(r - 101.0) < 0.01) [gP1bRet101Rows addObject:@(row)];
-        else [gP1bOtherRows addObject:[NSString stringWithFormat:@"%ld:%.1f", row, r]];
-    } @catch (__unused NSException *e) {}
-    return r;   // 铁律 ⑲：原样返回
-}
 
 // ===== P-1c：BDNearbyTopFixView tableView:numberOfRowsInSection:（q32@0:8@16q24）=====
 static NSInteger (*gOrigNumberOfRows)(id, SEL, UITableView *, NSInteger) = NULL;
@@ -292,7 +273,7 @@ void BHProbeP1Install(void) {
     // P-1a 类方法（元类）：+cellHeight d16@0:8
     BHProbeInstallOne(cellCls, @"cellHeight", YES, @"d@:", (IMP)p1a_cellHeight, (IMP *)&gOrigCellHeight, @"cellHeight");
     // P-1b / P-1c / P-2r / P-3r 实例方法
-    /* 076ALBUMCITY47：原版无 heightRow 周期探针，已删装钩 */
+    /* 076ALBUMCITY48：原版无 heightRow 周期探针，已删装钩 */
     BHProbeInstallOne(topFix, @"tableView:numberOfRowsInSection:", NO, @"q@:@q",
                       (IMP)p1c_numberOfRows, (IMP *)&gOrigNumberOfRows, @"numberOfRows");
     BHProbeInstallOne(topFix, @"p_shouldShowRecommendModule", NO, @"B@:",

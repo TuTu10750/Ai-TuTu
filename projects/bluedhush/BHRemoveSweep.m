@@ -600,7 +600,7 @@ static BOOL BHSweepKeyboardHeart(UIView *v) {
 @implementation BHRemoveSweep
 
 + (void)install {
-    /* 076ALBUMCITY47：拆除自创周期巡检（didAddSubview/activate 通知/安装即跑），改由身边页 viewDidAppear 事件调用 sweepNow */
+    /* 076ALBUMCITY48：拆除自创周期巡检（didAddSubview/activate 通知/安装即跑），改由身边页 viewDidAppear 事件调用 sweepNow */
     static dispatch_once_t once;
     if (1) { static BOOL logged=NO; if(!logged){ logged=YES; BHLog(@"[BHRemove] v47 periodic sweep removed (event-driven only)"); } return; }
     dispatch_once(&once, ^{
@@ -754,7 +754,6 @@ static BOOL BHR43IsNearbyTop(void){
 }
 + (void)sweepNow {
     // 076ALBUMCITY45：离开身边页暂停一切 UI sweep/walk（只留访问/计数）
-    if(!BHSwitchEnabled(@"BHSwitch_sweep_ui")){ static NSInteger sSw=0; if(++sSw<=5) BHLog(@"[BHRemove] v46 sweep disabled by switch"); return; }
     if(!BHR43IsNearbyTop()){ static NSInteger sSkip43=0; sSkip43++; if(sSkip43<=5||sSkip43%50==0) BHLog(@"[BHRemove] v45 sweep skip not-nearby n=%ld",(long)sSkip43); return; }
     UIWindow *host = nil;
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
@@ -801,14 +800,13 @@ static void BHSweepRouteProbes(UIView *host) {
 
 + (void)walk:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 40) return;
-    if (!BHSwitchEnabled(@"BHSwitch_sweep_ui")) { static NSInteger wSw=0; if(++wSw<=5) BHLog(@"[BHRemove] v46 walk disabled by switch"); return; }
     if (!BHR43IsNearbyTop()) { static NSInteger wSkip=0; wSkip++; if(wSkip<=5||wSkip%50==0) BHLog(@"[BHRemove] v45 walk skip not-nearby n=%ld",(long)wSkip); return; }
     for (UIView *sub in view.subviews) {
         NSString *cls = NSStringFromClass([sub class]);
         // REV16 §1.6：残留行剔除必须真跑——REV15 有函数零调用点是死代码。
         // 落点选在 walk（而不是 markTarget）：markTarget 只处理「现在是目标」的行，
         // 残留行恰恰是「已经不是目标、但缓存里还记着」的那些，只有每轮遍历才看得到。
-        /* 076ALBUMCITY47：原版日志 sweep/walk 全为 0，walk purge 整段删除，只保留事件驱动的身边页 header 校验 */
+        /* 076ALBUMCITY48：原版日志 sweep/walk 全为 0，walk purge 整段删除，只保留事件驱动的身边页 header 校验 */
         BOOL hit = BHSweepClass(cls);
         if ([cls isEqualToString:@"BDNewNavigationTitleView"]) {
             if ([self isNearbyNavTitle:sub]) hit = YES;
