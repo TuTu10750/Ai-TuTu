@@ -66,7 +66,7 @@ static void TGEntryState(void);
 static void TGStep(void);
 void TGTap(void);
 static BOOL gInstalled=NO; static NSInteger gState=0,gDone=0,gLimit=0,gRow=0; static BOOL gStepBusy=NO,gPending=NO;
-static NSInteger gLikeOK=0; static UITableView *gTable=nil; static NSInteger gRows=0;
+static NSInteger gLikeOK=0; static NSInteger gHitList=0,gHitLong=0,gHitNear=0,gHitSetList=0,gHitFeed=0; static UITableView *gTable=nil; static NSInteger gRows=0;
 static NSArray *gListArray=nil; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static BOOL gTplCaptured=NO;
 
 // ---- entry ----
@@ -268,7 +268,7 @@ static void TGListReq(id self,SEL _cmd,id sort,long long off,unsigned long long 
     id okb=^(id r){ TGParseUsers(r); if(ok)((void(^)(id))ok)(r); };
     if(origListReq)((void(*)(id,SEL,id,long long,unsigned long long,id,int,id,id,id,id))origListReq)(self,_cmd,sort,off,batch,excl,scroll,src,cond,okb,bad);
 }
-static IMP origListLong=NULL; static NSInteger gHitList=0,gHitLong=0,gHitNear=0,gHitSetList=0,gHitFeed=0;
+static IMP origListLong=NULL;
 static void TGListLong(id self,SEL _cmd,id sort,unsigned long long style,long long off,unsigned long long batch,id excl,int scroll,id src,id cond,id lat,id lon,id reqid,id ok,id bad){
     gHitLong++; if(gHitLong==1||gHitLong%5==0) BHLog(@"[BHTarget] v36 request long hit=%ld sort=%@ off=%lld condCls=%@",(long)gHitLong,sort,off,cond?NSStringFromClass([cond class]):@"-");
     gTplSort=sort; gTplSource=src; gTplCondition=cond; gTplExclude=excl; gTplCaptured=YES;
