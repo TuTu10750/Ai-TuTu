@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY103 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY104 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY103");
-    BHLog(@"[BHTrack] build=076ALBUMCITY103");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY104");
+    BHLog(@"[BHTrack] build=076ALBUMCITY104");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY103");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY104");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY103 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY104 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3575,6 +3575,92 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
     } @catch(NSException *e){ BHLog(@"[BHTrack] fold err=%@",e.reason); fin(NO,0,0); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(timeout*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(!done){BHLog(@"[BHTrack] fold timeout"); fin(NO,0,0);} });
 }
+
+// ===== 076ALBUMCITY104：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
+static NSString *bh_argo_token(void) {
+    NSDictionary *h = BHCapturedHTTPHeaders();
+    NSString *a = h[@"Authorization"] ?: h[@"authorization"];
+    return a.length ? a : nil;
+}
+static id bh_argo_get(NSString *url, NSString *token, double timeout) {
+    __block NSData *out = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    r.timeoutInterval = timeout;
+    [r setValue:token forHTTPHeaderField:@"authorization"];
+    [r setValue:@"Mozilla/5.0 (Linux; U; Android 13) app/1" forHTTPHeaderField:@"user-agent"];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *resp, NSError *e){
+        out = d; dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout*NSEC_PER_SEC)));
+    if (!out.length) return nil;
+    return [NSJSONSerialization JSONObjectWithData:out options:0 error:nil];
+}
+static double bh_argo_distanance_once(NSString *uid, double lat, double lng, NSString *token) {
+    NSString *u = [NSString stringWithFormat:@"https://argo.blued.cn/users?sort_by=nearby&latitude=%.6f&longitude=%.6f&limit=1&llhook_ignore=1", lat, lng];
+    bh_argo_get(u, token, 4.0);
+    usleep(200*1000);
+    id j = bh_argo_get([NSString stringWithFormat:@"https://argo.blued.cn/users/%@/basic?llhook_ignore=1", uid], token, 4.0);
+    @try {
+        NSArray *data = [j valueForKey:@"data"];
+        if ([data isKindOfClass:[NSArray class]] && data.count) {
+            id first = data[0];
+            NSInteger hidden = [[first valueForKey:@"is_hide_distance"] integerValue];
+            double d = [[first valueForKey:@"distance"] doubleValue];
+            if (hidden == 0 && d > 0.001) return d;
+        }
+    } @catch (NSException *e){}
+    id list = bh_argo_get([NSString stringWithFormat:@"https://argo.blued.cn/users?sort_by=nearby&latitude=%.6f&longitude=%.6f&limit=100&llhook_ignore=1", lat, lng], token, 5.0);
+    @try {
+        NSArray *arr = nil;
+        if ([list isKindOfClass:[NSDictionary class]]) arr = [list valueForKey:@"data"];
+        if ([arr isKindOfClass:[NSArray class]]) {
+            for (id u2 in arr) {
+                if ([[[u2 valueForKey:@"uid"] description] isEqualToString:uid] || [[[u2 valueForKey:@"target_uid"] description] isEqualToString:uid]) {
+                    double d = [[u2 valueForKey:@"distance"] doubleValue];
+                    if (d > 0.001) return d;
+                }
+            }
+        }
+    } @catch (NSException *e){}
+    return -1;
+}
+static void bh_track_run_argo(NSInteger mode, NSString *uid, void (^done)(BOOL,double,double,double,double,NSInteger,NSString*)) {
+    NSString *token = bh_argo_token();
+    if (!token.length) { BHLog(@"[BHTrack] argo no token"); done(NO,0,0,0,0,0,@"no token"); return; }
+    double lat0=0,lng0=0; if(!BHVLocHasTarget()){ done(NO,0,0,0,0,0,@"no target"); return; }
+    BHVLocGetTarget(&lat0,&lng0);
+    BHLog(@"[BHTrack] argo start mode=%ld uidLen=%lu at=%.6f,%.6f",(long)mode,(unsigned long)uid.length,lat0,lng0);
+    dispatch_async(dispatch_get_global_queue(0,0),^{
+        double r0 = bh_argo_distanance_once(uid, lat0, lng0, token);
+        if (r0 < 0) { BHLog(@"[BHTrack] argo base fail"); dispatch_async(dispatch_get_main_queue(),^{ done(NO,0,0,0,0,0,@"base fail"); }); return; }
+        BHLog(@"[BHTrack] argo base r0=%.4f km", r0);
+        double lat=lat0, lng=lng0, r=r0; NSInteger probes=1;
+        for (int i=0; i<3 && r>=0.001; i++) {
+            double step = r>100?50:(r>20?10:(r>5?2:(r>0.01?0.6*r:0.005)));
+            double dLat = step/111.32;
+            double dLng = step/(111.32*cos(lat*M_PI/180.0));
+            double rN = bh_argo_distanance_once(uid, lat+dLat, lng, token); probes++;
+            if (rN < 0) { BHLog(@"[BHTrack] argo north fail"); break; }
+            double rE = bh_argo_distanance_once(uid, lat, lng+dLng, token); probes++;
+            if (rE < 0) { BHLog(@"[BHTrack] argo east fail"); break; }
+            double d = r*r, off2=step*step, denom=2*step;
+            double xE = ((d - rE*rE) + off2)/denom;
+            double yN = ((d - rN*rN) + off2)/denom;
+            double nLat = lat + yN/111.32;
+            double nLng = lng + xE/(111.32*cos(lat*M_PI/180.0));
+            double r2 = bh_argo_distanance_once(uid, nLat, nLng, token); probes++;
+            BHLog(@"[BHTrack] argo iter=%d step=%.3f rN=%.3f rE=%.3f cand=%.6f,%.6f r2=%.4f", i+1, step, rN, rE, nLat, nLng, r2);
+            if (r2 < 0) break;
+            lat=nLat; lng=nLng; r=r2;
+            if (r2 < 0.001) break;
+        }
+        BOOL ok = (r >= 0 && r < 0.05);
+        BHLog(@"[BHTrack] argo done ok=%d residual=%.4f probes=%ld", ok?1:0, r, (long)probes);
+        dispatch_async(dispatch_get_main_queue(),^{ done(ok, lat, lng, r, r, probes, ok?nil:@"not converged"); });
+    });
+}
+
 static NSInteger gTrackToken=0;
 static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
                          void (^done)(BOOL ok, double lat, double lng, double residual, double realDist, NSInteger probes, NSString *err)) {
@@ -3584,7 +3670,13 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
     BHVLocGetTarget(&lat0, &lng0);
     double origLat = lat0, origLng = lng0;
     BHLog(@"[BHTrack] solve start mode=%ld uidLen=%lu startDist=%.2f", (long)mode, (unsigned long)uid.length, startDist);
-    BOOL foldOn = YES; // 076ALBUMCITY103：原版 fold 开关 ON，且 fold 是唯一实证精确通道，先走 fold
+    NSString *argoTok = BHCapturedHTTPHeaders()[@"Authorization"] ?: BHCapturedHTTPHeaders()[@"authorization"];
+    if (argoTok.length) {
+        BHLog(@"[BHTrack] route=argo");
+        bh_track_run_argo(mode, uid, done);
+        return;
+    }
+    BOOL foldOn = YES; // 076ALBUMCITY104：原版 fold 开关 ON，且 fold 是唯一实证精确通道，先走 fold
     if (foldOn) {
         bh_track_fold_try(uid, ^(BOOL ok, double fla, double fln) {
             if (myToken != gTrackToken) return;
@@ -3983,7 +4075,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY103", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY104", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4468,7 +4560,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY103");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY104");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4488,7 +4580,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY103");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY104");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
