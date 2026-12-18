@@ -894,13 +894,10 @@ static PiPManager* sharedInstance = nil;
 
 - (void)stopAutoPiPIfNeeded {
     if (!self.autoPipMode) return;
+    // 手动结束模式：画中画开启期间回前台不停（用户可能只是想操作容器）。
+    // 只有系统回调（点 X / 返回 App 按钮）或 LiveContainer 里的画中画图标才会真正停止。
     if (self.pipController.isPictureInPictureActive) {
-        // Only stop when the user really brought the app back to the foreground
-        // (not the moment we just started from the dock button).
-        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
-        if (CACurrentMediaTime() - self.autoStartAttemptTime < 2.0) return;
-        LCPiPLog(@"user returned to app, stopping mirror");
-        [self.pipController stopPictureInPicture];
+        LCPiPLog(@"foreground: keep PiP alive (manual stop mode)");
         return;
     }
     if (!self.autoPendingStart) {

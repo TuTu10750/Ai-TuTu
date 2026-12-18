@@ -19,10 +19,9 @@ import Intents
         let autoPiPEnabled = { LCUtils.appGroupUserDefault.bool(forKey: "LCAutoPiPOnBackground") }
         // Automatic PiP on background is intentionally disabled: it fired at the wrong
 // moments and fought the single-app PiP. The dock has a manual toggle instead.
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            guard #available(iOS 16.0, *) else { return }
-            PiPManager.shared.stopAutoPiPIfNeeded()
-        }
+        // 回前台不再自动结束画中画：只有用户点画中画左上角 X / 右上角“返回 App”按钮，
+        // 或点 LiveContainer 里的画中画图标时才结束。
+
         
         // allow new scene pop up as a new fullscreen window
         method_exchangeImplementations(
