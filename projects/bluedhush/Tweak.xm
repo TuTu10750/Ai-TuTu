@@ -733,6 +733,26 @@ static void BHLaunchSweep(NSString *reason){
 }
 %end
 
+
+// EXP66 启动图源头：BLUED X 全屏图 = BDColdLaunchLoadingView（日志 active sweep removed 该类）。
+// 原版 purify_splash_ad ON 时 shouldShowColdLaunchLoadingForIdentifier: 返回 NO（P3 反汇编证据）；
+// 该 selector 宿主 class_ro 未闭合，故运行时存在才装；另钩 init/didMove 兜底隐藏，防已创建实例闪现。
+%hook BDColdLaunchLoadingView
+- (instancetype)initWithFrame:(CGRect)frame {
+    id v = %orig;
+    if (BHSwitchEnabled(BHKeyNoSplash)) { ((UIView *)v).hidden = YES; ((UIView *)v).alpha = 0; BHLog(@"[BHLaunch] v66 coldLaunch init hidden"); }
+    return v;
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (BHSwitchEnabled(BHKeyNoSplash) && ((UIView *)self).window) {
+        ((UIView *)self).hidden = YES; ((UIView *)self).alpha = 0;
+        BHLog(@"[BHLaunch] v66 coldLaunch didMoveToWindow hidden+remove");
+        dispatch_async(dispatch_get_main_queue(), ^{ [(UIView *)self removeFromSuperview]; });
+    }
+}
+%end
+
 // ============================================================
 // Hook 4 — 去除附近/交友列表 ADX 插屏广告及服务端原生广告
 // ============================================================
@@ -1581,9 +1601,9 @@ void BHPhotoHiQualityInstall(void) {
     BHLog(@"[BHBoot] v65 ctor begin");
     // 076ALBUMCITY56: location hooks+prime immediately in ctor, before host first nearby request (was 1.5s delayed; first builder only on manual refresh)
     BHVirtualLocationInstall(); BHVLocPrimeHost();
-    BHCityRemoveInstall();   // 076ALBUMCITY65: same-city source hooks before host builds nearby page (was 1.5s delayed, page already built)
-    BHVLocBarInstall(); BHTargetInstall();   // 076ALBUMCITY65: top text hooks before first nearby appear/layout (was 1.5s delayed; first appear missed, only tap/scroll layout showed entry+bar)
-    if (BHSwitchEnabled(BHKeyNoSplash)) { [NSClassFromString(@"LaunchView") performSelector:@selector(removeWaitingLogoView)]; [NSClassFromString(@"LaunchView") performSelector:@selector(splashUseFinish)]; BHLog(@"[BHBoot] v65 splash removed at ctor"); BHLaunchSweep(@"ctor"); [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHLaunchSweep(@"active"); }]; }
+    BHCityRemoveInstall();   // 076ALBUMCITY66: same-city source hooks before host builds nearby page (was 1.5s delayed, page already built)
+    BHVLocBarInstall(); BHTargetInstall();   // 076ALBUMCITY66: top text hooks before first nearby appear/layout (was 1.5s delayed; first appear missed, only tap/scroll layout showed entry+bar)
+    if (BHSwitchEnabled(BHKeyNoSplash)) { [NSClassFromString(@"LaunchView") performSelector:@selector(removeWaitingLogoView)]; [NSClassFromString(@"LaunchView") performSelector:@selector(splashUseFinish)]; BHLog(@"[BHBoot] v65 splash removed at ctor"); BHLaunchSweep(@"ctor"); { Class cl=NSClassFromString(@"BDColdLaunchLoadingView"); SEL ss=NSSelectorFromString(@"shouldShowColdLaunchLoadingForIdentifier:"); BOOL hasC=cl&&[cl respondsToSelector:ss]; BOOL hasI=cl&&[cl instancesRespondToSelector:ss]; BHLog(@"[BHLaunch] v66 coldLaunch class=%d shouldShow classMethod=%d instMethod=%d",cl?1:0,hasC?1:0,hasI?1:0); if(hasC){ Method m=class_getClassMethod(cl,ss); if(m) method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s,id _i){ BHLog(@"[BHLaunch] v66 shouldShowColdLaunch -> NO"); return NO; })); } else if(hasI){ Method m=class_getInstanceMethod(cl,ss); if(m) method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s,id _i){ BHLog(@"[BHLaunch] v66 shouldShowColdLaunch(inst) -> NO"); return NO; })); } } [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHLaunchSweep(@"active"); }]; }
     BHLog(@"[BHBoot] v65 ctor immediate done elapsed=%.0fms", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
     // EXP65 加速：功能安装不再等 1.5s，下一轮主循环即装；纯探针/诊断延后到首屏之后
     dispatch_async(dispatch_get_main_queue(), ^{
