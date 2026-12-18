@@ -345,8 +345,13 @@ static void BH73Log(NSString *w){ if(g73Log++<300) BHLog(@"[BHChatFix] v73 %@",w
 // p_processWithNewVisitors:/Visits: chain next page until count stops growing.
 static void (*g73_needVip)(id,SEL)=NULL;
 static NSInteger BH74Count(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1; }@catch(__unused NSException *e){ return -1; } }
+static void BH74ResetChain(void);
 static void BH74LoadMore(id vc,NSString *selName,NSString *why){
     if(!vc||!BH73VisitorOn()) return;
+    // EXP75: log 22822659 loadMoreVisitor fired at visitor=0 during first load
+    // poisoning page cursor -> stuck empty/refreshing, chain stalled at 6.
+    NSInteger cur=BH74Count(vc,[selName isEqualToString:@"loadMoreVisit"]?@"visitArray":@"visitorArray");
+    if(cur<=0){ BH73Log([NSString stringWithFormat:@"v75 %@ skipped why=%@ count=%ld first-load",selName,why,(long)cur]); return; }
     SEL sel=NSSelectorFromString(selName); if(![vc respondsToSelector:sel]){ BH73Log([NSString stringWithFormat:@"v74 %@ absent",selName]); return; }
     static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
     if(now-last<0.45) return; last=now;
@@ -356,16 +361,17 @@ static void BH74LoadMore(id vc,NSString *selName,NSString *why){
 static void cf73_needVip(id self,SEL _cmd){
     if(BH73VisitorOn()){ BH73Log(@"v74 p_needToBuyVip intercepted -> loadMoreVisitor"); BH74LoadMore(self,@"loadMoreVisitor",@"needVip"); return; }
     if(g73_needVip)g73_needVip(self,_cmd); }
+static NSInteger g75_lastV=-1,g75_lastT=-1; static int g75_stallV=0,g75_stallT=0,g75_roundsV=0,g75_roundsT=0;
+static void BH74ResetChain(void){ g75_lastV=-1; g75_lastT=-1; g75_stallV=0; g75_stallT=0; g75_roundsV=0; g75_roundsT=0; }
 static void BH74Chain(id vc,NSString *key,NSString *selName){
     if(!BH73VisitorOn()) return;
-    static NSInteger lastV=-1,lastT=-1; static int stallV=0,stallT=0,rounds=0;
     BOOL isV=[key isEqualToString:@"visitorArray"];
     NSInteger c=BH74Count(vc,key); if(c<0) return;
-    NSInteger *last=isV?&lastV:&lastT; int *stall=isV?&stallV:&stallT;
+    NSInteger *last=isV?&g75_lastV:&g75_lastT; int *stall=isV?&g75_stallV:&g75_stallT; int *roundsP=isV?&g75_roundsV:&g75_roundsT;
     if(c>*last){ *stall=0; } else { (*stall)++; }
-    *last=c; rounds++;
-    BH73Log([NSString stringWithFormat:@"v74 chain %@ count=%ld stall=%d round=%d",key,(long)c,*stall,rounds]);
-    if(*stall>=2||rounds>120) return;
+    *last=c; (*roundsP)++; int rounds=*roundsP;
+    BH73Log([NSString stringWithFormat:@"v75 chain %@ count=%ld stall=%d round=%d visitorPage=%ld visitPage=%ld",key,(long)c,*stall,rounds,(long)BH74Count(vc,@"visitorPage"),(long)BH74Count(vc,@"visitPage")]);
+    if(*stall>=3||rounds>120) return;
     __weak id weakVC=vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakVC,selName,@"chain"); });
 }
@@ -377,7 +383,7 @@ static void (*g74_visScroll)(id,SEL,id)=NULL;
 static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScroll(self,_cmd,sv);
     @try{ if(!BH73VisitorOn()||![sv isKindOfClass:[UIScrollView class]]) return;
         UIScrollView *s=(UIScrollView*)sv;
-        if(s.contentOffset.y+s.bounds.size.height < s.contentSize.height-240) return;
+        if(s.contentSize.height<=s.bounds.size.height+10) return; if(s.contentOffset.y+s.bounds.size.height < s.contentSize.height-240) return;
         id vt=nil,tt=nil; @try{ vt=[self valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
         @try{ tt=[self valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
         if(vt&&sv==vt) BH74LoadMore(self,@"loadMoreVisitor",@"scrollBottom"); else if(tt&&sv==tt) BH74LoadMore(self,@"loadMoreVisit",@"scrollBottom");
@@ -386,8 +392,7 @@ static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScro
 static void (*g74_visDidAppear)(id,SEL,BOOL)=NULL;
 static void cf74_visDidAppear(id self,SEL _cmd,BOOL a){ if(g74_visDidAppear)g74_visDidAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewDidAppear");
-        __weak id weakSelf=self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.6*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakSelf,@"loadMoreVisitor",@"didAppear"); });
+        BH73Log(@"v75 viewDidAppear no kick wait first page");
     }@catch(__unused NSException *e){} }
 static void (*g73_setBlur)(id,SEL,BOOL)=NULL;
 static void cf73_setBlur(id self,SEL _cmd,BOOL b){ if(BH73VisitorOn()&&b){ BH73Log(@"visitor cell setShowBlur 1 -> 0"); b=NO; }
@@ -418,7 +423,7 @@ static int BH73ScanVisitor(UIView *root, NSString *src){
     return hid;
 }
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
-static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
+static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear"); if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); }@catch(__unused NSException *e){} }
 static void (*g73_visLayout)(id,SEL)=NULL;
 static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
@@ -467,7 +472,7 @@ void BHChatCardHeartInstall(void){
     Class visCell=NSClassFromString(@"BDUserVisitorCell");
     BHCFInstallOverride(visCell,@"setShowBlur:",@"v@:B",(IMP)cf73_setBlur,(IMP*)&g73_setBlur,@"v73 VisitorCell.setShowBlur");
     BHCFInstallOverride(visCell,@"showBlur",@"B@:",(IMP)cf73_showBlur,(IMP*)&g73_showBlur,@"v73 VisitorCell.showBlur");
-    BHLog(@"[BHChatFix] v74 install end tag=076ALBUMCITY74");
+    BHLog(@"[BHChatFix] v75 install end tag=076ALBUMCITY75");
 }
 
 void BHChatLiveFixInstall(void) {
