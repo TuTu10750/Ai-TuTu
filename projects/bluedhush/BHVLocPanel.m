@@ -2844,7 +2844,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY84 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY85 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3001,8 +3001,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY84");
-    BHLog(@"[BHTrack] build=076ALBUMCITY84");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY85");
+    BHLog(@"[BHTrack] build=076ALBUMCITY85");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3150,14 +3150,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY84");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY85");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY84 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY85 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3598,7 +3598,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY84", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY85", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4004,6 +4004,20 @@ static BHTrackFlowController *bh_track_flow(void) {
 static IMP origHomeHeaderLayout = NULL;
 static NSInteger bh_home_layout_logs = 0;
 
+static UIButton *bh_find_follow_button(UIView *v, int depth) {
+    if (!v || depth > 5) return nil;
+    if ([v isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)v;
+        NSString *t = b.currentTitle ?: b.titleLabel.text;
+        if (t && ([t containsString:@"关注"] || [t containsString:@"已关注"])) return b;
+    }
+    for (UIView *sub in v.subviews) {
+        UIButton *b = bh_find_follow_button(sub, depth + 1);
+        if (b) return b;
+    }
+    return nil;
+}
+
 static void bh_track_home_layout(UIView *header) {
     NSInteger mode = bh_track_enabled_mode();
     UIButton *btn = (UIButton *)[header viewWithTag:82082];
@@ -4022,8 +4036,11 @@ static void bh_track_home_layout(UIView *header) {
     } @catch (NSException *e) {
         BHLog(@"[BHTrack] home btn kvc exception=%@", e.reason);
     }
-    if (![follow isKindOfClass:[UIView class]] || follow.superview != header) {
-        if (bh_home_layout_logs < 6) {
+    if (![follow isKindOfClass:[UIView class]]) {
+        follow = bh_find_follow_button(header, 0);
+    }
+    if (![follow isKindOfClass:[UIView class]] || !follow.superview) {
+        if (bh_home_layout_logs < 8) {
             BHLog(@"[BHTrack] home btn wait follow=%@ chat=%@ mode=%@",
                   follow ? NSStringFromClass([follow class]) : @"nil",
                   chat ? NSStringFromClass([chat class]) : @"nil",
@@ -4031,6 +4048,7 @@ static void bh_track_home_layout(UIView *header) {
         }
         return;
     }
+    UIView *btnHost = follow.superview;
     if (!btn) {
         btn = [UIButton buttonWithType:UIButtonTypeCustom];
         btn.tag = 82082;
@@ -4044,8 +4062,8 @@ static void bh_track_home_layout(UIView *header) {
               forControlEvents:UIControlEventTouchDown];
         [btn addTarget:bh_track_flow() action:@selector(btnUp:)
               forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-        [header addSubview:btn];
-        BHLog(@"[BHTrack] home btn created mode=%@", kBHTrackModeNames[mode]);
+        [btnHost addSubview:btn];
+        BHLog(@"[BHTrack] home btn created mode=%@ host=%@", kBHTrackModeNames[mode], NSStringFromClass([btnHost class]));
     }
     if (![btn.currentTitle isEqualToString:kBHTrackModeNames[mode]]) {
         [btn setTitle:kBHTrackModeNames[mode] forState:UIControlStateNormal];
@@ -4056,15 +4074,16 @@ static void bh_track_home_layout(UIView *header) {
         @{NSFontAttributeName: [UIFont boldSystemFontOfSize:14]}].width + 28);
     CGFloat x = follow.frame.origin.x - w - 8;
     if (x < 12) x = 12;
+    if (btn.superview != btnHost) { [btn removeFromSuperview]; [btnHost addSubview:btn]; }
     btn.frame = CGRectMake(x, follow.frame.origin.y, w, h);
     btn.layer.cornerRadius = h / 2.0;
-    [header bringSubviewToFront:btn];
+    [btnHost bringSubviewToFront:btn];
 }
 
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY84");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY85");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4084,7 +4103,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY84");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY85");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
