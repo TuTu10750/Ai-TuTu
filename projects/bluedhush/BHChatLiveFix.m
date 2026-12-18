@@ -135,18 +135,27 @@ static void cf70_infoLayout(id self,SEL _cmd){ if(g70_infoLayout)g70_infoLayout(
 static void (*g70_tipLayout)(id,SEL)=NULL;
 static void cf70_tipLayout(id self,SEL _cmd){ if(g70_tipLayout)g70_tipLayout(self,_cmd); @try{ if(BH70CardsOn() && !((UIView*)self).hidden){ ((UIView*)self).hidden=YES; BH70Log(@"MsgSafetyTipView hidden"); } }@catch(__unused NSException *e){} }
 
-static BOOL BH70IsHeartPag(UIView *v){
+// EXP71: EXP70 top heart missed because dump 125525 shows BDSecurityView is a SIBLING of BDPagView@378,100
+// (parent chain is all generic UIView), so ancestor-only predicate never matched. Accept sibling evidence too.
+static BOOL BH71IsHeartPagIn(UIView *v, UIView *parent){
     CGRect f=v.frame;
     BOOL top=fabs(f.origin.x-378.0)<6.0&&fabs(f.origin.y-100.0)<6.0;
     BOOL kb=fabs(f.origin.x-382.0)<4.0&&fabs(f.origin.y-2.5)<4.0;
     if(!top&&!kb) return NO;
-    UIView *p=v.superview; int g=0;
+    UIView *p=parent?:v.superview; int g=0;
     while(p&&g++<30){ NSString *c=NSStringFromClass([p class]);
         if(kb&&[c containsString:@"HPGrowingTextView"]) return YES;
         if(top&&([c hasPrefix:@"BDChat"]||[c isEqualToString:@"BDSecurityView"]||[c isEqualToString:@"BDMessageTableView"])) return YES;
         p=p.superview; }
+    if(top){
+        UIView *par=parent?:v.superview;
+        for(UIView *sib in par.subviews){ NSString *c=NSStringFromClass([sib class]);
+            if([c isEqualToString:@"BDSecurityView"]||[c isEqualToString:@"BDMessageTableView"]||[c hasPrefix:@"BDChat"]) return YES; }
+        for(UIView *sub in v.subviews){ if([NSStringFromClass([sub class]) isEqualToString:@"PAGView"]&&fabs(sub.frame.origin.y-(-234.0))<8.0) return YES; }
+    }
     return NO;
 }
+static BOOL BH70IsHeartPag(UIView *v){ return BH71IsHeartPagIn(v,nil); }
 static void (*g70_pagMove)(id,SEL)=NULL;
 static void cf70_pagMove(id self,SEL _cmd){ if(g70_pagMove)g70_pagMove(self,_cmd); @try{ if(BH70HeartOn()&&BH70IsHeartPag((UIView*)self)){ ((UIView*)self).hidden=YES; BH70Log(@"heart BDPagView hidden didMove"); } }@catch(__unused NSException *e){} }
 static void (*g70_pagLayout)(id,SEL)=NULL;
@@ -160,6 +169,45 @@ static void cf70_kbLayout(id self,SEL _cmd){ if(g70_kbLayout)g70_kbLayout(self,_
     for(UIView *v in ((UIView*)self).subviews){ if([v isKindOfClass:[UIButton class]]&&fabs(v.frame.origin.x-301.5)<6.0&&fabs(v.frame.origin.y-59.0)<6.0&&!v.hidden){ v.hidden=YES; BH70Log(@"heart keyboard button @301.5,59 hidden"); } }
     for(UIView *v in ((UIView*)self).subviews) for(UIView *w in v.subviews){ if([w isKindOfClass:[UIButton class]]&&fabs(w.frame.origin.x-301.5)<6.0&&fabs(w.frame.origin.y-59.0)<6.0&&!w.hidden){ w.hidden=YES; BH70Log(@"heart keyboard button nested @301.5,59 hidden"); } }
  }@catch(__unused NSException *e){} }
+
+
+// EXP71 pink heart: hide before entering hierarchy + block host unhide
+static void (*g71_pagWillMove)(id,SEL,id)=NULL;
+static void cf71_pagWillMove(id self,SEL _cmd,id parent){ @try{ if(parent&&BH70HeartOn()&&BH71IsHeartPagIn((UIView*)self,(UIView*)parent)){ ((UIView*)self).hidden=YES; BH70Log(@"v71 heart BDPagView hidden willMove"); } }@catch(__unused NSException *e){} if(g71_pagWillMove)g71_pagWillMove(self,_cmd,parent); }
+static void (*g71_pagSetHidden)(id,SEL,BOOL)=NULL;
+static void cf71_pagSetHidden(id self,SEL _cmd,BOOL hidden){ @try{ if(!hidden&&BH70HeartOn()&&BH70IsHeartPag((UIView*)self)){ BH70Log(@"v71 heart BDPagView unhide blocked setHidden"); hidden=YES; } }@catch(__unused NSException *e){} if(g71_pagSetHidden)g71_pagSetHidden(self,_cmd,hidden); }
+
+// EXP71 mine header profile guide ("66% complete" pill): source methods updateInfoProgress/updateProfileGuideView
+// (objc_meta BDMineHeaderView3), views editGuideBackgroundView/editGuideButton/editGuideTitleLabel @99,144 / label @121,147.7
+static BOOL BH71MineGuideOn(void){ return BHSwitchEnabled(BHKeyNoMineVip); }
+static void BH71HideMineGuide(id self, NSString *src){
+    @try{ if(!BH71MineGuideOn()) return;
+        int hid=0;
+        for(NSString *k in @[@"editGuideBackgroundView",@"editGuideButton",@"editGuideTitleLabel"]){
+            id v=nil; @try{ v=[self valueForKey:k]; }@catch(__unused NSException *e){}
+            if([v isKindOfClass:[UIView class]]&&!((UIView*)v).hidden){ ((UIView*)v).hidden=YES; hid++; }
+        }
+        // fallback by dump position/text in case property names drift
+        UIView *root=(UIView*)self;
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UILabel class]]){ NSString *t=((UILabel*)v).text?:@"";
+                if(([t containsString:@"完善"]&&[t containsString:@"错配"])&&!v.hidden){ v.hidden=YES; hid++; } }
+            [stack addObjectsFromArray:v.subviews]; }
+        id con=nil; @try{ con=[self valueForKey:@"editGuideHeightConstraint"]; }@catch(__unused NSException *e){}
+        if([con isKindOfClass:[NSLayoutConstraint class]]&&fabs(((NSLayoutConstraint*)con).constant)>0.01){
+            ((NSLayoutConstraint*)con).constant=0; hid++;
+            [(UIView*)self setNeedsLayout];
+        }
+        if(hid>0) BH70Log([NSString stringWithFormat:@"v71 mine guide hidden src=%@ n=%d",src,hid]);
+    }@catch(__unused NSException *e){}
+}
+static void (*g71_updInfo)(id,SEL)=NULL;
+static void cf71_updInfo(id self,SEL _cmd){ if(g71_updInfo)g71_updInfo(self,_cmd); BH71HideMineGuide(self,@"updateInfoProgress"); }
+static void (*g71_updGuide)(id,SEL)=NULL;
+static void cf71_updGuide(id self,SEL _cmd){ if(g71_updGuide)g71_updGuide(self,_cmd); BH71HideMineGuide(self,@"updateProfileGuideView"); }
+static void (*g71_mineLayout)(id,SEL)=NULL;
+static void cf71_mineLayout(id self,SEL _cmd){ if(g71_mineLayout)g71_mineLayout(self,_cmd); BH71HideMineGuide(self,@"layoutSubviews"); }
 
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
@@ -178,7 +226,13 @@ void BHChatCardHeartInstall(void){
     Class kb=NSClassFromString(@"NewKeyBoard");
     BHCFInstallOverride(kb,@"setGiftButton:",@"v@:@",(IMP)cf70_setGift,(IMP*)&g70_setGift,@"NewKeyBoard.setGift");
     BHCFInstallOverride(kb,@"layoutSubviews",@"v@:",(IMP)cf70_kbLayout,(IMP*)&g70_kbLayout,@"NewKeyBoard.layout");
-    BHLog(@"[BHChatFix] v70 install end tag=076ALBUMCITY70");
+    BHCFInstallOverride(pag,@"willMoveToSuperview:",@"v@:@",(IMP)cf71_pagWillMove,(IMP*)&g71_pagWillMove,@"v71 PagView.willMove");
+    BHCFInstallOverride(pag,@"setHidden:",@"v@:B",(IMP)cf71_pagSetHidden,(IMP*)&g71_pagSetHidden,@"v71 PagView.setHidden");
+    Class mineHdr=NSClassFromString(@"BDMineHeaderView3");
+    BHCFInstallOverride(mineHdr,@"updateInfoProgress",@"v@:",(IMP)cf71_updInfo,(IMP*)&g71_updInfo,@"v71 MineHeader.updateInfoProgress");
+    BHCFInstallOverride(mineHdr,@"updateProfileGuideView",@"v@:",(IMP)cf71_updGuide,(IMP*)&g71_updGuide,@"v71 MineHeader.updateProfileGuideView");
+    BHCFInstallOverride(mineHdr,@"layoutSubviews",@"v@:",(IMP)cf71_mineLayout,(IMP*)&g71_mineLayout,@"v71 MineHeader.layout");
+    BHLog(@"[BHChatFix] v71 install end tag=076ALBUMCITY71");
 }
 
 void BHChatLiveFixInstall(void) {
