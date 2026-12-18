@@ -616,7 +616,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
         @{ @"name": @"定位", @"full": @"虚拟定位", @"icon": @"location.fill",
            @"items": @[
                @{ @"key": BHKeyVirtualLocation, @"short": @"虚拟" },
-               @{ @"key": BHKeyTrackPanel, @"short": @"追踪›" }   // 076ALBUMCITY95：追踪面板入口（定位组第二项）
+               @{ @"key": BHKeyTrackPanel, @"short": @"追踪›" }   // 076ALBUMCITY96：追踪面板入口（定位组第二项）
            ] },
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
            @"items": @[
@@ -1108,9 +1108,9 @@ static CGFloat BHEaseOutBack(CGFloat t) {
         BHLog(@"panel: page-ball %@ -> %@ (n=%lu)", btn.shortTitle, now ? @"on" : @"off", (unsigned long)btn.keys.count);
         return;
     }
-    // 076ALBUMCITY95：追踪入口只开面板，不作功能开关拨动
+    // 076ALBUMCITY96：追踪入口只开面板，不作功能开关拨动
     if ([btn.key isEqualToString:BHKeyTrackPanel]) {
-        BHLog(@"[BHTrack] 入口 funcTapped track -> open panel build=076ALBUMCITY95");
+        BHLog(@"[BHTrack] 入口 funcTapped track -> open panel build=076ALBUMCITY96");
         [btn bump];
         BHTrackPanelShow();
         return;
