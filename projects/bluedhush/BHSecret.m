@@ -1,4 +1,4 @@
-//  BHSecret.m — 076ALBUMCITY63 悄悄看（对照原版）
+//  BHSecret.m — 076ALBUMCITY64 悄悄看（对照原版）
 //  两个开关：
 //    BHSwitch_read_receipt   （原版 switch_read_receipt）  = 悄悄查看：看会话不发已读直到主动发消息
 //    BHSwitch_secret_view_all（原版 switch_secret_view_all）= 悄悄看全部：看主页不留访问记录
@@ -88,7 +88,7 @@ static IMP origRecordHomeVisit = NULL;
 
 static long long bh_vip_global(id self, SEL _cmd) {
     long long o = origVipGlobal ? ((long long (*)(id, SEL))origVipGlobal)(self, _cmd) : 0;
-    // 076ALBUMCITY63：恢复原版 OR 耦合——read_receipt || secret_view_all 任一开 → global=1
+    // 076ALBUMCITY64：恢复原版 OR 耦合——read_receipt || secret_view_all 任一开 → global=1
     if (bh_secret_on()) { bh_log_forced(@"BDVIPPrivilegeConfigModel.is_global_view_secretly", 1); return 1; }
     return o;
 }
@@ -104,7 +104,7 @@ static long long bh_vip_traceless(id self, SEL _cmd) {
 }
 static unsigned long long bh_uset_global(id self, SEL _cmd) {
     unsigned long long o = origUserSetGlobal ? ((unsigned long long (*)(id, SEL))origUserSetGlobal)(self, _cmd) : 0;
-    // 076ALBUMCITY63：同原版 OR——read_receipt || secret_view_all 任一开 → global=1
+    // 076ALBUMCITY64：同原版 OR——read_receipt || secret_view_all 任一开 → global=1
     if (bh_secret_on()) { bh_log_forced(@"UserSetting.is_global_view_secretly", 1); return 1; }
     return o;
 }
@@ -130,7 +130,7 @@ static short bh_profile_traceless(id self, SEL _cmd) {
 static void bh_send_read_ack(id self, SEL _cmd, unsigned long long mid, unsigned char st,
                              unsigned int sid, unsigned int mt, unsigned int from, id comp) {
     BOOL on = bh_secret_on();
-    // 076ALBUMCITY63：无条件入口日志（开关关也打），下一轮真机判定该出口到底走不走
+    // 076ALBUMCITY64：无条件入口日志（开关关也打），下一轮真机判定该出口到底走不走
     BHLog(@"[BHSecret] v32 secret readack entry sessionHash=%04x type=%u sw=%d%d",
           (unsigned)(sid & 0xffff), mt,
           BHSwitchEnabled(BHKeyReadReceipt) ? 1 : 0, BHSwitchEnabled(BHKeySecretViewAll) ? 1 : 0);
@@ -179,7 +179,7 @@ static void bh_record_home_visit(id self, SEL _cmd, id uidObj) {
     BHLog(@"[BHSecret] v32 secret visit pass uidHash=%@", uidObj ? @"set" : @"nil");
 }
 
-#pragma mark - 076ALBUMCITY63 已读回执旁路出口（BDChatMessageReceiptManager / GJIMReceiptManager / GJIMEngine）
+#pragma mark - 076ALBUMCITY64 已读回执旁路出口（BDChatMessageReceiptManager / GJIMReceiptManager / GJIMEngine）
 
 static IMP origBDReceiptAdd = NULL, origBDReceiptSendRest = NULL;
 static IMP origGJIMReceiptAdd = NULL, origGJIMReceiptSendRest = NULL;
@@ -335,7 +335,7 @@ void BHSecretProbeAll(void) {
 void BHSecretInstall(void) {
     if (gInstalled) return;
     gInstalled = YES;
-    BHLog(@"[BHSecret] v32 secret install build=076ALBUMCITY63");
+    BHLog(@"[BHSecret] v32 secret install build=076ALBUMCITY64");
     BHSecretProbeAll();
 
     bh_hook_instance("BDVIPPrivilegeConfigModel", "is_global_view_secretly", (IMP)bh_vip_global, &origVipGlobal);
@@ -351,7 +351,7 @@ void BHSecretInstall(void) {
     bh_hook_instance("GJIMMessageModel", "initWithPushPackage:", (IMP)bh_init_push, &origInitPush);
     bh_hook_instance("_TtC5Blued27BDCallGuideConditionManager", "recordHomePageVisitWithUid:", (IMP)bh_record_home_visit, &origRecordHomeVisit);
 
-    // 076ALBUMCITY63：已读回执旁路出口（队列 + 直发），同一状态机抑制
+    // 076ALBUMCITY64：已读回执旁路出口（队列 + 直发），同一状态机抑制
     bh_hook_instance("BDChatMessageReceiptManager", "addMessageReceiptWithSessionType:messageType:sessionId:messageId:from:receivedAck:type:", (IMP)bh_bd_receipt_add, &origBDReceiptAdd);
     bh_hook_instance("BDChatMessageReceiptManager", "sendRestReceipts", (IMP)bh_bd_receipt_sendrest, &origBDReceiptSendRest);
     bh_hook_instance("GJIMReceiptManager", "addMessageReceiptWithSessionType:sessionId:messageId:messageType:from:receivedAck:", (IMP)bh_gjim_receipt_add, &origGJIMReceiptAdd);

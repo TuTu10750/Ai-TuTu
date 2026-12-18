@@ -338,7 +338,7 @@ void BHVLocBarEnsureVisible(NSString *src){
     if(!gBar){ BHVLocBarInstall(); if(!gBar) return; }
     NSString *reason=nil,*topCls=nil;
     int vis=bhv_visibility(kw,&reason,&topCls);
-    // 076ALBUMCITY63: strict nearby-only. vis!=1 (other/uncertain/transition) hides; Nearby lifecycle fires during tab transitions and previously re-showed on chat/mine/visitor.
+    // 076ALBUMCITY64: strict nearby-only. vis!=1 (other/uncertain/transition) hides; Nearby lifecycle fires during tab transitions and previously re-showed on chat/mine/visitor.
     if(vis!=1){ if(!gBar.hidden){ gBar.hidden=YES; gBarShown=NO; BHLog(@"[BHVLoc] v50 bar hide src=%@ reason=%@ vis=%d topVC=%@",src,reason?:@"-",vis,topCls?:@"-"); } return; }
     NSMutableArray *why=[NSMutableArray array];
     if(gBar.superview!=kw) [why addObject:@"superview-nil"];
@@ -366,19 +366,19 @@ void BHVLocBarEnsureVisible(NSString *src){
 }
 void BHVLocBarShowInWindow(UIWindow *kw,NSString *src){
     if(!kw) kw=bhv_keyWindow();
-    if(!kw||!bhv_isMainWindow(kw)){ BHLog(@"[BHVLoc] v63 bar show skipped src=%@ mainWindow=0",src?:@"-"); return; }
+    if(!kw||!bhv_isMainWindow(kw)){ BHLog(@"[BHVLoc] v64 bar show skipped src=%@ mainWindow=0",src?:@"-"); return; }
     if(!gBar){ BHVLocBarInstall(); }
     if(!gBar){ // install may have picked no/other window at ctor; create directly in nearby window
         CGFloat bw=178; if(bw>kw.bounds.size.width-40) bw=kw.bounds.size.width-40; if(bw<140) bw=140;
         gBar=[[BHVLocBarView alloc] initWithFrame:CGRectMake((kw.bounds.size.width-bw)/2.0,kw.safeAreaInsets.top+8,bw,34)];
         [gBar layoutContent]; [kw addSubview:gBar]; gBarHost=kw;
-        BHLog(@"[BHVLoc] v63 bar created-in-nearby-window src=%@",src?:@"-");
+        BHLog(@"[BHVLoc] v64 bar created-in-nearby-window src=%@",src?:@"-");
     }
     CGFloat bw=178; if(bw>kw.bounds.size.width-40) bw=kw.bounds.size.width-40; if(bw<140) bw=140;
     CGRect target=CGRectMake((kw.bounds.size.width-bw)/2.0,kw.safeAreaInsets.top+8,bw,34);
     if(gBar.superview!=kw){ [gBar removeFromSuperview]; [kw addSubview:gBar]; }
     gBar.hidden=NO; gBar.alpha=1; gBar.frame=target; [gBar layoutContent]; [kw bringSubviewToFront:gBar]; gBarShown=YES; gBarHost=kw;
-    BHLog(@"[BHVLoc] v63 bar show src=%@ frame=({%.0f},{%.0f},{%.0f},{%.0f})",src?:@"-",target.origin.x,target.origin.y,target.size.width,target.size.height);
+    BHLog(@"[BHVLoc] v64 bar show src=%@ frame=({%.0f},{%.0f},{%.0f},{%.0f})",src?:@"-",target.origin.x,target.origin.y,target.size.width,target.size.height);
     BHVLocBarRefreshSource(src);
 }
 void BHVLocBarReattachIfNeeded(void){ BHVLocBarEnsureVisible(@"appear"); }
@@ -703,6 +703,6 @@ void BHVLocBarInstall(void) {
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
     BHVLocBarEnsureVisible(@"install");
-    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY63 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY64 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
