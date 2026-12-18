@@ -2844,7 +2844,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY85 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY86 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3001,8 +3001,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY85");
-    BHLog(@"[BHTrack] build=076ALBUMCITY85");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY86");
+    BHLog(@"[BHTrack] build=076ALBUMCITY86");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3150,14 +3150,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY85");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY86");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY85 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY86 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3576,29 +3576,41 @@ static BHTrackFlowController *bh_track_flow(void) {
     NSInteger mode = bh_track_enabled_mode();
     if (mode < 0) { bh_track_home_refresh_all(); return; }
     NSString *uid = nil; double dist = -1;
+    Class headerCls = objc_getClass("BDHomePageHeaderView");
+    UIView *header = nil;
     @try {
-        UIView *v = b.superview;
-        for (int i=0;i<6 && v;i++) {
-            if ([v respondsToSelector:@selector(userInfo)]) {
-                id ui = [v valueForKey:@"userInfo"];
-                if (ui) {
-                    for (NSString *k in @[@"target_uid",@"uid",@"user_id"]) { id x=[ui valueForKey:k]; if (x) { uid=[x description]; break; } }
-                    for (NSString *k in @[@"distance",@"dist"]) { id x=[ui valueForKey:k]; if ([x respondsToSelector:@selector(doubleValue)]) { dist=[x doubleValue]; break; } }
-                    break;
-                }
+        UIView *v = b;
+        while (v && !(headerCls && [v isKindOfClass:headerCls])) v = v.superview;
+        header = v;
+        if (!header && headerCls) {
+            NSMutableArray *stack = [NSMutableArray arrayWithObject:[UIApplication sharedApplication].keyWindow.rootViewController.view];
+            while (stack.count && !header) {
+                UIView *x = [stack lastObject]; [stack removeLastObject];
+                if ([x isKindOfClass:headerCls]) { header = x; break; }
+                for (UIView *sub in x.subviews) [stack addObject:sub];
             }
-            if ([v respondsToSelector:@selector(userId)]) { id u=[v valueForKey:@"userId"]; if (u) uid=[u description]; }
-            v = v.superview;
+        }
+        if (header) {
+            for (NSString *k in @[@"realUserId",@"userId"]) {
+                id x = [header valueForKey:k];
+                if (x && [x description].length && ![[x description] isEqualToString:@"0"]) { uid = [x description]; break; }
+            }
+            id ui = [header valueForKey:@"userInfo"];
+            if (ui) {
+                if (!uid.length) for (NSString *k in @[@"target_uid",@"uid",@"user_id"]) { id x=[ui valueForKey:k]; if (x && [x description].length) { uid=[x description]; break; } }
+                for (NSString *k in @[@"distance",@"dist"]) { id x=[ui valueForKey:k]; if ([x respondsToSelector:@selector(doubleValue)]) { dist=[x doubleValue]; break; } }
+            }
         }
     } @catch (NSException *e) { BHLog(@"[BHTrack] home uid read err=%@", e.reason); }
-    if (!uid.length) { [self showToast:@"未取得目标 UID"]; return; }
-    self.trackUID = uid; self.startDistance = dist;
-    BHLog(@"[BHTrack] home start mode=%ld uidLen=%lu dist=%.2f", (long)mode, (unsigned long)uid.length, dist);
+    self.trackUID = uid ?: @"";
+    self.startDistance = dist;
+    BHLog(@"[BHTrack] home start mode=%ld header=%d uidLen=%lu dist=%.2f", (long)mode, header?1:0, (unsigned long)self.trackUID.length, dist);
+    // 总是打开加载窗，避免“点了没反应”；无 uid 时 1.6s 后显示未收敛
     [self showLoadingForMode:mode];
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY85", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY86", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4083,7 +4095,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY85");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY86");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4103,7 +4115,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY85");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY86");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
