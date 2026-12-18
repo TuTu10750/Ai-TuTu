@@ -431,6 +431,56 @@ static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(sel
         if(now-last<0.4) return; last=now;
         BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
 
+
+// EXP76 visitor top VIP cards (经常看你16人/互相看过56人, VIP badge may stay) +
+// bottom mask source cut. Evidence: screenshot top cards are second-level entries;
+// orig BDPrivilegeService +canGotoSecondLevelViewWithPid: (B24@0:8q16, imp 0x11c4a0)
+// returns 1 when switch_local_vip on; +needToBuyPrivilege:sender: (v32@0:8q16@24)
+// is the buy-UI entry; orig BDVisitBottomView initWithFrame: (imp 0x13aed4) returns
+// nil when enabled ("访客页底部引导条未创建"). Dump: BDVisitBottomView
+// frame(0,642,440,314) hidden=0 still covering list bottom. WKCompositingView
+// 410x112 is the chart, untouched.
+static BOOL BH76On(void){ return BH73VisitorOn()||BHSwitchEnabled(BHKeyPrivilegeAll)||BHSwitchEnabled(BHKeyLocalSVIP); }
+static int g76Log=0;
+static void BH76Log(NSString *w){ if(g76Log++<60) BHLog(@"[BHChatFix] v76 %@",w); }
+static void BHCFInstallOverrideClass(Class cls, NSString *selName, NSString *expect, IMP imp, IMP *origOut, NSString *label){
+    if(!cls){ BHLog(@"[BHChatFix] v76 %@ installed=0 reason=class absent",label); return; }
+    SEL sel=NSSelectorFromString(selName);
+    Method m=class_getClassMethod(cls,sel);
+    if(!m){ BHLog(@"[BHChatFix] v76 %@ installed=0 reason=method absent",label); return; }
+    const char *enc=method_getTypeEncoding(m);
+    NSString *norm=BHCFNorm(enc), *en=BHCFNorm([expect UTF8String]);
+    if(!norm||![norm isEqualToString:en]){ BHLog(@"[BHChatFix] v76 %@ installed=0 expected=%@ actual=%s",label,expect,enc?enc:"(null)"); return; }
+    IMP cur=method_getImplementation(m);
+    if(cur==imp){ BHLog(@"[BHChatFix] v76 %@ installed=1 (already)",label); return; }
+    if(origOut&&*origOut==NULL) *origOut=cur;
+    Class meta=object_getClass((id)cls);
+    if(BHCFDefinesSelf(meta,sel)) method_setImplementation(m,imp);
+    else class_addMethod(meta,sel,imp,enc);
+    BHLog(@"[BHChatFix] v76 %@ installed=1 enc=%s",label,enc);
+}
+static BOOL (*g76_canGoto)(id,SEL,long long)=NULL;
+static BOOL cf76_canGoto(id self,SEL _cmd,long long pid){
+    if(BH76On()){ BH76Log([NSString stringWithFormat:@"canGotoSecondLevel pid=%lld -> YES",pid]); return YES; }
+    return g76_canGoto?g76_canGoto(self,_cmd,pid):NO;
+}
+static void (*g76_needBuy)(id,SEL,long long,id)=NULL;
+static void cf76_needBuy(id self,SEL _cmd,long long pid,id sender){
+    if(BH76On()){ BH76Log([NSString stringWithFormat:@"needToBuyPrivilege pid=%lld intercepted no buy UI",pid]); return; }
+    if(g76_needBuy)g76_needBuy(self,_cmd,pid,sender);
+}
+static id (*g76_bottomInit)(id,SEL,CGRect)=NULL;
+static id cf76_bottomInit(id self,SEL _cmd,CGRect frame){
+    if(BH73VisitorOn()){ BH76Log([NSString stringWithFormat:@"BDVisitBottomView initWithFrame %.0fx%.0f -> nil source cut",frame.size.width,frame.size.height]); return nil; }
+    return g76_bottomInit?g76_bottomInit(self,_cmd,frame):nil;
+}
+static void (*g76_bottomLayout)(id,SEL)=NULL;
+static void cf76_bottomLayout(id self,SEL _cmd){ if(g76_bottomLayout)g76_bottomLayout(self,_cmd);
+    @try{ if(BH73VisitorOn()&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).userInteractionEnabled=NO; BH76Log(@"BDVisitBottomView hidden layout backup"); } }@catch(__unused NSException *e){} }
+static void (*g76_bottomMove)(id,SEL)=NULL;
+static void cf76_bottomMove(id self,SEL _cmd){ if(g76_bottomMove)g76_bottomMove(self,_cmd);
+    @try{ if(BH73VisitorOn()&&((UIView*)self).superview&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).userInteractionEnabled=NO; BH76Log(@"BDVisitBottomView hidden didMove backup"); } }@catch(__unused NSException *e){} }
+
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     BHLog(@"[BHChatFix] v70 install begin cardsKey=%@ heartKey=%@",BHKeyNoSessionCallCard,BHKeyNoChatHeart);
@@ -472,7 +522,14 @@ void BHChatCardHeartInstall(void){
     Class visCell=NSClassFromString(@"BDUserVisitorCell");
     BHCFInstallOverride(visCell,@"setShowBlur:",@"v@:B",(IMP)cf73_setBlur,(IMP*)&g73_setBlur,@"v73 VisitorCell.setShowBlur");
     BHCFInstallOverride(visCell,@"showBlur",@"B@:",(IMP)cf73_showBlur,(IMP*)&g73_showBlur,@"v73 VisitorCell.showBlur");
-    BHLog(@"[BHChatFix] v75 install end tag=076ALBUMCITY75");
+    Class privSvc=NSClassFromString(@"BDPrivilegeService");
+    BHCFInstallOverrideClass(privSvc,@"canGotoSecondLevelViewWithPid:",@"B@:q",(IMP)cf76_canGoto,(IMP*)&g76_canGoto,@"v76 Privilege.canGotoSecondLevel");
+    BHCFInstallOverrideClass(privSvc,@"needToBuyPrivilege:sender:",@"v@:q@",(IMP)cf76_needBuy,(IMP*)&g76_needBuy,@"v76 Privilege.needToBuy");
+    Class visitBottom=NSClassFromString(@"BDVisitBottomView");
+    BHCFInstallOverride(visitBottom,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf76_bottomInit,(IMP*)&g76_bottomInit,@"v76 VisitBottom.initWithFrame");
+    BHCFInstallOverride(visitBottom,@"layoutSubviews",@"v@:",(IMP)cf76_bottomLayout,(IMP*)&g76_bottomLayout,@"v76 VisitBottom.layout");
+    BHCFInstallOverride(visitBottom,@"didMoveToSuperview",@"v@:",(IMP)cf76_bottomMove,(IMP*)&g76_bottomMove,@"v76 VisitBottom.didMove");
+    BHLog(@"[BHChatFix] v76 install end tag=076ALBUMCITY76");
 }
 
 void BHChatLiveFixInstall(void) {
