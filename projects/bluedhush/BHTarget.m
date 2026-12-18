@@ -1737,6 +1737,15 @@ static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 cra
 #include <unistd.h>
 static char gTGLogPath[1024]={0};
 static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
+NSDictionary *BHTargetProbeTemplate(void){
+    NSMutableDictionary *d=[NSMutableDictionary dictionary];
+    if(gTplSort) d[@"sort"]=gTplSort;
+    if(gTplSource) d[@"source"]=gTplSource;
+    if(gTplCondition) d[@"condition"]=gTplCondition;
+    if(gTplExclude) d[@"exclude"]=gTplExclude;
+    d[@"captured"]=@(gTplCaptured);
+    return d;
+}
 double BHFindTargetDistanceForUID(NSString *uidString){
     NSInteger target=[uidString integerValue];
     if(target<=0||!gUserDist) return -1;
