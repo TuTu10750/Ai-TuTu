@@ -33,14 +33,15 @@ static NSString *LCPiPDiagFilePath(void) {
     return path;
 }
 
-// 画中画固定为正方形：边长 = 屏幕短边的 50%（半屏）
+// 画中画固定为横向比例（1.55:1）：最大时接近方形占半屏，缩小时自然成顶部横条
 static CGSize LCSquarePiPSize(void) {
     UIWindow *w = [UIApplication sharedApplication].keyWindow;
     CGSize s = w.bounds.size;
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
-    CGFloat side = MIN(s.width, s.height) * 0.5;
-    side = MAX(220.0, MIN(side, 560.0));
-    return CGSizeMake(side, side);
+    CGFloat wd = MIN(s.width, s.height) * 0.78;
+    wd = MAX(240.0, MIN(wd, 520.0));
+    CGFloat ht = wd / 1.55;
+    return CGSizeMake(wd, ht);
 }
 
 static void LCPiPLog(NSString *format, ...) {
