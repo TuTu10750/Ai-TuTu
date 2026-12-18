@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY94 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY95 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY94");
-    BHLog(@"[BHTrack] build=076ALBUMCITY94");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY95");
+    BHLog(@"[BHTrack] build=076ALBUMCITY95");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY94");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY95");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY94 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY95 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3287,36 +3287,38 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
         if (ld0 >= 0) { BHLog(@"[BHTrack] probe list ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, ld0); finP(YES, ld0, nil); return; }
     Class ucls = objc_getClass("UserHTTPRequest");
     id ureq = ucls && [ucls respondsToSelector:@selector(sharedInstance)] ? ((id(*)(id,SEL))objc_msgSend)(ucls, @selector(sharedInstance)) : nil;
-    SEL lsel = NSSelectorFromString(@"ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:");
-    if (ureq && [ureq respondsToSelector:lsel]) {
-        NSDictionary *tpl = BHTargetProbeTemplate();
-        id sort = tpl[@"sort"] ?: @"online";
-        id source = tpl[@"source"] ?: @"list";
-        id cond = tpl[@"condition"];
-        id excl = tpl[@"exclude"];
-        NSInteger scroll = [tpl[@"scroll"] integerValue];
-        void (^succ)(id) = ^(id resp) {
-            static NSInteger sShape2=0;
-            if (++sShape2<=3) {
-                NSString *shape=NSStringFromClass([resp class]);
-                if ([resp isKindOfClass:[NSDictionary class]]) shape=[NSString stringWithFormat:@"%@ keys=%@",shape,[[(NSDictionary*)resp allKeys] componentsJoinedByString:@","]];
-                else if ([resp isKindOfClass:[NSArray class]]) shape=[NSString stringWithFormat:@"%@[%lu]",shape,(unsigned long)[(NSArray*)resp count]];
-                BHLog(@"[BHTrack] probe listreq resp %@", shape);
-            }
-            double d = bh_track_uid_distance(resp, uid, 0);
-            BHLog(@"[BHTrack] probe listreq ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, d);
-            if (d >= 0) finP(YES, d, nil); else finP(NO, -1, @"listreq no uid distance");
-        };
-        void (^fail)(id) = ^(id err) { BHLog(@"[BHTrack] probe listreq fail uidLen=%lu", (unsigned long)uid.length); finP(NO, -1, @"listreq fail"); };
-        @try {
-            ((void(*)(id,SEL,id,NSUInteger,int64_t,NSUInteger,id,int,id,id,id,id,id,id,id))objc_msgSend)
-                (ureq, lsel, sort, (NSUInteger)0, (int64_t)0, (NSUInteger)60, excl, (int)scroll, source, cond,
-                 [NSString stringWithFormat:@"%.6f", lat], [NSString stringWithFormat:@"%.6f", lng],
-                 @"track", succ, fail);
-        } @catch (NSException *e) { BHLog(@"[BHTrack] probe listreq err=%@", e.reason); }
-    } else {
-        BHLog(@"[BHTrack] probe listreq unavailable req=%d sel=%d", ureq?1:0, ureq&&[ureq respondsToSelector:lsel]?1:0);
-    }
+    SEL recsel = NSSelectorFromString(@"ng_getUserRecommendDataWithSelectedLat:selectedLon:success:failure:");
+    SEL mapsel = NSSelectorFromString(@"getUsersByMapWithOffset:batchSize:lon:lat:action:condition:success:failure:");
+    NSDictionary *tpl = BHTargetProbeTemplate();
+    id cond = tpl[@"condition"];
+    void (^succ)(id) = ^(id resp) {
+        static NSInteger sShape3=0;
+        if (++sShape3<=3) {
+            NSString *shape=NSStringFromClass([resp class]);
+            if ([resp isKindOfClass:[NSDictionary class]]) shape=[NSString stringWithFormat:@"%@ keys=%@",shape,[[(NSDictionary*)resp allKeys] componentsJoinedByString:@","]];
+            else if ([resp isKindOfClass:[NSArray class]]) shape=[NSString stringWithFormat:@"%@[%lu] first=%@",shape,(unsigned long)[(NSArray*)resp count], [(NSArray*)resp count]?NSStringFromClass([[(NSArray*)resp firstObject] class]):@"-"];
+            BHLog(@"[BHTrack] probe map resp %@", shape);
+        }
+        double d = bh_track_uid_distance(resp, uid, 0);
+        BHLog(@"[BHTrack] probe map ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, d);
+        if (d >= 0) finP(YES, d, nil); else finP(NO, -1, @"map no uid distance");
+    };
+    void (^fail)(id) = ^(id err) { BHLog(@"[BHTrack] probe map fail uidLen=%lu", (unsigned long)uid.length); finP(NO, -1, @"map fail"); };
+    @try {
+        if (ureq && [ureq respondsToSelector:recsel]) {
+            ((void(*)(id,SEL,id,id,id,id))objc_msgSend)(ureq, recsel,
+                [NSString stringWithFormat:@"%.6f", lat], [NSString stringWithFormat:@"%.6f", lng], succ, fail);
+            BHLog(@"[BHTrack] probe map route=recommend");
+        } else if (ureq && [ureq respondsToSelector:mapsel]) {
+            ((void(*)(id,SEL,int64_t,NSUInteger,id,id,id,id,id,id))objc_msgSend)(ureq, mapsel,
+                (int64_t)0, (NSUInteger)100,
+                [NSString stringWithFormat:@"%.6f", lng], [NSString stringWithFormat:@"%.6f", lat],
+                @"nearby", cond, succ, fail);
+            BHLog(@"[BHTrack] probe map route=map");
+        } else {
+            BHLog(@"[BHTrack] probe map unavailable req=%d rec=%d map=%d", ureq?1:0, ureq&&[ureq respondsToSelector:recsel]?1:0, ureq&&[ureq respondsToSelector:mapsel]?1:0);
+        }
+    } @catch (NSException *e) { BHLog(@"[BHTrack] probe map err=%@", e.reason); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (doneP) return;
         double ld = BHFindTargetDistanceForUID(uid);
@@ -3414,6 +3416,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
     double lat0 = 0, lng0 = 0;
     if (!BHVLocHasTarget() || !uid.length) { done(NO,0,0,0,0,0,uid.length?@"no virtual target":@"no uid"); return; }
     BHVLocGetTarget(&lat0, &lng0);
+    double origLat = lat0, origLng = lng0;
     BHLog(@"[BHTrack] solve start mode=%ld uidLen=%lu startDist=%.2f", (long)mode, (unsigned long)uid.length, startDist);
     __block NSInteger attempts = 0;
     __block void (^stepFinish)(BOOL,double,double,double,double,NSInteger,NSString*);
@@ -3428,6 +3431,13 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
             return;
         }
         if (myToken != gTrackToken) return;
+        if (ok) {
+            BHLog(@"[BHTrack] solve auto-apply target %.6f,%.6f (0 distance)", lat, lng);
+            bh_track_apply_location(lat, lng);
+        } else {
+            BHVLocSetTarget(origLat, origLng);
+            BHLog(@"[BHTrack] solve restore origin %.6f,%.6f", origLat, origLng);
+        }
         done(ok, lat, lng, residual, realDist, probes, err);
     };
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -3792,7 +3802,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY94", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY95", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4277,7 +4287,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY94");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY95");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4297,7 +4307,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY94");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY95");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
