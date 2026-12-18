@@ -2844,7 +2844,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY86 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY87 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3001,8 +3001,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY86");
-    BHLog(@"[BHTrack] build=076ALBUMCITY86");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY87");
+    BHLog(@"[BHTrack] build=076ALBUMCITY87");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3150,14 +3150,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY86");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY87");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY86 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY87 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3236,6 +3236,38 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!done) { BHLog(@"[BHTrack] probe timeout"); fin(NO, -1, @"timeout"); }
     });
+}
+
+static UIViewController *bh_find_vc_of_class(UIViewController *root, Class cls) {
+    if (!root || !cls) return nil;
+    if ([root isKindOfClass:cls]) return root;
+    for (UIViewController *c in root.childViewControllers) {
+        UIViewController *r = bh_find_vc_of_class(c, cls);
+        if (r) return r;
+    }
+    if (root.presentedViewController) return bh_find_vc_of_class(root.presentedViewController, cls);
+    return nil;
+}
+static void bh_track_apply_location(double lat, double lng) {
+    BHVLocSetTarget(lat, lng);
+    BHVLocPrimeHost();
+    extern void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src);
+    BHVLocBarSetVirtualAddr(lat, lng, @"track");
+    Class lc = objc_getClass("BDLocationService");
+    id svc = lc && [lc respondsToSelector:@selector(sharedInstance)] ? ((id(*)(id,SEL))objc_msgSend)(lc, @selector(sharedInstance)) : nil;
+    SEL ss = NSSelectorFromString(@"startLocationWithCompletion:");
+    if (svc && [svc respondsToSelector:ss]) { @try { ((void(*)(id,SEL,id))objc_msgSend)(svc, ss, nil); } @catch (NSException *e) {} }
+    Class subCls = objc_getClass("BDNearbyMakeFriendsSubPageController");
+    UIViewController *root = [UIApplication sharedApplication].keyWindow.rootViewController;
+    UIViewController *sub = bh_find_vc_of_class(root, subCls);
+    SEL rs = NSSelectorFromString(@"p_headerRefreshWithCallbackApi");
+    if (sub && [sub respondsToSelector:rs]) {
+        @try { ((void(*)(id,SEL))objc_msgSend)(sub, rs); BHLog(@"[BHTrack] locate host refresh ok=1"); }
+        @catch (NSException *e) { BHLog(@"[BHTrack] locate host refresh err=%@", e.reason); }
+    } else {
+        BHLog(@"[BHTrack] locate host refresh unavailable sub=%d", sub ? 1 : 0);
+    }
+    BHLog(@"[BHTrack] locate applied lat=%.6f lng=%.6f", lat, lng);
 }
 
 static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
@@ -3434,13 +3466,8 @@ static BHTrackFlowController *bh_track_flow(void) {
 - (void)locateTapped:(UIButton *)b {
     BHLog(@"[BHTrack] 入口 flowLocate real=1 valid=%d", self.resultValid?1:0);
     if (!self.resultValid) { [self showToast:@"当前没有有效坐标"]; return; }
-    BHVLocSetTarget(self.resultLat, self.resultLng);
-    BHVLocPrimeHost();
-    Class lc = objc_getClass("BDLocationService");
-    id svc = lc && [lc respondsToSelector:@selector(sharedInstance)] ? ((id(*)(id,SEL))objc_msgSend)(lc, @selector(sharedInstance)) : nil;
-    SEL ss = NSSelectorFromString(@"startLocationWithCompletion:");
-    if (svc && [svc respondsToSelector:ss]) { @try { ((void(*)(id,SEL,id))objc_msgSend)(svc, ss, nil); } @catch (NSException *e) {} }
-    [self showToast:@"已定位到此"];
+    bh_track_apply_location(self.resultLat, self.resultLng);
+    [self showToast:@"已定位到此 · 距离列表刷新中"];
 }
 
 - (void)mapTapped:(UIButton *)b {
@@ -3610,7 +3637,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY86", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY87", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4095,7 +4122,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY86");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY87");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4115,7 +4142,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY86");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY87");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
