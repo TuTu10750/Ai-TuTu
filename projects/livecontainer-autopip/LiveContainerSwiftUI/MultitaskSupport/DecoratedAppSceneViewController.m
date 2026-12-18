@@ -329,7 +329,7 @@
             [self updateWindowedFrameWithSettings:settings];
         };
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
-        CGRect newFrame = CGRectMake(self.originalFrame.origin.x * maxFrame.size.width, self.originalFrame.origin.y * maxFrame.size.height, self.originalFrame.size.width, self.originalFrame.size.height);
+        CGRect newFrame = [self safeWindowedFrameInMaxFrame:maxFrame];
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
@@ -670,20 +670,31 @@
     self.view.frame = maxFrame;
 }
 
+// 还原悬浮窗时兜底：originalFrame 为空/过小（例如以最大化启动、从未记录悬浮尺寸）时，
+// 用一个安全的居中窗口尺寸，避免缩小到左上角(0,0)后看不见。
+- (CGRect)safeWindowedFrameInMaxFrame:(CGRect)maxFrame {
+    CGRect of = self.originalFrame;
+    if (of.size.width < 60 || of.size.height < 60 ||
+        of.origin.x < -1 || of.origin.y < -1 || of.origin.x > 2 || of.origin.y > 2) {
+        CGFloat w = MIN(MAX(260, maxFrame.size.width * 0.72), maxFrame.size.width);
+        CGFloat h = MIN(MAX(360, maxFrame.size.height * 0.78), maxFrame.size.height);
+        return CGRectMake(maxFrame.origin.x + (maxFrame.size.width - w) / 2,
+                          maxFrame.origin.y + (maxFrame.size.height - h) / 2, w, h);
+    }
+    CGFloat w = MIN(of.size.width, maxFrame.size.width);
+    CGFloat h = MIN(of.size.height, maxFrame.size.height);
+    CGFloat x = MAX(maxFrame.origin.x, MIN(maxFrame.origin.x + (of.origin.x * maxFrame.size.width), CGRectGetMaxX(maxFrame) - w));
+    CGFloat y = MAX(maxFrame.origin.y, MIN(maxFrame.origin.y + (of.origin.y * maxFrame.size.height), CGRectGetMaxY(maxFrame) - h));
+    return CGRectMake(x, y, w, h);
+}
+
 - (void)updateWindowedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, safeAreaInsets);
     settings.peripheryInsets = UIEdgeInsetsZero;
     settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
     
-    CGRect newFrame = CGRectMake(self.originalFrame.origin.x * maxFrame.size.width, self.originalFrame.origin.y * maxFrame.size.height, self.originalFrame.size.width, self.originalFrame.size.height);
-    CGPoint center = self.view.center;
-    CGRect frame = CGRectZero;
-    frame.size.width = MIN(newFrame.size.width, maxFrame.size.width);
-    frame.size.height = MIN(newFrame.size.height, maxFrame.size.height);
-    CGFloat oobOffset = MAX(30, frame.size.width - 30);
-    frame.origin.x = MAX(maxFrame.origin.x - oobOffset, MIN(CGRectGetMaxX(maxFrame) - frame.size.width + oobOffset, center.x - frame.size.width / 2));
-    frame.origin.y = MAX(maxFrame.origin.y, MIN(center.y - frame.size.height / 2, CGRectGetMaxY(maxFrame) - frame.size.height));
+    CGRect frame = [self safeWindowedFrameInMaxFrame:maxFrame];
     [UIView animateWithDuration:0.3 animations:^{
         self.view.frame = frame;
     }];
