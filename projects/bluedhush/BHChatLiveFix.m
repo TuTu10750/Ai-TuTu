@@ -336,11 +336,59 @@ static void cf72_dynWillDisplay(id self,SEL _cmd,id tv,id cell,id ip){
 // "还有229人也来看过你，开通会员解锁完整访客信息/立即开通" footer, cells blurred.
 // privilege_all already on yet mask remained -> host check moved; cut at these sources.
 static BOOL BH73VisitorOn(void){ return BHSwitchEnabled(BHKeyNoVisitorAd); }
+static int BH73ScanVisitor(UIView *root, NSString *src);
 static int g73Log=0;
-static void BH73Log(NSString *w){ if(g73Log++<40) BHLog(@"[BHChatFix] v73 %@",w); }
-static BOOL (*g73_needVip)(id,SEL)=NULL;
-static BOOL cf73_needVip(id self,SEL _cmd){ BOOL v=g73_needVip?g73_needVip(self,_cmd):NO;
-    if(BH73VisitorOn()){ BH73Log([NSString stringWithFormat:@"visitor p_needToBuyVip %d -> 0",v]); return NO; } return v; }
+static void BH73Log(NSString *w){ if(g73Log++<300) BHLog(@"[BHChatFix] v73 %@",w); }
+// EXP74: p_needToBuyVip is VOID (log enc=v16@0:8; EXP73 B@: install failed).
+// Orig: intercept it (no buy UI) and trigger loadMoreVisitor; scroll-to-bottom
+// also auto-loads (visitorTable->loadMoreVisitor / visitTable->loadMoreVisit);
+// p_processWithNewVisitors:/Visits: chain next page until count stops growing.
+static void (*g73_needVip)(id,SEL)=NULL;
+static NSInteger BH74Count(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1; }@catch(__unused NSException *e){ return -1; } }
+static void BH74LoadMore(id vc,NSString *selName,NSString *why){
+    if(!vc||!BH73VisitorOn()) return;
+    SEL sel=NSSelectorFromString(selName); if(![vc respondsToSelector:sel]){ BH73Log([NSString stringWithFormat:@"v74 %@ absent",selName]); return; }
+    static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+    if(now-last<0.45) return; last=now;
+    BH73Log([NSString stringWithFormat:@"v74 %@ why=%@ visitor=%ld visit=%ld",selName,why,(long)BH74Count(vc,@"visitorArray"),(long)BH74Count(vc,@"visitArray")]);
+    @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){}
+}
+static void cf73_needVip(id self,SEL _cmd){
+    if(BH73VisitorOn()){ BH73Log(@"v74 p_needToBuyVip intercepted -> loadMoreVisitor"); BH74LoadMore(self,@"loadMoreVisitor",@"needVip"); return; }
+    if(g73_needVip)g73_needVip(self,_cmd); }
+static void BH74Chain(id vc,NSString *key,NSString *selName){
+    if(!BH73VisitorOn()) return;
+    static NSInteger lastV=-1,lastT=-1; static int stallV=0,stallT=0,rounds=0;
+    BOOL isV=[key isEqualToString:@"visitorArray"];
+    NSInteger c=BH74Count(vc,key); if(c<0) return;
+    NSInteger *last=isV?&lastV:&lastT; int *stall=isV?&stallV:&stallT;
+    if(c>*last){ *stall=0; } else { (*stall)++; }
+    *last=c; rounds++;
+    BH73Log([NSString stringWithFormat:@"v74 chain %@ count=%ld stall=%d round=%d",key,(long)c,*stall,rounds]);
+    if(*stall>=2||rounds>120) return;
+    __weak id weakVC=vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakVC,selName,@"chain"); });
+}
+static void (*g74_procVisitors)(id,SEL,id)=NULL;
+static void cf74_procVisitors(id self,SEL _cmd,id a){ if(g74_procVisitors)g74_procVisitors(self,_cmd,a); BH74Chain(self,@"visitorArray",@"loadMoreVisitor"); }
+static void (*g74_procVisits)(id,SEL,id)=NULL;
+static void cf74_procVisits(id self,SEL _cmd,id a){ if(g74_procVisits)g74_procVisits(self,_cmd,a); BH74Chain(self,@"visitArray",@"loadMoreVisit"); }
+static void (*g74_visScroll)(id,SEL,id)=NULL;
+static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScroll(self,_cmd,sv);
+    @try{ if(!BH73VisitorOn()||![sv isKindOfClass:[UIScrollView class]]) return;
+        UIScrollView *s=(UIScrollView*)sv;
+        if(s.contentOffset.y+s.bounds.size.height < s.contentSize.height-240) return;
+        id vt=nil,tt=nil; @try{ vt=[self valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
+        @try{ tt=[self valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
+        if(vt&&sv==vt) BH74LoadMore(self,@"loadMoreVisitor",@"scrollBottom"); else if(tt&&sv==tt) BH74LoadMore(self,@"loadMoreVisit",@"scrollBottom");
+        else BH74LoadMore(self,@"loadMoreVisitor",@"scrollBottom");
+    }@catch(__unused NSException *e){} }
+static void (*g74_visDidAppear)(id,SEL,BOOL)=NULL;
+static void cf74_visDidAppear(id self,SEL _cmd,BOOL a){ if(g74_visDidAppear)g74_visDidAppear(self,_cmd,a);
+    @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewDidAppear");
+        __weak id weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.6*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakSelf,@"loadMoreVisitor",@"didAppear"); });
+    }@catch(__unused NSException *e){} }
 static void (*g73_setBlur)(id,SEL,BOOL)=NULL;
 static void cf73_setBlur(id self,SEL _cmd,BOOL b){ if(BH73VisitorOn()&&b){ BH73Log(@"visitor cell setShowBlur 1 -> 0"); b=NO; }
     if(g73_setBlur)g73_setBlur(self,_cmd,b); }
@@ -409,13 +457,17 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(dyn,@"tableView:heightForRowAtIndexPath:",@"d@:@@",(IMP)cf72_dynHeight,(IMP*)&g72_dynHeight,@"v72 HomeDynamic.heightForRow");
     BHCFInstallOverride(dyn,@"tableView:willDisplayCell:forRowAtIndexPath:",@"v@:@@@",(IMP)cf72_dynWillDisplay,(IMP*)&g72_dynWillDisplay,@"v72 HomeDynamic.willDisplayCell");
     Class visVC=NSClassFromString(@"RecentlyVisitorViewController");
-    BHCFInstallOverride(visVC,@"p_needToBuyVip",@"B@:",(IMP)cf73_needVip,(IMP*)&g73_needVip,@"v73 Visitor.p_needToBuyVip");
+    BHCFInstallOverride(visVC,@"p_needToBuyVip",@"v@:",(IMP)cf73_needVip,(IMP*)&g73_needVip,@"v74 Visitor.p_needToBuyVip");
+    BHCFInstallOverride(visVC,@"p_processWithNewVisitors:",@"v@:@",(IMP)cf74_procVisitors,(IMP*)&g74_procVisitors,@"v74 Visitor.p_processWithNewVisitors");
+    BHCFInstallOverride(visVC,@"p_processWithNewVisits:",@"v@:@",(IMP)cf74_procVisits,(IMP*)&g74_procVisits,@"v74 Visitor.p_processWithNewVisits");
+    BHCFInstallOverride(visVC,@"scrollViewDidScroll:",@"v@:@",(IMP)cf74_visScroll,(IMP*)&g74_visScroll,@"v74 Visitor.scrollViewDidScroll");
+    BHCFInstallOverride(visVC,@"viewDidAppear:",@"v@:B",(IMP)cf74_visDidAppear,(IMP*)&g74_visDidAppear,@"v74 Visitor.viewDidAppear");
     BHCFInstallOverride(visVC,@"viewWillAppear:",@"v@:B",(IMP)cf73_visWillAppear,(IMP*)&g73_visWillAppear,@"v73 Visitor.viewWillAppear");
     BHCFInstallOverride(visVC,@"viewDidLayoutSubviews",@"v@:",(IMP)cf73_visLayout,(IMP*)&g73_visLayout,@"v73 Visitor.viewDidLayoutSubviews");
     Class visCell=NSClassFromString(@"BDUserVisitorCell");
     BHCFInstallOverride(visCell,@"setShowBlur:",@"v@:B",(IMP)cf73_setBlur,(IMP*)&g73_setBlur,@"v73 VisitorCell.setShowBlur");
     BHCFInstallOverride(visCell,@"showBlur",@"B@:",(IMP)cf73_showBlur,(IMP*)&g73_showBlur,@"v73 VisitorCell.showBlur");
-    BHLog(@"[BHChatFix] v73 install end tag=076ALBUMCITY73");
+    BHLog(@"[BHChatFix] v74 install end tag=076ALBUMCITY74");
 }
 
 void BHChatLiveFixInstall(void) {
