@@ -1743,7 +1743,6 @@ NSDictionary *BHTargetProbeTemplate(void){
     if(gTplSource) d[@"source"]=gTplSource;
     if(gTplCondition) d[@"condition"]=gTplCondition;
     if(gTplExclude) d[@"exclude"]=gTplExclude;
-    d[@"scroll"]=@(gTplScroll);
     d[@"captured"]=@(gTplCaptured);
     return d;
 }
