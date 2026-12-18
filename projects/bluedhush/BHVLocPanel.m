@@ -2862,6 +2862,15 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @property (nonatomic, strong) UILabel *toast;
 @property (nonatomic, strong) NSMutableArray<BHVGlassSwitch *> *switches;
 @property (nonatomic, assign) BOOL closing;
+@property (nonatomic, copy) NSString *trackUID;
+@property (nonatomic, assign) double startDistance;
+@property (nonatomic, assign) double resultLat, resultLng, resultResidual, resultRealDist;
+@property (nonatomic, assign) NSInteger resultProbes;
+@property (nonatomic, assign) NSTimeInterval resultElapsed;
+@property (nonatomic, assign) BOOL resultValid;
+@property (nonatomic, strong) UILabel *statLabel;
+@property (nonatomic, strong) UILabel *coordLabel;
+@property (nonatomic, strong) UIButton *locateBtn;
 - (void)show;
 - (void)close;
 @end
@@ -3166,6 +3175,142 @@ static NSInteger bh_track_enabled_mode(void) {
     return -1;
 }
 
+
+// ===== EXP83 追踪解算引擎（距离探针 + 三圆定位 + 一次精修）=====
+static double bh_track_find_distance(id obj, int depth) {
+    if (!obj || depth > 4) return -1;
+    @try {
+        if ([obj isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *d = obj;
+            for (NSString *k in @[@"distance", @"dist", @"distanceText"]) {
+                id v = d[k];
+                if ([v respondsToSelector:@selector(doubleValue)]) {
+                    double x = [v doubleValue];
+                    if (x >= 0 && x < 1000) return x;
+                }
+            }
+            for (id v in d.allValues) { double x = bh_track_find_distance(v, depth+1); if (x >= 0) return x; }
+        } else if ([obj isKindOfClass:[NSArray class]]) {
+            for (id v in (NSArray *)obj) { double x = bh_track_find_distance(v, depth+1); if (x >= 0) return x; }
+        } else {
+            for (NSString *k in @[@"distance", @"dist"]) {
+                if ([obj respondsToSelector:NSSelectorFromString(k)]) {
+                    id v = [obj valueForKey:k];
+                    if ([v respondsToSelector:@selector(doubleValue)]) return [v doubleValue];
+                }
+            }
+        }
+    } @catch (NSException *e) {}
+    return -1;
+}
+
+static void bh_track_set_location(double lat, double lng) {
+    BHVLocSetTarget(lat, lng);
+    BHVLocPrimeHost();
+    Class lc = objc_getClass("BDLocationService");
+    id svc = lc && [lc respondsToSelector:@selector(sharedInstance)] ? ((id(*)(id,SEL))objc_msgSend)(lc, @selector(sharedInstance)) : nil;
+    SEL ss = NSSelectorFromString(@"startLocationWithCompletion:");
+    if (svc && [svc respondsToSelector:ss]) { @try { ((void(*)(id,SEL,id))objc_msgSend)(svc, ss, nil); } @catch (NSException *e) {} }
+}
+
+static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOOL ok, double dist, NSString *err)) {
+    bh_track_set_location(lat, lng);
+    Class uc = objc_getClass("UserHTTPRequest");
+    id req = uc && [uc respondsToSelector:@selector(sharedInstance)] ? ((id(*)(id,SEL))objc_msgSend)(uc, @selector(sharedInstance)) : nil;
+    SEL sel = NSSelectorFromString(@"getUserInformationWithUID:success:failure:");
+    if (!req || ![req respondsToSelector:sel]) { cb(NO, -1, @"detail api unavailable"); return; }
+    __block BOOL done = NO;
+    void (^fin)(BOOL,double,NSString*) = ^(BOOL ok, double d, NSString *e) {
+        if (done) return; done = YES; cb(ok, d, e);
+    };
+    @try {
+        ((void(*)(id,SEL,id,id,id))objc_msgSend)(req, sel, uid,
+            ^(id resp) {
+                double d = bh_track_find_distance(resp, 0);
+                BHLog(@"[BHTrack] probe ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, d);
+                if (d >= 0) fin(YES, d, nil); else fin(NO, -1, @"no distance field");
+            },
+            ^(id err) { BHLog(@"[BHTrack] probe fail uidLen=%lu", (unsigned long)uid.length); fin(NO, -1, @"request fail"); });
+    } @catch (NSException *e) { fin(NO, -1, e.reason); }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!done) { BHLog(@"[BHTrack] probe timeout"); fin(NO, -1, @"timeout"); }
+    });
+}
+
+static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
+                         void (^done)(BOOL ok, double lat, double lng, double residual, double realDist, NSInteger probes, NSString *err)) {
+    double lat0 = 0, lng0 = 0;
+    if (!BHVLocHasTarget() || !uid.length) { done(NO,0,0,0,0,0,uid.length?@"no virtual target":@"no uid"); return; }
+    BHVLocGetTarget(&lat0, &lng0);
+    BHLog(@"[BHTrack] solve start mode=%ld uidLen=%lu startDist=%.2f", (long)mode, (unsigned long)uid.length, startDist);
+    void (^stepFinish)(BOOL,double,double,double,double,NSInteger,NSString*) = done;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        void (^afterBase)(BOOL ok, double r0, NSString *e0) = ^(BOOL ok, double r0, NSString *e0) {
+            if (!ok) { stepFinish(NO,0,0,0,0,0,e0); return; }
+            double dkm = MAX(0.2, MIN(2.0, r0 * 0.8));
+            double dlat = dkm / 111.0;
+            double dlng = dkm / (111.0 * MAX(0.2, cos(lat0 * M_PI / 180.0)));
+            double eLat = lat0, eLng = lng0 + dlng;
+            double nLat = lat0 + dlat, nLng = lng0;
+            double sLat = lat0 - dlat, sLng = lng0;
+            NSInteger probes = 1;
+            bh_track_probe(uid, eLat, eLng, ^(BOOL ok1, double r1, NSString *e1) {
+                if (!ok1) { stepFinish(NO,0,0,0,0,probes,e1); return; }
+                probes++;
+                bh_track_probe(uid, nLat, nLng, ^(BOOL ok2, double r2, NSString *e2) {
+                    if (!ok2) { stepFinish(NO,0,0,0,0,probes,e2); return; }
+                    probes++;
+                    bh_track_probe(uid, sLat, sLng, ^(BOOL ok3, double r3, NSString *e3) {
+                        if (!ok3) { stepFinish(NO,0,0,0,0,probes,e3); return; }
+                        probes++;
+                        // 三圆：以起点为原点，东向 x km、北向 y km
+                        double dx = dlng * 111.0 * cos(lat0 * M_PI / 180.0);
+                        double a = (r0*r0 - r1*r1 + dx*dx) / (2.0 * dx);
+                        double h2 = r0*r0 - a*a;
+                        double h = h2 > 0 ? sqrt(h2) : 0;
+                        // 北/南候选残差选择
+                        double candNLat = lat0 + h / 111.0;
+                        double candSLat = lat0 - h / 111.0;
+                        double dN = fabs(candNLat - nLat) + fabs(r2 - sqrt(MAX(0, r0*r0 - a*a + (candNLat-lat0)*(candNLat-lat0)*111.0*111.0)));
+                        double dS = fabs(candSLat - sLat);
+                        double targetLat = (dN <= dS) ? candNLat : candSLat;
+                        double targetLng = lng0 + a / (111.0 * MAX(0.2, cos(lat0 * M_PI / 180.0)));
+                        BHLog(@"[BHTrack] solve est lat=%.6f lng=%.6f a=%.3f h=%.3f candN=%.3f candS=%.3f", targetLat, targetLng, a, h, dN, dS);
+                        bh_track_probe(uid, targetLat, targetLng, ^(BOOL ok4, double r4, NSString *e4) {
+                            if (!ok4) { stepFinish(NO,0,0,0,0,probes,e4); return; }
+                            probes++;
+                            if (r4 <= 0.05 || dkm < 0.06) {
+                                BHLog(@"[BHTrack] solve success residual=%.4f probes=%ld", r4, (long)probes);
+                                stepFinish(YES, targetLat, targetLng, r4, r4, probes, nil);
+                                return;
+                            }
+                            double d2 = MAX(0.03, MIN(0.25, r4 * 0.6));
+                            double dlat2 = d2 / 111.0;
+                            double dlng2 = d2 / (111.0 * MAX(0.2, cos(targetLat * M_PI / 180.0)));
+                            bh_track_probe(uid, targetLat, targetLng + dlng2, ^(BOOL ok5, double r5, NSString *e5) {
+                                if (!ok5) { stepFinish(NO,0,0,0,0,probes,e5); return; }
+                                probes++;
+                                double bx = dlng2 * 111.0 * cos(targetLat * M_PI / 180.0);
+                                double aa = (r4*r4 - r5*r5 + bx*bx) / (2.0 * bx);
+                                double lngF = targetLng + aa / (111.0 * MAX(0.2, cos(targetLat * M_PI / 180.0)));
+                                double latF = targetLat;
+                                bh_track_probe(uid, latF, lngF, ^(BOOL ok6, double r6, NSString *e6) {
+                                    if (!ok6) { stepFinish(NO,0,0,0,0,probes,e6); return; }
+                                    probes++;
+                                    BHLog(@"[BHTrack] solve refine residual=%.4f probes=%ld", r6, (long)probes);
+                                    stepFinish(r6 <= 0.10, latF, lngF, r6, r6, probes, (r6 <= 0.10 ? nil : @"residual too high"));
+                                });
+                            });
+                        });
+                    });
+                });
+            });
+        };
+        if (startDist >= 0) afterBase(YES, startDist, nil);
+        else bh_track_probe(uid, lat0, lng0, afterBase);
+    });
+}
+
 @interface BHTrackFlowController : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *overlay;
 @property (nonatomic, strong) UIView *card;
@@ -3178,6 +3323,15 @@ static NSInteger bh_track_enabled_mode(void) {
 @property (nonatomic, assign) NSInteger modeIdx;
 @property (nonatomic, assign) NSInteger generation;
 @property (nonatomic, assign) BOOL closing;
+@property (nonatomic, copy) NSString *trackUID;
+@property (nonatomic, assign) double startDistance;
+@property (nonatomic, assign) double resultLat, resultLng, resultResidual, resultRealDist;
+@property (nonatomic, assign) NSInteger resultProbes;
+@property (nonatomic, assign) NSTimeInterval resultElapsed;
+@property (nonatomic, assign) BOOL resultValid;
+@property (nonatomic, strong) UILabel *statLabel;
+@property (nonatomic, strong) UILabel *coordLabel;
+@property (nonatomic, strong) UIButton *locateBtn;
 - (void)showLoadingForMode:(NSInteger)idx;
 - (void)close;
 @end
@@ -3261,13 +3415,41 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)redoTapped:(UIButton *)b {
-    BHLog(@"[BHTrack] 入口 flowRedo");
-    [self showToast:@"重新解算 · 未接入"];
+    BHLog(@"[BHTrack] 入口 flowRedo real=1");
+    if (!self.trackUID.length) { [self showToast:@"无目标 UID"]; return; }
+    [self showToast:@"重新解算中…"];
     NSInteger gen = self.generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if (gen == self.generation && self.pinBody) [self playPinDrop];
+    bh_track_run(self.modeIdx, self.trackUID, self.startDistance, ^(BOOL ok, double lat, double lng, double residual, double realDist, NSInteger probes, NSString *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gen != self.generation) return;
+            [self applyResultOk:ok lat:lat lng:lng residual:residual realDist:realDist probes:probes err:err];
+            if (self.statLabel) self.statLabel.text = ok ? [NSString stringWithFormat:@"✓ 精确收敛 · 残余%ld米 · 探测%ld次",(long)round(residual*1000),(long)probes] : @"✕ 未收敛 · 请重试";
+            if (self.coordLabel) self.coordLabel.text = ok ? [NSString stringWithFormat:@"%.6f, %.6f",lat,lng] : @"——, ——";
+            if (ok && self.pinBody) [self playPinDrop];
+            [self showToast:ok?@"重新解算完成":@"重新解算失败"];
+        });
     });
+}
+
+- (void)locateTapped:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowLocate real=1 valid=%d", self.resultValid?1:0);
+    if (!self.resultValid) { [self showToast:@"当前没有有效坐标"]; return; }
+    BHVLocSetTarget(self.resultLat, self.resultLng);
+    BHVLocPrimeHost();
+    Class lc = objc_getClass("BDLocationService");
+    id svc = lc && [lc respondsToSelector:@selector(sharedInstance)] ? ((id(*)(id,SEL))objc_msgSend)(lc, @selector(sharedInstance)) : nil;
+    SEL ss = NSSelectorFromString(@"startLocationWithCompletion:");
+    if (svc && [svc respondsToSelector:ss]) { @try { ((void(*)(id,SEL,id))objc_msgSend)(svc, ss, nil); } @catch (NSException *e) {} }
+    [self showToast:@"已定位到此"];
+}
+
+- (void)mapTapped:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowMap real=1 valid=%d", self.resultValid?1:0);
+    if (!self.resultValid) { [self showToast:@"当前没有有效坐标"]; return; }
+    NSString *u = [NSString stringWithFormat:@"maps://?ll=%.6f,%.6f&q=目标位置", self.resultLat, self.resultLng];
+    NSURL *url = [NSURL URLWithString:u];
+    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    [self showToast:@"已打开系统地图"];
 }
 
 - (void)cancelTapped:(UIButton *)b {
@@ -3393,6 +3575,25 @@ static BHTrackFlowController *bh_track_flow(void) {
     BHLog(@"[BHTrack] 入口 homeBtnTapped title=%@", b.currentTitle);
     NSInteger mode = bh_track_enabled_mode();
     if (mode < 0) { bh_track_home_refresh_all(); return; }
+    NSString *uid = nil; double dist = -1;
+    @try {
+        UIView *v = b.superview;
+        for (int i=0;i<6 && v;i++) {
+            if ([v respondsToSelector:@selector(userInfo)]) {
+                id ui = [v valueForKey:@"userInfo"];
+                if (ui) {
+                    for (NSString *k in @[@"target_uid",@"uid",@"user_id"]) { id x=[ui valueForKey:k]; if (x) { uid=[x description]; break; } }
+                    for (NSString *k in @[@"distance",@"dist"]) { id x=[ui valueForKey:k]; if ([x respondsToSelector:@selector(doubleValue)]) { dist=[x doubleValue]; break; } }
+                    break;
+                }
+            }
+            if ([v respondsToSelector:@selector(userId)]) { id u=[v valueForKey:@"userId"]; if (u) uid=[u description]; }
+            v = v.superview;
+        }
+    } @catch (NSException *e) { BHLog(@"[BHTrack] home uid read err=%@", e.reason); }
+    if (!uid.length) { [self showToast:@"未取得目标 UID"]; return; }
+    self.trackUID = uid; self.startDistance = dist;
+    BHLog(@"[BHTrack] home start mode=%ld uidLen=%lu dist=%.2f", (long)mode, (unsigned long)uid.length, dist);
     [self showLoadingForMode:mode];
 }
 
@@ -3557,6 +3758,13 @@ static BHTrackFlowController *bh_track_flow(void) {
     return l;
 }
 
+- (void)applyResultOk:(BOOL)ok lat:(double)lat lng:(double)lng residual:(double)residual realDist:(double)realDist probes:(NSInteger)probes err:(NSString *)err {
+    self.resultValid = ok;
+    self.resultLat = lat; self.resultLng = lng; self.resultResidual = residual;
+    self.resultRealDist = realDist; self.resultProbes = probes;
+    BHLog(@"[BHTrack] flow solve ok=%d residual=%.4f probes=%ld err=%@", ok?1:0, residual, (long)probes, err ?: @"-");
+}
+
 - (void)showResult {
     BHLog(@"[BHTrack] 入口 flowShowResult mode=%@", kBHTrackModeNames[self.modeIdx]);
     UIView *old = self.card;
@@ -3593,11 +3801,18 @@ static BHTrackFlowController *bh_track_flow(void) {
     [self.card addSubview:self.mapView];
     CGFloat mapW = cardW - pad * 2;
 
-    UILabel *stat = [self pill:@"✓ 精确收敛 · 残余—— · 东—— 北——"
-                         frame:CGRectMake(10, 10, 232, 28)];
+    NSString *statText = self.resultValid
+        ? [NSString stringWithFormat:@"✓ 精确收敛 · 残余%ld米 · 探测%ld次", (long)round(self.resultResidual*1000), (long)self.resultProbes]
+        : @"✕ 未收敛 · 请重试";
+    UILabel *stat = [self pill:statText frame:CGRectMake(10, 10, 260, 28)];
     [self.mapView addSubview:stat];
-    UILabel *coord = [self pill:@"——, ——" frame:CGRectMake(10, mapH - 10 - 28, 96, 28)];
+    self.statLabel = stat;
+    NSString *coordText = self.resultValid
+        ? [NSString stringWithFormat:@"%.6f, %.6f", self.resultLat, self.resultLng]
+        : @"——, ——";
+    UILabel *coord = [self pill:coordText frame:CGRectMake(10, mapH - 10 - 28, 168, 28)];
     [self.mapView addSubview:coord];
+    self.coordLabel = coord;
 
     // 图钉：阴影 + 果冻本体（钉尖为变换原点）
     CGFloat pinCX = mapW / 2.0;
@@ -3638,10 +3853,13 @@ static BHTrackFlowController *bh_track_flow(void) {
         UIButton *b = [self capsuleButton:acts[i]
                                     frame:CGRectMake(pad + i * (bw + gap), cardH - 16 - 46, bw, 46)
                                      blue:(i == 0)];
-        if (i == 2) {
-            [b addTarget:self action:@selector(redoTapped:) forControlEvents:UIControlEventTouchUpInside];
+        if (i == 0) {
+            [b addTarget:self action:@selector(locateTapped:) forControlEvents:UIControlEventTouchUpInside];
+            self.locateBtn = b;
+        } else if (i == 1) {
+            [b addTarget:self action:@selector(mapTapped:) forControlEvents:UIControlEventTouchUpInside];
         } else {
-            [b addTarget:self action:@selector(actionToast:) forControlEvents:UIControlEventTouchUpInside];
+            [b addTarget:self action:@selector(redoTapped:) forControlEvents:UIControlEventTouchUpInside];
         }
         [self.card addSubview:b];
     }
