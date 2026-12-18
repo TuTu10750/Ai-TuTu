@@ -3286,7 +3286,6 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
                                 return;
                             }
                             double d2 = MAX(0.03, MIN(0.25, r4 * 0.6));
-                            double dlat2 = d2 / 111.0;
                             double dlng2 = d2 / (111.0 * MAX(0.2, cos(targetLat * M_PI / 180.0)));
                             bh_track_probe(uid, targetLat, targetLng + dlng2, ^(BOOL ok5, double r5, NSString *e5) {
                                 if (!ok5) { stepFinish(NO,0,0,0,0,probes,e5); return; }
