@@ -85,7 +85,7 @@ static void TGStep(void);
 void TGTap(void);
 static BOOL gInstalled=NO; static NSInteger gState=0,gDone=0,gLimit=0,gRow=0; static BOOL gStepBusy=NO,gPending=NO,__attribute__((unused)) gTGPageOpened=NO,gWaitingCand=NO; static NSMutableSet *gRunVisited=nil; static NSMutableSet *gSessionVisited=nil; static __weak id gAdapter=nil; static NSInteger gFillTries=0; static BOOL gMerging=NO; static NSInteger gHitPop=0,gHitDismiss=0,gHitTabSel=0;
 static NSInteger gLikeOK=0; static NSInteger gHitList=0,gHitLong=0,gHitNear=0,gHitSetList=0,gHitFeed=0; static UITableView *gTable=nil; static NSInteger gRows=0;
-static void TGStep(void); static NSArray *gListArray=nil; static NSMutableArray *gUsers=nil; static NSMutableDictionary *gUserDist=nil; static NSInteger gHitSetUser=0; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static BOOL gTplCaptured=NO;
+static void TGStep(void); static NSArray *gListArray=nil; static NSMutableArray *gUsers=nil; static NSMutableDictionary *gUserDist=nil; static NSDictionary *gHTTPHeaders=nil; static NSInteger gHitSetUser=0; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static BOOL gTplCaptured=NO;
 
 // ---- entry ----
 @interface TGEntry : UIView @property(nonatomic,strong)UILabel *title,*sub; @end
@@ -1746,6 +1746,20 @@ NSDictionary *BHTargetProbeTemplate(void){
     d[@"captured"]=@(gTplCaptured);
     return d;
 }
+static IMP origDataTask=NULL;
+static id TGDataTask(id self,SEL _cmd,NSURLRequest *req,id handler){
+    @try {
+        NSString *u=req.URL.absoluteString ?: @"";
+        if ([u containsString:@"irisgw.cn"] && [u containsString:@"/users"]) {
+            NSDictionary *h=req.allHTTPHeaderFields;
+            if (h.count>0) gHTTPHeaders=h;
+            static NSInteger sHdr=0; if(++sHdr<=3) BHLog(@"[BHTarget] v97 capture headers n=%lu url=%@",(unsigned long)h.count,u.length>80?[u substringToIndex:80]:u);
+        }
+    } @catch(NSException *e){}
+    if(origDataTask) return ((id(*)(id,SEL,NSURLRequest*,id))origDataTask)(self,_cmd,req,handler);
+    return nil;
+}
+NSDictionary *BHCapturedHTTPHeaders(void){ return gHTTPHeaders; }
 double BHFindTargetDistanceForUID(NSString *uidString){
     NSInteger target=[uidString integerValue];
     if(target<=0||!gUserDist) return -1;
@@ -1760,6 +1774,7 @@ BOOL BHFindTargetHasUser(NSString *uidString){
 }
 
 void BHTargetInstall(void){
+    if(!origDataTask){ Class sc=objc_getClass("NSURLSession"); SEL ds=NSSelectorFromString(@"dataTaskWithRequest:completionHandler:"); Method dm=sc?class_getInstanceMethod(sc,ds):NULL; if(dm){ origDataTask=(IMP)method_setImplementation(dm,(IMP)TGDataTask); BHLog(@"[BHTarget] v97 hook dataTask ok=1"); } }
     if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY77");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
     TGProbe("BDNearbyBViewController","viewDidAppear:",NO); TGProbe("BDNearbyDataAdapter","setListArray:",NO); TGProbe("URPNearbyFeedService","handleUrl:params:otherInfo:sender:callback:",NO); TGProbe("UserHTTPRequest","getUserInformationWithUID:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:",YES); TGProbe("BDNearbyListTableViewCell","setUser:",NO); TGProbe("BDNearbyDataAdapter","insertNewUerListWithModel:sortType:hasMore:",NO);
