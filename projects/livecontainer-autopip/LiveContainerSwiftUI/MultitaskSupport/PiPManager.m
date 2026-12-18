@@ -38,8 +38,8 @@ static CGSize LCSquarePiPSize(void) {
     UIWindow *w = [UIApplication sharedApplication].keyWindow;
     CGSize s = w.bounds.size;
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
-    CGFloat wd = MIN(s.width, s.height) * 0.78;
-    wd = MAX(240.0, MIN(wd, 520.0));
+    CGFloat wd = MIN(s.width, s.height) * 0.95;
+    wd = MAX(260.0, MIN(wd, 620.0));
     CGFloat ht = wd / 1.55;
     return CGSizeMake(wd, ht);
 }
@@ -517,7 +517,8 @@ static PiPManager* sharedInstance = nil;
     CGRect bounds = pipView.bounds;
     CGSize content = container.bounds.size;
     if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
-    CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
+    // 填满窗口：取较大的缩放比，超出部分裁掉（不再留黑边）
+    CGFloat scale = MAX(bounds.size.width / content.width, bounds.size.height / content.height);
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
@@ -1078,8 +1079,8 @@ static PiPManager* sharedInstance = nil;
     CGRect rect = [change[@"new"] CGRectValue];
     CGSize content = self.displayingVC.contentView.bounds.size;
     if (content.width < 2 || content.height < 2) return;
-    // 等比缩放（不拉伸），多余部分留黑边，保证方形窗口里内容比例正常
-    CGFloat scale = MIN(rect.size.width / content.width, rect.size.height / content.height);
+    // 等比缩放「填满」窗口（超出裁掉），保证画面铺满不黑边
+    CGFloat scale = MAX(rect.size.width / content.width, rect.size.height / content.height);
     if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
     self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
     if (self.displayingVC.usesHostingControllerAPI) {
