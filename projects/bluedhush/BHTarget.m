@@ -85,7 +85,7 @@ static void TGStep(void);
 void TGTap(void);
 static BOOL gInstalled=NO; static NSInteger gState=0,gDone=0,gLimit=0,gRow=0; static BOOL gStepBusy=NO,gPending=NO,__attribute__((unused)) gTGPageOpened=NO,gWaitingCand=NO; static NSMutableSet *gRunVisited=nil; static NSMutableSet *gSessionVisited=nil; static __weak id gAdapter=nil; static NSInteger gFillTries=0; static BOOL gMerging=NO; static NSInteger gHitPop=0,gHitDismiss=0,gHitTabSel=0;
 static NSInteger gLikeOK=0; static NSInteger gHitList=0,gHitLong=0,gHitNear=0,gHitSetList=0,gHitFeed=0; static UITableView *gTable=nil; static NSInteger gRows=0;
-static void TGStep(void); static NSArray *gListArray=nil; static NSMutableArray *gUsers=nil; static NSInteger gHitSetUser=0; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static BOOL gTplCaptured=NO;
+static void TGStep(void); static NSArray *gListArray=nil; static NSMutableArray *gUsers=nil; static NSMutableDictionary *gUserDist=nil; static NSInteger gHitSetUser=0; static id gTplSort=nil; static id gTplSource=nil; static id gTplCondition=nil; static id gTplExclude=nil; static BOOL gTplCaptured=NO;
 
 // ---- entry ----
 @interface TGEntry : UIView @property(nonatomic,strong)UILabel *title,*sub; @end
@@ -140,7 +140,7 @@ __attribute__((unused)) static BOOL TGCandAt(UITableView *tv,NSInteger row,TGCan
 __attribute__((unused)) static NSString *TGNameAt(UITableView *tv,NSInteger row){ @try{UITableViewCell *c=[tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]]; id u=TGUserFromCell(c); NSString *n=TGStr(u,@[@"name",@"nickname"]); if(n.length)return n; UILabel *l=[c valueForKey:@"nameLabel"]; if([l isKindOfClass:[UILabel class]]&&l.text.length)return l.text;}@catch(NSException*e){} return [NSString stringWithFormat:@"USER%ld",(long)row]; }
 __attribute__((unused)) static BOOL TGCandFromArray(NSInteger row,TGCand *o){ if(row<0||row>=(NSInteger)gListArray.count)return NO; id u=gListArray[row]; if(!u)return NO; if([u isKindOfClass:[NSDictionary class]]){ NSDictionary *d=u; NSInteger uid=[[d[@"target_uid"] ?: d[@"uid"] ?: d[@"user_id"] description] integerValue]; if(uid<=0)return NO; o->uid=uid; o->dist=[[d[@"distance"] description] doubleValue]; o->online=[[d[@"online_state"] description] integerValue]; o->last=[[d[@"last_operate"] description] doubleValue]; return YES; } NSInteger uid=TGInt(u,@[@"target_uid",@"uid",@"user_id"],0); if(uid<=0)return NO; o->uid=uid; o->dist=TGNum(u,@[@"distance"],-1); o->online=TGInt(u,@[@"online_state"],0); o->last=TGNum(u,@[@"last_operate"],0); o->shadow=TGInt(u,@[@"is_shadow",@"is_stealth"],0)!=0; return YES; }
 __attribute__((unused)) static NSString *TGNameFromArray(NSInteger row){ if(row<0||row>=(NSInteger)gListArray.count)return [NSString stringWithFormat:@"USER%ld",(long)row]; id u=gListArray[row]; NSString *n=TGStr(u,@[@"name",@"nickname"]); return n.length?n:[NSString stringWithFormat:@"USER%ld",(long)row]; }
-static void TGAddUser(id u){ if(!u)return; if(!gUsers) gUsers=[NSMutableArray array]; NSInteger uid=TGInt(u,@[@"target_uid",@"uid",@"user_id"],0); if(uid<=0)return; for(id x in gUsers) if(TGInt(x,@[@"target_uid",@"uid",@"user_id"],0)==uid) return; [gUsers addObject:u]; if(gWaitingCand&&gState==1&&!gMerging&&![gRunVisited containsObject:@(uid)]&&![gSessionVisited containsObject:@(uid)]){ gWaitingCand=NO; BHLog(@"[BHTarget] v58 candidate wake users=%lu",(unsigned long)gUsers.count); TGStep(); } }
+static void TGAddUser(id u){ if(!u)return; if(!gUsers) gUsers=[NSMutableArray array]; if(!gUserDist) gUserDist=[NSMutableDictionary dictionary]; NSInteger uid=TGInt(u,@[@"target_uid",@"uid",@"user_id"],0); if(uid<=0)return; double d0=TGNum(u,@[@"distance"],-1); if(d0>=0) gUserDist[@(uid)]=@(d0); for(id x in gUsers) if(TGInt(x,@[@"target_uid",@"uid",@"user_id"],0)==uid) return; [gUsers addObject:u]; if(gWaitingCand&&gState==1&&!gMerging&&![gRunVisited containsObject:@(uid)]&&![gSessionVisited containsObject:@(uid)]){ gWaitingCand=NO; BHLog(@"[BHTarget] v58 candidate wake users=%lu",(unsigned long)gUsers.count); TGStep(); } }
 static NSInteger TGMergeAdapter(void){ if(!gAdapter)return 0; NSInteger before=(NSInteger)gUsers.count; gMerging=YES;
     for(NSString *k in @[@"listArray",@"gridArray"]){ id arr=nil; @try{ arr=[gAdapter valueForKey:k]; }@catch(NSException*e){}
       if([arr isKindOfClass:[NSArray class]]) for(id u in arr) TGAddUser(u); }
@@ -1737,6 +1737,19 @@ static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 cra
 #include <unistd.h>
 static char gTGLogPath[1024]={0};
 static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
+double BHFindTargetDistanceForUID(NSString *uidString){
+    NSInteger target=[uidString integerValue];
+    if(target<=0||!gUserDist) return -1;
+    NSNumber *n=gUserDist[@(target)];
+    return n?[n doubleValue]:-1;
+}
+BOOL BHFindTargetHasUser(NSString *uidString){
+    NSInteger target=[uidString integerValue];
+    if(target<=0||!gUsers) return NO;
+    for(id u in gUsers){ if(TGInt(u,@[@"target_uid",@"uid",@"user_id"],0)==target) return YES; }
+    return NO;
+}
+
 void BHTargetInstall(void){
     if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY77");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];

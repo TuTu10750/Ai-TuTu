@@ -27,6 +27,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "BHVLocPanel.h"
 #import "BHVirtualLocation.h"
+#import "BHTarget.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 
@@ -2844,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY89 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY90 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3001,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY89");
-    BHLog(@"[BHTrack] build=076ALBUMCITY89");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY90");
+    BHLog(@"[BHTrack] build=076ALBUMCITY90");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3150,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY89");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY90");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY89 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY90 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3216,6 +3217,7 @@ static void bh_track_set_location(double lat, double lng) {
 
 static UIViewController *bh_find_vc_of_class(UIViewController *root, Class cls);
 static UIViewController *bh_find_home_vc(void);
+static UIViewController *bh_find_nearby_subpage(void);
 
 static double bh_track_read_host_distance(void) {
     @try {
@@ -3244,7 +3246,12 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
     UIViewController *home = bh_find_home_vc();
     SEL loadSel = NSSelectorFromString(@"loadUserInfoData");
     if (home && [home respondsToSelector:loadSel]) { @try { ((void(*)(id,SEL))objc_msgSend)(home, loadSel); } @catch (NSException *e) {} }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    UIViewController *sub = bh_find_nearby_subpage();
+    SEL refreshSel = NSSelectorFromString(@"p_headerRefreshWithCallbackApi");
+    if (sub && [sub respondsToSelector:refreshSel]) { @try { ((void(*)(id,SEL))objc_msgSend)(sub, refreshSel); } @catch (NSException *e) {} }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.90 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        double ld = BHFindTargetDistanceForUID(uid);
+        if (ld >= 0) { BHLog(@"[BHTrack] probe list ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, ld); cb(YES, ld, nil); return; }
         double hd = bh_track_read_host_distance();
         if (hd >= 0) { BHLog(@"[BHTrack] probe host ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, hd); cb(YES, hd, nil); return; }
     Class uc = objc_getClass("UserHTTPRequest");
@@ -3708,7 +3715,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY89", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY90", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4193,7 +4200,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY89");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY90");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4213,7 +4220,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY89");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY90");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
