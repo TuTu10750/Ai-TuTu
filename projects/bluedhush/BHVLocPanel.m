@@ -3345,6 +3345,7 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
         if (!done) { BHLog(@"[BHTrack] probe timeout"); fin(NO, -1, @"timeout"); }
     });
         });
+    });
 }
 
 static UIViewController *bh_find_vc_of_class(UIViewController *root, Class cls) {
