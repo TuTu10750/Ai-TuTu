@@ -478,8 +478,11 @@ static int BH73ScanVisitor(UIView *root, NSString *src){
     }@catch(__unused NSException *e){}
     return hid;
 }
+static void BH79RemoveTopBlock(id vc, NSString *src);
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
-static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear"); if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
+static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear");
+    @try{ BH79RemoveTopBlock(self,@"viewWillAppear-pre"); }@catch(__unused NSException *e){}
+    if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); BH77FixVisitor(self,@"viewWillAppear"); }@catch(__unused NSException *e){} }
 static void (*g73_visLayout)(id,SEL)=NULL;
 static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
@@ -618,8 +621,80 @@ static void BH78DumpIvars(id vc){
         BH73Log(out);
     }@catch(__unused NSException *e){}
 }
+
+// EXP79 visitor top block whole removal, no flash (Arue 2026-12-18: "这一块都
+// 去掉吧，波形图刚进入的时候还有，然后才收起来"). Evidence log 3d0508c6:
+// enter 15:40:03, chart removed src=appear+0.8s at 15:40:04 header 286->206,
+// chain BDVisitorTopView:440x286 inside UITableView -> whole block (3 cards +
+// waveform + filter chips) is visitorTable.tableHeaderView, ivar _topHeaderView
+// (v78 ivar dump). Delayed rescan was the flash cause. Fix at source: hook
+// BDVisitorTopView init (hidden at creation), setHidden:/setFrame: (host can
+// never unhide or reserve height), layout/didMove backup, plus synchronous
+// collapse in viewWillAppear before orig (pre first frame) via _topHeaderView
+// ivar + tableHeaderView. Not init->nil: host may addSubview:/constrain it
+// (addSubview:nil crashes); hidden zero-height view is message-safe.
+// Delayed scans in BH77FixVisitor stay as backup only.
+static int g79Log=0;
+static void BH79Log(NSString *w){ if(g79Log++<80) BHLog(@"[BHChatFix] v79 %@",w); }
+static void BH79CollapseTop(UIView *top, UITableView *tv, NSString *src){
+    if(!top) return;
+    BOOL changed=!top.hidden||top.frame.size.height>0.5;
+    CGFloat oldH=top.frame.size.height;
+    top.hidden=YES; top.userInteractionEnabled=NO; BH72Collapse(top);
+    if(top.frame.size.height>0){ CGRect f=top.frame; f.size.height=0; top.frame=f; }
+    if(tv&&tv.tableHeaderView==top) tv.tableHeaderView=top; // relayout at 0 height
+    if(changed) BH79Log([NSString stringWithFormat:@"top block removed src=%@ %.0f->0 header=%d",src,oldH,(tv&&tv.tableHeaderView==top)?1:0]);
+}
+static void BH79RemoveTopBlock(id vc, NSString *src){
+    if(!vc||!BH73VisitorOn()) return;
+    @try{
+        Class topCls=NSClassFromString(@"BDVisitorTopView"); if(!topCls) return;
+        id top=nil,t=nil;
+        @try{ top=[vc valueForKey:@"topHeaderView"]; }@catch(__unused NSException *e){}
+        @try{ t=[vc valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
+        UITableView *tv=[t isKindOfClass:[UITableView class]]?(UITableView*)t:nil;
+        if([top isKindOfClass:[UIView class]]) BH79CollapseTop((UIView*)top,tv,src);
+        if(tv&&[tv.tableHeaderView isKindOfClass:topCls]) BH79CollapseTop(tv.tableHeaderView,tv,src);
+        UIView *root=nil;
+        @try{ root=[vc valueForKey:@"viewIfLoaded"]; }@catch(__unused NSException *e){}
+        if(root){
+            NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+            while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+                if([v isKindOfClass:topCls]){ BH79CollapseTop(v,(tv&&tv.tableHeaderView==v)?tv:nil,src); continue; }
+                [stack addObjectsFromArray:v.subviews]; }
+        }
+    }@catch(__unused NSException *e){}
+}
+static id (*g79_topInit)(id,SEL,CGRect)=NULL;
+static id cf79_topInit(id self,SEL _cmd,CGRect frame){
+    BH79Log([NSString stringWithFormat:@"entry BDVisitorTopView initWithFrame %.0fx%.0f on=%d",frame.size.width,frame.size.height,BH73VisitorOn()?1:0]);
+    id r=g79_topInit?g79_topInit(self,_cmd,frame):nil;
+    @try{ if(BH73VisitorOn()&&r){ ((UIView*)r).hidden=YES; ((UIView*)r).userInteractionEnabled=NO; } }@catch(__unused NSException *e){}
+    return r;
+}
+static void (*g79_topSetHidden)(id,SEL,BOOL)=NULL;
+static void cf79_topSetHidden(id self,SEL _cmd,BOOL b){
+    if(BH73VisitorOn()&&!b){ BH79Log(@"entry BDVisitorTopView setHidden:0 -> forced 1"); b=YES; }
+    if(g79_topSetHidden)g79_topSetHidden(self,_cmd,b);
+}
+static void (*g79_topSetFrame)(id,SEL,CGRect)=NULL;
+static void cf79_topSetFrame(id self,SEL _cmd,CGRect f){
+    if(BH73VisitorOn()&&f.size.height>0){ BH79Log([NSString stringWithFormat:@"entry BDVisitorTopView setFrame h=%.0f -> 0",f.size.height]); f.size.height=0; }
+    if(g79_topSetFrame)g79_topSetFrame(self,_cmd,f);
+}
+static void (*g79_topLayout)(id,SEL)=NULL;
+static void cf79_topLayout(id self,SEL _cmd){ if(g79_topLayout)g79_topLayout(self,_cmd);
+    @try{ if(BH73VisitorOn()) BH79CollapseTop((UIView*)self,nil,@"topLayout"); }@catch(__unused NSException *e){} }
+static void (*g79_topMove)(id,SEL)=NULL;
+static void cf79_topMove(id self,SEL _cmd){ if(g79_topMove)g79_topMove(self,_cmd);
+    @try{ if(BH73VisitorOn()&&((UIView*)self).superview){
+        UIView *sup=((UIView*)self).superview;
+        UITableView *tv=([sup isKindOfClass:[UITableView class]]&&((UITableView*)sup).tableHeaderView==(UIView*)self)?(UITableView*)sup:nil;
+        BH79CollapseTop((UIView*)self,tv,@"topDidMove"); } }@catch(__unused NSException *e){} }
+
 static void BH77FixVisitor(id vc, NSString *src){
     if(!vc||!BH73VisitorOn()) return;
+    BH79RemoveTopBlock(vc,src);
     @try{
         UIView *root=((UIViewController*)vc).view; if(!root) return;
         BH77StretchTable(vc,@"visitorTable");
@@ -728,7 +803,13 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(visitBottom,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf76_bottomInit,(IMP*)&g76_bottomInit,@"v76 VisitBottom.initWithFrame");
     BHCFInstallOverride(visitBottom,@"layoutSubviews",@"v@:",(IMP)cf76_bottomLayout,(IMP*)&g76_bottomLayout,@"v76 VisitBottom.layout");
     BHCFInstallOverride(visitBottom,@"didMoveToSuperview",@"v@:",(IMP)cf76_bottomMove,(IMP*)&g76_bottomMove,@"v76 VisitBottom.didMove");
-    BHLog(@"[BHChatFix] v78 install end tag=076ALBUMCITY78");
+    Class visitorTop=NSClassFromString(@"BDVisitorTopView");
+    BHCFInstallOverride(visitorTop,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf79_topInit,(IMP*)&g79_topInit,@"v79 VisitorTop.initWithFrame");
+    BHCFInstallOverride(visitorTop,@"setHidden:",@"v@:B",(IMP)cf79_topSetHidden,(IMP*)&g79_topSetHidden,@"v79 VisitorTop.setHidden");
+    BHCFInstallOverride(visitorTop,@"setFrame:",@"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf79_topSetFrame,(IMP*)&g79_topSetFrame,@"v79 VisitorTop.setFrame");
+    BHCFInstallOverride(visitorTop,@"layoutSubviews",@"v@:",(IMP)cf79_topLayout,(IMP*)&g79_topLayout,@"v79 VisitorTop.layout");
+    BHCFInstallOverride(visitorTop,@"didMoveToSuperview",@"v@:",(IMP)cf79_topMove,(IMP*)&g79_topMove,@"v79 VisitorTop.didMove");
+    BHLog(@"[BHChatFix] v79 install end tag=076ALBUMCITY79");
 }
 
 void BHChatLiveFixInstall(void) {
