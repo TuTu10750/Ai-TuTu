@@ -21,6 +21,7 @@
 //    停: maxA<=0.012 且无 drops
 //
 #import <objc/message.h>
+#import <objc/runtime.h> // EXP82 主页按钮 hook
 #import <MapKit/MapKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -2852,6 +2853,7 @@ static NSString *const kBHTrackModeKeys[3] = {
     @"BHTrackModeLocation", @"BHTrackModePhysical", @"BHTrackModeInstant"
 };
 static NSString *const kBHTrackFoldKey = @"BHTrackFoldCoord";
+static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主页单按钮
 
 @interface BHTrackPanelController : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *overlay;
@@ -2916,6 +2918,7 @@ static NSString *const kBHTrackFoldKey = @"BHTrackFoldCoord";
         }
     }
     [self persistSwitchAtIndex:idx on:on];
+    bh_track_home_refresh_all(); // EXP82：主页只出现开启模式的按钮
     [self showToast:[NSString stringWithFormat:@"「%@」%@ · 未接入",
                      names[idx], on ? @"已记偏好" : @"已关闭"]];
 }
@@ -3142,4 +3145,740 @@ void BHTrackPanelShow(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
+}
+
+#pragma mark - 076ALBUMCITY82 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+// 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
+// 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
+// 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
+// 正在验证候选位置…/取消）约 1.6s → 结果悬浮面板（四边留边玻璃卡：标题
+// ◎ 对方位置 · 模式名 + 关闭、地图占位区、状态/坐标胶囊占位、底部三按钮
+// 定位到此/空降地图/重新解算 toast 未接入）。果冻落钉 + 落地推水见 playPinDrop。
+// 材质/动效/触摸与虚拟定位面板同源函数；纯 UI 壳占位，不发请求不算坐标。
+
+static NSString *const kBHTrackModeNames[3] = { @"位置追踪", @"物理追踪", @"快速定位" };
+
+static NSInteger bh_track_enabled_mode(void) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    for (NSInteger i = 0; i < 3; i++) {
+        if ([d boolForKey:kBHTrackModeKeys[i]]) return i;
+    }
+    return -1;
+}
+
+@interface BHTrackFlowController : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UIView *overlay;
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIView *water;
+@property (nonatomic, strong) UIView *mapView;
+@property (nonatomic, strong) UIView *mapInner;
+@property (nonatomic, strong) UIView *pinBody;
+@property (nonatomic, strong) UIView *pinShadow;
+@property (nonatomic, strong) UILabel *toast;
+@property (nonatomic, assign) NSInteger modeIdx;
+@property (nonatomic, assign) NSInteger generation;
+@property (nonatomic, assign) BOOL closing;
+- (void)showLoadingForMode:(NSInteger)idx;
+- (void)close;
+@end
+
+static BHTrackFlowController *bh_track_flow(void) {
+    static BHTrackFlowController *ctrl = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ctrl = [[BHTrackFlowController alloc] init]; });
+    return ctrl;
+}
+
+@implementation BHTrackFlowController
+
+- (UIWindow *)keyWindow {
+    UIWindow *kw = [UIApplication sharedApplication].keyWindow;
+    if (!kw) {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if (w.isKeyWindow) { kw = w; break; }
+        }
+    }
+    if (!kw) kw = [UIApplication sharedApplication].windows.firstObject;
+    return kw;
+}
+
+- (void)showToast:(NSString *)text {
+    self.toast.text = text;
+    [self.toast sizeToFit];
+    CGRect f = self.toast.frame;
+    f.size.width += 32;
+    f.size.height = 32;
+    f.origin.x = (self.overlay.bounds.size.width - f.size.width) / 2.0;
+    f.origin.y = self.overlay.bounds.size.height - 76 - 32;
+    self.toast.frame = f;
+    [UIView animateWithDuration:0.22 animations:^{ self.toast.alpha = 1.0; } completion:^(BOOL fin) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [UIView animateWithDuration:0.22 animations:^{ self.toast.alpha = 0.0; }];
+        });
+    }];
+}
+
+- (UIButton *)capsuleButton:(NSString *)title frame:(CGRect)frame blue:(BOOL)blue {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.frame = frame;
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:blue ? [UIColor colorWithRed:0.11 green:0.44 blue:0.88 alpha:1]
+                          : [UIColor colorWithWhite:0.07 alpha:1]
+            forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.6];
+    b.layer.cornerRadius = frame.size.height / 2.0;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    b.layer.borderWidth = 1.0;
+    b.layer.borderColor = [UIColor colorWithRed:0.35 green:0.63 blue:1.0 alpha:0.5].CGColor;
+    [b addTarget:self action:@selector(btnDown:) forControlEvents:UIControlEventTouchDown];
+    [b addTarget:self action:@selector(btnUp:)
+        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    return b;
+}
+
+- (void)btnDown:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowBtnDown title=%@", b.currentTitle);
+    [UIView animateWithDuration:0.08 animations:^{
+        b.transform = CGAffineTransformMakeScale(0.94, 0.94);
+        b.alpha = 0.86;
+    }];
+}
+
+- (void)btnUp:(UIButton *)b {
+    [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.6 initialSpringVelocity:0.5
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        b.transform = CGAffineTransformIdentity;
+        b.alpha = 1.0;
+    } completion:nil];
+}
+
+- (void)actionToast:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowAction title=%@", b.currentTitle);
+    [self showToast:[NSString stringWithFormat:@"%@ · 未接入", b.currentTitle]];
+}
+
+- (void)redoTapped:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowRedo");
+    [self showToast:@"重新解算 · 未接入"];
+    NSInteger gen = self.generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen == self.generation && self.pinBody) [self playPinDrop];
+    });
+}
+
+- (void)cancelTapped:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowCancel");
+    [self close];
+}
+
+- (void)closeTapped:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 flowClose");
+    [self close];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
+    if (g.view == self.overlay) {
+        return ![t.view isDescendantOfView:self.card];
+    }
+    UIView *p = t.view;
+    while (p && p != self.card) {
+        if ([p isKindOfClass:[UIControl class]]) return NO;
+        p = p.superview;
+    }
+    return YES;
+}
+
+- (void)overlayTapped:(UITapGestureRecognizer *)g {
+    BHLog(@"[BHTrack] 入口 flowOverlayTap");
+    [self close];
+}
+
+- (void)cardTapped:(UITapGestureRecognizer *)g {
+    BHLog(@"[BHTrack] 入口 flowCardTap");
+    CGPoint p = [g locationInView:self.card];
+    BHVLocWaterRipple(self.water, p, 3);
+}
+
+- (void)close {
+    BHLog(@"[BHTrack] 入口 flowCloseAll");
+    if (self.closing || !self.overlay) return;
+    self.closing = YES;
+    self.generation++;
+    BHVLocWaterStop(self.water);
+    [self.card.layer removeAllAnimations];
+    __weak typeof(self) ws = self;
+    [UIView animateWithDuration:0.35 delay:0
+                        options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        ws.card.transform = CGAffineTransformMakeScale(0.94, 0.94);
+        ws.card.alpha = 0.0;
+    } completion:^(BOOL fin) {
+        [ws.overlay removeFromSuperview];
+        ws.overlay = nil;
+        ws.card = nil;
+        ws.water = nil;
+        ws.mapView = nil;
+        ws.mapInner = nil;
+        ws.pinBody = nil;
+        ws.pinShadow = nil;
+        ws.toast = nil;
+        ws.closing = NO;
+    }];
+}
+
+// 建玻璃卡（材质同虚拟定位面板）：返回 card，water 挂好，触摸涟漪手势装好
+- (UIView *)makeCardWithFrame:(CGRect)frame {
+    UIView *card = [[UIView alloc] initWithFrame:frame];
+    card.backgroundColor = [UIColor clearColor];
+    card.layer.cornerRadius = 38;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = NO;
+    card.layer.shadowColor = [UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor;
+    card.layer.shadowOpacity = 0.32;
+    card.layer.shadowOffset = CGSizeMake(0, 22);
+    card.layer.shadowRadius = 44;
+    [self.overlay addSubview:card];
+
+    NSString *glassMode = nil;
+    UIView *glass = BHVLocMakeGlass(38, &glassMode);
+    glass.frame = card.bounds;
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    for (CALayer *sl in glass.layer.sublayers) sl.frame = glass.bounds;
+    [card addSubview:glass];
+    BHVLocApplyEdgeFringe(card, 38);
+
+    self.water = BHVLocMakeWaterView(card.bounds, 38);
+    [card addSubview:self.water];
+
+    UITapGestureRecognizer *cardTap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(cardTapped:)];
+    cardTap.delegate = self;
+    [card addGestureRecognizer:cardTap];
+    BHLog(@"[BHTrack] flow card glass=%@ %.0fx%.0f", glassMode ?: @"none",
+          frame.size.width, frame.size.height);
+    return card;
+}
+
+- (void)enterCard:(UIView *)card {
+    card.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    card.alpha = 0.0;
+    [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0.25
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        card.transform = CGAffineTransformIdentity;
+        card.alpha = 1.0;
+    } completion:^(BOOL fin) {
+        card.transform = CGAffineTransformIdentity;
+        card.alpha = 1.0;
+        BHVLocSweepOnce(card);
+    }];
+}
+
+- (UILabel *)label:(NSString *)text frame:(CGRect)frame size:(CGFloat)size
+              bold:(BOOL)bold color:(UIColor *)color align:(NSTextAlignment)align {
+    UILabel *l = [[UILabel alloc] initWithFrame:frame];
+    l.text = text;
+    l.font = bold ? [UIFont boldSystemFontOfSize:size] : [UIFont systemFontOfSize:size];
+    l.textColor = color;
+    l.textAlignment = align;
+    bhv_textShadow(l);
+    return l;
+}
+
+- (void)homeBtnTapped:(UIButton *)b {
+    BHLog(@"[BHTrack] 入口 homeBtnTapped title=%@", b.currentTitle);
+    NSInteger mode = bh_track_enabled_mode();
+    if (mode < 0) { bh_track_home_refresh_all(); return; }
+    [self showLoadingForMode:mode];
+}
+
+- (void)showLoadingForMode:(NSInteger)idx {
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY82", (long)idx);
+    if (self.overlay || idx < 0 || idx > 2) return;
+    UIWindow *kw = [self keyWindow];
+    if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
+    self.modeIdx = idx;
+    NSInteger gen = ++self.generation;
+
+    self.overlay = [[UIView alloc] initWithFrame:kw.bounds];
+    self.overlay.backgroundColor = [UIColor clearColor];
+    self.overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    UITapGestureRecognizer *blankTap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(overlayTapped:)];
+    blankTap.delegate = self;
+    [self.overlay addGestureRecognizer:blankTap];
+    [kw addSubview:self.overlay];
+
+    CGFloat cardW = MIN(300.0, kw.bounds.size.width - 24.0);
+    CGFloat cardH = 246.0;
+    CGFloat cardX = (kw.bounds.size.width - cardW) / 2.0;
+    CGFloat cardY = (kw.bounds.size.height - cardH) / 2.0;
+    self.card = [self makeCardWithFrame:CGRectMake(cardX, cardY, cardW, cardH)];
+
+    CGFloat pad = 18.0;
+    [self.card addSubview:[self label:kBHTrackModeNames[idx]
+                                 frame:CGRectMake(pad, pad, cardW - pad * 2, 26)
+                                  size:19 bold:YES
+                                 color:[UIColor colorWithWhite:0.07 alpha:1]
+                                 align:NSTextAlignmentCenter]];
+    [self.card addSubview:[self label:@"隐藏距离处理 · UID ——"
+                                 frame:CGRectMake(pad, pad + 33, cardW - pad * 2, 16)
+                                  size:12 bold:NO
+                                 color:[UIColor colorWithWhite:0.33 alpha:1]
+                                 align:NSTextAlignmentCenter]];
+    UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc]
+        initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    spin.frame = CGRectMake((cardW - 34) / 2.0, pad + 33 + 16 + 22, 34, 34);
+    [spin startAnimating];
+    [self.card addSubview:spin];
+    [self.card addSubview:[self label:@"正在验证候选位置…"
+                                 frame:CGRectMake(pad, pad + 33 + 16 + 22 + 34 + 14, cardW - pad * 2, 20)
+                                  size:14 bold:NO
+                                 color:[UIColor colorWithWhite:0.13 alpha:1]
+                                 align:NSTextAlignmentCenter]];
+    UIButton *cancel = [self capsuleButton:@"取消"
+                                     frame:CGRectMake(pad, cardH - pad - 48, cardW - pad * 2, 48)
+                                      blue:NO];
+    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [cancel addTarget:self action:@selector(cancelTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [self.card addSubview:cancel];
+
+    [self makeToast];
+    [self enterCard:self.card];
+    BHLog(@"[BHTrack] flow loading ok mode=%@", kBHTrackModeNames[idx]);
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen != self.generation || !self.overlay) return;
+        [self showResult];
+    });
+}
+
+- (void)makeToast {
+    self.toast = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.toast.font = [UIFont boldSystemFontOfSize:12];
+    self.toast.textColor = [UIColor whiteColor];
+    self.toast.textAlignment = NSTextAlignmentCenter;
+    self.toast.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.11 alpha:0.88];
+    self.toast.layer.cornerRadius = 16;
+    self.toast.layer.cornerCurve = kCACornerCurveContinuous;
+    self.toast.clipsToBounds = YES;
+    self.toast.alpha = 0.0;
+    self.toast.userInteractionEnabled = NO;
+    [self.overlay addSubview:self.toast];
+}
+
+// 地图占位区：示意路网（色块 + 白路 + 河），无真实地名坐标
+- (UIView *)makeMapWithFrame:(CGRect)frame {
+    UIView *map = [[UIView alloc] initWithFrame:frame];
+    map.backgroundColor = [UIColor colorWithRed:0.91 green:0.94 blue:0.89 alpha:1];
+    map.layer.cornerRadius = 26;
+    map.layer.cornerCurve = kCACornerCurveContinuous;
+    map.clipsToBounds = YES;
+
+    UIView *inner = [[UIView alloc] initWithFrame:map.bounds];
+    inner.userInteractionEnabled = NO;
+    [map addSubview:inner];
+    self.mapInner = inner;
+    CGFloat W = frame.size.width, H = frame.size.height;
+    CGFloat sx = W / 320.0, sy = H / 300.0;
+    NSArray<NSArray<NSNumber *> *> *blocks = @[
+        @[@18, @18, @70, @52, @0], @[@104, @14, @58, @44, @1],
+        @[@196, @22, @86, @58, @0], @[@24, @96, @52, @70, @1],
+        @[@216, @104, @70, @64, @2], @[@36, @196, @84, @62, @0],
+        @[@196, @198, @92, @66, @1],
+    ];
+    NSArray<UIColor *> *fills = @[
+        [UIColor colorWithRed:0.95 green:0.91 blue:0.81 alpha:1],
+        [UIColor colorWithRed:0.89 green:0.93 blue:0.85 alpha:1],
+        [UIColor colorWithRed:0.94 green:0.89 blue:0.78 alpha:1],
+    ];
+    for (NSArray<NSNumber *> *b in blocks) {
+        UIView *v = [[UIView alloc] initWithFrame:CGRectMake(
+            b[0].doubleValue * sx, b[1].doubleValue * sy,
+            b[2].doubleValue * sx, b[3].doubleValue * sy)];
+        v.backgroundColor = fills[b[4].integerValue];
+        v.layer.cornerRadius = 6;
+        [inner addSubview:v];
+    }
+    // 河
+    CAShapeLayer *river = [CAShapeLayer layer];
+    UIBezierPath *rp = [UIBezierPath bezierPath];
+    [rp moveToPoint:CGPointMake(0, 262 * sy)];
+    [rp addCurveToPoint:CGPointMake(W, 252 * sy)
+          controlPoint1:CGPointMake(90 * sx, 240 * sy)
+          controlPoint2:CGPointMake(210 * sx, 286 * sy)];
+    river.path = rp.CGPath;
+    river.strokeColor = [UIColor colorWithRed:0.74 green:0.84 blue:0.95 alpha:1].CGColor;
+    river.fillColor = [UIColor clearColor].CGColor;
+    river.lineWidth = 15 * sy;
+    [inner.layer addSublayer:river];
+    // 路
+    CAShapeLayer *roads = [CAShapeLayer layer];
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    for (NSNumber *y in @[@84, @182]) {
+        [p moveToPoint:CGPointMake(0, y.doubleValue * sy)];
+        [p addLineToPoint:CGPointMake(W, y.doubleValue * sy)];
+    }
+    for (NSNumber *x in @[@92, @182, @262]) {
+        [p moveToPoint:CGPointMake(x.doubleValue * sx, 0)];
+        [p addLineToPoint:CGPointMake(x.doubleValue * sx, H)];
+    }
+    roads.path = p.CGPath;
+    roads.strokeColor = [UIColor whiteColor].CGColor;
+    roads.lineWidth = 13 * MIN(sx, sy);
+    [inner.layer addSublayer:roads];
+    CAShapeLayer *dash = [CAShapeLayer layer];
+    dash.path = p.CGPath;
+    dash.strokeColor = [UIColor colorWithRed:0.85 green:0.82 blue:0.74 alpha:1].CGColor;
+    dash.lineWidth = 1.4;
+    dash.lineDashPattern = @[@7, @6];
+    dash.fillColor = [UIColor clearColor].CGColor;
+    [inner.layer addSublayer:dash];
+    return map;
+}
+
+- (UILabel *)pill:(NSString *)text frame:(CGRect)frame {
+    UILabel *l = [[UILabel alloc] initWithFrame:frame];
+    l.text = text;
+    l.font = [UIFont boldSystemFontOfSize:12];
+    l.textColor = [UIColor colorWithWhite:0.13 alpha:1];
+    l.textAlignment = NSTextAlignmentCenter;
+    l.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.88];
+    l.layer.cornerRadius = frame.size.height / 2.0;
+    l.layer.cornerCurve = kCACornerCurveContinuous;
+    l.layer.borderWidth = 1.0;
+    l.layer.borderColor = [UIColor colorWithRed:0.35 green:0.63 blue:1.0 alpha:0.4].CGColor;
+    l.clipsToBounds = YES;
+    return l;
+}
+
+- (void)showResult {
+    BHLog(@"[BHTrack] 入口 flowShowResult mode=%@", kBHTrackModeNames[self.modeIdx]);
+    UIView *old = self.card;
+    BHVLocWaterStop(self.water);
+    UIWindow *kw = [self keyWindow];
+    CGFloat cardW = MIN(348.0, kw.bounds.size.width - 20.0);
+    CGFloat mapH = 300.0;
+    CGFloat cardH = 16 + 34 + 14 + mapH + 14 + 46 + 16;
+    CGFloat cardX = (kw.bounds.size.width - cardW) / 2.0;
+    CGFloat cardY = MAX(40.0, (kw.bounds.size.height - cardH) / 2.0);
+    self.card = [self makeCardWithFrame:CGRectMake(cardX, cardY, cardW, cardH)];
+    [UIView animateWithDuration:0.35 delay:0
+                        options:UIViewAnimationOptionCurveEaseIn
+                     animations:^{
+        old.transform = CGAffineTransformMakeScale(0.94, 0.94);
+        old.alpha = 0.0;
+    } completion:^(BOOL fin) { [old removeFromSuperview]; }];
+
+    CGFloat pad = 16.0;
+    NSString *title = [NSString stringWithFormat:@"◎ 对方位置 · %@", kBHTrackModeNames[self.modeIdx]];
+    UILabel *t = [self label:title frame:CGRectMake(pad, pad, cardW - pad * 2 - 92, 34)
+                        size:17 bold:YES color:[UIColor colorWithWhite:0.07 alpha:1]
+                       align:NSTextAlignmentLeft];
+    t.adjustsFontSizeToFitWidth = YES;
+    t.minimumScaleFactor = 0.8;
+    [self.card addSubview:t];
+    UIButton *closeBtn = [self capsuleButton:@"关闭"
+                                       frame:CGRectMake(cardW - pad - 84, pad + 1, 84, 32)
+                                        blue:NO];
+    [closeBtn addTarget:self action:@selector(closeTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [self.card addSubview:closeBtn];
+
+    self.mapView = [self makeMapWithFrame:CGRectMake(pad, pad + 34 + 14, cardW - pad * 2, mapH)];
+    [self.card addSubview:self.mapView];
+    CGFloat mapW = cardW - pad * 2;
+
+    UILabel *stat = [self pill:@"✓ 精确收敛 · 残余—— · 东—— 北——"
+                         frame:CGRectMake(10, 10, 232, 28)];
+    [self.mapView addSubview:stat];
+    UILabel *coord = [self pill:@"——, ——" frame:CGRectMake(10, mapH - 10 - 28, 96, 28)];
+    [self.mapView addSubview:coord];
+
+    // 图钉：阴影 + 果冻本体（钉尖为变换原点）
+    CGFloat pinCX = mapW / 2.0;
+    CGFloat pinTipY = mapH * 0.46 + 34;
+    self.pinShadow = [[UIView alloc] initWithFrame:CGRectMake(pinCX - 23, pinTipY + 2, 46, 13)];
+    self.pinShadow.backgroundColor = [UIColor colorWithRed:0.12 green:0.16 blue:0.24 alpha:0.42];
+    self.pinShadow.layer.cornerRadius = 6.5;
+    self.pinShadow.userInteractionEnabled = NO;
+    [self.mapView addSubview:self.pinShadow];
+
+    UIView *pinBody = [[UIView alloc] initWithFrame:CGRectMake(pinCX - 30, pinTipY - 58, 60, 58)];
+    pinBody.userInteractionEnabled = NO;
+    pinBody.layer.anchorPoint = CGPointMake(0.5, 1.0);
+    pinBody.layer.position = CGPointMake(pinCX, pinTipY);
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(13, 0, 34, 34)];
+    dot.backgroundColor = [UIColor colorWithRed:0.90 green:0.28 blue:0.30 alpha:1];
+    dot.layer.cornerRadius = 17;
+    dot.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner;
+    dot.layer.borderWidth = 3;
+    dot.layer.borderColor = [UIColor whiteColor].CGColor;
+    dot.transform = CGAffineTransformMakeRotation(-M_PI_4);
+    [pinBody addSubview:dot];
+    UIView *hole = [[UIView alloc] initWithFrame:CGRectMake(24, 11, 12, 12)];
+    hole.backgroundColor = [UIColor whiteColor];
+    hole.layer.cornerRadius = 6;
+    [pinBody addSubview:hole];
+    UILabel *pinLab = [self label:@"目标位置" frame:CGRectMake(0, 38, 60, 16) size:12 bold:YES
+                            color:[UIColor colorWithWhite:0.2 alpha:1] align:NSTextAlignmentCenter];
+    [pinBody addSubview:pinLab];
+    pinBody.alpha = 0.0;
+    [self.mapView addSubview:pinBody];
+    self.pinBody = pinBody;
+
+    NSArray<NSString *> *acts = @[@"定位到此", @"空降地图", @"重新解算"];
+    CGFloat gap = 8.0;
+    CGFloat bw = (cardW - pad * 2 - gap * 2) / 3.0;
+    for (NSInteger i = 0; i < 3; i++) {
+        UIButton *b = [self capsuleButton:acts[i]
+                                    frame:CGRectMake(pad + i * (bw + gap), cardH - 16 - 46, bw, 46)
+                                     blue:(i == 0)];
+        if (i == 2) {
+            [b addTarget:self action:@selector(redoTapped:) forControlEvents:UIControlEventTouchUpInside];
+        } else {
+            [b addTarget:self action:@selector(actionToast:) forControlEvents:UIControlEventTouchUpInside];
+        }
+        [self.card addSubview:b];
+    }
+
+    [self.overlay bringSubviewToFront:self.toast];
+    [self enterCard:self.card];
+    NSInteger gen = self.generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen == self.generation && self.pinBody) [self playPinDrop];
+    });
+    BHLog(@"[BHTrack] flow result ok mode=%@", kBHTrackModeNames[self.modeIdx]);
+}
+
+// 果冻落钉 + 落地推水（参数同定版预览）
+- (void)playPinDrop {
+    BHLog(@"[BHTrack] 入口 flowPinDrop");
+    if (!self.pinBody || !self.mapView) return;
+    NSInteger gen = self.generation;
+    [self.pinBody.layer removeAllAnimations];
+    [self.pinShadow.layer removeAllAnimations];
+
+    NSArray<NSNumber *> *times = @[@0, @0.14, @0.24, @0.36, @0.46, @0.54, @0.66, @0.76, @0.86, @0.93, @1];
+    CGFloat ty[] = {-196, -196, -158, -84, 0, 3, -17, 0, -6, 0, 0};
+    CGFloat sxv[] = {0.92, 0.92, 0.93, 0.94, 0.94, 1.18, 0.96, 1.08, 0.99, 1.03, 1.0};
+    CGFloat syv[] = {1.12, 1.12, 1.11, 1.10, 1.10, 0.72, 1.06, 0.88, 1.02, 0.96, 1.0};
+    NSMutableArray *vals = [NSMutableArray array];
+    for (NSInteger i = 0; i < 11; i++) {
+        CATransform3D tr = CATransform3DMakeTranslation(0, ty[i], 0);
+        tr = CATransform3DScale(tr, sxv[i], syv[i], 1);
+        [vals addObject:[NSValue valueWithCATransform3D:tr]];
+    }
+    CAKeyframeAnimation *drop = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+    drop.values = vals;
+    drop.keyTimes = times;
+    drop.duration = 1.15;
+    drop.fillMode = kCAFillModeBoth;
+    drop.removedOnCompletion = NO;
+    [self.pinBody.layer addAnimation:drop forKey:@"bhJellyDrop"];
+
+    CAKeyframeAnimation *op = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    op.values = @[@0, @1, @1, @1, @1, @1, @1, @1, @1, @1, @1];
+    op.keyTimes = times;
+    op.duration = 1.15;
+    op.fillMode = kCAFillModeBoth;
+    op.removedOnCompletion = NO;
+    [self.pinBody.layer addAnimation:op forKey:@"bhJellyOpacity"];
+    self.pinBody.alpha = 1.0;
+
+    CAKeyframeAnimation *sh = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+    sh.values = @[
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.35, 0.35, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.55, 0.55, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.92, 0.92, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(1.25, 1.25, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.80, 0.80, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(1.08, 1.08, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.94, 0.94, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DMakeScale(1.0, 1.0, 1)],
+    ];
+    sh.keyTimes = @[@0, @0.36, @0.46, @0.54, @0.66, @0.76, @0.86, @1];
+    sh.duration = 1.15;
+    sh.fillMode = kCAFillModeBoth;
+    sh.removedOnCompletion = NO;
+    [self.pinShadow.layer addAnimation:sh forKey:@"bhPinShadow"];
+
+    // 落地帧 = 1.15 * 46% ≈ 529ms：推水
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.529 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen != self.generation || !self.mapView) return;
+        [self landPush];
+    });
+}
+
+- (void)landPush {
+    BHLog(@"[BHTrack] 入口 flowLandPush");
+    CGPoint center = CGPointMake(self.mapView.bounds.size.width / 2.0,
+                                 self.mapView.bounds.size.height * 0.46 + 34);
+    // 地图内 4 圈涟漪（逐环参数同面板水波纹）
+    for (NSInteger i = 0; i < 4; i++) {
+        CGFloat d0 = 26 + i * 6, d1 = 148 + i * 34;
+        UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(center.x - d0 / 2, center.y - d0 / 2, d0, d0)];
+        ring.userInteractionEnabled = NO;
+        ring.layer.cornerRadius = d0 / 2;
+        ring.layer.borderWidth = 3;
+        ring.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.9].CGColor;
+        ring.layer.shadowColor = [UIColor colorWithRed:0.31 green:0.59 blue:0.94 alpha:1].CGColor;
+        ring.layer.shadowOpacity = 0.35;
+        ring.layer.shadowRadius = 2;
+        ring.layer.shadowOffset = CGSizeZero;
+        ring.alpha = 0.95 - i * 0.12;
+        [self.mapView addSubview:ring];
+        [UIView animateWithDuration:0.72 + i * 0.12 delay:i * 0.06
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            ring.frame = CGRectMake(center.x - d1 / 2, center.y - d1 / 2, d1, d1);
+            ring.layer.cornerRadius = d1 / 2;
+            ring.alpha = 0.0;
+        } completion:^(BOOL fin) { [ring removeFromSuperview]; }];
+    }
+    // 面板水被推动：水面涟漪 + 高光环扩散 + 高光扫过
+    CGPoint inCard = [self.mapView convertPoint:center toView:self.card];
+    BHVLocWaterRipple(self.water, inCard, 4);
+    UIView *push = [[UIView alloc] initWithFrame:CGRectMake(inCard.x - 30, inCard.y - 30, 60, 60)];
+    push.userInteractionEnabled = NO;
+    push.layer.cornerRadius = 30;
+    push.layer.borderWidth = 10;
+    push.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.5].CGColor;
+    push.alpha = 0.9;
+    UIView *clip = [[UIView alloc] initWithFrame:self.card.bounds];
+    clip.userInteractionEnabled = NO;
+    clip.layer.cornerRadius = 38;
+    clip.layer.cornerCurve = kCACornerCurveContinuous;
+    clip.clipsToBounds = YES;
+    [clip addSubview:push];
+    [self.card addSubview:clip];
+    [UIView animateWithDuration:0.95 delay:0 options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        push.frame = CGRectMake(inCard.x - 310, inCard.y - 310, 620, 620);
+        push.layer.cornerRadius = 310;
+        push.alpha = 0.0;
+    } completion:^(BOOL fin) { [clip removeFromSuperview]; }];
+    BHVLocSweepOnce(self.card);
+    // 地图轻晃衰减（面板不动）
+    CAKeyframeAnimation *wob = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+    wob.values = @[
+        [NSValue valueWithCATransform3D:CATransform3DIdentity],
+        [NSValue valueWithCATransform3D:CATransform3DScale(CATransform3DMakeTranslation(0, 2.5, 0), 1.006, 1.006, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DScale(CATransform3DMakeTranslation(0, -1.6, 0), 1.003, 1.003, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DScale(CATransform3DMakeTranslation(0, 1.0, 0), 1.001, 1.001, 1)],
+        [NSValue valueWithCATransform3D:CATransform3DIdentity],
+    ];
+    wob.keyTimes = @[@0, @0.22, @0.45, @0.68, @1];
+    wob.duration = 0.85;
+    [self.mapInner.layer addAnimation:wob forKey:@"bhMapWobble"];
+}
+
+@end
+
+#pragma mark - 主页单按钮（BDHomePageHeaderView layoutSubviews）
+
+static IMP origHomeHeaderLayout = NULL;
+static NSInteger bh_home_layout_logs = 0;
+
+static void bh_track_home_layout(UIView *header) {
+    NSInteger mode = bh_track_enabled_mode();
+    UIButton *btn = (UIButton *)[header viewWithTag:82082];
+    if (mode < 0) {
+        if (btn) {
+            [btn removeFromSuperview];
+            BHLog(@"[BHTrack] home btn removed mode=none");
+        }
+        return;
+    }
+    UIView *follow = nil;
+    UIView *chat = nil;
+    @try {
+        follow = [header valueForKey:@"followBtn"];
+        chat = [header valueForKey:@"chatBtn"];
+    } @catch (NSException *e) {
+        BHLog(@"[BHTrack] home btn kvc exception=%@", e.reason);
+    }
+    if (![follow isKindOfClass:[UIView class]] || follow.superview != header) {
+        if (bh_home_layout_logs < 6) {
+            BHLog(@"[BHTrack] home btn wait follow=%@ chat=%@ mode=%@",
+                  follow ? NSStringFromClass([follow class]) : @"nil",
+                  chat ? NSStringFromClass([chat class]) : @"nil",
+                  kBHTrackModeNames[mode]);
+        }
+        return;
+    }
+    if (!btn) {
+        btn = [UIButton buttonWithType:UIButtonTypeCustom];
+        btn.tag = 82082;
+        btn.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        btn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.28];
+        btn.layer.cornerCurve = kCACornerCurveContinuous;
+        [btn addTarget:bh_track_flow() action:@selector(homeBtnTapped:)
+              forControlEvents:UIControlEventTouchUpInside];
+        [btn addTarget:bh_track_flow() action:@selector(btnDown:)
+              forControlEvents:UIControlEventTouchDown];
+        [btn addTarget:bh_track_flow() action:@selector(btnUp:)
+              forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        [header addSubview:btn];
+        BHLog(@"[BHTrack] home btn created mode=%@", kBHTrackModeNames[mode]);
+    }
+    if (![btn.currentTitle isEqualToString:kBHTrackModeNames[mode]]) {
+        [btn setTitle:kBHTrackModeNames[mode] forState:UIControlStateNormal];
+        BHLog(@"[BHTrack] home btn title=%@", kBHTrackModeNames[mode]);
+    }
+    CGFloat h = follow.frame.size.height > 20 ? follow.frame.size.height : 36;
+    CGFloat w = MAX(84.0, [kBHTrackModeNames[mode] sizeWithAttributes:
+        @{NSFontAttributeName: [UIFont boldSystemFontOfSize:14]}].width + 28);
+    CGFloat x = follow.frame.origin.x - w - 8;
+    if (x < 12) x = 12;
+    btn.frame = CGRectMake(x, follow.frame.origin.y, w, h);
+    btn.layer.cornerRadius = h / 2.0;
+    [header bringSubviewToFront:btn];
+}
+
+static void bh_home_header_layout(id self, SEL _cmd) {
+    if (bh_home_layout_logs < 3) {
+        bh_home_layout_logs++;
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY82");
+    }
+    if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
+    bh_track_home_layout((UIView *)self);
+}
+
+static void bh_track_home_refresh_in(UIView *v) {
+    Class cls = objc_getClass("BDHomePageHeaderView");
+    if (cls && [v isKindOfClass:cls]) bh_track_home_layout(v);
+    for (UIView *s in v.subviews) bh_track_home_refresh_in(s);
+}
+
+static void bh_track_home_refresh_all(void) {
+    BHLog(@"[BHTrack] 入口 homeRefreshAll");
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        bh_track_home_refresh_in(w);
+    }
+}
+
+void BHTrackResultInstall(void) {
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY82");
+    static BOOL installed = NO;
+    if (installed) return;
+    installed = YES;
+    Class cls = objc_getClass("BDHomePageHeaderView");
+    SEL sel = NSSelectorFromString(@"layoutSubviews");
+    Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    BHLog(@"[BHTrack] home hook probe class=%d method=%d enc=%s mode=%ld",
+          cls ? 1 : 0, m ? 1 : 0, m ? method_getTypeEncoding(m) : "-",
+          (long)bh_track_enabled_mode());
+    if (!m) return;
+    IMP old = method_setImplementation(m, (IMP)bh_home_header_layout);
+    origHomeHeaderLayout = old;
+    BHLog(@"[BHTrack] home hook layoutSubviews ok=1 impChanged=%d",
+          method_getImplementation(m) == (IMP)bh_home_header_layout ? 1 : 0);
 }

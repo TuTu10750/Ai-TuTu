@@ -9,6 +9,7 @@ void BHVLocPanelInstall(void);
 void BHVirtualLocationInstall(void);     // 安装（初始化）
 void BHVLocPanelShow(void);        // 弹出「选择位置」地图面板
 void BHTrackPanelShow(void);       // 076ALBUMCITY81：弹出追踪面板（空壳）
+void BHTrackResultInstall(void);   // 076ALBUMCITY82：主页单按钮 + 追踪两面板（空壳）
 UIView *BHVLocMakeGlass(CGFloat radius, NSString **modeOut); // EXP66: 虚拟面板同款玻璃材质，供痒面板复用
 void BHVLocApplyEdgeFringe(UIView *v, CGFloat radius);
 UIView *BHVLocMakeWaterView(CGRect frame, CGFloat radius); // EXP67: 虚拟面板水面本体(heightfield)供痒面板复用
