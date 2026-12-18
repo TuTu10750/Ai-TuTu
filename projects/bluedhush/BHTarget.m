@@ -1,4 +1,4 @@
-//  BHTarget.m — 076ALBUMCITY66「痒了么？」寻找目标 + 自动点赞（探针版）
+//  BHTarget.m — 076ALBUMCITY67「痒了么？」寻找目标 + 自动点赞（探针版）
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
@@ -285,65 +285,19 @@ static void TGStep(void){
 @property(nonatomic,assign) BOOL on,isToggle; @property(nonatomic,copy) void(^onUnit)(void); @property(nonatomic,copy) void(^onToggle)(BOOL);
 @end
 
-// EXP62 定版动效：点击涟漪 + 高光左上慢扫右下带波浪；面板不动、纯透明无蓝、不门控减弱动态。
-static CALayer *TGClipLayer(UIView *panel){
-    UIView *clip=[panel viewWithTag:6501];
-    if(!clip){ clip=[[UIView alloc] initWithFrame:panel.bounds]; clip.tag=6501; clip.userInteractionEnabled=NO; clip.backgroundColor=[UIColor clearColor]; clip.layer.cornerRadius=26; clip.layer.cornerCurve=kCACornerCurveContinuous; clip.clipsToBounds=YES; clip.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [panel addSubview:clip]; }
-    [panel bringSubviewToFront:clip];
-    return clip.layer;
-}
+// EXP67: 效果全跟虚拟定位面板一样——水面本体 BHVWaterView(heightfield+ripple rings) + sweepOnce 高光扫，
+// 只留痒面板文字排版。点击 rings=3、开关/开始 rings=4（同虚拟面板 cardTapped/splashOnSwitch/confirm）。
+static UIView *gTGWater=nil;
 static void TGRippleAt(UIView *host, CGPoint pt){
-    if(!host) return;
-    CALayer *clipLayer=TGClipLayer(host);
-    for(int i=0;i<2;i++){
-        CAShapeLayer *r=[CAShapeLayer layer];
-        CGFloat w=(i==0?168:132), h=w*0.72;
-        r.bounds=CGRectMake(0,0,w,h); r.position=CGPointMake(pt.x+(i?7:-4),pt.y+(i?-5:3));
-        r.path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(2,2,w-4,h-4)].CGPath;
-        r.fillColor=[UIColor clearColor].CGColor;
-        r.strokeColor=[UIColor colorWithWhite:(i==0?.25:.45) alpha:(i==0?.50:.34)].CGColor;
-        r.lineWidth=(i==0?3.2:2.2); r.shadowColor=[UIColor whiteColor].CGColor; r.shadowOpacity=.9; r.shadowRadius=3; r.shadowOffset=CGSizeMake(0,1); r.opacity=0;
-        [clipLayer addSublayer:r];
-        CAAnimationGroup *g=[CAAnimationGroup animation]; g.duration=1.15; g.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        CABasicAnimation *sc=[CABasicAnimation animationWithKeyPath:@"transform.scale"]; sc.fromValue=@0.15; sc.toValue=@1.0;
-        CAKeyframeAnimation *op=[CAKeyframeAnimation animationWithKeyPath:@"opacity"]; op.values=@[@0.9,@0.55,@0]; op.keyTimes=@[@0,@0.55,@1];
-        g.animations=@[sc,op]; g.removedOnCompletion=YES;
-        [r addAnimation:g forKey:@"tgRipple"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [r removeFromSuperlayer]; });
-    }
-    BHLog(@"[BHTarget] v65 ripple at={%.0f,%.0f} dur=1150ms reduceMotion=%d gated=0",pt.x,pt.y,UIAccessibilityIsReduceMotionEnabled()?1:0);
+    if(!host||!gTGWater) return;
+    BHVLocWaterRipple(gTGWater, pt, 3);
+    BHLog(@"[BHTarget] v67 water ripple rings=3 at={%.0f,%.0f} sameAsVLoc=1 reduceMotion=%d gated=0",pt.x,pt.y,UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
-static void TGSurfHighlight(UIView *panel){
-    if(!panel) return;
-    CALayer *clipLayer=TGClipLayer(panel);
-    CGFloat W=panel.bounds.size.width,H=panel.bounds.size.height;
-    CALayer *wave=[CALayer layer]; wave.frame=CGRectMake(-W*0.6,-H*0.6,W*1.2,H*1.2); wave.opacity=1;
-    // 波浪带：斜向高光渐变（浪身）
-    CAGradientLayer *band=[CAGradientLayer layer]; band.frame=wave.bounds;
-    band.colors=@[(id)[UIColor colorWithWhite:.3 alpha:0].CGColor,(id)[UIColor colorWithWhite:.3 alpha:.20].CGColor,(id)[UIColor colorWithWhite:1 alpha:.80].CGColor,(id)[UIColor colorWithWhite:.3 alpha:.20].CGColor,(id)[UIColor colorWithWhite:.3 alpha:0].CGColor];
-    band.locations=@[@0.34,@0.44,@0.50,@0.56,@0.66]; band.startPoint=CGPointMake(0,0); band.endPoint=CGPointMake(1,1);
-    [wave addSublayer:band];
-    // 浪头泡沫椭圆（不规则、少）+ 尾迹折射
-    CGFloat ex[3]={0.46,0.52,0.42}, ey[3]={0.50,0.56,0.44}, ew[3]={190,270,350}, ea[3]={.55,.30,.16};
-    for(int i=0;i<3;i++){
-        CAShapeLayer *e=[CAShapeLayer layer]; CGFloat w=ew[i],h=w*0.24;
-        e.bounds=CGRectMake(0,0,w,h); e.position=CGPointMake(wave.bounds.size.width*ex[i],wave.bounds.size.height*ey[i]);
-        e.path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0,0,w,h)].CGPath;
-        e.fillColor=[UIColor colorWithWhite:1 alpha:ea[i]].CGColor;
-        e.shadowColor=[UIColor colorWithWhite:.25 alpha:1].CGColor; e.shadowOpacity=.45; e.shadowRadius=8; e.shadowOffset=CGSizeMake(0,2); e.shadowOffset=CGSizeZero;
-        e.transform=CATransform3DMakeRotation(-0.42,0,0,1);
-        [wave addSublayer:e];
-    }
-    [clipLayer addSublayer:wave];
-    CAKeyframeAnimation *pos=[CAKeyframeAnimation animationWithKeyPath:@"position"];
-    pos.values=@[[NSValue valueWithCGPoint:CGPointMake(-W*0.55,-H*0.55)],[NSValue valueWithCGPoint:CGPointMake(W*0.58,H*0.64)],[NSValue valueWithCGPoint:CGPointMake(W*1.55,H*1.55)]];
-    pos.keyTimes=@[@0,@0.55,@1]; pos.duration=2.6; pos.timingFunction=[CAMediaTimingFunction functionWithControlPoints:.45:.05:.35:1];
-    CAKeyframeAnimation *sy=[CAKeyframeAnimation animationWithKeyPath:@"transform.scaleY"];
-    sy.values=@[@1,@1.06,@1]; sy.keyTimes=@[@0,@0.55,@1]; sy.duration=2.6;
-    CAAnimationGroup *g=[CAAnimationGroup animation]; g.animations=@[pos,sy]; g.duration=2.6; g.removedOnCompletion=YES;
-    [wave addAnimation:g forKey:@"tgSurf"];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.7*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [wave removeFromSuperlayer]; });
-    BHLog(@"[BHTarget] v65 surf highlight left-top-to-right-bottom dur=2600ms panelStill=1 blue=0 reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
+static void TGSplashAt(UIView *host, CGPoint pt){
+    if(!host||!gTGWater) return;
+    BHVLocWaterRipple(gTGWater, pt, 4);
+    UIImpactFeedbackGenerator *g=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight]; [g impactOccurred];
+    BHLog(@"[BHTarget] v67 water splash rings=4 at={%.0f,%.0f} sameAsVLoc=1 gated=0",pt.x,pt.y);
 }
 @implementation TGCell
 - (instancetype)initWithFrame:(CGRect)f{ if(self=[super initWithFrame:f]){ self.layer.cornerRadius=14; self.layer.cornerCurve=kCACornerCurveContinuous; self.layer.borderWidth=1; self.clipsToBounds=YES;
@@ -353,13 +307,13 @@ static void TGSurfHighlight(UIView *panel){
     _unit=[UIButton buttonWithType:UIButtonTypeSystem]; _unit.frame=CGRectMake(f.size.width-30,5,22,18); _unit.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; _unit.hidden=YES; [_unit addTarget:self action:@selector(unitTap) forControlEvents:UIControlEventTouchUpInside]; [self addSubview:_unit];
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]]; [self style]; } return self; }
 - (void)style{ if(self.on){self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.58]; self.layer.borderColor=[[UIColor colorWithWhite:1 alpha:.75] CGColor]; self.layer.borderWidth=.7; UIColor *b=[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1]; self.title.textColor=b; self.sub.textColor=[b colorWithAlphaComponent:.6]; self.field.textColor=b; [self.unit setTitleColor:b forState:UIControlStateNormal];} else {self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.20]; self.layer.borderColor=[[UIColor colorWithWhite:1 alpha:.55] CGColor]; self.layer.borderWidth=.7; self.title.textColor=[UIColor colorWithWhite:.13 alpha:1]; self.sub.textColor=[UIColor colorWithWhite:.34 alpha:1]; self.field.textColor=[UIColor colorWithWhite:.13 alpha:1]; [self.unit setTitleColor:[UIColor colorWithWhite:.2 alpha:1] forState:UIControlStateNormal];} }
-- (void)tap:(UITapGestureRecognizer*)g{ CGPoint pt=[g locationInView:self]; UIView *panel=self.superview; CGPoint pp=[g locationInView:panel]; TGRippleAt(panel,pp); dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.28*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGSurfHighlight(panel); });
+- (void)tap:(UITapGestureRecognizer*)g{ CGPoint pt=[g locationInView:self]; UIView *panel=self.superview; CGPoint pp=[g locationInView:panel]; if(self.isToggle) TGSplashAt(panel,pp); else TGRippleAt(panel,pp);
  if((!self.field.hidden&&CGRectContainsPoint(CGRectInset(self.field.frame,-6,-6),pt))||(!self.unit.hidden&&CGRectContainsPoint(CGRectInset(self.unit.frame,-6,-6),pt))){ BHLog(@"[BHTarget] v65 card tap on field/unit ripple only, toggle ignored"); return; }
  if(self.isToggle){ self.on=!self.on; [self style]; if(self.onToggle)self.onToggle(self.on); BHLog(@"[BHTarget] v65 card toggle on=%d",self.on?1:0); } }
 - (void)unitTap{ if(self.onUnit)self.onUnit(); }
-- (void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesBegan:t withEvent:e]; self.alpha=.72; BHLog(@"[BHTarget] v65 press card begin still=1"); }
-- (void)touchesEnded:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesEnded:t withEvent:e]; self.alpha=1; self.transform=CGAffineTransformIdentity; }
-- (void)touchesCancelled:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesCancelled:t withEvent:e]; self.alpha=1; self.transform=CGAffineTransformIdentity; }
+- (void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesBegan:t withEvent:e]; [UIView animateWithDuration:0.08 animations:^{ self.transform=CGAffineTransformMakeScale(0.94,0.94); self.alpha=0.86; }]; BHLog(@"[BHTarget] v67 press down sameAsVLoc=1"); }
+- (void)touchesEnded:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesEnded:t withEvent:e]; [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.6 initialSpringVelocity:0.5 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState animations:^{ self.transform=CGAffineTransformIdentity; self.alpha=1; } completion:nil]; }
+- (void)touchesCancelled:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesCancelled:t withEvent:e]; [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.6 initialSpringVelocity:0.5 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState animations:^{ self.transform=CGAffineTransformIdentity; self.alpha=1; } completion:nil]; }
 - (void)addSweepVisible{ CAGradientLayer *g=[CAGradientLayer layer]; g.frame=CGRectMake(0,0,self.bounds.size.width,self.bounds.size.height); g.colors=@[(id)[UIColor colorWithWhite:1 alpha:0].CGColor,(id)[UIColor colorWithWhite:1 alpha:.55].CGColor,(id)[UIColor colorWithWhite:1 alpha:0].CGColor]; g.startPoint=CGPointMake(0,0); g.endPoint=CGPointMake(1,1); [self.layer addSublayer:g]; CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"position.x"]; a.fromValue=@(-self.bounds.size.width); a.toValue=@(self.bounds.size.width*2); a.duration=.45; [g addAnimation:a forKey:@"sweep"]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [g removeFromSuperlayer]; }); }
 @end
 
@@ -377,7 +331,7 @@ void TGSkipManager(void){
     [TGTopVC() presentViewController:ac animated:YES completion:nil];
 }
 void TGClosePanel(void);
-void TGClosePanel(void){ if(!gOverlay)return; UIView *o=gOverlay; gOverlay=nil; [UIView animateWithDuration:.38 animations:^{ gPanel.transform=CGAffineTransformMakeScale(.86,.86); gPanel.alpha=0; o.alpha=0; } completion:^(BOOL f){[o removeFromSuperview]; gPanel=nil;}]; BHLog(@"[BHTarget] v48 panel fx close dur=380ms"); BHLog(@"[BHTarget] v48 fan back dir=right-bottom-to-left-top alpha=0.45"); BHLog(@"[BHTarget] v48 panel close"); }
+void TGClosePanel(void){ if(!gOverlay)return; UIView *o=gOverlay; UIView *pn=gPanel; gOverlay=nil; BHVLocWaterStop(gTGWater); gTGWater=nil; [pn.layer removeAllAnimations]; [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseIn|UIViewAnimationOptionBeginFromCurrentState animations:^{ pn.transform=CGAffineTransformMakeScale(0.94,0.94); pn.alpha=0; } completion:^(BOOL f){[o removeFromSuperview]; if(gPanel==pn)gPanel=nil;}]; BHLog(@"[BHTarget] v67 panel exit sameAsVLoc=1 dur=350ms scale=0.94"); }
 static void TGSkipVisitedMigrate(void){ if(![[NSUserDefaults standardUserDefaults] objectForKey:@"BHFindSkipVisitedMigrated60"]){ TGSI(kSkipVisitedOn,1); TGSI(@"BHFindSkipVisitedMigrated60",1); BHLog(@"[BHTarget] v60 skip-visited migrated default-on (original skip_recently=true)"); } }
 static void TGSavePanel(void){
     NSInteger lim=[gCell[0].field.text integerValue],iv=[gCell[1].field.text integerValue],sv=[gCell[2].field.text integerValue],ov=[gCell[7].field.text integerValue],lv=[gLike.field.text integerValue];
@@ -395,7 +349,7 @@ void BHTargetPanelShow(void){
     if(gOverlay)return; UIViewController *top=TGTopVC(); UIView *host=top.view; if(!host)return; CGRect b=host.bounds;
     gOverlay=[[UIView alloc] initWithFrame:b]; gOverlay.backgroundColor=[UIColor clearColor]; gOverlay.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [host addSubview:gOverlay];
     CGFloat W=278,H=334,x=(b.size.width-W)/2,y=(b.size.height-H)/2-24; if(y<70)y=70;
-    gPanel=[[UIView alloc] initWithFrame:CGRectMake(x,y,W,H)]; gPanel.layer.cornerRadius=26; gPanel.layer.cornerCurve=kCACornerCurveContinuous; gPanel.clipsToBounds=NO; gPanel.backgroundColor=[UIColor clearColor]; gPanel.layer.shadowColor=[UIColor blackColor].CGColor; gPanel.layer.shadowOpacity=.30; gPanel.layer.shadowOffset=CGSizeMake(0,14); gPanel.layer.shadowRadius=30; [gOverlay addSubview:gPanel];
+    gPanel=[[UIView alloc] initWithFrame:CGRectMake(x,y,W,H)]; gPanel.layer.cornerRadius=26; gPanel.layer.cornerCurve=kCACornerCurveContinuous; gPanel.clipsToBounds=NO; gPanel.backgroundColor=[UIColor clearColor]; gPanel.layer.shadowColor=[UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor; gPanel.layer.shadowOpacity=0.42; gPanel.layer.shadowOffset=CGSizeMake(0,22); gPanel.layer.shadowRadius=44; [gOverlay addSubview:gPanel];
     // EXP66: 与虚拟定位面板同一材质函数 bhv_makeGlass（ultraThin alpha0.62+渐变0.30/0.10/0.20+反射0.28/0/0.14），
     // 禁 UIGlassEffect：旧SDK宿主渲染纯白（BHVLocPanel.m 判定注释+EXP65真机白板证明）
     { NSString *gm=nil; UIView *glass=BHVLocMakeGlass(26,&gm); glass.frame=gPanel.bounds; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; for(CALayer *sl in glass.layer.sublayers) sl.frame=glass.bounds; [gPanel addSubview:glass]; BHVLocApplyEdgeFringe(gPanel,26); BHLog(@"[BHTarget] v66 panel material=%@ sameAsVLoc=1",gm?:@"none"); }
@@ -415,19 +369,19 @@ void BHTargetPanelShow(void){
     gLike=[[TGCell alloc] initWithFrame:CGRectMake(gx,gy+4*(ch+gapY)+0,W-2*gx,38)]; gLike.title.text=@"自动点赞"; gLike.on=TGB(kLikeOn,YES); gLike.isToggle=YES; gLike.sub.text=@"已点赞 0 · 冷却中 0"; gLike.title.frame=CGRectMake(10,10,56,18); gLike.sub.frame=CGRectMake(132,11,96,16); gLike.sub.textAlignment=NSTextAlignmentRight; gLike.sub.font=[UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightRegular]; gLike.field.hidden=NO; gLike.field.frame=CGRectMake(68,9,26,18); gLike.field.font=[UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightMedium]; gLike.field.textAlignment=NSTextAlignmentCenter; gLike.field.text=[NSString stringWithFormat:@"%ld",(long)TGI(kLikeVal,1)]; gLike.unit.hidden=NO; gLike.unit.frame=CGRectMake(96,9,24,18); [gLike.unit setTitle:TGLikeUnits()[TGI(kLikeUnit,1)] forState:UIControlStateNormal]; gLike.onUnit=^{ NSInteger u=(TGI(kLikeUnit,1)+1)%2; TGSI(kLikeUnit,u); [gLike.unit setTitle:TGLikeUnits()[u] forState:UIControlStateNormal]; }; gLike.onToggle=^(BOOL o){TGSI(kLikeOn,o?1:0);}; [gPanel addSubview:gLike]; BHLog(@"[BHTarget] v60 like card frozen=0 unit=%ld interaction=enabled",(long)TGI(kLikeUnit,1)); gSubLike=gLike.sub;
     UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem]; cancel.frame=CGRectMake(gx,290,(W-2*gx-8)/2,32); [cancel setTitle:@"取消" forState:UIControlStateNormal];  [cancel setTitleColor:[UIColor colorWithWhite:.16 alpha:1] forState:UIControlStateNormal]; cancel.titleLabel.font=[UIFont systemFontOfSize:13]; cancel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.46]; cancel.layer.cornerRadius=17; cancel.layer.borderWidth=1; cancel.layer.borderColor=[[UIColor colorWithWhite:.45 alpha:.42] CGColor]; [cancel addTarget:gOverlay action:@selector(tgCancel) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:cancel];
     UIButton *go=[UIButton buttonWithType:UIButtonTypeSystem]; go.frame=CGRectMake(gx+(W-2*gx-8)/2+8,290,(W-2*gx-8)/2,32); [go setTitle:@"开始" forState:UIControlStateNormal]; [go setTitleColor:[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1] forState:UIControlStateNormal]; go.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]; go.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.58]; go.layer.cornerRadius=17; [go addTarget:gOverlay action:@selector(tgStart) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:go];
-    (void)TGClipLayer(gPanel); TGCounts(); gPanel.transform=CGAffineTransformMakeScale(.86,.86); gPanel.alpha=0; [UIView animateWithDuration:.55 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.5 options:UIViewAnimationOptionCurveEaseOut animations:^{ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; } completion:nil];
+    gTGWater=BHVLocMakeWaterView(gPanel.bounds,26); [gPanel addSubview:gTGWater];
+    UITapGestureRecognizer *wtap=[[UITapGestureRecognizer alloc] initWithTarget:gOverlay action:@selector(tgWaterTap:)]; wtap.cancelsTouchesInView=NO; wtap.delaysTouchesBegan=NO; wtap.delaysTouchesEnded=NO; [gPanel addGestureRecognizer:wtap];
+    TGCounts(); gPanel.transform=CGAffineTransformMakeScale(0.94,0.94); gPanel.alpha=0; [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0.25 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState animations:^{ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; } completion:^(BOOL fin){ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; BHVLocSweepOnce(gPanel); }]; BHLog(@"[BHTarget] v67 panel enter sameAsVLoc=1 dur=420ms spring=0.88 water=heightfield");
     BHLog(@"[BHTarget] v65 panel open frame={%.0f,%.0f,%.0f,%.0f} material=vloc-glass grid=112x44 baseline=unified darkText=1 grad=0.20/0.06/0.14",x,y,W,H);
     BHLog(@"[BHTarget] v48 panel fx open dur=550ms");
-    TGRippleAt(gPanel,CGPointMake(W/2,18));
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.32*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGSurfHighlight(gPanel); });
-    BHLog(@"[BHTarget] v65 panel final exp69 278x334 ripple+surf reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v67 panel effects=vloc-water+sweep+glass reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 
 // TGCell 长按管理 / overlay 动作
 @interface TGCell (TGAct) - (void)skipLP; @end
 @implementation TGCell (TGAct) - (void)skipLP{ TGSkipManager(); } @end
-@interface UIView (TGOverlayAct) - (void)tgCancel; - (void)tgStart; @end
-@implementation UIView (TGOverlayAct) - (void)tgCancel{TGClosePanel();} - (void)tgStart{TGStart();} @end
+@interface UIView (TGOverlayAct) - (void)tgCancel; - (void)tgStart; - (void)tgWaterTap:(UITapGestureRecognizer*)g; @end
+@implementation UIView (TGOverlayAct) - (void)tgWaterTap:(UITapGestureRecognizer*)g{ if(gPanel) TGRippleAt(gPanel,[g locationInView:gPanel]); } - (void)tgCancel{ if(gPanel)TGSplashAt(gPanel,CGPointMake(gPanel.bounds.size.width*0.28,306)); TGClosePanel(); } - (void)tgStart{ if(gPanel)TGSplashAt(gPanel,CGPointMake(gPanel.bounds.size.width*0.72,306)); TGStart(); } @end
 
 #pragma mark - hooks + install
 // EXP55: like probe hook removed entirely. Manual like path zero intervention; auto-like calls host method directly and verifies iliked before counting.
@@ -556,7 +510,7 @@ static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 cra
 static char gTGLogPath[1024]={0};
 static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
 void BHTargetInstall(void){
-    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY66");
+    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY67");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
     TGProbe("BDNearbyBViewController","viewDidAppear:",NO); TGProbe("BDNearbyDataAdapter","setListArray:",NO); TGProbe("URPNearbyFeedService","handleUrl:params:otherInfo:sender:callback:",NO); TGProbe("UserHTTPRequest","getUserInformationWithUID:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:",YES); TGProbe("BDNearbyListTableViewCell","setUser:",NO); TGProbe("BDNearbyDataAdapter","insertNewUerListWithModel:sortType:hasMore:",NO);
     TGProbe("BDDynamicHttpRequest","markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:",NO);

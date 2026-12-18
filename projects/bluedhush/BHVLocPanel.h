@@ -10,6 +10,10 @@ void BHVirtualLocationInstall(void);     // 安装（初始化）
 void BHVLocPanelShow(void);        // 弹出「选择位置」地图面板
 UIView *BHVLocMakeGlass(CGFloat radius, NSString **modeOut); // EXP66: 虚拟面板同款玻璃材质，供痒面板复用
 void BHVLocApplyEdgeFringe(UIView *v, CGFloat radius);
+UIView *BHVLocMakeWaterView(CGRect frame, CGFloat radius); // EXP67: 虚拟面板水面本体(heightfield)供痒面板复用
+void BHVLocWaterRipple(UIView *water, CGPoint pt, int rings);
+void BHVLocWaterStop(UIView *water);
+void BHVLocSweepOnce(UIView *card); // EXP67: 虚拟面板高光扫 sweepOnce 同款
 void BHVLocBarInstall(void);       // 身边页顶部位置信息条
 void BHVLocBarRefresh(void);       // 刷新条上的文字
 void BHVLocBarToggle(BOOL on);     // 开/关虚拟定位（带弹窗提示）

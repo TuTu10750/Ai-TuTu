@@ -1601,12 +1601,13 @@ void BHPhotoHiQualityInstall(void) {
     BHLog(@"[BHBoot] v65 ctor begin");
     // 076ALBUMCITY56: location hooks+prime immediately in ctor, before host first nearby request (was 1.5s delayed; first builder only on manual refresh)
     BHVirtualLocationInstall(); BHVLocPrimeHost();
-    BHCityRemoveInstall();   // 076ALBUMCITY66: same-city source hooks before host builds nearby page (was 1.5s delayed, page already built)
-    BHVLocBarInstall(); BHTargetInstall();   // 076ALBUMCITY66: top text hooks before first nearby appear/layout (was 1.5s delayed; first appear missed, only tap/scroll layout showed entry+bar)
+    BHCityRemoveInstall();   // 076ALBUMCITY67: same-city source hooks before host builds nearby page (was 1.5s delayed, page already built)
+    BHVLocBarInstall(); BHTargetInstall();   // 076ALBUMCITY67: top text hooks before first nearby appear/layout (was 1.5s delayed; first appear missed, only tap/scroll layout showed entry+bar)
     if (BHSwitchEnabled(BHKeyNoSplash)) { [NSClassFromString(@"LaunchView") performSelector:@selector(removeWaitingLogoView)]; [NSClassFromString(@"LaunchView") performSelector:@selector(splashUseFinish)]; BHLog(@"[BHBoot] v65 splash removed at ctor"); BHLaunchSweep(@"ctor"); { Class cl=NSClassFromString(@"BDColdLaunchLoadingView"); SEL ss=NSSelectorFromString(@"shouldShowColdLaunchLoadingForIdentifier:"); BOOL hasC=cl&&[cl respondsToSelector:ss]; BOOL hasI=cl&&[cl instancesRespondToSelector:ss]; BHLog(@"[BHLaunch] v66 coldLaunch class=%d shouldShow classMethod=%d instMethod=%d",cl?1:0,hasC?1:0,hasI?1:0); if(hasC){ Method m=class_getClassMethod(cl,ss); if(m) method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s,id _i){ BHLog(@"[BHLaunch] v66 shouldShowColdLaunch -> NO"); return NO; })); } else if(hasI){ Method m=class_getInstanceMethod(cl,ss); if(m) method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s,id _i){ BHLog(@"[BHLaunch] v66 shouldShowColdLaunch(inst) -> NO"); return NO; })); } } [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHLaunchSweep(@"active"); }]; }
     BHLog(@"[BHBoot] v65 ctor immediate done elapsed=%.0fms", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
     // EXP65 加速：功能安装不再等 1.5s，下一轮主循环即装；纯探针/诊断延后到首屏之后
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // EXP67: essential installs deferred to DidBecomeActive+0.25s so first frame dismisses system launch screen sooner (log: waitingLogo suppressed, shouldShow=NO, sweep removed=0; remaining image is system LaunchScreen)
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ static dispatch_once_t once; dispatch_once(&once, ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [BHOverlay install];
         // REV28C3 单 hook：F1 入口停用（文件保留）
         // BHProbeRev28F1Install();
@@ -1631,8 +1632,8 @@ void BHPhotoHiQualityInstall(void) {
         BHVLocBarInstall();           // 076ALBUMCITY14
         BHSecretInstall();            // 076ALBUMCITY31 悄悄看
         BHTargetInstall();            // 076ALBUMCITY33 寻找目标
-        BHLog(@"[BHBoot] v65 essential installs done elapsed=%.0fms", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
-    });
+        BHLog(@"[BHBoot] v67 essential installs done elapsed=%.0fms deferredAfterActive=1", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
+    }); }); }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         BHProbeP1Install();

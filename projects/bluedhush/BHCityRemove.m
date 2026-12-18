@@ -381,7 +381,7 @@ void BHCityRemoveInstall(void) {
     static BOOL sInstalled = NO;
     if (sInstalled) { BHLog(@"[BHCityRemove] v60 install skipped already-installed"); return; }
     sInstalled = YES;
-    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY66 cityKey=%@", BHKeyNoSameCityAd);
+    BHLog(@"[BHCityRemove] install begin build=076ALBUMCITY67 cityKey=%@", BHKeyNoSameCityAd);
 
     CRInstall(@"BDNearbyBViewController", @"viewDidLoad", @"v@:", (IMP)cr_viewDidLoad, (IMP *)&gCROrigViewDidLoad, @"city.viewDidLoad(early remove)");
     CRInstall(@"BDNearbyBViewController", @"viewWillAppear:", @"v@:B", (IMP)cr_willAppear, (IMP *)&gCROrigWillAppear, @"city.viewWillAppear(early remove)");
@@ -419,5 +419,5 @@ void BHCityRemoveInstall(void) {
         BOOL added = class_addMethod(bc, ac, (IMP)cr_addChild, method_getTypeEncoding(sup));
         BHLog(@"[BHCityRemove] install city.addChildViewController(source) added=%d", added?1:0); }
       else BHLog(@"[BHCityRemove] install city.addChildViewController(source) added=0"); }
-    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY66");
+    BHLog(@"[BHCityRemove] install end tag=076ALBUMCITY67");
 }

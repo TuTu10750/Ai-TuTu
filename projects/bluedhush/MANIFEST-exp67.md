@@ -1,0 +1,4 @@
+# EXP67 manifest
+Panel effects = virtual-location panel identical: BHVWaterView heightfield water (ripple rings3 tap / rings4 toggle+start, haptic), bhv_makeGlass material, edge fringe, sweepOnce highlight, playEnter 0.42 spring0.88 scale0.94, playExit 0.35 scale0.94, press 0.08 scale0.94/alpha0.86 spring back. Only target text/layout kept. Custom ripple/surf removed.
+Launch: log proves waitingLogo suppressed, shouldShowColdLaunch=NO, sweep removed=0; remaining BLUED X = system LaunchScreen waiting first frame. Essential installs deferred to DidBecomeActive+0.25s (was 710ms main-thread block) to dismiss sooner.
+Trio deb 688820 sha256 7199f50fb73e8433430c50fc591c6aa8b7331066267265278031cf30490c0de6 / dylib 790392 sha256 d490593f500a55fd6865aa43aa5aeea71c5d52d37576e10e45bb4f038f7dcb68 / plist 76. Tag 076ALBUMCITY67=7, 66=0.
