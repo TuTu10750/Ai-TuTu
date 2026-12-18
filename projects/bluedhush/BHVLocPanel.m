@@ -3670,6 +3670,12 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
     BHVLocGetTarget(&lat0, &lng0);
     double origLat = lat0, origLng = lng0;
     BHLog(@"[BHTrack] solve start mode=%ld uidLen=%lu startDist=%.2f", (long)mode, (unsigned long)uid.length, startDist);
+    NSString *argoTok = BHCapturedHTTPHeaders()[@"Authorization"] ?: BHCapturedHTTPHeaders()[@"authorization"];
+    if (argoTok.length) {
+        BHLog(@"[BHTrack] route=argo");
+        bh_track_run_argo(mode, uid, done);
+        return;
+    }
     BOOL foldOn = YES; // 076ALBUMCITY104：原版 fold 开关 ON，且 fold 是唯一实证精确通道，先走 fold
     if (foldOn) {
         bh_track_fold_try(uid, ^(BOOL ok, double fla, double fln) {
