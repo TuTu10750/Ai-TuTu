@@ -3425,7 +3425,7 @@ static void bh_track_apply_location(double lat, double lng) {
 }
 
 
-static double bh_track_uid_coord(id obj, NSString *uidStr, BOOL wantLat, int depth) {
+__attribute__((unused)) static double bh_track_uid_coord(id obj, NSString *uidStr, BOOL wantLat, int depth) {
     if (!obj || depth > 7) return -999;
     @try {
         if ([obj isKindOfClass:[NSDictionary class]]) {
