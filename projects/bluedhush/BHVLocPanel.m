@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY92 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY93 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY92");
-    BHLog(@"[BHTrack] build=076ALBUMCITY92");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY93");
+    BHLog(@"[BHTrack] build=076ALBUMCITY93");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY92");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY93");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY92 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY93 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3278,11 +3278,14 @@ static double bh_track_read_host_distance(void) {
 }
 static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOOL ok, double dist, NSString *err)) {
     bh_track_set_location(lat, lng);
-    UIViewController *sub = bh_find_nearby_subpage();
     __block BOOL doneP = NO;
     void (^finP)(BOOL,double,NSString*) = ^(BOOL ok, double d, NSString *e) {
         if (doneP) return; doneP = YES; cb(ok, d, e);
     };
+    UIViewController *sub = bh_find_nearby_subpage();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        double ld0 = BHFindTargetDistanceForUID(uid);
+        if (ld0 >= 0) { BHLog(@"[BHTrack] probe list ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, ld0); finP(YES, ld0, nil); return; }
     if (sub) {
         @try {
             [sub setValue:[NSString stringWithFormat:@"%.6f", lat] forKey:@"currentLatitude"];
@@ -3314,7 +3317,8 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
             }
         } @catch (NSException *e) { BHLog(@"[BHTrack] probe bare err=%@", e.reason); }
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (doneP) return;
         double ld = BHFindTargetDistanceForUID(uid);
         if (ld >= 0) { BHLog(@"[BHTrack] probe list ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, ld); finP(YES, ld, nil); return; }
@@ -3429,7 +3433,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
     dispatch_async(dispatch_get_main_queue(), ^{
         void (^afterBase)(BOOL ok, double r0, NSString *e0) = ^(BOOL ok, double r0, NSString *e0) {
             if (!ok) { stepFinish(NO,0,0,0,0,0,e0); return; }
-            double dkm = MAX(0.2, MIN(2.0, r0 * 0.8));
+            double dkm = MAX(0.2, MIN(2000.0, r0 * 0.8));
             double dlat = dkm / 111.0;
             double dlng = dkm / (111.0 * MAX(0.2, cos(lat0 * M_PI / 180.0)));
             double eLat = lat0, eLng = lng0 + dlng;
@@ -3451,12 +3455,15 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
                         double h2 = r0*r0 - a*a;
                         double h = h2 > 0 ? sqrt(h2) : 0;
                         // 北/南候选残差选择
+                        double targetLng = lng0 + a / (111.0 * MAX(0.2, cos(lat0 * M_PI / 180.0)));
                         double candNLat = lat0 + h / 111.0;
                         double candSLat = lat0 - h / 111.0;
-                        double dN = fabs(candNLat - nLat) + fabs(r2 - sqrt(MAX(0, r0*r0 - a*a + (candNLat-lat0)*(candNLat-lat0)*111.0*111.0)));
-                        double dS = fabs(candSLat - sLat);
+                        double pnLat = sqrt(pow((candNLat - nLat) * 111.0, 2) + pow((targetLng - nLng) * 111.0 * cos(lat0*M_PI/180.0), 2));
+                        double psLat = sqrt(pow((candSLat - sLat) * 111.0, 2) + pow((targetLng - sLng) * 111.0 * cos(lat0*M_PI/180.0), 2));
+                        double dN = fabs(pnLat - r2);
+                        double dS = fabs(psLat - r3);
                         double targetLat = (dN <= dS) ? candNLat : candSLat;
-                        double targetLng = lng0 + a / (111.0 * MAX(0.2, cos(lat0 * M_PI / 180.0)));
+                        BHLog(@"[BHTrack] cand pick N=%.3f(e%.3f) S=%.3f(e%.3f) -> %.6f", pnLat, dN, psLat, dS, targetLat);
                         BHLog(@"[BHTrack] solve est lat=%.6f lng=%.6f a=%.3f h=%.3f candN=%.3f candS=%.3f", targetLat, targetLng, a, h, dN, dS);
                         bh_track_probe(uid, targetLat, targetLng, ^(BOOL ok4, double r4, NSString *e4) {
                             if (!ok4) { stepFinish(NO,0,0,0,0,probes,e4); return; }
@@ -3466,7 +3473,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
                                 stepFinish(YES, targetLat, targetLng, r4, r4, probes, nil);
                                 return;
                             }
-                            double d2 = MAX(0.03, MIN(0.25, r4 * 0.6));
+                            double d2 = MAX(0.05, MIN(500.0, r4 * 0.6));
                             double dlng2 = d2 / (111.0 * MAX(0.2, cos(targetLat * M_PI / 180.0)));
                             bh_track_probe(uid, targetLat, targetLng + dlng2, ^(BOOL ok5, double r5, NSString *e5) {
                                 if (!ok5) { stepFinish(NO,0,0,0,0,probes,e5); return; }
@@ -3785,7 +3792,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY92", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY93", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4270,7 +4277,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY92");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY93");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4290,7 +4297,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY92");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY93");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
