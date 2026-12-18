@@ -255,10 +255,15 @@ static int BH72ScanHome(UIView *root, NSString *src){
                     if([a isKindOfClass:[UIButton class]]){ target=a; break; }
                     if(a.frame.size.height<=55 && a.frame.size.width<330) target=a;
                 }
-                if(!target.hidden){ target.hidden=YES; BH72Collapse(target); hid++;
-                    BH72Log([NSString stringWithFormat:@"home status guide hidden src=%@ cls=%@ %.0fx%.0f",src,NSStringFromClass([target class]),target.frame.size.width,target.frame.size.height]); }
-                if(target.superview && target.superview.frame.size.height<=55 && !target.superview.hidden){
-                    target.superview.hidden=YES; BH72Collapse(target.superview); hid++; }
+                // EXP73: hide ONLY, no collapse/superview-hide. EXP72 collapsing height
+                // pulled the white card up and exposed blue header (440x481) as a missing
+                // chunk and swallowed follow/fans row. Leaving layout intact lets the
+                // white card behind fill the spot.
+                if(!target.hidden){ target.hidden=YES; hid++;
+                    NSMutableString *chain=[NSMutableString string];
+                    for(UIView *a=target;a&&a!=root;a=a.superview)
+                        [chain appendFormat:@"%@:%.0fx%.0f@%.0f,%.0f ",NSStringFromClass([a class]),a.frame.size.width,a.frame.size.height,a.frame.origin.x,a.frame.origin.y];
+                    BHLog(@"[BHChatFix] v73 home status guide hidden-only src=%@ chain=%@",src,chain); }
                 continue;
             }
             if(t && ([t containsString:@"主页吸引力"] || [t containsString:@"查看攻略"])){
@@ -325,6 +330,54 @@ static void cf72_dynWillDisplay(id self,SEL _cmd,id tv,id cell,id ip){
         BH72RecordRow(tv,ip,cell,@"willDisplayCell"); }@catch(__unused NSException *e){}
 }
 
+// EXP73 visitor unlock (orig switch_visitor_unlock "卡片不模糊、自动加载全部";
+// orig hooks RecentlyVisitorViewController.p_needToBuyVip, BDUserVisitorCell.setShowBlur:/showBlur).
+// Screenshot: mask recentlyvisitor_mask_light UIImageView 440x314 over list +
+// "还有229人也来看过你，开通会员解锁完整访客信息/立即开通" footer, cells blurred.
+// privilege_all already on yet mask remained -> host check moved; cut at these sources.
+static BOOL BH73VisitorOn(void){ return BHSwitchEnabled(BHKeyNoVisitorAd); }
+static int g73Log=0;
+static void BH73Log(NSString *w){ if(g73Log++<40) BHLog(@"[BHChatFix] v73 %@",w); }
+static BOOL (*g73_needVip)(id,SEL)=NULL;
+static BOOL cf73_needVip(id self,SEL _cmd){ BOOL v=g73_needVip?g73_needVip(self,_cmd):NO;
+    if(BH73VisitorOn()){ BH73Log([NSString stringWithFormat:@"visitor p_needToBuyVip %d -> 0",v]); return NO; } return v; }
+static void (*g73_setBlur)(id,SEL,BOOL)=NULL;
+static void cf73_setBlur(id self,SEL _cmd,BOOL b){ if(BH73VisitorOn()&&b){ BH73Log(@"visitor cell setShowBlur 1 -> 0"); b=NO; }
+    if(g73_setBlur)g73_setBlur(self,_cmd,b); }
+static BOOL (*g73_showBlur)(id,SEL)=NULL;
+static BOOL cf73_showBlur(id self,SEL _cmd){ BOOL v=g73_showBlur?g73_showBlur(self,_cmd):NO;
+    if(BH73VisitorOn()&&v){ BH73Log(@"visitor cell showBlur 1 -> 0"); return NO; } return v; }
+static int BH73ScanVisitor(UIView *root, NSString *src){
+    if(!root||!BH73VisitorOn()) return 0; int hid=0;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UIImageView class]] && v.frame.size.width>=400 && v.frame.size.height>=250 && v.frame.size.height<=380){
+                if(!v.hidden){ v.hidden=YES; v.userInteractionEnabled=NO; hid++;
+                    BH73Log([NSString stringWithFormat:@"visitor mask hidden src=%@ %.0fx%.0f",src,v.frame.size.width,v.frame.size.height]); }
+                continue; }
+            NSString *t=BH72LabelText(v);
+            if(t && ([t containsString:@"开通会员解锁"] || [t containsString:@"立即开通"] || ([t containsString:@"还有"]&&[t containsString:@"也来看过你"]))){
+                UIView *box=v;
+                for(UIView *a=v;a&&a!=root;a=a.superview)
+                    if(a.frame.size.width>300 && a.frame.size.height>=40 && a.frame.size.height<=260) box=a;
+                if(box!=v && !box.hidden){ box.hidden=YES; BH72Collapse(box); hid++;
+                    BH73Log([NSString stringWithFormat:@"visitor vip footer hidden src=%@ cls=%@ %.0fx%.0f",src,NSStringFromClass([box class]),box.frame.size.width,box.frame.size.height]); }
+                else if(!v.hidden){ v.hidden=YES; hid++; }
+                continue; }
+            [stack addObjectsFromArray:v.subviews]; }
+    }@catch(__unused NSException *e){}
+    return hid;
+}
+static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
+static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
+    @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); }@catch(__unused NSException *e){} }
+static void (*g73_visLayout)(id,SEL)=NULL;
+static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
+    @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+        if(now-last<0.4) return; last=now;
+        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
+
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     BHLog(@"[BHChatFix] v70 install begin cardsKey=%@ heartKey=%@",BHKeyNoSessionCallCard,BHKeyNoChatHeart);
@@ -355,7 +408,14 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(dyn,@"tableView:cellForRowAtIndexPath:",@"@@:@@",(IMP)cf72_dynCell,(IMP*)&g72_dynCell,@"v72 HomeDynamic.cellForRow");
     BHCFInstallOverride(dyn,@"tableView:heightForRowAtIndexPath:",@"d@:@@",(IMP)cf72_dynHeight,(IMP*)&g72_dynHeight,@"v72 HomeDynamic.heightForRow");
     BHCFInstallOverride(dyn,@"tableView:willDisplayCell:forRowAtIndexPath:",@"v@:@@@",(IMP)cf72_dynWillDisplay,(IMP*)&g72_dynWillDisplay,@"v72 HomeDynamic.willDisplayCell");
-    BHLog(@"[BHChatFix] v72 install end tag=076ALBUMCITY72");
+    Class visVC=NSClassFromString(@"RecentlyVisitorViewController");
+    BHCFInstallOverride(visVC,@"p_needToBuyVip",@"B@:",(IMP)cf73_needVip,(IMP*)&g73_needVip,@"v73 Visitor.p_needToBuyVip");
+    BHCFInstallOverride(visVC,@"viewWillAppear:",@"v@:B",(IMP)cf73_visWillAppear,(IMP*)&g73_visWillAppear,@"v73 Visitor.viewWillAppear");
+    BHCFInstallOverride(visVC,@"viewDidLayoutSubviews",@"v@:",(IMP)cf73_visLayout,(IMP*)&g73_visLayout,@"v73 Visitor.viewDidLayoutSubviews");
+    Class visCell=NSClassFromString(@"BDUserVisitorCell");
+    BHCFInstallOverride(visCell,@"setShowBlur:",@"v@:B",(IMP)cf73_setBlur,(IMP*)&g73_setBlur,@"v73 VisitorCell.setShowBlur");
+    BHCFInstallOverride(visCell,@"showBlur",@"B@:",(IMP)cf73_showBlur,(IMP*)&g73_showBlur,@"v73 VisitorCell.showBlur");
+    BHLog(@"[BHChatFix] v73 install end tag=076ALBUMCITY73");
 }
 
 void BHChatLiveFixInstall(void) {
