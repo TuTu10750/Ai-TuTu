@@ -346,17 +346,39 @@ static void BH73Log(NSString *w){ if(g73Log++<300) BHLog(@"[BHChatFix] v73 %@",w
 static void (*g73_needVip)(id,SEL)=NULL;
 static NSInteger BH74Count(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1; }@catch(__unused NSException *e){ return -1; } }
 static void BH74ResetChain(void);
-static BOOL g78ChainDead=NO; // EXP78 fwd (defined here, used by chain below)
+static BOOL g78ChainDead=NO; // EXP80: auto-chain done/paused only; scroll/refresh re-arm, never blocks host pagination
+// EXP80 visitor chain root cause (log f46ec093): chain started fine both
+// entries (6->12->18 / refresh-interleaved 6->12), then procVisitors returned
+// full pages (argCount=6) with after==before (host dedup via visitorsIDSet,
+// cursor not advanced under concurrent chain+scrollBottom+refresh triggers).
+// stall>=2 declared chainDead permanently for the appearance; manual refresh
+// (MJRefresh 16:02:44/47/55) never reset it (only viewWillAppear did) and
+// chainDead blocked even scrollBottom loadMore (hundreds of blocked logs,
+// BH73Log cap 300 eaten by spam) -> refresh stuck at 6. Fix from first
+// principles: serialize loadMore (one in flight per list), duplicate page =
+// retry with backoff not death, true end only on empty/partial page, refresh
+// first-page replace re-arms chain + resets snapshot, scroll re-kicks.
+static int g80Log=0;
+static void BH80Log(NSString *w){ if(g80Log++<200) BHLog(@"[BHChatFix] v80 %@",w); }
+static NSTimeInterval g80InFlightV=0,g80InFlightT=0;
+static int g80RetryV=0,g80RetryT=0;
+static NSInteger g80MaxIncV=0,g80MaxIncT=0;
+static NSInteger BH80Int(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(integerValue)]?[a integerValue]:-999; }@catch(__unused NSException *e){ return -999; } }
 static void BH74LoadMore(id vc,NSString *selName,NSString *why){
     if(!vc||!BH73VisitorOn()) return;
-    if(g78ChainDead && [selName isEqualToString:@"loadMoreVisitor"]){ BH73Log([NSString stringWithFormat:@"v78 loadMoreVisitor blocked why=%@ chainDead",why]); return; }
+    BOOL isV=[selName isEqualToString:@"loadMoreVisitor"];
+    NSTimeInterval now0=[NSDate timeIntervalSinceReferenceDate];
+    NSTimeInterval *inF=isV?&g80InFlightV:&g80InFlightT;
+    if(*inF>0 && now0-*inF<4.0){ static int sk=0; if(sk++%50==0) BH80Log([NSString stringWithFormat:@"%@ skipped why=%@ inFlight age=%.1f",selName,why,now0-*inF]); return; }
+    if(isV && g78ChainDead && [why isEqualToString:@"scrollBottom"]){
+        g78ChainDead=NO; g80RetryV=0; BH80Log(@"scrollBottom re-kick chain (was done/paused)"); }
     // EXP75: log 22822659 loadMoreVisitor fired at visitor=0 during first load
     // poisoning page cursor -> stuck empty/refreshing, chain stalled at 6.
     NSInteger cur=BH74Count(vc,[selName isEqualToString:@"loadMoreVisit"]?@"visitArray":@"visitorArray");
     if(cur<=0){ BH73Log([NSString stringWithFormat:@"v75 %@ skipped why=%@ count=%ld first-load",selName,why,(long)cur]); return; }
     SEL sel=NSSelectorFromString(selName); if(![vc respondsToSelector:sel]){ BH73Log([NSString stringWithFormat:@"v74 %@ absent",selName]); return; }
     static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
-    if(now-last<0.45) return; last=now;
+    if(now-last<0.45) return; last=now; *inF=now;
     BH73Log([NSString stringWithFormat:@"v74 %@ why=%@ visitor=%ld visit=%ld",selName,why,(long)BH74Count(vc,@"visitorArray"),(long)BH74Count(vc,@"visitArray")]);
     @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){}
 }
@@ -364,7 +386,7 @@ static void cf73_needVip(id self,SEL _cmd){
     if(BH73VisitorOn()){ BH73Log(@"v74 p_needToBuyVip intercepted -> loadMoreVisitor"); BH74LoadMore(self,@"loadMoreVisitor",@"needVip"); return; }
     if(g73_needVip)g73_needVip(self,_cmd); }
 static NSInteger g75_lastV=-1,g75_lastT=-1; static int g75_stallV=0,g75_stallT=0,g75_roundsV=0,g75_roundsT=0;
-static void BH74ResetChain(void){ g75_lastV=-1; g75_lastT=-1; g75_stallV=0; g75_stallT=0; g75_roundsV=0; g75_roundsT=0; g78ChainDead=NO; }
+static void BH74ResetChain(void){ g75_lastV=-1; g75_lastT=-1; g75_stallV=0; g75_stallT=0; g75_roundsV=0; g75_roundsT=0; g78ChainDead=NO; g80InFlightV=0; g80InFlightT=0; g80RetryV=0; g80RetryT=0; g80MaxIncV=0; g80MaxIncT=0; }
 
 // EXP78 visitor list integrity. Evidence log f90d1442: chain grew visitorArray
 // 6->60 (10 pages x6), one extra loadMoreVisitor then count dropped 60->9
@@ -398,22 +420,32 @@ static NSInteger BH78MergeRestore(id vc,NSString *why){
         return added;
     }@catch(__unused NSException *e){ return 0; }
 }
-static void BH74Chain(id vc,NSString *key,NSString *selName){
+static void BH74Chain(id vc,NSString *key,NSString *selName,NSInteger argCount){
     if(!BH73VisitorOn()) return;
     BOOL isV=[key isEqualToString:@"visitorArray"];
     NSInteger c=BH74Count(vc,key); if(c<0) return;
+    if(isV) g80InFlightV=0; else g80InFlightT=0;
     NSInteger *last=isV?&g75_lastV:&g75_lastT; int *stall=isV?&g75_stallV:&g75_stallT; int *roundsP=isV?&g75_roundsV:&g75_roundsT;
+    int *retry=isV?&g80RetryV:&g80RetryT;
     NSInteger inc=( *last>=0)?(c-*last):0;
-    static NSInteger g78_maxIncV=0,g78_maxIncT=0; NSInteger *maxInc=isV?&g78_maxIncV:&g78_maxIncT;
+    NSInteger *maxInc=isV?&g80MaxIncV:&g80MaxIncT;
     if(inc>*maxInc) *maxInc=inc;
-    if(c>*last){ *stall=0; } else { (*stall)++; }
+    if(c>*last){ *stall=0; *retry=0; } else { (*stall)++; }
     *last=c; (*roundsP)++; int rounds=*roundsP;
-    BH73Log([NSString stringWithFormat:@"v75 chain %@ count=%ld stall=%d round=%d visitorPage=%ld visitPage=%ld",key,(long)c,*stall,rounds,(long)BH74Count(vc,@"visitorPage"),(long)BH74Count(vc,@"visitPage")]);
-    if(isV && g78ChainDead){ BH73Log(@"v78 chain stopped chainDead"); return; }
-    if(inc>0 && *maxInc>inc && rounds>2){ BH73Log([NSString stringWithFormat:@"v78 chain stop partial-page inc=%ld maxInc=%ld count=%ld",(long)inc,(long)*maxInc,(long)c]); if(isV) g78ChainDead=YES; return; }
-    if(*stall>=2||rounds>120){ if(isV) g78ChainDead=YES; return; }
+    BH80Log([NSString stringWithFormat:@"chain %@ count=%ld inc=%ld arg=%ld stall=%d retry=%d round=%d page=%ld visitorPage=%ld visitPage=%ld idSet=%ld",key,(long)c,(long)inc,(long)argCount,*stall,*retry,rounds,(long)BH80Int(vc,@"page"),(long)BH80Int(vc,@"visitorPage"),(long)BH80Int(vc,@"visitPage"),(long)BH74Count(vc,isV?@"visitorsIDSet":@"visitIDSet")]);
+    if(isV && g78ChainDead){ BH80Log(@"chain paused (done) scroll/refresh re-arms"); return; }
+    if(argCount==0){ BH80Log([NSString stringWithFormat:@"chain done empty-page count=%ld",(long)c]); if(isV) g78ChainDead=YES; return; }
+    if(inc>0 && argCount>0 && *maxInc>argCount && rounds>2){ BH80Log([NSString stringWithFormat:@"chain done partial-page arg=%ld maxInc=%ld count=%ld",(long)argCount,(long)*maxInc,(long)c]); if(isV) g78ChainDead=YES; return; }
+    if(rounds>200){ if(isV) g78ChainDead=YES; return; }
+    NSTimeInterval delay=0.45;
+    if(inc<=0 && rounds>1){
+        (*retry)++;
+        if(*retry>6){ BH80Log([NSString stringWithFormat:@"chain paused duplicate-page retries=%d count=%ld scroll/refresh re-arms",*retry,(long)c]); if(isV) g78ChainDead=YES; return; }
+        delay=1.2;
+        BH80Log([NSString stringWithFormat:@"chain duplicate-page retry=%d delay=%.1f count=%ld",*retry,delay,(long)c]);
+    }
     __weak id weakVC=vc;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakVC,selName,@"chain"); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakVC,selName,@"chain"); });
 }
 static void BH77FixVisitor(id vc, NSString *src);
 static void BH78ChartProbe(id vc);
@@ -423,14 +455,21 @@ static void cf74_procVisitors(id self,SEL _cmd,id a){
     NSInteger before=BH74Count(self,@"visitorArray");
     if(g74_procVisitors)g74_procVisitors(self,_cmd,a);
     NSInteger after=BH74Count(self,@"visitorArray");
-    BH73Log([NSString stringWithFormat:@"v78 procVisitors argCls=%@ argCount=%ld before=%ld after=%ld",a?NSStringFromClass([a class]):@"nil",(long)([a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1),(long)before,(long)after]);
-    if(after>before) BH78Snapshot(self);
-    if(before>0 && after>=0 && after<before){ BH73Log([NSString stringWithFormat:@"v78 visitorArray shrink %ld->%ld host replace, merge-restore + chainDead",(long)before,(long)after]);
+    NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
+    BH80Log([NSString stringWithFormat:@"procVisitors argCls=%@ argCount=%ld before=%ld after=%ld page=%ld visitorPage=%ld idSet=%ld",a?NSStringFromClass([a class]):@"nil",(long)argCount,(long)before,(long)after,(long)BH80Int(self,@"page"),(long)BH80Int(self,@"visitorPage"),(long)BH74Count(self,@"visitorsIDSet")]);
+    BOOL refreshReplace=(before==0&&after>0)||(before>0&&after>=0&&after<before&&after<=6);
+    if(refreshReplace){
+        BH80Log([NSString stringWithFormat:@"refresh first-page %ld->%ld re-arm chain + snapshot reset",(long)before,(long)after]);
+        BH74ResetChain(); g78SnapV=nil; BH78Snapshot(self);
+    }else if(after>before) BH78Snapshot(self);
+    else if(before>0 && after>=0 && after<before){ BH80Log([NSString stringWithFormat:@"visitorArray shrink %ld->%ld host replace, merge-restore + chain pause",(long)before,(long)after]);
         BH78MergeRestore(self,@"shrink"); g78ChainDead=YES; }
     BH77FixVisitor(self,@"procVisitors");
-    BH74Chain(self,@"visitorArray",@"loadMoreVisitor"); }
+    BH74Chain(self,@"visitorArray",@"loadMoreVisitor",argCount); }
 static void (*g74_procVisits)(id,SEL,id)=NULL;
-static void cf74_procVisits(id self,SEL _cmd,id a){ if(g74_procVisits)g74_procVisits(self,_cmd,a); BH74Chain(self,@"visitArray",@"loadMoreVisit"); }
+static void cf74_procVisits(id self,SEL _cmd,id a){ if(g74_procVisits)g74_procVisits(self,_cmd,a);
+    NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
+    BH74Chain(self,@"visitArray",@"loadMoreVisit",argCount); }
 static void (*g74_visScroll)(id,SEL,id)=NULL;
 static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScroll(self,_cmd,sv);
     @try{ if(!BH73VisitorOn()||![sv isKindOfClass:[UIScrollView class]]) return;
@@ -479,9 +518,10 @@ static int BH73ScanVisitor(UIView *root, NSString *src){
     return hid;
 }
 static void BH79RemoveTopBlock(id vc, NSString *src);
+static void BH80RemoveVisitHeader(id vc, NSString *src);
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
 static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear");
-    @try{ BH79RemoveTopBlock(self,@"viewWillAppear-pre"); }@catch(__unused NSException *e){}
+    @try{ BH79RemoveTopBlock(self,@"viewWillAppear-pre"); BH80RemoveVisitHeader(self,@"viewWillAppear-pre"); }@catch(__unused NSException *e){}
     if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); BH77FixVisitor(self,@"viewWillAppear"); }@catch(__unused NSException *e){} }
 static void (*g73_visLayout)(id,SEL)=NULL;
@@ -692,9 +732,73 @@ static void cf79_topMove(id self,SEL _cmd){ if(g79_topMove)g79_topMove(self,_cmd
         UITableView *tv=([sup isKindOfClass:[UITableView class]]&&((UITableView*)sup).tableHeaderView==(UIView*)self)?(UITableView*)sup:nil;
         BH79CollapseTop((UIView*)self,tv,@"topDidMove"); } }@catch(__unused NSException *e){} }
 
+// EXP80 visit-page promo card whole removal (Arue 2026-12-18: "把查看页的
+// 推广卡片去掉"). Screenshot: BDVisitHeaderView 440x128.5 = 会员专属/无痕访问
+// BLUED X promo + filter chips, visitTable header, ivar _visitHeaderView
+// (v78 ivar dump). Same source method as EXP79 BDVisitorTopView: hidden at
+// creation, setHidden:/setFrame: forced, layout/didMove backup, synchronous
+// collapse via ivar + tableHeaderView in BH77FixVisitor (willAppear/layout/
+// proc/appear points). Gate BH73VisitorOn (BHSwitch_no_visitor_ad, same VC).
+static void BH80CollapseHeader(UIView *hdr, UITableView *tv, NSString *src){
+    if(!hdr) return;
+    BOOL changed=!hdr.hidden||hdr.frame.size.height>0.5;
+    CGFloat oldH=hdr.frame.size.height;
+    hdr.hidden=YES; hdr.userInteractionEnabled=NO; BH72Collapse(hdr);
+    if(hdr.frame.size.height>0){ CGRect f=hdr.frame; f.size.height=0; hdr.frame=f; }
+    if(tv&&tv.tableHeaderView==hdr) tv.tableHeaderView=hdr;
+    if(changed) BH80Log([NSString stringWithFormat:@"entry BDVisitHeaderView removed src=%@ %.0f->0 header=%d",src,oldH,(tv&&tv.tableHeaderView==hdr)?1:0]);
+}
+static void BH80RemoveVisitHeader(id vc, NSString *src){
+    if(!vc||!BH73VisitorOn()) return;
+    @try{
+        Class hdrCls=NSClassFromString(@"BDVisitHeaderView"); if(!hdrCls) return;
+        id hdr=nil,t=nil;
+        @try{ hdr=[vc valueForKey:@"visitHeaderView"]; }@catch(__unused NSException *e){}
+        @try{ t=[vc valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
+        UITableView *tv=[t isKindOfClass:[UITableView class]]?(UITableView*)t:nil;
+        if([hdr isKindOfClass:[UIView class]]) BH80CollapseHeader((UIView*)hdr,tv,src);
+        if(tv&&[tv.tableHeaderView isKindOfClass:hdrCls]) BH80CollapseHeader(tv.tableHeaderView,tv,src);
+        UIView *root=nil;
+        @try{ root=[vc valueForKey:@"viewIfLoaded"]; }@catch(__unused NSException *e){}
+        if(root){
+            NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+            while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+                if([v isKindOfClass:hdrCls]){ BH80CollapseHeader(v,(tv&&tv.tableHeaderView==v)?tv:nil,src); continue; }
+                [stack addObjectsFromArray:v.subviews]; }
+        }
+    }@catch(__unused NSException *e){}
+}
+static id (*g80_hdrInit)(id,SEL,CGRect)=NULL;
+static id cf80_hdrInit(id self,SEL _cmd,CGRect frame){
+    BH80Log([NSString stringWithFormat:@"entry BDVisitHeaderView initWithFrame %.0fx%.0f on=%d",frame.size.width,frame.size.height,BH73VisitorOn()?1:0]);
+    id r=g80_hdrInit?g80_hdrInit(self,_cmd,frame):nil;
+    @try{ if(BH73VisitorOn()&&r){ ((UIView*)r).hidden=YES; ((UIView*)r).userInteractionEnabled=NO; } }@catch(__unused NSException *e){}
+    return r;
+}
+static void (*g80_hdrSetHidden)(id,SEL,BOOL)=NULL;
+static void cf80_hdrSetHidden(id self,SEL _cmd,BOOL b){
+    if(BH73VisitorOn()&&!b){ BH80Log(@"entry BDVisitHeaderView setHidden:0 -> forced 1"); b=YES; }
+    if(g80_hdrSetHidden)g80_hdrSetHidden(self,_cmd,b);
+}
+static void (*g80_hdrSetFrame)(id,SEL,CGRect)=NULL;
+static void cf80_hdrSetFrame(id self,SEL _cmd,CGRect f){
+    if(BH73VisitorOn()&&f.size.height>0){ BH80Log([NSString stringWithFormat:@"entry BDVisitHeaderView setFrame h=%.0f -> 0",f.size.height]); f.size.height=0; }
+    if(g80_hdrSetFrame)g80_hdrSetFrame(self,_cmd,f);
+}
+static void (*g80_hdrLayout)(id,SEL)=NULL;
+static void cf80_hdrLayout(id self,SEL _cmd){ if(g80_hdrLayout)g80_hdrLayout(self,_cmd);
+    @try{ if(BH73VisitorOn()) BH80CollapseHeader((UIView*)self,nil,@"hdrLayout"); }@catch(__unused NSException *e){} }
+static void (*g80_hdrMove)(id,SEL)=NULL;
+static void cf80_hdrMove(id self,SEL _cmd){ if(g80_hdrMove)g80_hdrMove(self,_cmd);
+    @try{ if(BH73VisitorOn()&&((UIView*)self).superview){
+        UIView *sup=((UIView*)self).superview;
+        UITableView *tv=([sup isKindOfClass:[UITableView class]]&&((UITableView*)sup).tableHeaderView==(UIView*)self)?(UITableView*)sup:nil;
+        BH80CollapseHeader((UIView*)self,tv,@"hdrDidMove"); } }@catch(__unused NSException *e){} }
+
 static void BH77FixVisitor(id vc, NSString *src){
     if(!vc||!BH73VisitorOn()) return;
     BH79RemoveTopBlock(vc,src);
+    BH80RemoveVisitHeader(vc,src);
     @try{
         UIView *root=((UIViewController*)vc).view; if(!root) return;
         BH77StretchTable(vc,@"visitorTable");
@@ -809,7 +913,13 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(visitorTop,@"setFrame:",@"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf79_topSetFrame,(IMP*)&g79_topSetFrame,@"v79 VisitorTop.setFrame");
     BHCFInstallOverride(visitorTop,@"layoutSubviews",@"v@:",(IMP)cf79_topLayout,(IMP*)&g79_topLayout,@"v79 VisitorTop.layout");
     BHCFInstallOverride(visitorTop,@"didMoveToSuperview",@"v@:",(IMP)cf79_topMove,(IMP*)&g79_topMove,@"v79 VisitorTop.didMove");
-    BHLog(@"[BHChatFix] v79 install end tag=076ALBUMCITY79");
+    Class visitHeader=NSClassFromString(@"BDVisitHeaderView");
+    BHCFInstallOverride(visitHeader,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf80_hdrInit,(IMP*)&g80_hdrInit,@"v80 VisitHeader.initWithFrame");
+    BHCFInstallOverride(visitHeader,@"setHidden:",@"v@:B",(IMP)cf80_hdrSetHidden,(IMP*)&g80_hdrSetHidden,@"v80 VisitHeader.setHidden");
+    BHCFInstallOverride(visitHeader,@"setFrame:",@"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf80_hdrSetFrame,(IMP*)&g80_hdrSetFrame,@"v80 VisitHeader.setFrame");
+    BHCFInstallOverride(visitHeader,@"layoutSubviews",@"v@:",(IMP)cf80_hdrLayout,(IMP*)&g80_hdrLayout,@"v80 VisitHeader.layout");
+    BHCFInstallOverride(visitHeader,@"didMoveToSuperview",@"v@:",(IMP)cf80_hdrMove,(IMP*)&g80_hdrMove,@"v80 VisitHeader.didMove");
+    BHLog(@"[BHChatFix] v80 install end tag=076ALBUMCITY80");
 }
 
 void BHChatLiveFixInstall(void) {
