@@ -209,6 +209,122 @@ static void cf71_updGuide(id self,SEL _cmd){ if(g71_updGuide)g71_updGuide(self,_
 static void (*g71_mineLayout)(id,SEL)=NULL;
 static void cf71_mineLayout(id self,SEL _cmd){ if(g71_mineLayout)g71_mineLayout(self,_cmd); BH71HideMineGuide(self,@"layoutSubviews"); }
 
+
+// EXP72 home page two guides (screenshot BDHomeViewController / BDHomeDynamicController):
+//  1) "设置此刻状态，让交友更高效" button (UIButton 222x42 in profile header)
+//  2) "主页吸引力 20% / 发布首个动态… / 查看攻略" card in dynamic table
+// No dedicated class in objc_meta for either (searched attract/charm/guide classes; orig log silent),
+// so event-source by exact copy: home VC appear/layout scan + dynamic controller cell/height hooks.
+// Height recorded per indexPath -> 0, no blank gap. No periodic sweep.
+static BOOL BH72On(void){ return BHSwitchEnabled(BHKeyNoMineVip); }
+static int g72Log=0;
+static void BH72Log(NSString *w){ if(g72Log++<40) BHLog(@"[BHChatFix] v72 %@",w); }
+static NSMutableSet *BH72Rows(void){ static NSMutableSet *set=nil; if(!set) set=[NSMutableSet set]; return set; }
+static NSString *BH72LabelText(UIView *v){
+    if([v isKindOfClass:[UILabel class]]) return ((UILabel*)v).text;
+    if([v isKindOfClass:[UIButton class]]) return ((UIButton*)v).currentTitle;
+    return nil;
+}
+static void BH72Collapse(UIView *v){
+    @try{
+        for(NSLayoutConstraint *c in v.constraints)
+            if(c.firstItem==v && c.firstAttribute==NSLayoutAttributeHeight && !c.secondItem) c.constant=0;
+        for(NSLayoutConstraint *c in v.superview.constraints)
+            if(c.firstItem==v && c.firstAttribute==NSLayoutAttributeHeight && !c.secondItem) c.constant=0;
+        [v.superview setNeedsLayout];
+    }@catch(__unused NSException *e){}
+}
+static BOOL BH72SubtreeHas(UIView *root, NSString *needle){
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+        NSString *t=BH72LabelText(v);
+        if(t && [t containsString:needle]) return YES;
+        [stack addObjectsFromArray:v.subviews]; }
+    return NO;
+}
+static int BH72ScanHome(UIView *root, NSString *src){
+    if(!root || !BH72On()) return 0;
+    int hid=0;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            NSString *t=BH72LabelText(v);
+            if(t && [t containsString:@"设置此刻状态"]){
+                UIView *target=v;
+                for(UIView *a=v; a && a!=root; a=a.superview){
+                    if([a isKindOfClass:[UIButton class]]){ target=a; break; }
+                    if(a.frame.size.height<=55 && a.frame.size.width<330) target=a;
+                }
+                if(!target.hidden){ target.hidden=YES; BH72Collapse(target); hid++;
+                    BH72Log([NSString stringWithFormat:@"home status guide hidden src=%@ cls=%@ %.0fx%.0f",src,NSStringFromClass([target class]),target.frame.size.width,target.frame.size.height]); }
+                if(target.superview && target.superview.frame.size.height<=55 && !target.superview.hidden){
+                    target.superview.hidden=YES; BH72Collapse(target.superview); hid++; }
+                continue;
+            }
+            if(t && ([t containsString:@"主页吸引力"] || [t containsString:@"查看攻略"])){
+                UIView *cell=nil, *card=nil;
+                for(UIView *a=v; a && a!=root; a=a.superview){
+                    if([a isKindOfClass:[UITableViewCell class]]){ cell=a; break; }
+                    if(a.frame.size.height>=80 && a.frame.size.height<=240 && a.frame.size.width>300) card=a;
+                }
+                if(cell){
+                    for(UIView *sub in ((UITableViewCell*)cell).contentView.subviews)
+                        if(!sub.hidden){ sub.hidden=YES; hid++; }
+                    BH72Log([NSString stringWithFormat:@"home attract card cell hidden src=%@ cls=%@",src,NSStringFromClass([cell class])]);
+                }else if(card && !card.hidden){
+                    card.hidden=YES; BH72Collapse(card); hid++;
+                    BH72Log([NSString stringWithFormat:@"home attract card hidden src=%@ cls=%@ %.0fx%.0f",src,NSStringFromClass([card class]),card.frame.size.width,card.frame.size.height]);
+                }
+                continue;
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+    }@catch(__unused NSException *e){}
+    return hid;
+}
+static void (*g72_homeWillAppear)(id,SEL,BOOL)=NULL;
+static void cf72_homeWillAppear(id self,SEL _cmd,BOOL a){ if(g72_homeWillAppear)g72_homeWillAppear(self,_cmd,a);
+    @try{ BH72ScanHome(((UIViewController*)self).view,@"viewWillAppear"); }@catch(__unused NSException *e){} }
+static void (*g72_homeLayout)(id,SEL)=NULL;
+static void cf72_homeLayout(id self,SEL _cmd){ if(g72_homeLayout)g72_homeLayout(self,_cmd);
+    @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+        if(now-last<0.4) return; last=now;
+        BH72ScanHome(((UIViewController*)self).view,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
+static BOOL BH72IsAttractCell(UIView *cell){
+    return BH72SubtreeHas(cell,@"主页吸引力") || BH72SubtreeHas(cell,@"查看攻略");
+}
+static void BH72RecordRow(UITableView *tv, NSIndexPath *ip, UIView *cell, NSString *src){
+    for(UIView *sub in ((UITableViewCell*)cell).contentView.subviews) sub.hidden=YES;
+    NSString *key=[NSString stringWithFormat:@"%ld-%ld",(long)ip.section,(long)ip.row];
+    if(![BH72Rows() containsObject:key]){
+        [BH72Rows() addObject:key];
+        BH72Log([NSString stringWithFormat:@"home attract row recorded src=%@ %@ cls=%@",src,key,NSStringFromClass([cell class])]);
+        static BOOL reloading=NO;
+        if(tv && !reloading){ reloading=YES;
+            dispatch_async(dispatch_get_main_queue(),^{ @try{ [tv reloadData]; }@catch(__unused NSException *e){} reloading=NO; }); }
+    }
+}
+static id (*g72_dynCell)(id,SEL,id,id)=NULL;
+static id cf72_dynCell(id self,SEL _cmd,id tv,id ip){
+    id cell=g72_dynCell?g72_dynCell(self,_cmd,tv,ip):nil;
+    @try{ if(BH72On() && [cell isKindOfClass:[UITableViewCell class]] && BH72IsAttractCell(cell))
+        BH72RecordRow(tv,ip,cell,@"cellForRow"); }@catch(__unused NSException *e){}
+    return cell;
+}
+static CGFloat (*g72_dynHeight)(id,SEL,id,id)=NULL;
+static CGFloat cf72_dynHeight(id self,SEL _cmd,id tv,id ip){
+    @try{ if(BH72On() && ip){
+        NSString *key=[NSString stringWithFormat:@"%ld-%ld",(long)((NSIndexPath*)ip).section,(long)((NSIndexPath*)ip).row];
+        if([BH72Rows() containsObject:key]) return 0; } }@catch(__unused NSException *e){}
+    return g72_dynHeight?g72_dynHeight(self,_cmd,tv,ip):0;
+}
+static void (*g72_dynWillDisplay)(id,SEL,id,id,id)=NULL;
+static void cf72_dynWillDisplay(id self,SEL _cmd,id tv,id cell,id ip){
+    if(g72_dynWillDisplay)g72_dynWillDisplay(self,_cmd,tv,cell,ip);
+    @try{ if(BH72On() && [cell isKindOfClass:[UITableViewCell class]] && BH72IsAttractCell(cell))
+        BH72RecordRow(tv,ip,cell,@"willDisplayCell"); }@catch(__unused NSException *e){}
+}
+
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     BHLog(@"[BHChatFix] v70 install begin cardsKey=%@ heartKey=%@",BHKeyNoSessionCallCard,BHKeyNoChatHeart);
@@ -232,7 +348,14 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(mineHdr,@"updateInfoProgress",@"v@:",(IMP)cf71_updInfo,(IMP*)&g71_updInfo,@"v71 MineHeader.updateInfoProgress");
     BHCFInstallOverride(mineHdr,@"updateProfileGuideView",@"v@:",(IMP)cf71_updGuide,(IMP*)&g71_updGuide,@"v71 MineHeader.updateProfileGuideView");
     BHCFInstallOverride(mineHdr,@"layoutSubviews",@"v@:",(IMP)cf71_mineLayout,(IMP*)&g71_mineLayout,@"v71 MineHeader.layout");
-    BHLog(@"[BHChatFix] v71 install end tag=076ALBUMCITY71");
+    Class homeVC=NSClassFromString(@"BDHomeViewController");
+    BHCFInstallOverride(homeVC,@"viewWillAppear:",@"v@:B",(IMP)cf72_homeWillAppear,(IMP*)&g72_homeWillAppear,@"v72 HomeVC.viewWillAppear");
+    BHCFInstallOverride(homeVC,@"viewDidLayoutSubviews",@"v@:",(IMP)cf72_homeLayout,(IMP*)&g72_homeLayout,@"v72 HomeVC.viewDidLayoutSubviews");
+    Class dyn=NSClassFromString(@"BDHomeDynamicController");
+    BHCFInstallOverride(dyn,@"tableView:cellForRowAtIndexPath:",@"@@:@@",(IMP)cf72_dynCell,(IMP*)&g72_dynCell,@"v72 HomeDynamic.cellForRow");
+    BHCFInstallOverride(dyn,@"tableView:heightForRowAtIndexPath:",@"d@:@@",(IMP)cf72_dynHeight,(IMP*)&g72_dynHeight,@"v72 HomeDynamic.heightForRow");
+    BHCFInstallOverride(dyn,@"tableView:willDisplayCell:forRowAtIndexPath:",@"v@:@@@",(IMP)cf72_dynWillDisplay,(IMP*)&g72_dynWillDisplay,@"v72 HomeDynamic.willDisplayCell");
+    BHLog(@"[BHChatFix] v72 install end tag=076ALBUMCITY72");
 }
 
 void BHChatLiveFixInstall(void) {

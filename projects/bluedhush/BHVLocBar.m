@@ -338,7 +338,7 @@ void BHVLocBarEnsureVisible(NSString *src){
     if(!gBar){ BHVLocBarInstall(); if(!gBar) return; }
     NSString *reason=nil,*topCls=nil;
     int vis=bhv_visibility(kw,&reason,&topCls);
-    // 076ALBUMCITY71: strict nearby-only. vis!=1 (other/uncertain/transition) hides; Nearby lifecycle fires during tab transitions and previously re-showed on chat/mine/visitor.
+    // 076ALBUMCITY72: strict nearby-only. vis!=1 (other/uncertain/transition) hides; Nearby lifecycle fires during tab transitions and previously re-showed on chat/mine/visitor.
     if(vis!=1){ if(!gBar.hidden){ gBar.hidden=YES; gBarShown=NO; BHLog(@"[BHVLoc] v50 bar hide src=%@ reason=%@ vis=%d topVC=%@",src,reason?:@"-",vis,topCls?:@"-"); } return; }
     NSMutableArray *why=[NSMutableArray array];
     if(gBar.superview!=kw) [why addObject:@"superview-nil"];
@@ -703,6 +703,6 @@ void BHVLocBarInstall(void) {
     BHVLocBarRefresh();
     BHVLocBarRefreshSource(@"install");
     BHVLocBarEnsureVisible(@"install");
-    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY71 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
+    BHLog(@"[BHVLoc] v30 bar installed build=076ALBUMCITY72 frame=({%.0f},{%.0f},{%.0f},{%.0f})",
           gBar.frame.origin.x, gBar.frame.origin.y, gBar.frame.size.width, gBar.frame.size.height);
 }
