@@ -97,7 +97,833 @@ static void cf_layoutSubviews(id self, SEL _cmd) {
     } @catch (__unused NSException *e) {}
 }
 
+
+#pragma mark - EXP70 聊天页卡片+爱心源头去除（dump: BDChatSafeTipCell/BDMsgSafetyTipView/BDChatInfoCardView/BDPagView@378,100/NewKeyBoard gift@301.5,59；原版 purify: getSafetyTipViewHeight/setGiftButton:，enhancer: SafeTipCell fittingSize/layout）
+
+static void BHCFInstallOverride(Class cls, NSString *selName, NSString *expect, IMP imp, IMP *origOut, NSString *label) {
+    if (!cls) { BHLog(@"[BHChatFix] v70 %@ installed=0 reason=class absent", label); return; }
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) { BHLog(@"[BHChatFix] v70 %@ installed=0 reason=method absent", label); return; }
+    const char *enc = method_getTypeEncoding(m);
+    NSString *norm = BHCFNorm(enc), *en = BHCFNorm([expect UTF8String]);
+    if (!norm || ![norm isEqualToString:en]) { BHLog(@"[BHChatFix] v70 %@ installed=0 expected=%@ actual=%s", label, expect, enc?enc:"(null)"); return; }
+    IMP cur = method_getImplementation(m);
+    if (cur == imp) { BHLog(@"[BHChatFix] v70 %@ installed=1 (already)", label); return; }
+    if (origOut && *origOut == NULL) *origOut = cur;
+    if (BHCFDefinesSelf(cls, sel)) method_setImplementation(m, imp);
+    else class_addMethod(cls, sel, imp, enc);
+    BHLog(@"[BHChatFix] v70 %@ installed=1 enc=%s", label, enc);
+}
+static BOOL BH70CardsOn(void){ return BHSwitchEnabled(BHKeyNoSessionCallCard); }
+static BOOL BH70HeartOn(void){ return BHSwitchEnabled(BHKeyNoChatHeart); }
+static int g70Log=0;
+static void BH70Log(NSString *what){ if(g70Log++<40) BHLog(@"[BHChatFix] v70 %@", what); }
+
+static void (*g70_safeLayout)(id,SEL)=NULL;
+static void cf70_safeLayout(id self,SEL _cmd){ if(g70_safeLayout)g70_safeLayout(self,_cmd); @try{ if(!BH70CardsOn())return; UIView *cv=[(UITableViewCell*)self contentView]; for(UIView *v in cv.subviews) v.hidden=YES; BH70Log(@"SafeTipCell layout hide subviews"); }@catch(__unused NSException *e){} }
+static CGSize (*g70_fit1)(id,SEL,CGSize)=NULL;
+static CGSize cf70_fit1(id self,SEL _cmd,CGSize sz){ CGSize r=g70_fit1?g70_fit1(self,_cmd,sz):CGSizeZero; if(BH70CardsOn()){ BH70Log([NSString stringWithFormat:@"SafeTipCell fitting %.0fx%.0f -> 0 height",r.width,r.height]); return CGSizeMake(r.width,0); } return r; }
+static CGSize (*g70_fit2)(id,SEL,CGSize,float,float)=NULL;
+static CGSize cf70_fit2(id self,SEL _cmd,CGSize sz,float h,float v){ CGSize r=g70_fit2?g70_fit2(self,_cmd,sz,h,v):CGSizeZero; if(BH70CardsOn()){ BH70Log([NSString stringWithFormat:@"SafeTipCell fitting2 %.0fx%.0f -> 0 height",r.width,r.height]); return CGSizeMake(r.width,0); } return r; }
+static CGFloat (*g70_tipH1)(id,SEL)=NULL;
+static CGFloat cf70_tipH1(id self,SEL _cmd){ CGFloat v=g70_tipH1?g70_tipH1(self,_cmd):0; if(BH70CardsOn()){ BH70Log([NSString stringWithFormat:@"MsgSafetyTip height %.0f -> 0",v]); return 0; } return v; }
+static CGFloat (*g70_tipH2)(id,SEL)=NULL;
+static CGFloat cf70_tipH2(id self,SEL _cmd){ CGFloat v=g70_tipH2?g70_tipH2(self,_cmd):0; if(BH70CardsOn()){ BH70Log([NSString stringWithFormat:@"MessageSafetyTip height %.0f -> 0",v]); return 0; } return v; }
+static void (*g70_infoLayout)(id,SEL)=NULL;
+static void cf70_infoLayout(id self,SEL _cmd){ if(g70_infoLayout)g70_infoLayout(self,_cmd); @try{ if(BH70CardsOn() && !((UIView*)self).hidden){ ((UIView*)self).hidden=YES; BH70Log(@"ChatInfoCardView hidden"); } }@catch(__unused NSException *e){} }
+static void (*g70_tipLayout)(id,SEL)=NULL;
+static void cf70_tipLayout(id self,SEL _cmd){ if(g70_tipLayout)g70_tipLayout(self,_cmd); @try{ if(BH70CardsOn() && !((UIView*)self).hidden){ ((UIView*)self).hidden=YES; BH70Log(@"MsgSafetyTipView hidden"); } }@catch(__unused NSException *e){} }
+
+// EXP71: EXP70 top heart missed because dump 125525 shows BDSecurityView is a SIBLING of BDPagView@378,100
+// (parent chain is all generic UIView), so ancestor-only predicate never matched. Accept sibling evidence too.
+static BOOL BH71IsHeartPagIn(UIView *v, UIView *parent){
+    CGRect f=v.frame;
+    BOOL top=fabs(f.origin.x-378.0)<6.0&&fabs(f.origin.y-100.0)<6.0;
+    BOOL kb=fabs(f.origin.x-382.0)<4.0&&fabs(f.origin.y-2.5)<4.0;
+    if(!top&&!kb) return NO;
+    UIView *p=parent?:v.superview; int g=0;
+    while(p&&g++<30){ NSString *c=NSStringFromClass([p class]);
+        if(kb&&[c containsString:@"HPGrowingTextView"]) return YES;
+        if(top&&([c hasPrefix:@"BDChat"]||[c isEqualToString:@"BDSecurityView"]||[c isEqualToString:@"BDMessageTableView"])) return YES;
+        p=p.superview; }
+    if(top){
+        UIView *par=parent?:v.superview;
+        for(UIView *sib in par.subviews){ NSString *c=NSStringFromClass([sib class]);
+            if([c isEqualToString:@"BDSecurityView"]||[c isEqualToString:@"BDMessageTableView"]||[c hasPrefix:@"BDChat"]) return YES; }
+        for(UIView *sub in v.subviews){ if([NSStringFromClass([sub class]) isEqualToString:@"PAGView"]&&fabs(sub.frame.origin.y-(-234.0))<8.0) return YES; }
+    }
+    return NO;
+}
+static BOOL BH70IsHeartPag(UIView *v){ return BH71IsHeartPagIn(v,nil); }
+static void (*g70_pagMove)(id,SEL)=NULL;
+static void cf70_pagMove(id self,SEL _cmd){ if(g70_pagMove)g70_pagMove(self,_cmd); @try{ if(BH70HeartOn()&&BH70IsHeartPag((UIView*)self)){ ((UIView*)self).hidden=YES; BH70Log(@"heart BDPagView hidden didMove"); } }@catch(__unused NSException *e){} }
+static void (*g70_pagLayout)(id,SEL)=NULL;
+static void cf70_pagLayout(id self,SEL _cmd){ if(g70_pagLayout)g70_pagLayout(self,_cmd); @try{ if(BH70HeartOn()&&!((UIView*)self).hidden&&BH70IsHeartPag((UIView*)self)){ ((UIView*)self).hidden=YES; BH70Log(@"heart BDPagView hidden layout"); } }@catch(__unused NSException *e){} }
+static void (*g70_setGift)(id,SEL,id)=NULL;
+static void cf70_setGift(id self,SEL _cmd,id btn){ if(g70_setGift)g70_setGift(self,_cmd,btn); @try{ if(BH70HeartOn()&&[btn isKindOfClass:[UIView class]]){ ((UIView*)btn).hidden=YES; BH70Log(@"heart giftButton hidden setGiftButton"); } }@catch(__unused NSException *e){} }
+static void (*g70_kbLayout)(id,SEL)=NULL;
+static void cf70_kbLayout(id self,SEL _cmd){ if(g70_kbLayout)g70_kbLayout(self,_cmd); @try{ if(!BH70HeartOn())return;
+    id gift=nil; @try{ gift=[self valueForKey:@"giftButton"]; }@catch(__unused NSException *e){}
+    if([gift isKindOfClass:[UIView class]]&&!((UIView*)gift).hidden){ ((UIView*)gift).hidden=YES; BH70Log(@"heart giftButton hidden kbLayout"); }
+    for(UIView *v in ((UIView*)self).subviews){ if([v isKindOfClass:[UIButton class]]&&fabs(v.frame.origin.x-301.5)<6.0&&fabs(v.frame.origin.y-59.0)<6.0&&!v.hidden){ v.hidden=YES; BH70Log(@"heart keyboard button @301.5,59 hidden"); } }
+    for(UIView *v in ((UIView*)self).subviews) for(UIView *w in v.subviews){ if([w isKindOfClass:[UIButton class]]&&fabs(w.frame.origin.x-301.5)<6.0&&fabs(w.frame.origin.y-59.0)<6.0&&!w.hidden){ w.hidden=YES; BH70Log(@"heart keyboard button nested @301.5,59 hidden"); } }
+ }@catch(__unused NSException *e){} }
+
+
+// EXP71 pink heart: hide before entering hierarchy + block host unhide
+static void (*g71_pagWillMove)(id,SEL,id)=NULL;
+static void cf71_pagWillMove(id self,SEL _cmd,id parent){ @try{ if(parent&&BH70HeartOn()&&BH71IsHeartPagIn((UIView*)self,(UIView*)parent)){ ((UIView*)self).hidden=YES; BH70Log(@"v71 heart BDPagView hidden willMove"); } }@catch(__unused NSException *e){} if(g71_pagWillMove)g71_pagWillMove(self,_cmd,parent); }
+static void (*g71_pagSetHidden)(id,SEL,BOOL)=NULL;
+static void cf71_pagSetHidden(id self,SEL _cmd,BOOL hidden){ @try{ if(!hidden&&BH70HeartOn()&&BH70IsHeartPag((UIView*)self)){ BH70Log(@"v71 heart BDPagView unhide blocked setHidden"); hidden=YES; } }@catch(__unused NSException *e){} if(g71_pagSetHidden)g71_pagSetHidden(self,_cmd,hidden); }
+
+// EXP71 mine header profile guide ("66% complete" pill): source methods updateInfoProgress/updateProfileGuideView
+// (objc_meta BDMineHeaderView3), views editGuideBackgroundView/editGuideButton/editGuideTitleLabel @99,144 / label @121,147.7
+static BOOL BH71MineGuideOn(void){ return BHSwitchEnabled(BHKeyNoMineVip); }
+static void BH71HideMineGuide(id self, NSString *src){
+    @try{ if(!BH71MineGuideOn()) return;
+        int hid=0;
+        for(NSString *k in @[@"editGuideBackgroundView",@"editGuideButton",@"editGuideTitleLabel"]){
+            id v=nil; @try{ v=[self valueForKey:k]; }@catch(__unused NSException *e){}
+            if([v isKindOfClass:[UIView class]]&&!((UIView*)v).hidden){ ((UIView*)v).hidden=YES; hid++; }
+        }
+        // fallback by dump position/text in case property names drift
+        UIView *root=(UIView*)self;
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UILabel class]]){ NSString *t=((UILabel*)v).text?:@"";
+                if(([t containsString:@"完善"]&&[t containsString:@"错配"])&&!v.hidden){ v.hidden=YES; hid++; } }
+            [stack addObjectsFromArray:v.subviews]; }
+        id con=nil; @try{ con=[self valueForKey:@"editGuideHeightConstraint"]; }@catch(__unused NSException *e){}
+        if([con isKindOfClass:[NSLayoutConstraint class]]&&fabs(((NSLayoutConstraint*)con).constant)>0.01){
+            ((NSLayoutConstraint*)con).constant=0; hid++;
+            [(UIView*)self setNeedsLayout];
+        }
+        if(hid>0) BH70Log([NSString stringWithFormat:@"v71 mine guide hidden src=%@ n=%d",src,hid]);
+    }@catch(__unused NSException *e){}
+}
+static void (*g71_updInfo)(id,SEL)=NULL;
+static void cf71_updInfo(id self,SEL _cmd){ if(g71_updInfo)g71_updInfo(self,_cmd); BH71HideMineGuide(self,@"updateInfoProgress"); }
+static void (*g71_updGuide)(id,SEL)=NULL;
+static void cf71_updGuide(id self,SEL _cmd){ if(g71_updGuide)g71_updGuide(self,_cmd); BH71HideMineGuide(self,@"updateProfileGuideView"); }
+static void (*g71_mineLayout)(id,SEL)=NULL;
+static void cf71_mineLayout(id self,SEL _cmd){ if(g71_mineLayout)g71_mineLayout(self,_cmd); BH71HideMineGuide(self,@"layoutSubviews"); }
+
+
+// EXP72 home page two guides (screenshot BDHomeViewController / BDHomeDynamicController):
+//  1) "设置此刻状态，让交友更高效" button (UIButton 222x42 in profile header)
+//  2) "主页吸引力 20% / 发布首个动态… / 查看攻略" card in dynamic table
+// No dedicated class in objc_meta for either (searched attract/charm/guide classes; orig log silent),
+// so event-source by exact copy: home VC appear/layout scan + dynamic controller cell/height hooks.
+// Height recorded per indexPath -> 0, no blank gap. No periodic sweep.
+static BOOL BH72On(void){ return BHSwitchEnabled(BHKeyNoMineVip); }
+static int g72Log=0;
+static void BH72Log(NSString *w){ if(g72Log++<40) BHLog(@"[BHChatFix] v72 %@",w); }
+static NSMutableSet *BH72Rows(void){ static NSMutableSet *set=nil; if(!set) set=[NSMutableSet set]; return set; }
+static NSString *BH72LabelText(UIView *v){
+    if([v isKindOfClass:[UILabel class]]) return ((UILabel*)v).text;
+    if([v isKindOfClass:[UIButton class]]) return ((UIButton*)v).currentTitle;
+    return nil;
+}
+static void BH72Collapse(UIView *v){
+    @try{
+        for(NSLayoutConstraint *c in v.constraints)
+            if(c.firstItem==v && c.firstAttribute==NSLayoutAttributeHeight && !c.secondItem) c.constant=0;
+        for(NSLayoutConstraint *c in v.superview.constraints)
+            if(c.firstItem==v && c.firstAttribute==NSLayoutAttributeHeight && !c.secondItem) c.constant=0;
+        [v.superview setNeedsLayout];
+    }@catch(__unused NSException *e){}
+}
+static BOOL BH72SubtreeHas(UIView *root, NSString *needle){
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+        NSString *t=BH72LabelText(v);
+        if(t && [t containsString:needle]) return YES;
+        [stack addObjectsFromArray:v.subviews]; }
+    return NO;
+}
+static int BH72ScanHome(UIView *root, NSString *src){
+    if(!root || !BH72On()) return 0;
+    int hid=0;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            NSString *t=BH72LabelText(v);
+            if(t && [t containsString:@"设置此刻状态"]){
+                UIView *target=v;
+                for(UIView *a=v; a && a!=root; a=a.superview){
+                    if([a isKindOfClass:[UIButton class]]){ target=a; break; }
+                    if(a.frame.size.height<=55 && a.frame.size.width<330) target=a;
+                }
+                // EXP73: hide ONLY, no collapse/superview-hide. EXP72 collapsing height
+                // pulled the white card up and exposed blue header (440x481) as a missing
+                // chunk and swallowed follow/fans row. Leaving layout intact lets the
+                // white card behind fill the spot.
+                if(!target.hidden){ target.hidden=YES; hid++;
+                    NSMutableString *chain=[NSMutableString string];
+                    for(UIView *a=target;a&&a!=root;a=a.superview)
+                        [chain appendFormat:@"%@:%.0fx%.0f@%.0f,%.0f ",NSStringFromClass([a class]),a.frame.size.width,a.frame.size.height,a.frame.origin.x,a.frame.origin.y];
+                    BHLog(@"[BHChatFix] v73 home status guide hidden-only src=%@ chain=%@",src,chain); }
+                continue;
+            }
+            if(t && ([t containsString:@"主页吸引力"] || [t containsString:@"查看攻略"])){
+                UIView *cell=nil, *card=nil;
+                for(UIView *a=v; a && a!=root; a=a.superview){
+                    if([a isKindOfClass:[UITableViewCell class]]){ cell=a; break; }
+                    if(a.frame.size.height>=80 && a.frame.size.height<=240 && a.frame.size.width>300) card=a;
+                }
+                if(cell){
+                    for(UIView *sub in ((UITableViewCell*)cell).contentView.subviews)
+                        if(!sub.hidden){ sub.hidden=YES; hid++; }
+                    BH72Log([NSString stringWithFormat:@"home attract card cell hidden src=%@ cls=%@",src,NSStringFromClass([cell class])]);
+                }else if(card && !card.hidden){
+                    card.hidden=YES; BH72Collapse(card); hid++;
+                    BH72Log([NSString stringWithFormat:@"home attract card hidden src=%@ cls=%@ %.0fx%.0f",src,NSStringFromClass([card class]),card.frame.size.width,card.frame.size.height]);
+                }
+                continue;
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+    }@catch(__unused NSException *e){}
+    return hid;
+}
+static void (*g72_homeWillAppear)(id,SEL,BOOL)=NULL;
+static void cf72_homeWillAppear(id self,SEL _cmd,BOOL a){ if(g72_homeWillAppear)g72_homeWillAppear(self,_cmd,a);
+    @try{ BH72ScanHome(((UIViewController*)self).view,@"viewWillAppear"); }@catch(__unused NSException *e){} }
+static void (*g72_homeLayout)(id,SEL)=NULL;
+static void cf72_homeLayout(id self,SEL _cmd){ if(g72_homeLayout)g72_homeLayout(self,_cmd);
+    @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+        if(now-last<0.4) return; last=now;
+        BH72ScanHome(((UIViewController*)self).view,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
+static BOOL BH72IsAttractCell(UIView *cell){
+    return BH72SubtreeHas(cell,@"主页吸引力") || BH72SubtreeHas(cell,@"查看攻略");
+}
+static void BH72RecordRow(UITableView *tv, NSIndexPath *ip, UIView *cell, NSString *src){
+    for(UIView *sub in ((UITableViewCell*)cell).contentView.subviews) sub.hidden=YES;
+    NSString *key=[NSString stringWithFormat:@"%ld-%ld",(long)ip.section,(long)ip.row];
+    if(![BH72Rows() containsObject:key]){
+        [BH72Rows() addObject:key];
+        BH72Log([NSString stringWithFormat:@"home attract row recorded src=%@ %@ cls=%@",src,key,NSStringFromClass([cell class])]);
+        static BOOL reloading=NO;
+        if(tv && !reloading){ reloading=YES;
+            dispatch_async(dispatch_get_main_queue(),^{ @try{ [tv reloadData]; }@catch(__unused NSException *e){} reloading=NO; }); }
+    }
+}
+static id (*g72_dynCell)(id,SEL,id,id)=NULL;
+static id cf72_dynCell(id self,SEL _cmd,id tv,id ip){
+    id cell=g72_dynCell?g72_dynCell(self,_cmd,tv,ip):nil;
+    @try{ if(BH72On() && [cell isKindOfClass:[UITableViewCell class]] && BH72IsAttractCell(cell))
+        BH72RecordRow(tv,ip,cell,@"cellForRow"); }@catch(__unused NSException *e){}
+    return cell;
+}
+static CGFloat (*g72_dynHeight)(id,SEL,id,id)=NULL;
+static CGFloat cf72_dynHeight(id self,SEL _cmd,id tv,id ip){
+    @try{ if(BH72On() && ip){
+        NSString *key=[NSString stringWithFormat:@"%ld-%ld",(long)((NSIndexPath*)ip).section,(long)((NSIndexPath*)ip).row];
+        if([BH72Rows() containsObject:key]) return 0; } }@catch(__unused NSException *e){}
+    return g72_dynHeight?g72_dynHeight(self,_cmd,tv,ip):0;
+}
+static void (*g72_dynWillDisplay)(id,SEL,id,id,id)=NULL;
+static void cf72_dynWillDisplay(id self,SEL _cmd,id tv,id cell,id ip){
+    if(g72_dynWillDisplay)g72_dynWillDisplay(self,_cmd,tv,cell,ip);
+    @try{ if(BH72On() && [cell isKindOfClass:[UITableViewCell class]] && BH72IsAttractCell(cell))
+        BH72RecordRow(tv,ip,cell,@"willDisplayCell"); }@catch(__unused NSException *e){}
+}
+
+// EXP73 visitor unlock (orig switch_visitor_unlock "卡片不模糊、自动加载全部";
+// orig hooks RecentlyVisitorViewController.p_needToBuyVip, BDUserVisitorCell.setShowBlur:/showBlur).
+// Screenshot: mask recentlyvisitor_mask_light UIImageView 440x314 over list +
+// "还有229人也来看过你，开通会员解锁完整访客信息/立即开通" footer, cells blurred.
+// privilege_all already on yet mask remained -> host check moved; cut at these sources.
+static BOOL BH73VisitorOn(void){ return BHSwitchEnabled(BHKeyNoVisitorAd); }
+static int BH73ScanVisitor(UIView *root, NSString *src);
+static int g73Log=0;
+static void BH73Log(NSString *w){ if(g73Log++<300) BHLog(@"[BHChatFix] v73 %@",w); }
+// EXP74: p_needToBuyVip is VOID (log enc=v16@0:8; EXP73 B@: install failed).
+// Orig: intercept it (no buy UI) and trigger loadMoreVisitor; scroll-to-bottom
+// also auto-loads (visitorTable->loadMoreVisitor / visitTable->loadMoreVisit);
+// p_processWithNewVisitors:/Visits: chain next page until count stops growing.
+static void (*g73_needVip)(id,SEL)=NULL;
+static NSInteger BH74Count(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1; }@catch(__unused NSException *e){ return -1; } }
+static void BH74ResetChain(void);
+static BOOL g78ChainDead=NO; // EXP80: auto-chain done/paused only; scroll/refresh re-arm, never blocks host pagination
+// EXP80 visitor chain root cause (log f46ec093): chain started fine both
+// entries (6->12->18 / refresh-interleaved 6->12), then procVisitors returned
+// full pages (argCount=6) with after==before (host dedup via visitorsIDSet,
+// cursor not advanced under concurrent chain+scrollBottom+refresh triggers).
+// stall>=2 declared chainDead permanently for the appearance; manual refresh
+// (MJRefresh 16:02:44/47/55) never reset it (only viewWillAppear did) and
+// chainDead blocked even scrollBottom loadMore (hundreds of blocked logs,
+// BH73Log cap 300 eaten by spam) -> refresh stuck at 6. Fix from first
+// principles: serialize loadMore (one in flight per list), duplicate page =
+// retry with backoff not death, true end only on empty/partial page, refresh
+// first-page replace re-arms chain + resets snapshot, scroll re-kicks.
+static int g80Log=0;
+static void BH80Log(NSString *w){ if(g80Log++<200) BHLog(@"[BHChatFix] v80 %@",w); }
+static NSTimeInterval g80InFlightV=0,g80InFlightT=0;
+static int g80RetryV=0,g80RetryT=0;
+static NSInteger g80MaxIncV=0,g80MaxIncT=0;
+static NSInteger BH80Int(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(integerValue)]?[a integerValue]:-999; }@catch(__unused NSException *e){ return -999; } }
+static void BH74LoadMore(id vc,NSString *selName,NSString *why){
+    if(!vc||!BH73VisitorOn()) return;
+    BOOL isV=[selName isEqualToString:@"loadMoreVisitor"];
+    NSTimeInterval now0=[NSDate timeIntervalSinceReferenceDate];
+    NSTimeInterval *inF=isV?&g80InFlightV:&g80InFlightT;
+    if(*inF>0 && now0-*inF<4.0){ static int sk=0; if(sk++%50==0) BH80Log([NSString stringWithFormat:@"%@ skipped why=%@ inFlight age=%.1f",selName,why,now0-*inF]); return; }
+    if(isV && g78ChainDead && [why isEqualToString:@"scrollBottom"]){
+        g78ChainDead=NO; g80RetryV=0; BH80Log(@"scrollBottom re-kick chain (was done/paused)"); }
+    // EXP75: log 22822659 loadMoreVisitor fired at visitor=0 during first load
+    // poisoning page cursor -> stuck empty/refreshing, chain stalled at 6.
+    NSInteger cur=BH74Count(vc,[selName isEqualToString:@"loadMoreVisit"]?@"visitArray":@"visitorArray");
+    if(cur<=0){ BH73Log([NSString stringWithFormat:@"v75 %@ skipped why=%@ count=%ld first-load",selName,why,(long)cur]); return; }
+    SEL sel=NSSelectorFromString(selName); if(![vc respondsToSelector:sel]){ BH73Log([NSString stringWithFormat:@"v74 %@ absent",selName]); return; }
+    static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+    if(now-last<0.45) return; last=now; *inF=now;
+    BH73Log([NSString stringWithFormat:@"v74 %@ why=%@ visitor=%ld visit=%ld",selName,why,(long)BH74Count(vc,@"visitorArray"),(long)BH74Count(vc,@"visitArray")]);
+    @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){}
+}
+static void cf73_needVip(id self,SEL _cmd){
+    if(BH73VisitorOn()){ BH73Log(@"v74 p_needToBuyVip intercepted -> loadMoreVisitor"); BH74LoadMore(self,@"loadMoreVisitor",@"needVip"); return; }
+    if(g73_needVip)g73_needVip(self,_cmd); }
+static NSInteger g75_lastV=-1,g75_lastT=-1; static int g75_stallV=0,g75_stallT=0,g75_roundsV=0,g75_roundsT=0;
+static void BH74ResetChain(void){ g75_lastV=-1; g75_lastT=-1; g75_stallV=0; g75_stallT=0; g75_roundsV=0; g75_roundsT=0; g78ChainDead=NO; g80InFlightV=0; g80InFlightT=0; g80RetryV=0; g80RetryT=0; g80MaxIncV=0; g80MaxIncT=0; }
+
+// EXP78 visitor list integrity. Evidence log f90d1442: chain grew visitorArray
+// 6->60 (10 pages x6), one extra loadMoreVisitor then count dropped 60->9
+// (host replaced array, cursor wrapped/poisoned), regrew only to 20, after
+// manual refresh stuck at 6 with loadMore never appending again. Fix: snapshot
+// the largest visitorArray seen, merge-restore by uid whenever host shrinks it,
+// stop the chain for this appearance after a shrink, stop on partial last page,
+// and never fire loadMore from scroll once chain is dead (re-poison guard).
+static NSMutableArray *g78SnapV=nil;
+static long long BH78Uid(id item){ @try{ return [[item valueForKey:@"uid"] longLongValue]; }@catch(__unused NSException *e){ return 0; } }
+static void BH78Snapshot(id vc){
+    @try{ id a=[vc valueForKey:@"visitorArray"]; if(![a isKindOfClass:[NSArray class]]) return;
+        if(!g78SnapV || [a count]>[g78SnapV count]){ g78SnapV=[NSMutableArray arrayWithArray:a];
+            BH73Log([NSString stringWithFormat:@"v78 snapshot visitorArray count=%lu",(unsigned long)[g78SnapV count]]); }
+    }@catch(__unused NSException *e){}
+}
+static NSInteger BH78MergeRestore(id vc,NSString *why){
+    @try{ id a=[vc valueForKey:@"visitorArray"];
+        if(![a isKindOfClass:[NSMutableArray class]] || !g78SnapV) return 0;
+        NSMutableArray *arr=(NSMutableArray*)a;
+        if([g78SnapV count]<=[arr count]) return 0;
+        NSMutableSet *have=[NSMutableSet set];
+        for(id it in arr){ long long u=BH78Uid(it); if(u) [have addObject:@(u)]; }
+        NSInteger added=0;
+        for(id it in g78SnapV){ long long u=BH78Uid(it); if(u && ![have containsObject:@(u)]){ [arr addObject:it]; [have addObject:@(u)]; added++; } }
+        if(added>0){
+            BH73Log([NSString stringWithFormat:@"v78 merge-restore why=%@ added=%ld now=%lu snap=%lu",why,(long)added,(unsigned long)[arr count],(unsigned long)[g78SnapV count]]);
+            id t=nil; @try{ t=[vc valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
+            if([t isKindOfClass:[UITableView class]]) [(UITableView*)t reloadData];
+        }
+        return added;
+    }@catch(__unused NSException *e){ return 0; }
+}
+static void BH74Chain(id vc,NSString *key,NSString *selName,NSInteger argCount){
+    if(!BH73VisitorOn()) return;
+    BOOL isV=[key isEqualToString:@"visitorArray"];
+    NSInteger c=BH74Count(vc,key); if(c<0) return;
+    if(isV) g80InFlightV=0; else g80InFlightT=0;
+    NSInteger *last=isV?&g75_lastV:&g75_lastT; int *stall=isV?&g75_stallV:&g75_stallT; int *roundsP=isV?&g75_roundsV:&g75_roundsT;
+    int *retry=isV?&g80RetryV:&g80RetryT;
+    NSInteger inc=( *last>=0)?(c-*last):0;
+    NSInteger *maxInc=isV?&g80MaxIncV:&g80MaxIncT;
+    if(inc>*maxInc) *maxInc=inc;
+    if(c>*last){ *stall=0; *retry=0; } else { (*stall)++; }
+    *last=c; (*roundsP)++; int rounds=*roundsP;
+    BH80Log([NSString stringWithFormat:@"chain %@ count=%ld inc=%ld arg=%ld stall=%d retry=%d round=%d page=%ld visitorPage=%ld visitPage=%ld idSet=%ld",key,(long)c,(long)inc,(long)argCount,*stall,*retry,rounds,(long)BH80Int(vc,@"page"),(long)BH80Int(vc,@"visitorPage"),(long)BH80Int(vc,@"visitPage"),(long)BH74Count(vc,isV?@"visitorsIDSet":@"visitIDSet")]);
+    if(isV && g78ChainDead){ BH80Log(@"chain paused (done) scroll/refresh re-arms"); return; }
+    if(argCount==0){ BH80Log([NSString stringWithFormat:@"chain done empty-page count=%ld",(long)c]); if(isV) g78ChainDead=YES; return; }
+    if(inc>0 && argCount>0 && *maxInc>argCount && rounds>2){ BH80Log([NSString stringWithFormat:@"chain done partial-page arg=%ld maxInc=%ld count=%ld",(long)argCount,(long)*maxInc,(long)c]); if(isV) g78ChainDead=YES; return; }
+    if(rounds>200){ if(isV) g78ChainDead=YES; return; }
+    NSTimeInterval delay=0.45;
+    if(inc<=0 && rounds>1){
+        (*retry)++;
+        if(*retry>6){ BH80Log([NSString stringWithFormat:@"chain paused duplicate-page retries=%d count=%ld scroll/refresh re-arms",*retry,(long)c]); if(isV) g78ChainDead=YES; return; }
+        delay=1.2;
+        BH80Log([NSString stringWithFormat:@"chain duplicate-page retry=%d delay=%.1f count=%ld",*retry,delay,(long)c]);
+    }
+    __weak id weakVC=vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakVC,selName,@"chain"); });
+}
+static void BH77FixVisitor(id vc, NSString *src);
+static void BH78ChartProbe(id vc);
+static void BH78DumpIvars(id vc);
+static void (*g74_procVisitors)(id,SEL,id)=NULL;
+static void cf74_procVisitors(id self,SEL _cmd,id a){
+    NSInteger before=BH74Count(self,@"visitorArray");
+    if(g74_procVisitors)g74_procVisitors(self,_cmd,a);
+    NSInteger after=BH74Count(self,@"visitorArray");
+    NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
+    BH80Log([NSString stringWithFormat:@"procVisitors argCls=%@ argCount=%ld before=%ld after=%ld page=%ld visitorPage=%ld idSet=%ld",a?NSStringFromClass([a class]):@"nil",(long)argCount,(long)before,(long)after,(long)BH80Int(self,@"page"),(long)BH80Int(self,@"visitorPage"),(long)BH74Count(self,@"visitorsIDSet")]);
+    BOOL refreshReplace=(before==0&&after>0)||(before>0&&after>=0&&after<before&&after<=6);
+    if(refreshReplace){
+        BH80Log([NSString stringWithFormat:@"refresh first-page %ld->%ld re-arm chain + snapshot reset",(long)before,(long)after]);
+        BH74ResetChain(); g78SnapV=nil; BH78Snapshot(self);
+    }else if(after>before) BH78Snapshot(self);
+    else if(before>0 && after>=0 && after<before){ BH80Log([NSString stringWithFormat:@"visitorArray shrink %ld->%ld host replace, merge-restore + chain pause",(long)before,(long)after]);
+        BH78MergeRestore(self,@"shrink"); g78ChainDead=YES; }
+    BH77FixVisitor(self,@"procVisitors");
+    BH74Chain(self,@"visitorArray",@"loadMoreVisitor",argCount); }
+static void (*g74_procVisits)(id,SEL,id)=NULL;
+static void cf74_procVisits(id self,SEL _cmd,id a){ if(g74_procVisits)g74_procVisits(self,_cmd,a);
+    NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
+    BH74Chain(self,@"visitArray",@"loadMoreVisit",argCount); }
+static void (*g74_visScroll)(id,SEL,id)=NULL;
+static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScroll(self,_cmd,sv);
+    @try{ if(!BH73VisitorOn()||![sv isKindOfClass:[UIScrollView class]]) return;
+        UIScrollView *s=(UIScrollView*)sv;
+        if(s.contentSize.height<=s.bounds.size.height+10) return; if(s.contentOffset.y+s.bounds.size.height < s.contentSize.height-240) return;
+        id vt=nil,tt=nil; @try{ vt=[self valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
+        @try{ tt=[self valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
+        if(vt&&sv==vt) BH74LoadMore(self,@"loadMoreVisitor",@"scrollBottom"); else if(tt&&sv==tt) BH74LoadMore(self,@"loadMoreVisit",@"scrollBottom");
+        else BH74LoadMore(self,@"loadMoreVisitor",@"scrollBottom");
+    }@catch(__unused NSException *e){} }
+static void (*g74_visDidAppear)(id,SEL,BOOL)=NULL;
+static void cf74_visDidAppear(id self,SEL _cmd,BOOL a){ if(g74_visDidAppear)g74_visDidAppear(self,_cmd,a);
+    @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewDidAppear");
+        BH77FixVisitor(self,@"viewDidAppear"); BH78DumpIvars(self);
+        BH73Log(@"v75 viewDidAppear no kick wait first page");
+        __weak id weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH77FixVisitor(weakSelf,@"appear+0.8s"); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH77FixVisitor(weakSelf,@"appear+2.5s"); BH78ChartProbe(weakSelf); });
+    }@catch(__unused NSException *e){} }
+static void (*g73_setBlur)(id,SEL,BOOL)=NULL;
+static void cf73_setBlur(id self,SEL _cmd,BOOL b){ if(BH73VisitorOn()&&b){ BH73Log(@"visitor cell setShowBlur 1 -> 0"); b=NO; }
+    if(g73_setBlur)g73_setBlur(self,_cmd,b); }
+static BOOL (*g73_showBlur)(id,SEL)=NULL;
+static BOOL cf73_showBlur(id self,SEL _cmd){ BOOL v=g73_showBlur?g73_showBlur(self,_cmd):NO;
+    if(BH73VisitorOn()&&v){ BH73Log(@"visitor cell showBlur 1 -> 0"); return NO; } return v; }
+static int BH73ScanVisitor(UIView *root, NSString *src){
+    if(!root||!BH73VisitorOn()) return 0; int hid=0;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UIImageView class]] && v.frame.size.width>=400 && v.frame.size.height>=250 && v.frame.size.height<=380){
+                if(!v.hidden){ v.hidden=YES; v.userInteractionEnabled=NO; hid++;
+                    BH73Log([NSString stringWithFormat:@"visitor mask hidden src=%@ %.0fx%.0f",src,v.frame.size.width,v.frame.size.height]); }
+                continue; }
+            NSString *t=BH72LabelText(v);
+            if(t && ([t containsString:@"开通会员解锁"] || [t containsString:@"立即开通"] || ([t containsString:@"还有"]&&[t containsString:@"也来看过你"]))){
+                UIView *box=v;
+                for(UIView *a=v;a&&a!=root;a=a.superview)
+                    if(a.frame.size.width>300 && a.frame.size.height>=40 && a.frame.size.height<=260) box=a;
+                if(box!=v && !box.hidden){ box.hidden=YES; BH72Collapse(box); hid++;
+                    BH73Log([NSString stringWithFormat:@"visitor vip footer hidden src=%@ cls=%@ %.0fx%.0f",src,NSStringFromClass([box class]),box.frame.size.width,box.frame.size.height]); }
+                else if(!v.hidden){ v.hidden=YES; hid++; }
+                continue; }
+            [stack addObjectsFromArray:v.subviews]; }
+    }@catch(__unused NSException *e){}
+    return hid;
+}
+static void BH79RemoveTopBlock(id vc, NSString *src);
+static void BH80RemoveVisitHeader(id vc, NSString *src);
+static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
+static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear");
+    @try{ BH79RemoveTopBlock(self,@"viewWillAppear-pre"); BH80RemoveVisitHeader(self,@"viewWillAppear-pre"); }@catch(__unused NSException *e){}
+    if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
+    @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); BH77FixVisitor(self,@"viewWillAppear"); }@catch(__unused NSException *e){} }
+static void (*g73_visLayout)(id,SEL)=NULL;
+static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
+    @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+        if(now-last<0.4) return; last=now;
+        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); BH77FixVisitor(self,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
+
+
+// EXP76 visitor top VIP cards (经常看你16人/互相看过56人, VIP badge may stay) +
+// bottom mask source cut. Evidence: screenshot top cards are second-level entries;
+// orig BDPrivilegeService +canGotoSecondLevelViewWithPid: (B24@0:8q16, imp 0x11c4a0)
+// returns 1 when switch_local_vip on; +needToBuyPrivilege:sender: (v32@0:8q16@24)
+// is the buy-UI entry; orig BDVisitBottomView initWithFrame: (imp 0x13aed4) returns
+// nil when enabled ("访客页底部引导条未创建"). Dump: BDVisitBottomView
+// frame(0,642,440,314) hidden=0 still covering list bottom. WKCompositingView
+// 410x112 is the chart, untouched.
+static BOOL BH76On(void){ return BH73VisitorOn()||BHSwitchEnabled(BHKeyPrivilegeAll)||BHSwitchEnabled(BHKeyLocalSVIP); }
+static int g76Log=0;
+static void BH76Log(NSString *w){ if(g76Log++<60) BHLog(@"[BHChatFix] v76 %@",w); }
+static void BHCFInstallOverrideClass(Class cls, NSString *selName, NSString *expect, IMP imp, IMP *origOut, NSString *label){
+    if(!cls){ BHLog(@"[BHChatFix] v76 %@ installed=0 reason=class absent",label); return; }
+    SEL sel=NSSelectorFromString(selName);
+    Method m=class_getClassMethod(cls,sel);
+    if(!m){ BHLog(@"[BHChatFix] v76 %@ installed=0 reason=method absent",label); return; }
+    const char *enc=method_getTypeEncoding(m);
+    NSString *norm=BHCFNorm(enc), *en=BHCFNorm([expect UTF8String]);
+    if(!norm||![norm isEqualToString:en]){ BHLog(@"[BHChatFix] v76 %@ installed=0 expected=%@ actual=%s",label,expect,enc?enc:"(null)"); return; }
+    IMP cur=method_getImplementation(m);
+    if(cur==imp){ BHLog(@"[BHChatFix] v76 %@ installed=1 (already)",label); return; }
+    if(origOut&&*origOut==NULL) *origOut=cur;
+    Class meta=object_getClass((id)cls);
+    if(BHCFDefinesSelf(meta,sel)) method_setImplementation(m,imp);
+    else class_addMethod(meta,sel,imp,enc);
+    BHLog(@"[BHChatFix] v76 %@ installed=1 enc=%s",label,enc);
+}
+static BOOL (*g76_canGoto)(id,SEL,long long)=NULL;
+static BOOL cf76_canGoto(id self,SEL _cmd,long long pid){
+    if(BH76On()){ BH76Log([NSString stringWithFormat:@"canGotoSecondLevel pid=%lld -> YES",pid]); return YES; }
+    return g76_canGoto?g76_canGoto(self,_cmd,pid):NO;
+}
+static void (*g76_needBuy)(id,SEL,long long,id)=NULL;
+static void cf76_needBuy(id self,SEL _cmd,long long pid,id sender){
+    if(BH76On()){ BH76Log([NSString stringWithFormat:@"needToBuyPrivilege pid=%lld intercepted no buy UI",pid]); return; }
+    if(g76_needBuy)g76_needBuy(self,_cmd,pid,sender);
+}
+static id (*g76_bottomInit)(id,SEL,CGRect)=NULL;
+static id cf76_bottomInit(id self,SEL _cmd,CGRect frame){
+    if(BH73VisitorOn()){ BH76Log([NSString stringWithFormat:@"BDVisitBottomView initWithFrame %.0fx%.0f -> nil source cut",frame.size.width,frame.size.height]); return nil; }
+    return g76_bottomInit?g76_bottomInit(self,_cmd,frame):nil;
+}
+static void (*g76_bottomLayout)(id,SEL)=NULL;
+static void cf76_bottomLayout(id self,SEL _cmd){ if(g76_bottomLayout)g76_bottomLayout(self,_cmd);
+    @try{ if(BH73VisitorOn()&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).userInteractionEnabled=NO; BH76Log(@"BDVisitBottomView hidden layout backup"); } }@catch(__unused NSException *e){} }
+static void (*g76_bottomMove)(id,SEL)=NULL;
+static void cf76_bottomMove(id self,SEL _cmd){ if(g76_bottomMove)g76_bottomMove(self,_cmd);
+    @try{ if(BH73VisitorOn()&&((UIView*)self).superview&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).userInteractionEnabled=NO; BH76Log(@"BDVisitBottomView hidden didMove backup"); } }@catch(__unused NSException *e){} }
+
+
+// EXP77 visitor waveform chart + bottom white block (Arue 2026-12-18: "底部还是有个
+// 白块，顶上的访问量波形图没有去除"). Evidence: FLEX WKCompositingView 410x112
+// inside RecentlyVisitorViewController (WKWebView chart between top cards and
+// filter chips); BDVisitBottomView already nil (log 5ddb4bbd init->nil) yet a
+// white block remains at list bottom -> table frame/inset still reserves the
+// bottom area. Fix at layout events only (no periodic sweep): hide+collapse the
+// WKWebView chart container and shrink tableHeaderView by its height so chips/
+// list move up with no gap; stretch visitor/visit tables to superview bottom,
+// zero bottom insets, hide any plain white filler view at the bottom.
+static int g77Log=0;
+static void BH77Log(NSString *w){ if(g77Log++<160) BHLog(@"[BHChatFix] v77 %@",w); }
+static char kBH77Done;
+static BOOL BH77Marked(UIView *v){ return objc_getAssociatedObject(v,&kBH77Done)!=nil; }
+static void BH77Mark(UIView *v){ objc_setAssociatedObject(v,&kBH77Done,@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static void BH77StretchTable(id vc, NSString *key){
+    @try{
+        id t=nil; @try{ t=[vc valueForKey:key]; }@catch(__unused NSException *e){}
+        if(![t isKindOfClass:[UITableView class]]) return;
+        UITableView *tv=(UITableView*)t;
+        UIEdgeInsets ci=tv.contentInset, si=tv.scrollIndicatorInsets;
+        if(ci.bottom>0||si.bottom>0){ ci.bottom=0; si.bottom=0; tv.contentInset=ci; tv.scrollIndicatorInsets=si;
+            BH77Log([NSString stringWithFormat:@"%@ bottom inset -> 0",key]); }
+        UIView *sup=tv.superview; if(!sup) return;
+        CGFloat want=sup.bounds.size.height-tv.frame.origin.y;
+        if(want>tv.frame.size.height+1 && tv.frame.size.height>200){
+            CGRect f=tv.frame; CGFloat old=f.size.height; f.size.height=want; tv.frame=f;
+            for(NSLayoutConstraint *c in sup.constraints){
+                if(c.firstItem==tv && c.firstAttribute==NSLayoutAttributeBottom && c.secondItem==sup) c.constant=0;
+                if(c.firstItem==tv && c.firstAttribute==NSLayoutAttributeHeight && !c.secondItem) c.constant=want;
+            }
+            BH77Log([NSString stringWithFormat:@"%@ frame height %.0f -> %.0f fill bottom",key,old,want]);
+        }
+    }@catch(__unused NSException *e){}
+}
+
+// EXP78 waveform detection. Evidence: EXP77 scan ran (bottom-filler logs) but
+// never logged chart removed/hidden, while FLEX shows WKCompositingView
+// 410x112 alive under RecentlyVisitorViewController -> class-name substring
+// "WKWebView" + size gate missed the real chart view (Swift/wrapped webview
+// class name, or size outside gate at layout time). Detect by superclass
+// chain OR by WKCompositingView in subtree, wider size gate, re-scan from
+// appear/process/delayed points, shift siblings up so space truly collapses.
+static BOOL BH78IsWebView(UIView *v){
+    Class wk=NSClassFromString(@"WKWebView");
+    if(wk && [v isKindOfClass:wk]) return YES;
+    for(Class c=[v class]; c; c=class_getSuperclass(c))
+        if([NSStringFromClass(c) containsString:@"WKWebView"]) return YES;
+    return NO;
+}
+static BOOL BH78HasCompositing(UIView *v){
+    NSMutableArray *st=[NSMutableArray arrayWithArray:v.subviews]; int n=0;
+    while(st.count && n++<200){ UIView *x=st.lastObject; [st removeLastObject];
+        if([NSStringFromClass([x class]) containsString:@"WKCompositingView"]) return YES;
+        [st addObjectsFromArray:x.subviews]; }
+    return NO;
+}
+static BOOL g78ChartDone=NO;
+static void BH78ChartProbe(id vc){
+    if(g78ChartDone||!vc) return;
+    @try{ UIView *root=((UIViewController*)vc).view; if(!root) return;
+        NSMutableArray *st=[NSMutableArray arrayWithArray:root.subviews]; int shown=0;
+        while(st.count && shown<24){ UIView *v=st.lastObject; [st removeLastObject];
+            if(v.frame.size.width>=280 && v.frame.size.height>=40 && v.frame.size.height<=240 && !v.hidden){
+                BH77Log([NSString stringWithFormat:@"v78 chart-candidate cls=%@ %.0fx%.0f@%.0f,%.0f web=%d comp=%d",NSStringFromClass([v class]),v.frame.size.width,v.frame.size.height,v.frame.origin.x,v.frame.origin.y,BH78IsWebView(v),BH78HasCompositing(v)]);
+                shown++; }
+            [st addObjectsFromArray:v.subviews]; }
+        if(!shown) BH77Log(@"v78 chart-candidate none");
+    }@catch(__unused NSException *e){}
+}
+static BOOL g78IvarDumped=NO;
+static void BH78DumpIvars(id vc){
+    if(g78IvarDumped||!vc) return; g78IvarDumped=YES;
+    @try{ unsigned int n=0; Ivar *list=class_copyIvarList([vc class],&n);
+        NSMutableString *out=[NSMutableString stringWithFormat:@"v78 ivars n=%u ",n];
+        for(unsigned int i=0;i<n;i++){ const char *nm=ivar_getName(list[i]); const char *tp=ivar_getTypeEncoding(list[i]);
+            [out appendFormat:@"%s:%s ",nm?nm:"?",tp?tp:"?"]; }
+        if(list) free(list);
+        BH73Log(out);
+    }@catch(__unused NSException *e){}
+}
+
+// EXP79 visitor top block whole removal, no flash (Arue 2026-12-18: "这一块都
+// 去掉吧，波形图刚进入的时候还有，然后才收起来"). Evidence log 3d0508c6:
+// enter 15:40:03, chart removed src=appear+0.8s at 15:40:04 header 286->206,
+// chain BDVisitorTopView:440x286 inside UITableView -> whole block (3 cards +
+// waveform + filter chips) is visitorTable.tableHeaderView, ivar _topHeaderView
+// (v78 ivar dump). Delayed rescan was the flash cause. Fix at source: hook
+// BDVisitorTopView init (hidden at creation), setHidden:/setFrame: (host can
+// never unhide or reserve height), layout/didMove backup, plus synchronous
+// collapse in viewWillAppear before orig (pre first frame) via _topHeaderView
+// ivar + tableHeaderView. Not init->nil: host may addSubview:/constrain it
+// (addSubview:nil crashes); hidden zero-height view is message-safe.
+// Delayed scans in BH77FixVisitor stay as backup only.
+static int g79Log=0;
+static void BH79Log(NSString *w){ if(g79Log++<80) BHLog(@"[BHChatFix] v79 %@",w); }
+static void BH79CollapseTop(UIView *top, UITableView *tv, NSString *src){
+    if(!top) return;
+    BOOL changed=!top.hidden||top.frame.size.height>0.5;
+    CGFloat oldH=top.frame.size.height;
+    top.hidden=YES; top.userInteractionEnabled=NO; BH72Collapse(top);
+    if(top.frame.size.height>0){ CGRect f=top.frame; f.size.height=0; top.frame=f; }
+    if(tv&&tv.tableHeaderView==top) tv.tableHeaderView=top; // relayout at 0 height
+    if(changed) BH79Log([NSString stringWithFormat:@"top block removed src=%@ %.0f->0 header=%d",src,oldH,(tv&&tv.tableHeaderView==top)?1:0]);
+}
+static void BH79RemoveTopBlock(id vc, NSString *src){
+    if(!vc||!BH73VisitorOn()) return;
+    @try{
+        Class topCls=NSClassFromString(@"BDVisitorTopView"); if(!topCls) return;
+        id top=nil,t=nil;
+        @try{ top=[vc valueForKey:@"topHeaderView"]; }@catch(__unused NSException *e){}
+        @try{ t=[vc valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
+        UITableView *tv=[t isKindOfClass:[UITableView class]]?(UITableView*)t:nil;
+        if([top isKindOfClass:[UIView class]]) BH79CollapseTop((UIView*)top,tv,src);
+        if(tv&&[tv.tableHeaderView isKindOfClass:topCls]) BH79CollapseTop(tv.tableHeaderView,tv,src);
+        UIView *root=nil;
+        @try{ root=[vc valueForKey:@"viewIfLoaded"]; }@catch(__unused NSException *e){}
+        if(root){
+            NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+            while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+                if([v isKindOfClass:topCls]){ BH79CollapseTop(v,(tv&&tv.tableHeaderView==v)?tv:nil,src); continue; }
+                [stack addObjectsFromArray:v.subviews]; }
+        }
+    }@catch(__unused NSException *e){}
+}
+static id (*g79_topInit)(id,SEL,CGRect)=NULL;
+static id cf79_topInit(id self,SEL _cmd,CGRect frame){
+    BH79Log([NSString stringWithFormat:@"entry BDVisitorTopView initWithFrame %.0fx%.0f on=%d",frame.size.width,frame.size.height,BH73VisitorOn()?1:0]);
+    id r=g79_topInit?g79_topInit(self,_cmd,frame):nil;
+    @try{ if(BH73VisitorOn()&&r){ ((UIView*)r).hidden=YES; ((UIView*)r).userInteractionEnabled=NO; } }@catch(__unused NSException *e){}
+    return r;
+}
+static void (*g79_topSetHidden)(id,SEL,BOOL)=NULL;
+static void cf79_topSetHidden(id self,SEL _cmd,BOOL b){
+    if(BH73VisitorOn()&&!b){ BH79Log(@"entry BDVisitorTopView setHidden:0 -> forced 1"); b=YES; }
+    if(g79_topSetHidden)g79_topSetHidden(self,_cmd,b);
+}
+static void (*g79_topSetFrame)(id,SEL,CGRect)=NULL;
+static void cf79_topSetFrame(id self,SEL _cmd,CGRect f){
+    if(BH73VisitorOn()&&f.size.height>0){ BH79Log([NSString stringWithFormat:@"entry BDVisitorTopView setFrame h=%.0f -> 0",f.size.height]); f.size.height=0; }
+    if(g79_topSetFrame)g79_topSetFrame(self,_cmd,f);
+}
+static void (*g79_topLayout)(id,SEL)=NULL;
+static void cf79_topLayout(id self,SEL _cmd){ if(g79_topLayout)g79_topLayout(self,_cmd);
+    @try{ if(BH73VisitorOn()) BH79CollapseTop((UIView*)self,nil,@"topLayout"); }@catch(__unused NSException *e){} }
+static void (*g79_topMove)(id,SEL)=NULL;
+static void cf79_topMove(id self,SEL _cmd){ if(g79_topMove)g79_topMove(self,_cmd);
+    @try{ if(BH73VisitorOn()&&((UIView*)self).superview){
+        UIView *sup=((UIView*)self).superview;
+        UITableView *tv=([sup isKindOfClass:[UITableView class]]&&((UITableView*)sup).tableHeaderView==(UIView*)self)?(UITableView*)sup:nil;
+        BH79CollapseTop((UIView*)self,tv,@"topDidMove"); } }@catch(__unused NSException *e){} }
+
+// EXP80 visit-page promo card whole removal (Arue 2026-12-18: "把查看页的
+// 推广卡片去掉"). Screenshot: BDVisitHeaderView 440x128.5 = 会员专属/无痕访问
+// BLUED X promo + filter chips, visitTable header, ivar _visitHeaderView
+// (v78 ivar dump). Same source method as EXP79 BDVisitorTopView: hidden at
+// creation, setHidden:/setFrame: forced, layout/didMove backup, synchronous
+// collapse via ivar + tableHeaderView in BH77FixVisitor (willAppear/layout/
+// proc/appear points). Gate BH73VisitorOn (BHSwitch_no_visitor_ad, same VC).
+static void BH80CollapseHeader(UIView *hdr, UITableView *tv, NSString *src){
+    if(!hdr) return;
+    BOOL changed=!hdr.hidden||hdr.frame.size.height>0.5;
+    CGFloat oldH=hdr.frame.size.height;
+    hdr.hidden=YES; hdr.userInteractionEnabled=NO; BH72Collapse(hdr);
+    if(hdr.frame.size.height>0){ CGRect f=hdr.frame; f.size.height=0; hdr.frame=f; }
+    if(tv&&tv.tableHeaderView==hdr) tv.tableHeaderView=hdr;
+    if(changed) BH80Log([NSString stringWithFormat:@"entry BDVisitHeaderView removed src=%@ %.0f->0 header=%d",src,oldH,(tv&&tv.tableHeaderView==hdr)?1:0]);
+}
+static void BH80RemoveVisitHeader(id vc, NSString *src){
+    if(!vc||!BH73VisitorOn()) return;
+    @try{
+        Class hdrCls=NSClassFromString(@"BDVisitHeaderView"); if(!hdrCls) return;
+        id hdr=nil,t=nil;
+        @try{ hdr=[vc valueForKey:@"visitHeaderView"]; }@catch(__unused NSException *e){}
+        @try{ t=[vc valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
+        UITableView *tv=[t isKindOfClass:[UITableView class]]?(UITableView*)t:nil;
+        if([hdr isKindOfClass:[UIView class]]) BH80CollapseHeader((UIView*)hdr,tv,src);
+        if(tv&&[tv.tableHeaderView isKindOfClass:hdrCls]) BH80CollapseHeader(tv.tableHeaderView,tv,src);
+        UIView *root=nil;
+        @try{ root=[vc valueForKey:@"viewIfLoaded"]; }@catch(__unused NSException *e){}
+        if(root){
+            NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+            while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+                if([v isKindOfClass:hdrCls]){ BH80CollapseHeader(v,(tv&&tv.tableHeaderView==v)?tv:nil,src); continue; }
+                [stack addObjectsFromArray:v.subviews]; }
+        }
+    }@catch(__unused NSException *e){}
+}
+static id (*g80_hdrInit)(id,SEL,CGRect)=NULL;
+static id cf80_hdrInit(id self,SEL _cmd,CGRect frame){
+    BH80Log([NSString stringWithFormat:@"entry BDVisitHeaderView initWithFrame %.0fx%.0f on=%d",frame.size.width,frame.size.height,BH73VisitorOn()?1:0]);
+    id r=g80_hdrInit?g80_hdrInit(self,_cmd,frame):nil;
+    @try{ if(BH73VisitorOn()&&r){ ((UIView*)r).hidden=YES; ((UIView*)r).userInteractionEnabled=NO; } }@catch(__unused NSException *e){}
+    return r;
+}
+static void (*g80_hdrSetHidden)(id,SEL,BOOL)=NULL;
+static void cf80_hdrSetHidden(id self,SEL _cmd,BOOL b){
+    if(BH73VisitorOn()&&!b){ BH80Log(@"entry BDVisitHeaderView setHidden:0 -> forced 1"); b=YES; }
+    if(g80_hdrSetHidden)g80_hdrSetHidden(self,_cmd,b);
+}
+static void (*g80_hdrSetFrame)(id,SEL,CGRect)=NULL;
+static void cf80_hdrSetFrame(id self,SEL _cmd,CGRect f){
+    if(BH73VisitorOn()&&f.size.height>0){ BH80Log([NSString stringWithFormat:@"entry BDVisitHeaderView setFrame h=%.0f -> 0",f.size.height]); f.size.height=0; }
+    if(g80_hdrSetFrame)g80_hdrSetFrame(self,_cmd,f);
+}
+static void (*g80_hdrLayout)(id,SEL)=NULL;
+static void cf80_hdrLayout(id self,SEL _cmd){ if(g80_hdrLayout)g80_hdrLayout(self,_cmd);
+    @try{ if(BH73VisitorOn()) BH80CollapseHeader((UIView*)self,nil,@"hdrLayout"); }@catch(__unused NSException *e){} }
+static void (*g80_hdrMove)(id,SEL)=NULL;
+static void cf80_hdrMove(id self,SEL _cmd){ if(g80_hdrMove)g80_hdrMove(self,_cmd);
+    @try{ if(BH73VisitorOn()&&((UIView*)self).superview){
+        UIView *sup=((UIView*)self).superview;
+        UITableView *tv=([sup isKindOfClass:[UITableView class]]&&((UITableView*)sup).tableHeaderView==(UIView*)self)?(UITableView*)sup:nil;
+        BH80CollapseHeader((UIView*)self,tv,@"hdrDidMove"); } }@catch(__unused NSException *e){} }
+
+static void BH77FixVisitor(id vc, NSString *src){
+    if(!vc||!BH73VisitorOn()) return;
+    BH79RemoveTopBlock(vc,src);
+    BH80RemoveVisitHeader(vc,src);
+    @try{
+        UIView *root=((UIViewController*)vc).view; if(!root) return;
+        BH77StretchTable(vc,@"visitorTable");
+        BH77StretchTable(vc,@"visitTable");
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if((BH78IsWebView(v)||BH78HasCompositing(v)) && v.frame.size.width>=280 && v.frame.size.height>=50 && v.frame.size.height<=220){
+                if(!BH77Marked(v)){
+                    BH77Mark(v);
+                    UITableView *tv=nil; UIView *header=nil; UIView *container=v;
+                    for(UIView *a=v.superview;a&&a!=root;a=a.superview){
+                        if([a isKindOfClass:[UITableView class]]){ tv=(UITableView*)a; header=tv.tableHeaderView; break; }
+                        if(a.frame.size.width>=300 && a.frame.size.height<=v.frame.size.height+48) container=a;
+                    }
+                    CGFloat delta=container.frame.size.height;
+                    NSMutableString *chain=[NSMutableString string];
+                    for(UIView *a=v;a&&a!=root;a=a.superview)
+                        [chain appendFormat:@"%@:%.0fx%.0f@%.0f,%.0f ",NSStringFromClass([a class]),a.frame.size.width,a.frame.size.height,a.frame.origin.x,a.frame.origin.y];
+                    container.hidden=YES; container.userInteractionEnabled=NO; BH72Collapse(container);
+                    v.hidden=YES; BH72Collapse(v);
+                    g78ChartDone=YES;
+                    // EXP78: shift siblings below container up by delta inside
+                    // same superview (chips/list header content), unless the
+                    // superview is the table itself (header shrink handles it).
+                    UIView *csup=container.superview;
+                    if(csup && ![csup isKindOfClass:[UITableView class]]){
+                        CGFloat cBottom=CGRectGetMaxY(container.frame); int shifted=0;
+                        for(UIView *sib in csup.subviews){
+                            if(sib==container) continue;
+                            if(sib.frame.origin.y>=cBottom-1 && sib.frame.size.width>=200){
+                                CGRect sf=sib.frame; sf.origin.y-=delta; sib.frame=sf; shifted++; }
+                        }
+                        if(shifted) BH77Log([NSString stringWithFormat:@"v78 chart siblings shifted=%d delta=%.0f sup=%@",shifted,delta,NSStringFromClass([csup class])]);
+                    }
+                    { CGRect cf=container.frame; cf.size.height=0; container.frame=cf; }
+                    if(header && !BH77Marked(header) && header.frame.size.height>delta){
+                        BH77Mark(header);
+                        CGRect hf=header.frame; CGFloat oldH=hf.size.height; hf.size.height=oldH-delta; header.frame=hf;
+                        if(tv) tv.tableHeaderView=header;
+                        BH77Log([NSString stringWithFormat:@"chart removed src=%@ delta=%.0f header %.0f->%.0f chain=%@",src,delta,oldH,hf.size.height,chain]);
+                    }else{
+                        BH77Log([NSString stringWithFormat:@"chart hidden src=%@ delta=%.0f header=%@ chain=%@",src,delta,header?NSStringFromClass([header class]):@"nil",chain]);
+                    }
+                    [root setNeedsLayout];
+                }
+                continue;
+            }
+            if([v class]==[UIView class] && v.subviews.count==0 && !v.hidden && v.frame.size.width>=400 && v.frame.size.height>=50 && v.frame.size.height<=330){
+                CGRect r=[v convertRect:v.bounds toView:root];
+                if(r.origin.y>root.bounds.size.height-360 && CGRectGetMaxY(r)>=root.bounds.size.height-4){
+                    v.hidden=YES; v.userInteractionEnabled=NO; BH72Collapse(v);
+                    BH77Log([NSString stringWithFormat:@"bottom white filler hidden src=%@ %.0fx%.0f@%.0f,%.0f",src,r.size.width,r.size.height,r.origin.x,r.origin.y]);
+                    continue;
+                }
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+    }@catch(__unused NSException *e){}
+}
+
+void BHChatCardHeartInstall(void){
+    static BOOL done=NO; if(done) return; done=YES;
+    BHLog(@"[BHChatFix] v70 install begin cardsKey=%@ heartKey=%@",BHKeyNoSessionCallCard,BHKeyNoChatHeart);
+    Class safe=NSClassFromString(@"BDChatSafeTipCell");
+    BHCFInstallOverride(safe,@"layoutSubviews",@"v@:",(IMP)cf70_safeLayout,(IMP*)&g70_safeLayout,@"SafeTipCell.layout");
+    BHCFInstallOverride(safe,@"systemLayoutSizeFittingSize:",@"{CGSize=dd}@:{CGSize=dd}",(IMP)cf70_fit1,(IMP*)&g70_fit1,@"SafeTipCell.fit1");
+    BHCFInstallOverride(safe,@"systemLayoutSizeFittingSize:withHorizontalFittingPriority:verticalFittingPriority:",@"{CGSize=dd}@:{CGSize=dd}ff",(IMP)cf70_fit2,(IMP*)&g70_fit2,@"SafeTipCell.fit2");
+    BHCFInstallOverride(NSClassFromString(@"BDMsgSafetyTipView"),@"getSafetyTipViewHeight",@"d@:",(IMP)cf70_tipH1,(IMP*)&g70_tipH1,@"MsgSafetyTip.height");
+    BHCFInstallOverride(NSClassFromString(@"BDMessageSafetyTipView"),@"getSafetyTipViewHeight",@"d@:",(IMP)cf70_tipH2,(IMP*)&g70_tipH2,@"MessageSafetyTip.height");
+    BHCFInstallOverride(NSClassFromString(@"BDChatInfoCardView"),@"layoutSubviews",@"v@:",(IMP)cf70_infoLayout,(IMP*)&g70_infoLayout,@"ChatInfoCard.layout");
+    BHCFInstallOverride(NSClassFromString(@"BDMsgSafetyTipView"),@"layoutSubviews",@"v@:",(IMP)cf70_tipLayout,(IMP*)&g70_tipLayout,@"MsgSafetyTip.layout");
+    Class pag=NSClassFromString(@"BDPagView");
+    BHCFInstallOverride(pag,@"didMoveToSuperview",@"v@:",(IMP)cf70_pagMove,(IMP*)&g70_pagMove,@"PagView.didMove");
+    BHCFInstallOverride(pag,@"layoutSubviews",@"v@:",(IMP)cf70_pagLayout,(IMP*)&g70_pagLayout,@"PagView.layout");
+    Class kb=NSClassFromString(@"NewKeyBoard");
+    BHCFInstallOverride(kb,@"setGiftButton:",@"v@:@",(IMP)cf70_setGift,(IMP*)&g70_setGift,@"NewKeyBoard.setGift");
+    BHCFInstallOverride(kb,@"layoutSubviews",@"v@:",(IMP)cf70_kbLayout,(IMP*)&g70_kbLayout,@"NewKeyBoard.layout");
+    BHCFInstallOverride(pag,@"willMoveToSuperview:",@"v@:@",(IMP)cf71_pagWillMove,(IMP*)&g71_pagWillMove,@"v71 PagView.willMove");
+    BHCFInstallOverride(pag,@"setHidden:",@"v@:B",(IMP)cf71_pagSetHidden,(IMP*)&g71_pagSetHidden,@"v71 PagView.setHidden");
+    Class mineHdr=NSClassFromString(@"BDMineHeaderView3");
+    BHCFInstallOverride(mineHdr,@"updateInfoProgress",@"v@:",(IMP)cf71_updInfo,(IMP*)&g71_updInfo,@"v71 MineHeader.updateInfoProgress");
+    BHCFInstallOverride(mineHdr,@"updateProfileGuideView",@"v@:",(IMP)cf71_updGuide,(IMP*)&g71_updGuide,@"v71 MineHeader.updateProfileGuideView");
+    BHCFInstallOverride(mineHdr,@"layoutSubviews",@"v@:",(IMP)cf71_mineLayout,(IMP*)&g71_mineLayout,@"v71 MineHeader.layout");
+    Class homeVC=NSClassFromString(@"BDHomeViewController");
+    BHCFInstallOverride(homeVC,@"viewWillAppear:",@"v@:B",(IMP)cf72_homeWillAppear,(IMP*)&g72_homeWillAppear,@"v72 HomeVC.viewWillAppear");
+    BHCFInstallOverride(homeVC,@"viewDidLayoutSubviews",@"v@:",(IMP)cf72_homeLayout,(IMP*)&g72_homeLayout,@"v72 HomeVC.viewDidLayoutSubviews");
+    Class dyn=NSClassFromString(@"BDHomeDynamicController");
+    BHCFInstallOverride(dyn,@"tableView:cellForRowAtIndexPath:",@"@@:@@",(IMP)cf72_dynCell,(IMP*)&g72_dynCell,@"v72 HomeDynamic.cellForRow");
+    BHCFInstallOverride(dyn,@"tableView:heightForRowAtIndexPath:",@"d@:@@",(IMP)cf72_dynHeight,(IMP*)&g72_dynHeight,@"v72 HomeDynamic.heightForRow");
+    BHCFInstallOverride(dyn,@"tableView:willDisplayCell:forRowAtIndexPath:",@"v@:@@@",(IMP)cf72_dynWillDisplay,(IMP*)&g72_dynWillDisplay,@"v72 HomeDynamic.willDisplayCell");
+    Class visVC=NSClassFromString(@"RecentlyVisitorViewController");
+    BHCFInstallOverride(visVC,@"p_needToBuyVip",@"v@:",(IMP)cf73_needVip,(IMP*)&g73_needVip,@"v74 Visitor.p_needToBuyVip");
+    BHCFInstallOverride(visVC,@"p_processWithNewVisitors:",@"v@:@",(IMP)cf74_procVisitors,(IMP*)&g74_procVisitors,@"v74 Visitor.p_processWithNewVisitors");
+    BHCFInstallOverride(visVC,@"p_processWithNewVisits:",@"v@:@",(IMP)cf74_procVisits,(IMP*)&g74_procVisits,@"v74 Visitor.p_processWithNewVisits");
+    BHCFInstallOverride(visVC,@"scrollViewDidScroll:",@"v@:@",(IMP)cf74_visScroll,(IMP*)&g74_visScroll,@"v74 Visitor.scrollViewDidScroll");
+    BHCFInstallOverride(visVC,@"viewDidAppear:",@"v@:B",(IMP)cf74_visDidAppear,(IMP*)&g74_visDidAppear,@"v74 Visitor.viewDidAppear");
+    BHCFInstallOverride(visVC,@"viewWillAppear:",@"v@:B",(IMP)cf73_visWillAppear,(IMP*)&g73_visWillAppear,@"v73 Visitor.viewWillAppear");
+    BHCFInstallOverride(visVC,@"viewDidLayoutSubviews",@"v@:",(IMP)cf73_visLayout,(IMP*)&g73_visLayout,@"v73 Visitor.viewDidLayoutSubviews");
+    Class visCell=NSClassFromString(@"BDUserVisitorCell");
+    BHCFInstallOverride(visCell,@"setShowBlur:",@"v@:B",(IMP)cf73_setBlur,(IMP*)&g73_setBlur,@"v73 VisitorCell.setShowBlur");
+    BHCFInstallOverride(visCell,@"showBlur",@"B@:",(IMP)cf73_showBlur,(IMP*)&g73_showBlur,@"v73 VisitorCell.showBlur");
+    Class privSvc=NSClassFromString(@"BDPrivilegeService");
+    BHCFInstallOverrideClass(privSvc,@"canGotoSecondLevelViewWithPid:",@"B@:q",(IMP)cf76_canGoto,(IMP*)&g76_canGoto,@"v76 Privilege.canGotoSecondLevel");
+    BHCFInstallOverrideClass(privSvc,@"needToBuyPrivilege:sender:",@"v@:q@",(IMP)cf76_needBuy,(IMP*)&g76_needBuy,@"v76 Privilege.needToBuy");
+    Class visitBottom=NSClassFromString(@"BDVisitBottomView");
+    BHCFInstallOverride(visitBottom,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf76_bottomInit,(IMP*)&g76_bottomInit,@"v76 VisitBottom.initWithFrame");
+    BHCFInstallOverride(visitBottom,@"layoutSubviews",@"v@:",(IMP)cf76_bottomLayout,(IMP*)&g76_bottomLayout,@"v76 VisitBottom.layout");
+    BHCFInstallOverride(visitBottom,@"didMoveToSuperview",@"v@:",(IMP)cf76_bottomMove,(IMP*)&g76_bottomMove,@"v76 VisitBottom.didMove");
+    Class visitorTop=NSClassFromString(@"BDVisitorTopView");
+    BHCFInstallOverride(visitorTop,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf79_topInit,(IMP*)&g79_topInit,@"v79 VisitorTop.initWithFrame");
+    BHCFInstallOverride(visitorTop,@"setHidden:",@"v@:B",(IMP)cf79_topSetHidden,(IMP*)&g79_topSetHidden,@"v79 VisitorTop.setHidden");
+    BHCFInstallOverride(visitorTop,@"setFrame:",@"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf79_topSetFrame,(IMP*)&g79_topSetFrame,@"v79 VisitorTop.setFrame");
+    BHCFInstallOverride(visitorTop,@"layoutSubviews",@"v@:",(IMP)cf79_topLayout,(IMP*)&g79_topLayout,@"v79 VisitorTop.layout");
+    BHCFInstallOverride(visitorTop,@"didMoveToSuperview",@"v@:",(IMP)cf79_topMove,(IMP*)&g79_topMove,@"v79 VisitorTop.didMove");
+    Class visitHeader=NSClassFromString(@"BDVisitHeaderView");
+    BHCFInstallOverride(visitHeader,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf80_hdrInit,(IMP*)&g80_hdrInit,@"v80 VisitHeader.initWithFrame");
+    BHCFInstallOverride(visitHeader,@"setHidden:",@"v@:B",(IMP)cf80_hdrSetHidden,(IMP*)&g80_hdrSetHidden,@"v80 VisitHeader.setHidden");
+    BHCFInstallOverride(visitHeader,@"setFrame:",@"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf80_hdrSetFrame,(IMP*)&g80_hdrSetFrame,@"v80 VisitHeader.setFrame");
+    BHCFInstallOverride(visitHeader,@"layoutSubviews",@"v@:",(IMP)cf80_hdrLayout,(IMP*)&g80_hdrLayout,@"v80 VisitHeader.layout");
+    BHCFInstallOverride(visitHeader,@"didMoveToSuperview",@"v@:",(IMP)cf80_hdrMove,(IMP*)&g80_hdrMove,@"v80 VisitHeader.didMove");
+    BHLog(@"[BHChatFix] v80 install end tag=076ALBUMCITY80");
+}
+
 void BHChatLiveFixInstall(void) {
+    BHChatCardHeartInstall();
     Class cls = NSClassFromString(@"BDSessionCallLiveHeader");
     BHLog(@"[BHChatFix] install begin cls=%@", cls ? @"ok" : @"absent");
     BHCFInstall(cls, @"initWithFrame:", NO, @"@@:{CGRect={CGPoint=dd}{CGSize=dd}}", (IMP)cf_initWithFrame, (IMP *)&gCF_initWithFrame, @"A1.initWithFrame");

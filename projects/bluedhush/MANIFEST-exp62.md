@@ -1,0 +1,6 @@
+# EXP62 manifest
+tag 076ALBUMCITY62, panel exp69 final: ripple + surf highlight, 278x334
+deb 687058 sha256 212801f39d8d8d3af6a09a2ccb19dc68496eab17f80c3fa03cacda8118b1e23f
+dylib 773448 sha256 e5b27f02a295d1f33564ffad090be7774ee0da2b204e251be5eb28352e1c9b7a
+plist 76 sha256 8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5
+build: make package FINALPACKAGE=1 BluedHush_USE_MODULES=0 ARCHS=arm64

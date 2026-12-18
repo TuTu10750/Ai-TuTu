@@ -3,6 +3,7 @@
 extern "C" {
 #endif
 void BHChatLiveFixInstall(void);
+void BHChatCardHeartInstall(void);
 #ifdef __cplusplus
 }
 #endif

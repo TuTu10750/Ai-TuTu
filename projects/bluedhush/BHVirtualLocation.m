@@ -132,7 +132,8 @@ static BOOL BVInstall(Class cls, NSString *selName, NSString *expect, IMP repl, 
 }
 
 void BHVirtualLocationInstall(void) {
-    BHLog(@"[BHVLoc] install begin build=076ALBUMCITY13 key=%@ hasTarget=%d target=%@",
+    static BOOL sDone=NO; if(sDone) return; sDone=YES;
+    BHLog(@"[BHVLoc] install begin build=076ALBUMCITY77 key=%@ hasTarget=%d target=%@",
           BHKeyVirtualLocation, (int)BHVLocHasTarget(), BHVLocTargetText());
     Class svc = NSClassFromString(@"BDLocationService");
     BVInstall(svc, @"latitude", @"@16@0:8", (IMP)bhv_latitude, (IMP *)&gBVOrigLatitude, @"vloc.latitude");
@@ -143,6 +144,8 @@ void BHVirtualLocationInstall(void) {
 // 076ALBUMCITY44 §3：启动即把虚拟坐标写入宿主定位缓存（原版字符串证据 BDLocationService p_saveLocationWithLot:lat:）
 // 只在 hasTarget 时调用；走我们已 hook 的 p_saveLocation，宿主缓存一启动就是虚拟值，首列表请求不再等数秒
 void BHVLocPrimeHost(void){
+    static BOOL sPrimed=NO; if(sPrimed) return; sPrimed=YES;
+    if(!BHSwitchEnabled(BHKeyVirtualLocation)) { BHLog(@"[BHVLoc] v50 prime skip switch-off"); return; }
     if(!BHVLocHasTarget()) return;
     double la=0,ln=0; BHVLocGetTarget(&la,&ln);
     Class c=objc_getClass("BDLocationService");
@@ -151,6 +154,6 @@ void BHVLocPrimeHost(void){
     @try{ if([c respondsToSelector:@selector(sharedInstance)]) svc=((id(*)(id,SEL))objc_msgSend)(c,@selector(sharedInstance)); }@catch(NSException*e){}
     SEL sel=NSSelectorFromString(@"p_saveLocationWithLot:lat:");
     if(svc&&[svc respondsToSelector:sel]){
-        @try{ ((void(*)(id,SEL,id,id))objc_msgSend)(svc,sel,@(ln),@(la)); BHLog(@"[BHVLoc] prime host write=1"); }@catch(NSException*e){ BHLog(@"[BHVLoc] prime host exception=%@",e.reason); }
+        @try{ ((void(*)(id,SEL,id,id))objc_msgSend)(svc,sel,@(ln),@(la)); BHLog(@"[BHVLoc] v50 prime host write=1 early=ctor"); }@catch(NSException*e){ BHLog(@"[BHVLoc] prime host exception=%@",e.reason); }
     } else { BHLog(@"[BHVLoc] prime host unavailable"); }
 }

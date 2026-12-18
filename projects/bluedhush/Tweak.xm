@@ -11,6 +11,7 @@
 
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
+extern "C" void BHVLocPrimeHost(void);
 #else
 extern void BHLog(NSString *fmt, ...);
 #endif
@@ -36,6 +37,13 @@ extern void BHLog(NSString *fmt, ...);
 // ---- 广告相关 ----
 @interface AppDelegateModel : NSObject
 - (void)showSplashAd:(BOOL)isColdLaunch;
+@end
+
+@interface LaunchView : NSObject
++ (void)showWaitingLogoView;
++ (void)removeWaitingLogoView;
++ (void)splashUseFinish;
++ (void)handleWaitingLogoViewForHaveShow:(BOOL)haveShow;
 @end
 
 @interface BDIndexPageCoversManager : NSObject
@@ -664,6 +672,7 @@ static void BHInstallVideoCoverFix(void) {
     // 模拟 isIosForbiddenSplashAd==YES 的清理路径，防止启动页卡死
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    [NSClassFromString(@"LaunchView") performSelector:NSSelectorFromString(@"removeWaitingLogoView")];
     [NSClassFromString(@"LaunchView") performSelector:NSSelectorFromString(@"splashUseFinish")];
     id server = [NSClassFromString(@"BDAdvertisementLoadingServer")
                     performSelector:NSSelectorFromString(@"sharedInstance")];
@@ -689,6 +698,59 @@ static void BHInstallVideoCoverFix(void) {
     if (finished) ((void (^)(void))finished)();
 }
 
+%end
+
+
+
+// EXP65 启动图残留清扫：等待Logo已抑制仍有图 => 另一窗口/视图层，事件式扫除（无周期巡检）
+static void BHLaunchSweep(NSString *reason){
+    if(!BHSwitchEnabled(BHKeyNoSplash)) return;
+    NSInteger removed=0; NSMutableString *names=[NSMutableString string];
+    for(UIWindow *w in [UIApplication sharedApplication].windows){
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:w.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            NSString *cn=NSStringFromClass([v class]);
+            if([cn containsString:@"Launch"]||[cn containsString:@"Splash"]||[cn containsString:@"WaitingLogo"]){
+                if(removed<6)[names appendFormat:@"%@ ",cn];
+                v.hidden=YES; [v removeFromSuperview]; removed++; continue;
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+    }
+    BHLog(@"[BHLaunch] v65 sweep reason=%@ removed=%ld classes=%@",reason,(long)removed,names);
+}
+// EXP65 去启动图：等待 Logo 不再展示（原版 purify_splash_ad 含启动图；类表 LaunchView 三方法）
+%hook LaunchView
++ (void)showWaitingLogoView {
+    if (!BHSwitchEnabled(BHKeyNoSplash)) { %orig; return; }
+    BHLog(@"[BHLaunch] v65 waiting logo suppressed"); BHLaunchSweep(@"showWaiting");
+}
++ (void)handleWaitingLogoViewForHaveShow:(BOOL)haveShow {
+    if (!BHSwitchEnabled(BHKeyNoSplash)) { %orig(haveShow); return; }
+    %orig(NO);
+    [NSClassFromString(@"LaunchView") performSelector:@selector(removeWaitingLogoView)];
+    BHLog(@"[BHLaunch] v65 waiting logo removed haveShow=%d", haveShow?1:0);
+}
+%end
+
+
+// EXP66 启动图源头：BLUED X 全屏图 = BDColdLaunchLoadingView（日志 active sweep removed 该类）。
+// 原版 purify_splash_ad ON 时 shouldShowColdLaunchLoadingForIdentifier: 返回 NO（P3 反汇编证据）；
+// 该 selector 宿主 class_ro 未闭合，故运行时存在才装；另钩 init/didMove 兜底隐藏，防已创建实例闪现。
+%hook BDColdLaunchLoadingView
+- (instancetype)initWithFrame:(CGRect)frame {
+    id v = %orig;
+    if (BHSwitchEnabled(BHKeyNoSplash)) { ((UIView *)v).hidden = YES; ((UIView *)v).alpha = 0; BHLog(@"[BHLaunch] v66 coldLaunch init hidden"); }
+    return v;
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (BHSwitchEnabled(BHKeyNoSplash) && ((UIView *)self).window) {
+        ((UIView *)self).hidden = YES; ((UIView *)self).alpha = 0;
+        BHLog(@"[BHLaunch] v66 coldLaunch didMoveToWindow hidden+remove");
+        dispatch_async(dispatch_get_main_queue(), ^{ [(UIView *)self removeFromSuperview]; });
+    }
+}
 %end
 
 // ============================================================
@@ -1534,14 +1596,20 @@ void BHPhotoHiQualityInstall(void) {
 // 入口：悬浮球（常驻，可拖，点开水晶球面板）
 // ============================================================
 %ctor {
+    double bhBootT0 = CFAbsoluteTimeGetCurrent();
     NSLog(@"[BLUEDHOOK] Loaded.");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
+    BHLog(@"[BHBoot] v65 ctor begin");
+    // 076ALBUMCITY56: location hooks+prime immediately in ctor, before host first nearby request (was 1.5s delayed; first builder only on manual refresh)
+    BHVirtualLocationInstall(); BHVLocPrimeHost();
+    BHChatCardHeartInstall();   // EXP70 chat cards+heart source hooks in ctor
+    BHCityRemoveInstall();   // 076ALBUMCITY77: same-city source hooks before host builds nearby page (was 1.5s delayed, page already built)
+    BHVLocBarInstall(); BHTargetInstall();   // 076ALBUMCITY77: top text hooks before first nearby appear/layout (was 1.5s delayed; first appear missed, only tap/scroll layout showed entry+bar)
+    if (BHSwitchEnabled(BHKeyNoSplash)) { [NSClassFromString(@"LaunchView") performSelector:@selector(removeWaitingLogoView)]; [NSClassFromString(@"LaunchView") performSelector:@selector(splashUseFinish)]; BHLog(@"[BHBoot] v68 splash in-app removed at ctor; system LaunchScreen not removable from dylib, first-frame only"); /* EXP68: ctor sweep deferred to active to shorten launch-screen dwell */ { Class cl=NSClassFromString(@"BDColdLaunchLoadingView"); SEL ss=NSSelectorFromString(@"shouldShowColdLaunchLoadingForIdentifier:"); BOOL hasC=cl&&[cl respondsToSelector:ss]; BOOL hasI=cl&&[cl instancesRespondToSelector:ss]; BHLog(@"[BHLaunch] v66 coldLaunch class=%d shouldShow classMethod=%d instMethod=%d",cl?1:0,hasC?1:0,hasI?1:0); if(hasC){ Method m=class_getClassMethod(cl,ss); if(m) method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s,id _i){ BHLog(@"[BHLaunch] v66 shouldShowColdLaunch -> NO"); return NO; })); } else if(hasI){ Method m=class_getInstanceMethod(cl,ss); if(m) method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s,id _i){ BHLog(@"[BHLaunch] v66 shouldShowColdLaunch(inst) -> NO"); return NO; })); } } [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ BHLaunchSweep(@"active"); }]; }
+    BHLog(@"[BHBoot] v65 ctor immediate done elapsed=%.0fms", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
+    // EXP65 加速：功能安装不再等 1.5s，下一轮主循环即装；纯探针/诊断延后到首屏之后
+    // EXP67: essential installs deferred to DidBecomeActive+0.25s so first frame dismisses system launch screen sooner (log: waitingLogo suppressed, shouldShow=NO, sweep removed=0; remaining image is system LaunchScreen)
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ static dispatch_once_t once; dispatch_once(&once, ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [BHOverlay install];
-        BHProbeP1Install();
-        BHProbeBundleInstall();
-        BHProbeRev26MInstall();
-        BHProbeRev27P1BInstall();
         // REV28C3 单 hook：F1 入口停用（文件保留）
         // BHProbeRev28F1Install();
         // REV28C3 单 hook：G2 入口停用（文件保留）
@@ -1559,13 +1627,23 @@ void BHPhotoHiQualityInstall(void) {
         BHPhotoIndexFixInstall();
         BHPhotoSwipeFixInstall();
         BHPhotoHiQualityInstall();
-        BHInstallDestoryProbe();
         BHInstallVideoCoverFix();
         BHVirtualLocationInstall();   // 076ALBUMCITY13
         BHVLocPanelInstall();         // 076ALBUMCITY14
         BHVLocBarInstall();           // 076ALBUMCITY14
         BHSecretInstall();            // 076ALBUMCITY31 悄悄看
+        BHTrackResultInstall();       // 076ALBUMCITY83 追踪两面板主页按钮
         BHTargetInstall();            // 076ALBUMCITY33 寻找目标
+        BHLog(@"[BHBoot] v67 essential installs done elapsed=%.0fms deferredAfterActive=1", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
+    }); }); }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        BHProbeP1Install();
+        BHProbeBundleInstall();
+        BHProbeRev26MInstall();
+        BHProbeRev27P1BInstall();
+        BHInstallDestoryProbe();
+        BHLog(@"[BHBoot] v65 deferred probes installed elapsed=%.0fms", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
     });
 }
 
@@ -1589,7 +1667,7 @@ static void BHDataLog(NSString *fmt, ...) {
 }
 
 %ctor {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         // ---- 1) BDNearbyDataAdapter 数据层 ----
         Class ad = objc_getClass("BDNearbyDataAdapter");
@@ -1618,7 +1696,7 @@ static void BHDataLog(NSString *fmt, ...) {
             BHDataLog(@"class BDNearbyMakeFriendsSubPageManager absent");
         }
         // ---- 3) 我的页结构诊断（REV7 真实现，延迟 6s：等用户真的切到我的页）----
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             UIWindow *host = nil;
             for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
