@@ -3207,7 +3207,7 @@ static double bh_track_find_distance(id obj, int depth) {
 }
 
 
-static double bh_track_uid_distance(id obj, NSString *uidStr, int depth) {
+__attribute__((unused)) static double bh_track_uid_distance(id obj, NSString *uidStr, int depth) {
     if (!obj || depth > 6) return -1;
     @try {
         if ([obj isKindOfClass:[NSDictionary class]]) {
