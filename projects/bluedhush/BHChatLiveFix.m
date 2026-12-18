@@ -346,8 +346,10 @@ static void BH73Log(NSString *w){ if(g73Log++<300) BHLog(@"[BHChatFix] v73 %@",w
 static void (*g73_needVip)(id,SEL)=NULL;
 static NSInteger BH74Count(id vc,NSString *key){ @try{ id a=[vc valueForKey:key]; return [a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1; }@catch(__unused NSException *e){ return -1; } }
 static void BH74ResetChain(void);
+static BOOL g78ChainDead=NO; // EXP78 fwd (defined here, used by chain below)
 static void BH74LoadMore(id vc,NSString *selName,NSString *why){
     if(!vc||!BH73VisitorOn()) return;
+    if(g78ChainDead && [selName isEqualToString:@"loadMoreVisitor"]){ BH73Log([NSString stringWithFormat:@"v78 loadMoreVisitor blocked why=%@ chainDead",why]); return; }
     // EXP75: log 22822659 loadMoreVisitor fired at visitor=0 during first load
     // poisoning page cursor -> stuck empty/refreshing, chain stalled at 6.
     NSInteger cur=BH74Count(vc,[selName isEqualToString:@"loadMoreVisit"]?@"visitArray":@"visitorArray");
@@ -362,21 +364,71 @@ static void cf73_needVip(id self,SEL _cmd){
     if(BH73VisitorOn()){ BH73Log(@"v74 p_needToBuyVip intercepted -> loadMoreVisitor"); BH74LoadMore(self,@"loadMoreVisitor",@"needVip"); return; }
     if(g73_needVip)g73_needVip(self,_cmd); }
 static NSInteger g75_lastV=-1,g75_lastT=-1; static int g75_stallV=0,g75_stallT=0,g75_roundsV=0,g75_roundsT=0;
-static void BH74ResetChain(void){ g75_lastV=-1; g75_lastT=-1; g75_stallV=0; g75_stallT=0; g75_roundsV=0; g75_roundsT=0; }
+static void BH74ResetChain(void){ g75_lastV=-1; g75_lastT=-1; g75_stallV=0; g75_stallT=0; g75_roundsV=0; g75_roundsT=0; g78ChainDead=NO; }
+
+// EXP78 visitor list integrity. Evidence log f90d1442: chain grew visitorArray
+// 6->60 (10 pages x6), one extra loadMoreVisitor then count dropped 60->9
+// (host replaced array, cursor wrapped/poisoned), regrew only to 20, after
+// manual refresh stuck at 6 with loadMore never appending again. Fix: snapshot
+// the largest visitorArray seen, merge-restore by uid whenever host shrinks it,
+// stop the chain for this appearance after a shrink, stop on partial last page,
+// and never fire loadMore from scroll once chain is dead (re-poison guard).
+static NSMutableArray *g78SnapV=nil;
+static long long BH78Uid(id item){ @try{ return [[item valueForKey:@"uid"] longLongValue]; }@catch(__unused NSException *e){ return 0; } }
+static void BH78Snapshot(id vc){
+    @try{ id a=[vc valueForKey:@"visitorArray"]; if(![a isKindOfClass:[NSArray class]]) return;
+        if(!g78SnapV || [a count]>[g78SnapV count]){ g78SnapV=[NSMutableArray arrayWithArray:a];
+            BH73Log([NSString stringWithFormat:@"v78 snapshot visitorArray count=%lu",(unsigned long)[g78SnapV count]]); }
+    }@catch(__unused NSException *e){}
+}
+static NSInteger BH78MergeRestore(id vc,NSString *why){
+    @try{ id a=[vc valueForKey:@"visitorArray"];
+        if(![a isKindOfClass:[NSMutableArray class]] || !g78SnapV) return 0;
+        NSMutableArray *arr=(NSMutableArray*)a;
+        if([g78SnapV count]<=[arr count]) return 0;
+        NSMutableSet *have=[NSMutableSet set];
+        for(id it in arr){ long long u=BH78Uid(it); if(u) [have addObject:@(u)]; }
+        NSInteger added=0;
+        for(id it in g78SnapV){ long long u=BH78Uid(it); if(u && ![have containsObject:@(u)]){ [arr addObject:it]; [have addObject:@(u)]; added++; } }
+        if(added>0){
+            BH73Log([NSString stringWithFormat:@"v78 merge-restore why=%@ added=%ld now=%lu snap=%lu",why,(long)added,(unsigned long)[arr count],(unsigned long)[g78SnapV count]]);
+            id t=nil; @try{ t=[vc valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
+            if([t isKindOfClass:[UITableView class]]) [(UITableView*)t reloadData];
+        }
+        return added;
+    }@catch(__unused NSException *e){ return 0; }
+}
 static void BH74Chain(id vc,NSString *key,NSString *selName){
     if(!BH73VisitorOn()) return;
     BOOL isV=[key isEqualToString:@"visitorArray"];
     NSInteger c=BH74Count(vc,key); if(c<0) return;
     NSInteger *last=isV?&g75_lastV:&g75_lastT; int *stall=isV?&g75_stallV:&g75_stallT; int *roundsP=isV?&g75_roundsV:&g75_roundsT;
+    NSInteger inc=( *last>=0)?(c-*last):0;
+    static NSInteger g78_maxIncV=0,g78_maxIncT=0; NSInteger *maxInc=isV?&g78_maxIncV:&g78_maxIncT;
+    if(inc>*maxInc) *maxInc=inc;
     if(c>*last){ *stall=0; } else { (*stall)++; }
     *last=c; (*roundsP)++; int rounds=*roundsP;
     BH73Log([NSString stringWithFormat:@"v75 chain %@ count=%ld stall=%d round=%d visitorPage=%ld visitPage=%ld",key,(long)c,*stall,rounds,(long)BH74Count(vc,@"visitorPage"),(long)BH74Count(vc,@"visitPage")]);
-    if(*stall>=3||rounds>120) return;
+    if(isV && g78ChainDead){ BH73Log(@"v78 chain stopped chainDead"); return; }
+    if(inc>0 && *maxInc>inc && rounds>2){ BH73Log([NSString stringWithFormat:@"v78 chain stop partial-page inc=%ld maxInc=%ld count=%ld",(long)inc,(long)*maxInc,(long)c]); if(isV) g78ChainDead=YES; return; }
+    if(*stall>=2||rounds>120){ if(isV) g78ChainDead=YES; return; }
     __weak id weakVC=vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH74LoadMore(weakVC,selName,@"chain"); });
 }
+static void BH77FixVisitor(id vc, NSString *src);
+static void BH78ChartProbe(id vc);
+static void BH78DumpIvars(id vc);
 static void (*g74_procVisitors)(id,SEL,id)=NULL;
-static void cf74_procVisitors(id self,SEL _cmd,id a){ if(g74_procVisitors)g74_procVisitors(self,_cmd,a); BH74Chain(self,@"visitorArray",@"loadMoreVisitor"); }
+static void cf74_procVisitors(id self,SEL _cmd,id a){
+    NSInteger before=BH74Count(self,@"visitorArray");
+    if(g74_procVisitors)g74_procVisitors(self,_cmd,a);
+    NSInteger after=BH74Count(self,@"visitorArray");
+    BH73Log([NSString stringWithFormat:@"v78 procVisitors argCls=%@ argCount=%ld before=%ld after=%ld",a?NSStringFromClass([a class]):@"nil",(long)([a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1),(long)before,(long)after]);
+    if(after>before) BH78Snapshot(self);
+    if(before>0 && after>=0 && after<before){ BH73Log([NSString stringWithFormat:@"v78 visitorArray shrink %ld->%ld host replace, merge-restore + chainDead",(long)before,(long)after]);
+        BH78MergeRestore(self,@"shrink"); g78ChainDead=YES; }
+    BH77FixVisitor(self,@"procVisitors");
+    BH74Chain(self,@"visitorArray",@"loadMoreVisitor"); }
 static void (*g74_procVisits)(id,SEL,id)=NULL;
 static void cf74_procVisits(id self,SEL _cmd,id a){ if(g74_procVisits)g74_procVisits(self,_cmd,a); BH74Chain(self,@"visitArray",@"loadMoreVisit"); }
 static void (*g74_visScroll)(id,SEL,id)=NULL;
@@ -392,7 +444,11 @@ static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScro
 static void (*g74_visDidAppear)(id,SEL,BOOL)=NULL;
 static void cf74_visDidAppear(id self,SEL _cmd,BOOL a){ if(g74_visDidAppear)g74_visDidAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewDidAppear");
+        BH77FixVisitor(self,@"viewDidAppear"); BH78DumpIvars(self);
         BH73Log(@"v75 viewDidAppear no kick wait first page");
+        __weak id weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH77FixVisitor(weakSelf,@"appear+0.8s"); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BH77FixVisitor(weakSelf,@"appear+2.5s"); BH78ChartProbe(weakSelf); });
     }@catch(__unused NSException *e){} }
 static void (*g73_setBlur)(id,SEL,BOOL)=NULL;
 static void cf73_setBlur(id self,SEL _cmd,BOOL b){ if(BH73VisitorOn()&&b){ BH73Log(@"visitor cell setShowBlur 1 -> 0"); b=NO; }
@@ -424,8 +480,7 @@ static int BH73ScanVisitor(UIView *root, NSString *src){
 }
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
 static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear"); if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
-    @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); }@catch(__unused NSException *e){} }
-static void BH77FixVisitor(id vc, NSString *src);
+    @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); BH77FixVisitor(self,@"viewWillAppear"); }@catch(__unused NSException *e){} }
 static void (*g73_visLayout)(id,SEL)=NULL;
 static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
     @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
@@ -493,7 +548,7 @@ static void cf76_bottomMove(id self,SEL _cmd){ if(g76_bottomMove)g76_bottomMove(
 // list move up with no gap; stretch visitor/visit tables to superview bottom,
 // zero bottom insets, hide any plain white filler view at the bottom.
 static int g77Log=0;
-static void BH77Log(NSString *w){ if(g77Log++<60) BHLog(@"[BHChatFix] v77 %@",w); }
+static void BH77Log(NSString *w){ if(g77Log++<160) BHLog(@"[BHChatFix] v77 %@",w); }
 static char kBH77Done;
 static BOOL BH77Marked(UIView *v){ return objc_getAssociatedObject(v,&kBH77Done)!=nil; }
 static void BH77Mark(UIView *v){ objc_setAssociatedObject(v,&kBH77Done,@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -517,6 +572,52 @@ static void BH77StretchTable(id vc, NSString *key){
         }
     }@catch(__unused NSException *e){}
 }
+
+// EXP78 waveform detection. Evidence: EXP77 scan ran (bottom-filler logs) but
+// never logged chart removed/hidden, while FLEX shows WKCompositingView
+// 410x112 alive under RecentlyVisitorViewController -> class-name substring
+// "WKWebView" + size gate missed the real chart view (Swift/wrapped webview
+// class name, or size outside gate at layout time). Detect by superclass
+// chain OR by WKCompositingView in subtree, wider size gate, re-scan from
+// appear/process/delayed points, shift siblings up so space truly collapses.
+static BOOL BH78IsWebView(UIView *v){
+    Class wk=NSClassFromString(@"WKWebView");
+    if(wk && [v isKindOfClass:wk]) return YES;
+    for(Class c=[v class]; c; c=class_getSuperclass(c))
+        if([NSStringFromClass(c) containsString:@"WKWebView"]) return YES;
+    return NO;
+}
+static BOOL BH78HasCompositing(UIView *v){
+    NSMutableArray *st=[NSMutableArray arrayWithArray:v.subviews]; int n=0;
+    while(st.count && n++<200){ UIView *x=st.lastObject; [st removeLastObject];
+        if([NSStringFromClass([x class]) containsString:@"WKCompositingView"]) return YES;
+        [st addObjectsFromArray:x.subviews]; }
+    return NO;
+}
+static BOOL g78ChartDone=NO;
+static void BH78ChartProbe(id vc){
+    if(g78ChartDone||!vc) return;
+    @try{ UIView *root=((UIViewController*)vc).view; if(!root) return;
+        NSMutableArray *st=[NSMutableArray arrayWithArray:root.subviews]; int shown=0;
+        while(st.count && shown<24){ UIView *v=st.lastObject; [st removeLastObject];
+            if(v.frame.size.width>=280 && v.frame.size.height>=40 && v.frame.size.height<=240 && !v.hidden){
+                BH77Log([NSString stringWithFormat:@"v78 chart-candidate cls=%@ %.0fx%.0f@%.0f,%.0f web=%d comp=%d",NSStringFromClass([v class]),v.frame.size.width,v.frame.size.height,v.frame.origin.x,v.frame.origin.y,BH78IsWebView(v),BH78HasCompositing(v)]);
+                shown++; }
+            [st addObjectsFromArray:v.subviews]; }
+        if(!shown) BH77Log(@"v78 chart-candidate none");
+    }@catch(__unused NSException *e){}
+}
+static BOOL g78IvarDumped=NO;
+static void BH78DumpIvars(id vc){
+    if(g78IvarDumped||!vc) return; g78IvarDumped=YES;
+    @try{ unsigned int n=0; Ivar *list=class_copyIvarList([vc class],&n);
+        NSMutableString *out=[NSMutableString stringWithFormat:@"v78 ivars n=%u ",n];
+        for(unsigned int i=0;i<n;i++){ const char *nm=ivar_getName(list[i]); const char *tp=ivar_getTypeEncoding(list[i]);
+            [out appendFormat:@"%s:%s ",nm?nm:"?",tp?tp:"?"]; }
+        if(list) free(list);
+        BH73Log(out);
+    }@catch(__unused NSException *e){}
+}
 static void BH77FixVisitor(id vc, NSString *src){
     if(!vc||!BH73VisitorOn()) return;
     @try{
@@ -525,8 +626,7 @@ static void BH77FixVisitor(id vc, NSString *src){
         BH77StretchTable(vc,@"visitTable");
         NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
         while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
-            NSString *cls=NSStringFromClass([v class]);
-            if([cls containsString:@"WKWebView"] && v.frame.size.width>=300 && v.frame.size.height>=70 && v.frame.size.height<=180){
+            if((BH78IsWebView(v)||BH78HasCompositing(v)) && v.frame.size.width>=280 && v.frame.size.height>=50 && v.frame.size.height<=220){
                 if(!BH77Marked(v)){
                     BH77Mark(v);
                     UITableView *tv=nil; UIView *header=nil; UIView *container=v;
@@ -540,6 +640,21 @@ static void BH77FixVisitor(id vc, NSString *src){
                         [chain appendFormat:@"%@:%.0fx%.0f@%.0f,%.0f ",NSStringFromClass([a class]),a.frame.size.width,a.frame.size.height,a.frame.origin.x,a.frame.origin.y];
                     container.hidden=YES; container.userInteractionEnabled=NO; BH72Collapse(container);
                     v.hidden=YES; BH72Collapse(v);
+                    g78ChartDone=YES;
+                    // EXP78: shift siblings below container up by delta inside
+                    // same superview (chips/list header content), unless the
+                    // superview is the table itself (header shrink handles it).
+                    UIView *csup=container.superview;
+                    if(csup && ![csup isKindOfClass:[UITableView class]]){
+                        CGFloat cBottom=CGRectGetMaxY(container.frame); int shifted=0;
+                        for(UIView *sib in csup.subviews){
+                            if(sib==container) continue;
+                            if(sib.frame.origin.y>=cBottom-1 && sib.frame.size.width>=200){
+                                CGRect sf=sib.frame; sf.origin.y-=delta; sib.frame=sf; shifted++; }
+                        }
+                        if(shifted) BH77Log([NSString stringWithFormat:@"v78 chart siblings shifted=%d delta=%.0f sup=%@",shifted,delta,NSStringFromClass([csup class])]);
+                    }
+                    { CGRect cf=container.frame; cf.size.height=0; container.frame=cf; }
                     if(header && !BH77Marked(header) && header.frame.size.height>delta){
                         BH77Mark(header);
                         CGRect hf=header.frame; CGFloat oldH=hf.size.height; hf.size.height=oldH-delta; header.frame=hf;
@@ -613,7 +728,7 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(visitBottom,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf76_bottomInit,(IMP*)&g76_bottomInit,@"v76 VisitBottom.initWithFrame");
     BHCFInstallOverride(visitBottom,@"layoutSubviews",@"v@:",(IMP)cf76_bottomLayout,(IMP*)&g76_bottomLayout,@"v76 VisitBottom.layout");
     BHCFInstallOverride(visitBottom,@"didMoveToSuperview",@"v@:",(IMP)cf76_bottomMove,(IMP*)&g76_bottomMove,@"v76 VisitBottom.didMove");
-    BHLog(@"[BHChatFix] v77 install end tag=076ALBUMCITY77");
+    BHLog(@"[BHChatFix] v78 install end tag=076ALBUMCITY78");
 }
 
 void BHChatLiveFixInstall(void) {

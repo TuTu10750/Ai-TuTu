@@ -624,7 +624,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
            ] },
         @{ @"name": @"筛选", @"full": @"筛选", @"icon": @"slider.horizontal.3",
            @"items": @[
-               @{ @"key": BHKeyFindTarget, @"short": @"寻找目标" }   // 076ALBUMCITY33
+               @{ @"key": BHKeyFindTarget, @"short": @"痒了？" }   // 076ALBUMCITY33
            ] }
     ];
 }
