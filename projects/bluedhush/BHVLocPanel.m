@@ -3214,6 +3214,9 @@ static void bh_track_set_location(double lat, double lng) {
     if (svc && [svc respondsToSelector:ss]) { @try { ((void(*)(id,SEL,id))objc_msgSend)(svc, ss, nil); } @catch (NSException *e) {} }
 }
 
+static UIViewController *bh_find_vc_of_class(UIViewController *root, Class cls);
+static UIViewController *bh_find_home_vc(void);
+
 static double bh_track_read_host_distance(void) {
     @try {
         UIViewController *home = bh_find_home_vc();
@@ -3265,7 +3268,6 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
         if (!done) { BHLog(@"[BHTrack] probe timeout"); fin(NO, -1, @"timeout"); }
     });
         });
-    });
 }
 
 static UIViewController *bh_find_vc_of_class(UIViewController *root, Class cls) {
