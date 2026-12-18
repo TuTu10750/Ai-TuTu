@@ -425,11 +425,12 @@ static int BH73ScanVisitor(UIView *root, NSString *src){
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
 static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear"); if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); }@catch(__unused NSException *e){} }
+static void BH77FixVisitor(id vc, NSString *src);
 static void (*g73_visLayout)(id,SEL)=NULL;
 static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
     @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
         if(now-last<0.4) return; last=now;
-        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
+        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); BH77FixVisitor(self,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
 
 
 // EXP76 visitor top VIP cards (经常看你16人/互相看过56人, VIP badge may stay) +
@@ -481,6 +482,89 @@ static void (*g76_bottomMove)(id,SEL)=NULL;
 static void cf76_bottomMove(id self,SEL _cmd){ if(g76_bottomMove)g76_bottomMove(self,_cmd);
     @try{ if(BH73VisitorOn()&&((UIView*)self).superview&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).userInteractionEnabled=NO; BH76Log(@"BDVisitBottomView hidden didMove backup"); } }@catch(__unused NSException *e){} }
 
+
+// EXP77 visitor waveform chart + bottom white block (Arue 2026-12-18: "底部还是有个
+// 白块，顶上的访问量波形图没有去除"). Evidence: FLEX WKCompositingView 410x112
+// inside RecentlyVisitorViewController (WKWebView chart between top cards and
+// filter chips); BDVisitBottomView already nil (log 5ddb4bbd init->nil) yet a
+// white block remains at list bottom -> table frame/inset still reserves the
+// bottom area. Fix at layout events only (no periodic sweep): hide+collapse the
+// WKWebView chart container and shrink tableHeaderView by its height so chips/
+// list move up with no gap; stretch visitor/visit tables to superview bottom,
+// zero bottom insets, hide any plain white filler view at the bottom.
+static int g77Log=0;
+static void BH77Log(NSString *w){ if(g77Log++<60) BHLog(@"[BHChatFix] v77 %@",w); }
+static char kBH77Done;
+static BOOL BH77Marked(UIView *v){ return objc_getAssociatedObject(v,&kBH77Done)!=nil; }
+static void BH77Mark(UIView *v){ objc_setAssociatedObject(v,&kBH77Done,@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static void BH77StretchTable(id vc, NSString *key){
+    @try{
+        id t=nil; @try{ t=[vc valueForKey:key]; }@catch(__unused NSException *e){}
+        if(![t isKindOfClass:[UITableView class]]) return;
+        UITableView *tv=(UITableView*)t;
+        UIEdgeInsets ci=tv.contentInset, si=tv.scrollIndicatorInsets;
+        if(ci.bottom>0||si.bottom>0){ ci.bottom=0; si.bottom=0; tv.contentInset=ci; tv.scrollIndicatorInsets=si;
+            BH77Log([NSString stringWithFormat:@"%@ bottom inset -> 0",key]); }
+        UIView *sup=tv.superview; if(!sup) return;
+        CGFloat want=sup.bounds.size.height-tv.frame.origin.y;
+        if(want>tv.frame.size.height+1 && tv.frame.size.height>200){
+            CGRect f=tv.frame; CGFloat old=f.size.height; f.size.height=want; tv.frame=f;
+            for(NSLayoutConstraint *c in sup.constraints){
+                if(c.firstItem==tv && c.firstAttribute==NSLayoutAttributeBottom && c.secondItem==sup) c.constant=0;
+                if(c.firstItem==tv && c.firstAttribute==NSLayoutAttributeHeight && !c.secondItem) c.constant=want;
+            }
+            BH77Log([NSString stringWithFormat:@"%@ frame height %.0f -> %.0f fill bottom",key,old,want]);
+        }
+    }@catch(__unused NSException *e){}
+}
+static void BH77FixVisitor(id vc, NSString *src){
+    if(!vc||!BH73VisitorOn()) return;
+    @try{
+        UIView *root=((UIViewController*)vc).view; if(!root) return;
+        BH77StretchTable(vc,@"visitorTable");
+        BH77StretchTable(vc,@"visitTable");
+        NSMutableArray *stack=[NSMutableArray arrayWithArray:root.subviews];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            NSString *cls=NSStringFromClass([v class]);
+            if([cls containsString:@"WKWebView"] && v.frame.size.width>=300 && v.frame.size.height>=70 && v.frame.size.height<=180){
+                if(!BH77Marked(v)){
+                    BH77Mark(v);
+                    UITableView *tv=nil; UIView *header=nil; UIView *container=v;
+                    for(UIView *a=v.superview;a&&a!=root;a=a.superview){
+                        if([a isKindOfClass:[UITableView class]]){ tv=(UITableView*)a; header=tv.tableHeaderView; break; }
+                        if(a.frame.size.width>=300 && a.frame.size.height<=v.frame.size.height+48) container=a;
+                    }
+                    CGFloat delta=container.frame.size.height;
+                    NSMutableString *chain=[NSMutableString string];
+                    for(UIView *a=v;a&&a!=root;a=a.superview)
+                        [chain appendFormat:@"%@:%.0fx%.0f@%.0f,%.0f ",NSStringFromClass([a class]),a.frame.size.width,a.frame.size.height,a.frame.origin.x,a.frame.origin.y];
+                    container.hidden=YES; container.userInteractionEnabled=NO; BH72Collapse(container);
+                    v.hidden=YES; BH72Collapse(v);
+                    if(header && !BH77Marked(header) && header.frame.size.height>delta){
+                        BH77Mark(header);
+                        CGRect hf=header.frame; CGFloat oldH=hf.size.height; hf.size.height=oldH-delta; header.frame=hf;
+                        if(tv) tv.tableHeaderView=header;
+                        BH77Log([NSString stringWithFormat:@"chart removed src=%@ delta=%.0f header %.0f->%.0f chain=%@",src,delta,oldH,hf.size.height,chain]);
+                    }else{
+                        BH77Log([NSString stringWithFormat:@"chart hidden src=%@ delta=%.0f header=%@ chain=%@",src,delta,header?NSStringFromClass([header class]):@"nil",chain]);
+                    }
+                    [root setNeedsLayout];
+                }
+                continue;
+            }
+            if([v class]==[UIView class] && v.subviews.count==0 && !v.hidden && v.frame.size.width>=400 && v.frame.size.height>=50 && v.frame.size.height<=330){
+                CGRect r=[v convertRect:v.bounds toView:root];
+                if(r.origin.y>root.bounds.size.height-360 && CGRectGetMaxY(r)>=root.bounds.size.height-4){
+                    v.hidden=YES; v.userInteractionEnabled=NO; BH72Collapse(v);
+                    BH77Log([NSString stringWithFormat:@"bottom white filler hidden src=%@ %.0fx%.0f@%.0f,%.0f",src,r.size.width,r.size.height,r.origin.x,r.origin.y]);
+                    continue;
+                }
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+    }@catch(__unused NSException *e){}
+}
+
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     BHLog(@"[BHChatFix] v70 install begin cardsKey=%@ heartKey=%@",BHKeyNoSessionCallCard,BHKeyNoChatHeart);
@@ -529,7 +613,7 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(visitBottom,@"initWithFrame:",@"@@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf76_bottomInit,(IMP*)&g76_bottomInit,@"v76 VisitBottom.initWithFrame");
     BHCFInstallOverride(visitBottom,@"layoutSubviews",@"v@:",(IMP)cf76_bottomLayout,(IMP*)&g76_bottomLayout,@"v76 VisitBottom.layout");
     BHCFInstallOverride(visitBottom,@"didMoveToSuperview",@"v@:",(IMP)cf76_bottomMove,(IMP*)&g76_bottomMove,@"v76 VisitBottom.didMove");
-    BHLog(@"[BHChatFix] v76 install end tag=076ALBUMCITY76");
+    BHLog(@"[BHChatFix] v77 install end tag=076ALBUMCITY77");
 }
 
 void BHChatLiveFixInstall(void) {
