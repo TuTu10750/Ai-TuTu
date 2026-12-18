@@ -33,6 +33,16 @@ static NSString *LCPiPDiagFilePath(void) {
     return path;
 }
 
+// 画中画固定为正方形：边长 = 屏幕短边的 50%（半屏）
+static CGSize LCSquarePiPSize(void) {
+    UIWindow *w = [UIApplication sharedApplication].keyWindow;
+    CGSize s = w.bounds.size;
+    if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
+    CGFloat side = MIN(s.width, s.height) * 0.5;
+    side = MAX(220.0, MIN(side, 560.0));
+    return CGSizeMake(side, side);
+}
+
 static void LCPiPLog(NSString *format, ...) {
     va_list args;
     va_start(args, format);
@@ -363,7 +373,7 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPWindow = window;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
-    videoCallVC.preferredContentSize = size;
+    videoCallVC.preferredContentSize = LCSquarePiPSize();
     videoCallVC.view.backgroundColor = UIColor.systemGray6Color;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
@@ -861,7 +871,7 @@ static PiPManager* sharedInstance = nil;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self.displayingVC = vc;
         self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        self.pipVideoCallViewController.preferredContentSize = vc.view.bounds.size;
+        self.pipVideoCallViewController.preferredContentSize = LCSquarePiPSize();
         if(vc.usesHostingControllerAPI) {
             self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
             self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
@@ -986,7 +996,7 @@ static PiPManager* sharedInstance = nil;
                                 forKeyPath:@"bounds"
                                    options:NSKeyValueObservingOptionNew
                                    context:NULL];
-    self.pipVideoCallViewController.preferredContentSize = self.displayingVC.view.bounds.size;
+    self.pipVideoCallViewController.preferredContentSize = LCSquarePiPSize();
     [self.displayingVC setBackgroundNotificationEnabled:false];
     self.displayingVC.shouldIgnoreSceneUpdates = YES;
 }
@@ -1068,9 +1078,18 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     CGRect rect = [change[@"new"] CGRectValue];
-    CGFloat scale = self.displayingVC.usesHostingControllerAPI ? self.displayingVC.scaleRatio : 1;
-    CGAffineTransform transform1 = CGAffineTransformScale(CGAffineTransformIdentity, rect.size.width / self.displayingVC.contentView.bounds.size.width/scale,rect.size.height /self.displayingVC.contentView.bounds.size.height/scale);
-    self.pipVideoCallContentView.transform = transform1;
+    CGSize content = self.displayingVC.contentView.bounds.size;
+    if (content.width < 2 || content.height < 2) return;
+    // 等比缩放（不拉伸），多余部分留黑边，保证方形窗口里内容比例正常
+    CGFloat scale = MIN(rect.size.width / content.width, rect.size.height / content.height);
+    if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
+    self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
+    if (self.displayingVC.usesHostingControllerAPI) {
+        // anchorPoint 是 (0,0)，用 position 把内容摆到居中
+        CGFloat dx = (rect.size.width - content.width * scale) * 0.5;
+        CGFloat dy = (rect.size.height - content.height * scale) * 0.5;
+        self.pipVideoCallContentView.layer.position = CGPointMake(dx, dy);
+    }
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller setPlaying:(BOOL)playing {}
