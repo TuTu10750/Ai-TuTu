@@ -615,7 +615,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
         // 076ALBUMCITY13：独立「定位」球（点「虚拟」= 开关并在开启时弹设点框）
         @{ @"name": @"定位", @"full": @"虚拟定位", @"icon": @"location.fill",
            @"items": @[
-               @{ @"key": BHKeyVirtualLocation, @"short": @"虚拟" }
+               @{ @"key": BHKeyVirtualLocation, @"short": @"虚拟" },
+               @{ @"key": BHKeyTrackPanel, @"short": @"追踪›" }   // 076ALBUMCITY81：追踪面板入口（定位组第二项）
            ] },
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
            @"items": @[
@@ -1105,6 +1106,13 @@ static CGFloat BHEaseOutBack(CGFloat t) {
         btn.on = now;
         [btn bump];
         BHLog(@"panel: page-ball %@ -> %@ (n=%lu)", btn.shortTitle, now ? @"on" : @"off", (unsigned long)btn.keys.count);
+        return;
+    }
+    // 076ALBUMCITY81：追踪入口只开面板，不作功能开关拨动
+    if ([btn.key isEqualToString:BHKeyTrackPanel]) {
+        BHLog(@"[BHTrack] 入口 funcTapped track -> open panel build=076ALBUMCITY81");
+        [btn bump];
+        BHTrackPanelShow();
         return;
     }
     BOOL now = !BHSwitchEnabled(btn.key);
