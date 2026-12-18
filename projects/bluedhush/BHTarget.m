@@ -1,4 +1,4 @@
-//  BHTarget.m — 076ALBUMCITY64「痒了么？」寻找目标 + 自动点赞（探针版）
+//  BHTarget.m — 076ALBUMCITY65「痒了么？」寻找目标 + 自动点赞（探针版）
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
@@ -286,8 +286,15 @@ static void TGStep(void){
 @end
 
 // EXP62 定版动效：点击涟漪 + 高光左上慢扫右下带波浪；面板不动、纯透明无蓝、不门控减弱动态。
+static CALayer *TGClipLayer(UIView *panel){
+    UIView *clip=[panel viewWithTag:6501];
+    if(!clip){ clip=[[UIView alloc] initWithFrame:panel.bounds]; clip.tag=6501; clip.userInteractionEnabled=NO; clip.backgroundColor=[UIColor clearColor]; clip.layer.cornerRadius=26; clip.layer.cornerCurve=kCACornerCurveContinuous; clip.clipsToBounds=YES; clip.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [panel addSubview:clip]; }
+    [panel bringSubviewToFront:clip];
+    return clip.layer;
+}
 static void TGRippleAt(UIView *host, CGPoint pt){
     if(!host) return;
+    CALayer *clipLayer=TGClipLayer(host);
     for(int i=0;i<2;i++){
         CAShapeLayer *r=[CAShapeLayer layer];
         CGFloat w=(i==0?168:132), h=w*0.72;
@@ -296,7 +303,7 @@ static void TGRippleAt(UIView *host, CGPoint pt){
         r.fillColor=[UIColor clearColor].CGColor;
         r.strokeColor=[UIColor colorWithWhite:(i==0?.25:.45) alpha:(i==0?.50:.34)].CGColor;
         r.lineWidth=(i==0?3.2:2.2); r.shadowColor=[UIColor whiteColor].CGColor; r.shadowOpacity=.9; r.shadowRadius=3; r.shadowOffset=CGSizeMake(0,1); r.opacity=0;
-        [host.layer addSublayer:r];
+        [clipLayer addSublayer:r];
         CAAnimationGroup *g=[CAAnimationGroup animation]; g.duration=1.15; g.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
         CABasicAnimation *sc=[CABasicAnimation animationWithKeyPath:@"transform.scale"]; sc.fromValue=@0.15; sc.toValue=@1.0;
         CAKeyframeAnimation *op=[CAKeyframeAnimation animationWithKeyPath:@"opacity"]; op.values=@[@0.9,@0.55,@0]; op.keyTimes=@[@0,@0.55,@1];
@@ -304,10 +311,11 @@ static void TGRippleAt(UIView *host, CGPoint pt){
         [r addAnimation:g forKey:@"tgRipple"];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [r removeFromSuperlayer]; });
     }
-    BHLog(@"[BHTarget] v64 ripple at={%.0f,%.0f} dur=1150ms reduceMotion=%d gated=0",pt.x,pt.y,UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v65 ripple at={%.0f,%.0f} dur=1150ms reduceMotion=%d gated=0",pt.x,pt.y,UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 static void TGSurfHighlight(UIView *panel){
     if(!panel) return;
+    CALayer *clipLayer=TGClipLayer(panel);
     CGFloat W=panel.bounds.size.width,H=panel.bounds.size.height;
     CALayer *wave=[CALayer layer]; wave.frame=CGRectMake(-W*0.6,-H*0.6,W*1.2,H*1.2); wave.opacity=1;
     // 波浪带：斜向高光渐变（浪身）
@@ -326,7 +334,7 @@ static void TGSurfHighlight(UIView *panel){
         e.transform=CATransform3DMakeRotation(-0.42,0,0,1);
         [wave addSublayer:e];
     }
-    [panel.layer addSublayer:wave];
+    [clipLayer addSublayer:wave];
     CAKeyframeAnimation *pos=[CAKeyframeAnimation animationWithKeyPath:@"position"];
     pos.values=@[[NSValue valueWithCGPoint:CGPointMake(-W*0.55,-H*0.55)],[NSValue valueWithCGPoint:CGPointMake(W*0.58,H*0.64)],[NSValue valueWithCGPoint:CGPointMake(W*1.55,H*1.55)]];
     pos.keyTimes=@[@0,@0.55,@1]; pos.duration=2.6; pos.timingFunction=[CAMediaTimingFunction functionWithControlPoints:.45:.05:.35:1];
@@ -335,21 +343,21 @@ static void TGSurfHighlight(UIView *panel){
     CAAnimationGroup *g=[CAAnimationGroup animation]; g.animations=@[pos,sy]; g.duration=2.6; g.removedOnCompletion=YES;
     [wave addAnimation:g forKey:@"tgSurf"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.7*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [wave removeFromSuperlayer]; });
-    BHLog(@"[BHTarget] v64 surf highlight left-top-to-right-bottom dur=2600ms panelStill=1 blue=0 reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v65 surf highlight left-top-to-right-bottom dur=2600ms panelStill=1 blue=0 reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 @implementation TGCell
 - (instancetype)initWithFrame:(CGRect)f{ if(self=[super initWithFrame:f]){ self.layer.cornerRadius=14; self.layer.cornerCurve=kCACornerCurveContinuous; self.layer.borderWidth=1; self.clipsToBounds=YES;
-    _title=[[UILabel alloc] initWithFrame:CGRectMake(10,6,f.size.width-20,16)]; _title.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]; [self addSubview:_title];
+    _title=[[UILabel alloc] initWithFrame:CGRectMake(10,6,f.size.width-20,16)]; _title.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]; [self addSubview:_title];
     _sub=[[UILabel alloc] initWithFrame:CGRectMake(10,25,f.size.width-20,13)]; _sub.font=[UIFont systemFontOfSize:9.5]; [self addSubview:_sub];
-    _field=[[UITextField alloc] initWithFrame:CGRectMake(10,22,64,18)]; _field.font=[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightBold]; _field.borderStyle=UITextBorderStyleNone; _field.backgroundColor=[UIColor clearColor]; _field.keyboardType=UIKeyboardTypeNumberPad; _field.hidden=YES; [self addSubview:_field];
-    _unit=[UIButton buttonWithType:UIButtonTypeSystem]; _unit.frame=CGRectMake(f.size.width-30,5,22,18); _unit.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightBold]; _unit.hidden=YES; [_unit addTarget:self action:@selector(unitTap) forControlEvents:UIControlEventTouchUpInside]; [self addSubview:_unit];
+    _field=[[UITextField alloc] initWithFrame:CGRectMake(10,22,64,18)]; _field.font=[UIFont monospacedDigitSystemFontOfSize:14.5 weight:UIFontWeightMedium]; _field.borderStyle=UITextBorderStyleNone; _field.backgroundColor=[UIColor clearColor]; _field.keyboardType=UIKeyboardTypeNumberPad; _field.hidden=YES; [self addSubview:_field];
+    _unit=[UIButton buttonWithType:UIButtonTypeSystem]; _unit.frame=CGRectMake(f.size.width-30,5,22,18); _unit.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; _unit.hidden=YES; [_unit addTarget:self action:@selector(unitTap) forControlEvents:UIControlEventTouchUpInside]; [self addSubview:_unit];
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap:)]]; [self style]; } return self; }
-- (void)style{ if(self.on){self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.94]; self.layer.borderColor=[[UIColor colorWithWhite:.55 alpha:.55] CGColor]; self.layer.borderWidth=.7; UIColor *b=[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1]; self.title.textColor=b; self.sub.textColor=[b colorWithAlphaComponent:.6]; self.field.textColor=b; [self.unit setTitleColor:b forState:UIControlStateNormal];} else {self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.34]; self.layer.borderColor=[[UIColor colorWithWhite:.45 alpha:.50] CGColor]; self.layer.borderWidth=.7; self.title.textColor=[UIColor colorWithWhite:.13 alpha:1]; self.sub.textColor=[UIColor colorWithWhite:.34 alpha:1]; self.field.textColor=[UIColor colorWithWhite:.13 alpha:1]; [self.unit setTitleColor:[UIColor colorWithWhite:.2 alpha:1] forState:UIControlStateNormal];} }
+- (void)style{ if(self.on){self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.58]; self.layer.borderColor=[[UIColor colorWithWhite:1 alpha:.75] CGColor]; self.layer.borderWidth=.7; UIColor *b=[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1]; self.title.textColor=b; self.sub.textColor=[b colorWithAlphaComponent:.6]; self.field.textColor=b; [self.unit setTitleColor:b forState:UIControlStateNormal];} else {self.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.20]; self.layer.borderColor=[[UIColor colorWithWhite:1 alpha:.55] CGColor]; self.layer.borderWidth=.7; self.title.textColor=[UIColor colorWithWhite:.13 alpha:1]; self.sub.textColor=[UIColor colorWithWhite:.34 alpha:1]; self.field.textColor=[UIColor colorWithWhite:.13 alpha:1]; [self.unit setTitleColor:[UIColor colorWithWhite:.2 alpha:1] forState:UIControlStateNormal];} }
 - (void)tap:(UITapGestureRecognizer*)g{ CGPoint pt=[g locationInView:self]; UIView *panel=self.superview; CGPoint pp=[g locationInView:panel]; TGRippleAt(panel,pp); dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.28*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGSurfHighlight(panel); });
- if((!self.field.hidden&&CGRectContainsPoint(CGRectInset(self.field.frame,-6,-6),pt))||(!self.unit.hidden&&CGRectContainsPoint(CGRectInset(self.unit.frame,-6,-6),pt))){ BHLog(@"[BHTarget] v64 card tap on field/unit ripple only, toggle ignored"); return; }
- if(self.isToggle){ self.on=!self.on; [self style]; if(self.onToggle)self.onToggle(self.on); BHLog(@"[BHTarget] v64 card toggle on=%d",self.on?1:0); } }
+ if((!self.field.hidden&&CGRectContainsPoint(CGRectInset(self.field.frame,-6,-6),pt))||(!self.unit.hidden&&CGRectContainsPoint(CGRectInset(self.unit.frame,-6,-6),pt))){ BHLog(@"[BHTarget] v65 card tap on field/unit ripple only, toggle ignored"); return; }
+ if(self.isToggle){ self.on=!self.on; [self style]; if(self.onToggle)self.onToggle(self.on); BHLog(@"[BHTarget] v65 card toggle on=%d",self.on?1:0); } }
 - (void)unitTap{ if(self.onUnit)self.onUnit(); }
-- (void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesBegan:t withEvent:e]; self.alpha=.72; BHLog(@"[BHTarget] v64 press card begin still=1"); }
+- (void)touchesBegan:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesBegan:t withEvent:e]; self.alpha=.72; BHLog(@"[BHTarget] v65 press card begin still=1"); }
 - (void)touchesEnded:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesEnded:t withEvent:e]; self.alpha=1; self.transform=CGAffineTransformIdentity; }
 - (void)touchesCancelled:(NSSet*)t withEvent:(UIEvent*)e{ [super touchesCancelled:t withEvent:e]; self.alpha=1; self.transform=CGAffineTransformIdentity; }
 - (void)addSweepVisible{ CAGradientLayer *g=[CAGradientLayer layer]; g.frame=CGRectMake(0,0,self.bounds.size.width,self.bounds.size.height); g.colors=@[(id)[UIColor colorWithWhite:1 alpha:0].CGColor,(id)[UIColor colorWithWhite:1 alpha:.55].CGColor,(id)[UIColor colorWithWhite:1 alpha:0].CGColor]; g.startPoint=CGPointMake(0,0); g.endPoint=CGPointMake(1,1); [self.layer addSublayer:g]; CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"position.x"]; a.fromValue=@(-self.bounds.size.width); a.toValue=@(self.bounds.size.width*2); a.duration=.45; [g addAnimation:a forKey:@"sweep"]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [g removeFromSuperlayer]; }); }
@@ -388,30 +396,42 @@ void BHTargetPanelShow(void){
     gOverlay=[[UIView alloc] initWithFrame:b]; gOverlay.backgroundColor=[UIColor clearColor]; gOverlay.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [host addSubview:gOverlay];
     CGFloat W=278,H=334,x=(b.size.width-W)/2,y=(b.size.height-H)/2-24; if(y<70)y=70;
     gPanel=[[UIView alloc] initWithFrame:CGRectMake(x,y,W,H)]; gPanel.layer.cornerRadius=26; gPanel.layer.cornerCurve=kCACornerCurveContinuous; gPanel.clipsToBounds=NO; gPanel.backgroundColor=[UIColor clearColor]; gPanel.layer.shadowColor=[UIColor blackColor].CGColor; gPanel.layer.shadowOpacity=.30; gPanel.layer.shadowOffset=CGSizeMake(0,14); gPanel.layer.shadowRadius=30; [gOverlay addSubview:gPanel];
-    @try{ UIBlurEffect *be=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialLight]; UIVisualEffectView *bl=[UIVisualEffectView.alloc initWithEffect:be]; bl.frame=gPanel.bounds; bl.alpha=.95; UIView *tint=[[UIView alloc] initWithFrame:bl.contentView.bounds]; tint.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.30]; tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [bl.contentView addSubview:tint]; bl.userInteractionEnabled=NO; bl.layer.cornerRadius=26; bl.layer.cornerCurve=kCACornerCurveContinuous; bl.clipsToBounds=YES; bl.layer.borderWidth=.8; bl.layer.borderColor=[[UIColor colorWithWhite:.5 alpha:.55] CGColor]; bl.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [gPanel addSubview:bl]; }@catch(NSException*e){}
+    @try{ UIVisualEffect *eff=nil; Class ge=NSClassFromString(@"UIGlassEffect"); NSString *mat=@"thickLight";
+      if(ge && [ge respondsToSelector:NSSelectorFromString(@"effectWithStyle:")]){ eff=((id(*)(id,SEL,NSInteger))objc_msgSend)(ge,NSSelectorFromString(@"effectWithStyle:"),0); mat=@"UIGlassEffect"; }
+      if(!eff) eff=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialLight];
+      UIVisualEffectView *bl=[UIVisualEffectView.alloc initWithEffect:eff]; bl.frame=gPanel.bounds; bl.alpha=1;
+      UIView *tint=[[UIView alloc] initWithFrame:bl.contentView.bounds]; tint.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.16]; tint.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [bl.contentView addSubview:tint];
+      bl.userInteractionEnabled=NO; bl.layer.cornerRadius=26; bl.layer.cornerCurve=kCACornerCurveContinuous; bl.clipsToBounds=YES; bl.layer.borderWidth=.6; bl.layer.borderColor=[[UIColor colorWithWhite:1 alpha:.65] CGColor]; bl.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; [gPanel addSubview:bl];
+      BHLog(@"[BHTarget] v65 panel material=%@ glassClass=%d",mat,ge?1:0);
+    }@catch(NSException*e){ BHLog(@"[BHTarget] v65 panel material exception %@",e.name); }
+    // 液态反射：顶部反射带 + 左上 rim 光（裁剪在面板圆角内）
+    { UIView *refl=[[UIView alloc] initWithFrame:gPanel.bounds]; refl.userInteractionEnabled=NO; refl.layer.cornerRadius=26; refl.layer.cornerCurve=kCACornerCurveContinuous; refl.clipsToBounds=YES; [gPanel addSubview:refl];
+      CAGradientLayer *rg=[CAGradientLayer layer]; rg.frame=CGRectMake(0,0,W,H*0.42); rg.colors=@[(id)[UIColor colorWithWhite:1 alpha:.38].CGColor,(id)[UIColor colorWithWhite:1 alpha:.10].CGColor,(id)[UIColor colorWithWhite:1 alpha:0].CGColor]; rg.locations=@[@0,@.55,@1]; [refl.layer addSublayer:rg];
+      CAShapeLayer *rim=[CAShapeLayer layer]; rim.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(gPanel.bounds,.6,.6) cornerRadius:25.4].CGPath; rim.fillColor=[UIColor clearColor].CGColor; rim.strokeColor=[UIColor colorWithWhite:1 alpha:.55].CGColor; rim.lineWidth=1.1; [refl.layer addSublayer:rim];
+      CAShapeLayer *rim2=[CAShapeLayer layer]; rim2.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(gPanel.bounds,1.6,1.6) cornerRadius:24.4].CGPath; rim2.fillColor=[UIColor clearColor].CGColor; rim2.strokeColor=[UIColor colorWithWhite:.35 alpha:.18].CGColor; rim2.lineWidth=.7; [refl.layer addSublayer:rim2]; }
     CAGradientLayer *gr=[CAGradientLayer layer]; gr.frame=gPanel.bounds; gr.colors=@[(id)[UIColor colorWithWhite:1 alpha:.20].CGColor,(id)[UIColor colorWithWhite:1 alpha:.06].CGColor,(id)[UIColor colorWithWhite:1 alpha:.14].CGColor]; gr.locations=@[@0,@.45,@1]; gr.startPoint=CGPointMake(0,0); gr.endPoint=CGPointMake(1,1); [gPanel.layer addSublayer:gr];
-    UILabel *ti=[[UILabel alloc] initWithFrame:CGRectMake(0,10,W,20)]; ti.text=@"痒了么？"; ti.font=[UIFont systemFontOfSize:15 weight:UIFontWeightHeavy]; ti.textColor=[UIColor colorWithWhite:.1 alpha:1]; ti.textAlignment=NSTextAlignmentCenter; ti.layer.shadowColor=[UIColor whiteColor].CGColor; ti.layer.shadowOpacity=.35; ti.layer.shadowRadius=4; [gPanel addSubview:ti];
+    UILabel *ti=[[UILabel alloc] initWithFrame:CGRectMake(0,10,W,20)]; ti.text=@"痒了么？"; ti.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium]; ti.textColor=[UIColor colorWithWhite:.1 alpha:1]; ti.textAlignment=NSTextAlignmentCenter; ti.layer.shadowColor=[UIColor whiteColor].CGColor; ti.layer.shadowOpacity=.35; ti.layer.shadowRadius=4; [gPanel addSubview:ti];
     NSArray *titles=@[@"人数上限",@"间隔毫秒",@"跳过已访",@"跳过 🚫",@"跳过手动访",@"静默运行",@"跳过影子人",@"仅在线"],*subs=@[@"",@"",@"该时段内已访 0人",@"标记的人 · 0人",@"手动访问过 · 0人",@"关则每100人弹窗",@"分身定位",@"内上线过才访问"];
     BOOL onf[8]={YES,YES,TGB(kSkipVisitedOn,YES),YES,TGB(kSkipManual,NO),TGB(kSilent,YES),TGB(kSkipShadowOn,NO),TGB(kOnlineOn,NO)};
     NSInteger vals[8]={TGI(kLimit,100000),TGI(kInterval,1500),TGI(kSkipVal,24),0,0,0,0,TGI(kOnlineVal,30)};
     CGFloat gx=20,gy=40,cw=112,ch=44,gapX=14,gapY=7;
     for(int i=0;i<8;i++){ int col=i%2,row=i/2; TGCell *c=[[TGCell alloc] initWithFrame:CGRectMake(gx+col*(cw+gapX),gy+row*(ch+gapY),cw,ch)]; c.title.text=titles[i]; c.sub.text=subs[i]; c.on=onf[i];
         BOOL has=(i==0||i==1||i==2||i==7); c.isToggle=!has; if(has){ c.field.hidden=NO; c.field.text=[NSString stringWithFormat:@"%ld",(long)vals[i]]; c.unit.hidden=(i==0||i==1);
-            if(i==2){ TGCell *wc=c; c.field.frame=CGRectMake(52,5,30,18); c.field.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightBold]; c.field.textAlignment=NSTextAlignmentRight; c.unit.frame=CGRectMake(84,5,22,18); [c.unit setTitle:TGSkipUnits()[TGI(kSkipUnit,1)] forState:UIControlStateNormal]; c.onUnit=^{ NSInteger u=(TGI(kSkipUnit,1)+1)%3; TGSI(kSkipUnit,u); UIButton *ub=wc.unit; [ub setTitle:TGSkipUnits()[u] forState:UIControlStateNormal]; TGCounts(); }; c.onToggle=^(BOOL o){TGSI(kSkipVisitedOn,o?1:0);}; c.isToggle=YES; }
-            if(i==7){ TGCell *wc7=c; c.field.frame=CGRectMake(52,5,30,18); c.field.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightBold]; c.field.textAlignment=NSTextAlignmentRight; c.unit.frame=CGRectMake(84,5,22,18); [c.unit setTitle:TGSkipUnits()[TGI(kOnlineUnit,0)] forState:UIControlStateNormal]; c.onUnit=^{ NSInteger u=(TGI(kOnlineUnit,0)+1)%3; TGSI(kOnlineUnit,u); UIButton *ub=wc7.unit; [ub setTitle:TGSkipUnits()[u] forState:UIControlStateNormal]; }; c.onToggle=^(BOOL o){TGSI(kOnlineOn,o?1:0);}; c.isToggle=YES; }
+            if(i==2){ TGCell *wc=c; c.field.frame=CGRectMake(52,5,30,18); c.field.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium]; c.field.textAlignment=NSTextAlignmentRight; c.unit.frame=CGRectMake(84,5,22,18); [c.unit setTitle:TGSkipUnits()[TGI(kSkipUnit,1)] forState:UIControlStateNormal]; c.onUnit=^{ NSInteger u=(TGI(kSkipUnit,1)+1)%3; TGSI(kSkipUnit,u); UIButton *ub=wc.unit; [ub setTitle:TGSkipUnits()[u] forState:UIControlStateNormal]; TGCounts(); }; c.onToggle=^(BOOL o){TGSI(kSkipVisitedOn,o?1:0);}; c.isToggle=YES; }
+            if(i==7){ TGCell *wc7=c; c.field.frame=CGRectMake(52,5,30,18); c.field.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium]; c.field.textAlignment=NSTextAlignmentRight; c.unit.frame=CGRectMake(84,5,22,18); [c.unit setTitle:TGSkipUnits()[TGI(kOnlineUnit,0)] forState:UIControlStateNormal]; c.onUnit=^{ NSInteger u=(TGI(kOnlineUnit,0)+1)%3; TGSI(kOnlineUnit,u); UIButton *ub=wc7.unit; [ub setTitle:TGSkipUnits()[u] forState:UIControlStateNormal]; }; c.onToggle=^(BOOL o){TGSI(kOnlineOn,o?1:0);}; c.isToggle=YES; }
         } else if(i==3){ UILongPressGestureRecognizer *lp=[[UILongPressGestureRecognizer alloc] initWithTarget:nil action:nil]; (void)lp; }
         if(i==4)c.onToggle=^(BOOL o){TGSI(kSkipManual,o?1:0);}; if(i==5)c.onToggle=^(BOOL o){TGSI(kSilent,o?1:0);}; if(i==6)c.onToggle=^(BOOL o){TGSI(kSkipShadowOn,o?1:0);};
         c.sub.hidden=(i==0||i==1); [gPanel addSubview:c]; gCell[i]=c; if(i==2)gSubVisited=c.sub; if(i==4)gSubManual=c.sub; if(i==3){gSubSkip=c.sub; [c addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(skipLP)]];}
     }
-    gLike=[[TGCell alloc] initWithFrame:CGRectMake(gx,gy+4*(ch+gapY)+0,W-2*gx,38)]; gLike.title.text=@"自动点赞"; gLike.on=TGB(kLikeOn,YES); gLike.isToggle=YES; gLike.sub.text=@"已点赞 0 · 冷却中 0"; gLike.title.frame=CGRectMake(10,10,56,18); gLike.sub.frame=CGRectMake(132,11,96,16); gLike.sub.textAlignment=NSTextAlignmentRight; gLike.sub.font=[UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightRegular]; gLike.field.hidden=NO; gLike.field.frame=CGRectMake(68,9,26,18); gLike.field.font=[UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightBold]; gLike.field.textAlignment=NSTextAlignmentCenter; gLike.field.text=[NSString stringWithFormat:@"%ld",(long)TGI(kLikeVal,1)]; gLike.unit.hidden=NO; gLike.unit.frame=CGRectMake(96,9,24,18); [gLike.unit setTitle:TGLikeUnits()[TGI(kLikeUnit,1)] forState:UIControlStateNormal]; gLike.onUnit=^{ NSInteger u=(TGI(kLikeUnit,1)+1)%2; TGSI(kLikeUnit,u); [gLike.unit setTitle:TGLikeUnits()[u] forState:UIControlStateNormal]; }; gLike.onToggle=^(BOOL o){TGSI(kLikeOn,o?1:0);}; [gPanel addSubview:gLike]; BHLog(@"[BHTarget] v60 like card frozen=0 unit=%ld interaction=enabled",(long)TGI(kLikeUnit,1)); gSubLike=gLike.sub;
+    gLike=[[TGCell alloc] initWithFrame:CGRectMake(gx,gy+4*(ch+gapY)+0,W-2*gx,38)]; gLike.title.text=@"自动点赞"; gLike.on=TGB(kLikeOn,YES); gLike.isToggle=YES; gLike.sub.text=@"已点赞 0 · 冷却中 0"; gLike.title.frame=CGRectMake(10,10,56,18); gLike.sub.frame=CGRectMake(132,11,96,16); gLike.sub.textAlignment=NSTextAlignmentRight; gLike.sub.font=[UIFont monospacedDigitSystemFontOfSize:10 weight:UIFontWeightRegular]; gLike.field.hidden=NO; gLike.field.frame=CGRectMake(68,9,26,18); gLike.field.font=[UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightMedium]; gLike.field.textAlignment=NSTextAlignmentCenter; gLike.field.text=[NSString stringWithFormat:@"%ld",(long)TGI(kLikeVal,1)]; gLike.unit.hidden=NO; gLike.unit.frame=CGRectMake(96,9,24,18); [gLike.unit setTitle:TGLikeUnits()[TGI(kLikeUnit,1)] forState:UIControlStateNormal]; gLike.onUnit=^{ NSInteger u=(TGI(kLikeUnit,1)+1)%2; TGSI(kLikeUnit,u); [gLike.unit setTitle:TGLikeUnits()[u] forState:UIControlStateNormal]; }; gLike.onToggle=^(BOOL o){TGSI(kLikeOn,o?1:0);}; [gPanel addSubview:gLike]; BHLog(@"[BHTarget] v60 like card frozen=0 unit=%ld interaction=enabled",(long)TGI(kLikeUnit,1)); gSubLike=gLike.sub;
     UIButton *cancel=[UIButton buttonWithType:UIButtonTypeSystem]; cancel.frame=CGRectMake(gx,290,(W-2*gx-8)/2,32); [cancel setTitle:@"取消" forState:UIControlStateNormal];  [cancel setTitleColor:[UIColor colorWithWhite:.16 alpha:1] forState:UIControlStateNormal]; cancel.titleLabel.font=[UIFont systemFontOfSize:13]; cancel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.46]; cancel.layer.cornerRadius=17; cancel.layer.borderWidth=1; cancel.layer.borderColor=[[UIColor colorWithWhite:.45 alpha:.42] CGColor]; [cancel addTarget:gOverlay action:@selector(tgCancel) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:cancel];
-    UIButton *go=[UIButton buttonWithType:UIButtonTypeSystem]; go.frame=CGRectMake(gx+(W-2*gx-8)/2+8,290,(W-2*gx-8)/2,32); [go setTitle:@"开始" forState:UIControlStateNormal]; [go setTitleColor:[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1] forState:UIControlStateNormal]; go.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold]; go.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.92]; go.layer.cornerRadius=17; [go addTarget:gOverlay action:@selector(tgStart) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:go];
-    TGCounts(); gPanel.transform=CGAffineTransformMakeScale(.86,.86); gPanel.alpha=0; [UIView animateWithDuration:.55 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.5 options:UIViewAnimationOptionCurveEaseOut animations:^{ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; } completion:nil];
-    BHLog(@"[BHTarget] v64 panel open frame={%.0f,%.0f,%.0f,%.0f} material=thickLight+white0.30+shadow0.30 grid=112x44 baseline=unified darkText=1 grad=0.20/0.06/0.14",x,y,W,H);
+    UIButton *go=[UIButton buttonWithType:UIButtonTypeSystem]; go.frame=CGRectMake(gx+(W-2*gx-8)/2+8,290,(W-2*gx-8)/2,32); [go setTitle:@"开始" forState:UIControlStateNormal]; [go setTitleColor:[UIColor colorWithRed:.04 green:.24 blue:.6 alpha:1] forState:UIControlStateNormal]; go.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]; go.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.92]; go.layer.cornerRadius=17; [go addTarget:gOverlay action:@selector(tgStart) forControlEvents:UIControlEventTouchUpInside]; [gPanel addSubview:go];
+    (void)TGClipLayer(gPanel); TGCounts(); gPanel.transform=CGAffineTransformMakeScale(.86,.86); gPanel.alpha=0; [UIView animateWithDuration:.55 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:.5 options:UIViewAnimationOptionCurveEaseOut animations:^{ gPanel.transform=CGAffineTransformIdentity; gPanel.alpha=1; } completion:nil];
+    BHLog(@"[BHTarget] v65 panel open frame={%.0f,%.0f,%.0f,%.0f} material=thickLight+white0.30+shadow0.30 grid=112x44 baseline=unified darkText=1 grad=0.20/0.06/0.14",x,y,W,H);
     BHLog(@"[BHTarget] v48 panel fx open dur=550ms");
     TGRippleAt(gPanel,CGPointMake(W/2,18));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.32*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ TGSurfHighlight(gPanel); });
-    BHLog(@"[BHTarget] v64 panel final exp69 278x334 ripple+surf reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
+    BHLog(@"[BHTarget] v65 panel final exp69 278x334 ripple+surf reduceMotion=%d gated=0",UIAccessibilityIsReduceMotionEnabled()?1:0);
 }
 
 // TGCell 长按管理 / overlay 动作
@@ -547,7 +567,7 @@ static void TGExceptionHandler(NSException *e){ @try{ BHLog(@"[BHTarget] v49 cra
 static char gTGLogPath[1024]={0};
 static void TGSignalHandler(int sig){ int fd=gTGLogPath[0]?open(gTGLogPath,O_WRONLY|O_CREAT|O_APPEND,0644):-1; if(fd>=0){ char b[64]; int n=snprintf(b,sizeof b,"[BHTarget] v49 crash signal=%d\n",sig); write(fd,b,n); void *bt[32]; int c=backtrace(bt,32); backtrace_symbols_fd(bt,c,fd); fsync(fd); close(fd);} signal(sig,SIG_DFL); raise(sig); }
 void BHTargetInstall(void){
-    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY64");
+    if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY65");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
     TGProbe("BDNearbyBViewController","viewDidAppear:",NO); TGProbe("BDNearbyDataAdapter","setListArray:",NO); TGProbe("URPNearbyFeedService","handleUrl:params:otherInfo:sender:callback:",NO); TGProbe("UserHTTPRequest","getUserInformationWithUID:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:offset:batchSize:excludeId:scrollType:source:condition:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserDataWithSortType:style:offset:batchSize:excludeId:scrollType:source:condition:selectedLat:selectedLon:req_id:success:failure:",NO); TGProbe("UserHTTPRequest","ng_getUserParametersBySorttype:offset:batchSize:excludeId:scrollType:source:condition:special:selectedLat:selectedLon:req_id:",YES); TGProbe("BDNearbyListTableViewCell","setUser:",NO); TGProbe("BDNearbyDataAdapter","insertNewUerListWithModel:sortType:hasMore:",NO);
     TGProbe("BDDynamicHttpRequest","markLikedForDynamicWithID:type:isFromCircle:img_id:success:failure:",NO);
