@@ -1746,6 +1746,24 @@ NSDictionary *BHTargetProbeTemplate(void){
     d[@"captured"]=@(gTplCaptured);
     return d;
 }
+
+static IMP origSetHeader=NULL, origSetAllHeaders=NULL;
+static id TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
+    @try{
+        if([field isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]]){
+            if(!gHTTPHeaders) gHTTPHeaders=[NSMutableDictionary dictionary];
+            [(NSMutableDictionary*)gHTTPHeaders setObject:v forKey:field];
+            if([field isEqualToString:@"Authorization"]||[field isEqualToString:@"__uid"]) BHLog(@"[BHTarget] v103 header %@ len=%lu",field,(unsigned long)v.length);
+        }
+    }@catch(NSException *e){}
+    if(origSetHeader) return ((id(*)(id,SEL,NSString*,NSString*))origSetHeader)(self,_cmd,v,field);
+    return nil;
+}
+static id TGSetAllHeaders(id self,SEL _cmd,NSDictionary *h){
+    @try{ if([h isKindOfClass:[NSDictionary class]] && h.count){ gHTTPHeaders=[h copy]; BHLog(@"[BHTarget] v103 headers all n=%lu",(unsigned long)h.count);} }@catch(NSException *e){}
+    if(origSetAllHeaders) return ((id(*)(id,SEL,NSDictionary*))origSetAllHeaders)(self,_cmd,h);
+    return nil;
+}
 static IMP origDataTask=NULL;
 static id TGDataTask(id self,SEL _cmd,NSURLRequest *req,id handler){
     @try {
@@ -1774,6 +1792,7 @@ BOOL BHFindTargetHasUser(NSString *uidString){
 }
 
 void BHTargetInstall(void){
+    if(!origSetHeader){ Class rc=objc_getClass("NSMutableURLRequest"); SEL s1=NSSelectorFromString(@"setValue:forHTTPHeaderField:"); Method m1=rc?class_getInstanceMethod(rc,s1):NULL; if(m1){ origSetHeader=(IMP)method_setImplementation(m1,(IMP)TGSetHeader); BHLog(@"[BHTarget] v103 hook setHeader ok=1"); } SEL s2=NSSelectorFromString(@"setAllHTTPHeaderFields:"); Method m2=rc?class_getInstanceMethod(rc,s2):NULL; if(m2){ origSetAllHeaders=(IMP)method_setImplementation(m2,(IMP)TGSetAllHeaders); BHLog(@"[BHTarget] v103 hook setAllHeaders ok=1"); } }
     if(!origDataTask){ Class sc=objc_getClass("NSURLSession"); SEL ds=NSSelectorFromString(@"dataTaskWithRequest:completionHandler:"); Method dm=sc?class_getInstanceMethod(sc,ds):NULL; if(dm){ origDataTask=(IMP)method_setImplementation(dm,(IMP)TGDataTask); BHLog(@"[BHTarget] v97 hook dataTask ok=1"); } }
     if(gInstalled)return; gInstalled=YES; NSSetUncaughtExceptionHandler(&TGExceptionHandler); signal(SIGSEGV,TGSignalHandler); signal(SIGABRT,TGSignalHandler); signal(SIGBUS,TGSignalHandler); BHLog(@"[BHTarget] v52 install build=076ALBUMCITY77");
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{kLimit:@100000,kInterval:@1500,kSkipVal:@24,kSkipUnit:@1,kSkipManual:@NO,kSilent:@YES,kOnlineVal:@30,kOnlineUnit:@0,kLikeOn:@YES,kLikeVal:@1,kLikeUnit:@1,kSkipList:@[],kVisitedAuto:@{},kVisitedManual:@{},kLikeTimes:@{},kSkipVisitedOn:@YES,kSkipShadowOn:@NO,kOnlineOn:@NO}];
