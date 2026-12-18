@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY100 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY101 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY100");
-    BHLog(@"[BHTrack] build=076ALBUMCITY100");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY101");
+    BHLog(@"[BHTrack] build=076ALBUMCITY101");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY100");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY101");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY100 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY101 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3451,6 +3451,48 @@ static double bh_track_uid_coord(id obj, NSString *uidStr, BOOL wantLat, int dep
     return -999;
 }
 
+
+static double bh_track_sub_coord(id obj, BOOL wantLat, int depth) {
+    if(!obj||depth>6) return -999;
+    @try{
+        if([obj isKindOfClass:[NSDictionary class]]){
+            NSDictionary *d=obj;
+            for(NSString *k in (wantLat?@[@"lat",@"latitude"]:@[@"lng",@"lon",@"longitude"])){
+                id v=d[k]; if([v respondsToSelector:@selector(doubleValue)]) return [v doubleValue];
+            }
+            for(id v in d.allValues){ double x=bh_track_sub_coord(v,wantLat,depth+1); if(x!=-999) return x; }
+        } else if([obj isKindOfClass:[NSArray class]]){
+            for(id v in (NSArray*)obj){ double x=bh_track_sub_coord(v,wantLat,depth+1); if(x!=-999) return x; }
+        } else {
+            for(NSString *k in (wantLat?@[@"lat",@"latitude"]:@[@"lng",@"lon",@"longitude"])){
+                if([obj respondsToSelector:NSSelectorFromString(k)]){ id v=[obj valueForKey:k]; if([v respondsToSelector:@selector(doubleValue)]) return [v doubleValue]; }
+            }
+        }
+    }@catch(NSException *e){}
+    return -999;
+}
+static void bh_track_uid_subtree_coord(id obj, NSString *uidStr, double *la, double *ln, int depth) {
+    if(!obj||depth>7||(*la!=-999&&*ln!=-999)) return;
+    @try{
+        if([obj isKindOfClass:[NSDictionary class]]){
+            NSDictionary *d=obj; id u=nil;
+            for(NSString *k in @[@"target_uid",@"uid",@"user_id",@"id"]){ if(d[k]){u=d[k];break;} }
+            if(u && [[u description] isEqualToString:uidStr]){
+                double a=bh_track_sub_coord(d,YES,0), b=bh_track_sub_coord(d,NO,0);
+                if(a!=-999&&b!=-999){ *la=a; *ln=b; return; }
+            }
+            for(id v in d.allValues) bh_track_uid_subtree_coord(v,uidStr,la,ln,depth+1);
+        } else if([obj isKindOfClass:[NSArray class]]){
+            for(id v in (NSArray*)obj) bh_track_uid_subtree_coord(v,uidStr,la,ln,depth+1);
+        } else {
+            id u=nil; for(NSString *k in @[@"target_uid",@"uid",@"user_id"]){ if([obj respondsToSelector:NSSelectorFromString(k)]){u=[obj valueForKey:k]; if(u)break;} }
+            if(u && [[u description] isEqualToString:uidStr]){
+                double a=bh_track_sub_coord(obj,YES,0), b=bh_track_sub_coord(obj,NO,0);
+                if(a!=-999&&b!=-999){ *la=a; *ln=b; return; }
+            }
+        }
+    }@catch(NSException *e){}
+}
 static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, double lng), NSTimeInterval timeout) {
     Class ucls=objc_getClass("UserHTTPRequest");
     id req=ucls&&[ucls respondsToSelector:@selector(sharedInstance)]?((id(*)(id,SEL))objc_msgSend)(ucls,@selector(sharedInstance)):nil;
@@ -3471,7 +3513,7 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
                 NSDictionary *params=@{@"is_info":@"1"};
                 @try {
                     ((void(*)(id,SEL,id,id,id,id))objc_msgSend)(req,genSel,@"https://social.irisgw.cn/users/private/fold_list",params,^(id list){
-                        double la=bh_track_uid_coord(list,uid,YES,0), ln=bh_track_uid_coord(list,uid,NO,0);
+                        double la=-999, ln=-999; bh_track_uid_subtree_coord(list,uid,&la,&ln,0);
                         BHLog(@"[BHTrack] fold url lat=%.6f lng=%.6f",la,ln);
                         if([req respondsToSelector:delSel]) { ((void(*)(id,SEL,id,id,id))objc_msgSend)(req,delSel,uid,nil,nil); }
                         if(la!=-999&&ln!=-999) fin(YES,la,ln); else fin(NO,0,0);
@@ -3480,7 +3522,7 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
                 } @catch(NSException *e){ BHLog(@"[BHTrack] fold url err=%@",e.reason); }
             }
             ((void(*)(id,SEL,id,int64_t,id,id))objc_msgSend)(req,listSel,myUid,(int64_t)1,^(id list){
-                double la=bh_track_uid_coord(list,uid,YES,0), ln=bh_track_uid_coord(list,uid,NO,0);
+                double la=-999, ln=-999; bh_track_uid_subtree_coord(list,uid,&la,&ln,0);
                 BHLog(@"[BHTrack] fold list lat=%.6f lng=%.6f",la,ln);
                 if([req respondsToSelector:delSel]) { ((void(*)(id,SEL,id,id,id))objc_msgSend)(req,delSel,uid,nil,nil); }
                 if(la!=-999&&ln!=-999) fin(YES,la,ln); else fin(NO,0,0);
@@ -3498,7 +3540,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
     BHVLocGetTarget(&lat0, &lng0);
     double origLat = lat0, origLng = lng0;
     BHLog(@"[BHTrack] solve start mode=%ld uidLen=%lu startDist=%.2f", (long)mode, (unsigned long)uid.length, startDist);
-    BOOL foldOn = [[NSUserDefaults standardUserDefaults] boolForKey:@"BHTrackFoldCoord"];
+    BOOL foldOn = YES; // 076ALBUMCITY101：原版 fold 开关 ON，且 fold 是唯一实证精确通道，先走 fold
     if (foldOn) {
         bh_track_fold_try(uid, ^(BOOL ok, double fla, double fln) {
             if (myToken != gTrackToken) return;
@@ -3897,7 +3939,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY100", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY101", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4382,7 +4424,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY100");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY101");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4402,7 +4444,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY100");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY101");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
