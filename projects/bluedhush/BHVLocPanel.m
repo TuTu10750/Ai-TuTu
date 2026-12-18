@@ -26,6 +26,7 @@
 #import <CoreLocation/CoreLocation.h>
 #import <QuartzCore/QuartzCore.h>
 #import "BHVLocPanel.h"
+#import "BHVirtualLocation.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 
@@ -3253,7 +3254,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
             double eLat = lat0, eLng = lng0 + dlng;
             double nLat = lat0 + dlat, nLng = lng0;
             double sLat = lat0 - dlat, sLng = lng0;
-            NSInteger probes = 1;
+            __block NSInteger probes = 1;
             bh_track_probe(uid, eLat, eLng, ^(BOOL ok1, double r1, NSString *e1) {
                 if (!ok1) { stepFinish(NO,0,0,0,0,probes,e1); return; }
                 probes++;
