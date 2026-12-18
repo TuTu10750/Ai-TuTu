@@ -3282,7 +3282,6 @@ static void bh_track_probe(NSString *uid, double lat, double lng, void (^cb)(BOO
     void (^finP)(BOOL,double,NSString*) = ^(BOOL ok, double d, NSString *e) {
         if (doneP) return; doneP = YES; cb(ok, d, e);
     };
-    UIViewController *sub = bh_find_nearby_subpage();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         double ld0 = BHFindTargetDistanceForUID(uid);
         if (ld0 >= 0) { BHLog(@"[BHTrack] probe list ok uidLen=%lu dist=%.3f", (unsigned long)uid.length, ld0); finP(YES, ld0, nil); return; }
