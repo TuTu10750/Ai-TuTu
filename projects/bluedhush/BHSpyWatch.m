@@ -114,7 +114,7 @@ static NSArray *SWAlbumURLs(id user){
     // EXP142: model carries album array (_listSuper_call_album=arr1 in
     // 21:50 dump); original NearbyAlbum silent-fetch入库+visible refresh.
     // Prefer model data over host fetch (fetch恒空 page0/1, urls=0).
-    for(NSString *k in @[@"_listSuper_call_album",@"listSuper_call_album",@"_album",@"album",@"_photos",@"photos"]){
+    for(NSString *k in @[@"personal_card_album",@"_personal_card_album",@"super_call_album",@"_super_call_album",@"listSuper_call_album",@"_listSuper_call_album",@"pics"]){
         @try{ id v=[user valueForKey:k];
             if([v isKindOfClass:[NSArray class]]&&[(NSArray*)v count]){
                 id e0=[(NSArray*)v firstObject];
@@ -1134,9 +1134,9 @@ static void __attribute__((unused)) SWReloadNearby(void){
         if([v isKindOfClass:[UITableView class]]) [(UITableView*)v reloadData];
         [stack addObjectsFromArray:v.subviews]; }
 }
-static void SWFetchAlbumPage(long long uid,int page);
-static void SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
-static void SWFetchAlbumPage(long long uid,int page){
+static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
+static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
+static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)) return;
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
@@ -1347,15 +1347,15 @@ static void SWDecorateCellInner(UIView *cell,id user){
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
         NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
-            urls=SWAlbumURLs(user); if(!urls.count) SWFetchAlbum(uid); }
+            urls=SWAlbumURLs(user); } // EXP143 orig: model/sniff data only, no per-cell fetch
         if(urls.count){
-            CGFloat stripH=40, y=cell.bounds.size.height-stripH-2;
+            CGFloat stripH=56, y=cell.bounds.size.height-stripH-4;
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
             if(y>30){
                 UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,y,cell.bounds.size.width-84,stripH)];
                 strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
                 CGFloat x=0;
-                for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)8,urls.count))]){
+                for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
                     UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,0,stripH,stripH)];
                     iv.layer.cornerRadius=8; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
                     iv.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.1];
