@@ -579,7 +579,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
         @{ @"name": @"消息", @"full": @"消息", @"icon": @"bubble.left",
            @"items": @[
                @{ @"key": BHKeyMsgRecall, @"short": @"防撤" },
-               @{ @"key": BHKeyMsgLabel, @"short": @"标签" }
+               @{ @"key": BHKeyMsgLabel, @"short": @"标签" },
+               @{ @"key": BHKeyScreenshotOff, @"short": @"截图" }   // EXP144 截图功能球放进消息分类
            ] },
         // PANEL-REGROUP：去广按页合并——13 个单开关 → 6 个页面球（底层 key 一个没动）
         @{ @"name": @"去广", @"full": @"广告净化", @"icon": @"sparkles",
@@ -604,7 +605,6 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyAlbumSave, @"short": @"保存" },
                @{ @"key": BHKeyPrivacyAlbum, @"short": @"隐私" },
                @{ @"key": BHKeySaveNoWatermark, @"short": @"水印" },
-               @{ @"key": BHKeyScreenshotOff, @"short": @"截图" },
                @{ @"key": BHKeyPhotoIndexFix, @"short": @"索引" },
                @{ @"key": BHKeyPhotoSwipeFix, @"short": @"滑动" },
                @{ @"key": BHKeyHiQuality, @"short": @"画质" },

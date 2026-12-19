@@ -11,7 +11,7 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY143"
+#define SWTAG @"076ALBUMCITY144"
 static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
