@@ -35,12 +35,11 @@ static NSString *LCPiPDiagFilePath(void) {
 
 // 画中画比例只由内容决定：默认按客 App 内容比例申请，内容完整不裁。
 // preferredContentSize 只决定比例，窗口绝对大小由系统定（竖屏完整上限约 192x418）。
-// 方窗实验（按 App、默认关）：开时申请方形比例拿 418x418 大窗，内容仍等比 fit 居中，
-// 两边可能留黑边；guest 场景重排未做，不硬改 scene 尺寸。
-static BOOL LCSquareExperimentEnabled(NSString *bundleId) {
-    if (!bundleId.length) return NO;
-    NSString *key = [@"LCPiPSquareExperiment." stringByAppendingString:bundleId];
-    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
+// 方窗实验是容器（宿主）级功能，不是单个 App 的：多任务设置页单键、默认关。
+// 开时容器 PiP 申请方形比例拿约 418x418 大窗，内容仍等比 fit 居中，两边可能留黑边；
+// guest 场景重排未做，不硬改 scene 尺寸。旧的按 bundleId 键不再读，残留无害。
+static BOOL LCSquareExperimentEnabled(void) {
+    return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPSquareExperiment"];
 }
 
 static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL squareExperiment) {
@@ -206,6 +205,7 @@ static PiPManager* sharedInstance = nil;
     self.autoMirrorStamps = [NSMutableDictionary dictionary];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrameError:) name:@"LCLivePlugInFrameError" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     return self;
 }
 
@@ -344,7 +344,7 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPWindow = window;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
-    videoCallVC.preferredContentSize = LCPiPPreferredSize(size, [self squareExperimentEnabledForCurrentWindows]);
+    videoCallVC.preferredContentSize = LCPiPPreferredSize(size, LCSquareExperimentEnabled());
     videoCallVC.view.backgroundColor = UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
@@ -362,8 +362,9 @@ static PiPManager* sharedInstance = nil;
     self.autoArmed = YES;
     self.autoLiveViews = YES;
     [self syncAutoPiPItems];
-    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d", size.width, size.height,
-             (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible);
+    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d square=%d", size.width, size.height,
+             (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible,
+             LCSquareExperimentEnabled());
     return YES;
 }
 
@@ -379,14 +380,6 @@ static PiPManager* sharedInstance = nil;
         if (decorated) [windows addObject:decorated];
     }
     return windows;
-}
-
-- (BOOL)squareExperimentEnabledForCurrentWindows {
-    if (self.displayingVC && LCSquareExperimentEnabled(self.displayingVC.bundleId)) return YES;
-    for (DecoratedAppSceneViewController *decorated in [self decoratedWindowsInHost]) {
-        if (LCSquareExperimentEnabled(decorated.appSceneVC.bundleId)) return YES;
-    }
-    return NO;
 }
 
 // bounds KVO 只注册一次，auto / 单 App 共用一条处理；注销与注册配对。
@@ -755,6 +748,13 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)attemptAutoPiPStart:(NSString *)reason {
+    // 切后台绝不自动起：重试/KVO 在后台触发时直接放弃。只能前台手动点 dock 开。
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        LCPiPLog(@"start(%@) aborted: app not active (state=%ld), no background auto-start",
+                 reason, (long)[UIApplication sharedApplication].applicationState);
+        self.autoPendingStart = NO;
+        return;
+    }
     if (!self.pipController || self.pipController.isPictureInPictureActive) return;
     // Once the system has begun the transition, more start calls only cancel it
     // and produce AVKitErrorDomain -1001. Wait for didStart / failedToStart.
@@ -776,7 +776,7 @@ static PiPManager* sharedInstance = nil;
     [self syncAutoPiPItems];
     if (self.autoContainer) {
         self.pipVideoCallViewController.preferredContentSize =
-            LCPiPPreferredSize(self.autoContainer.bounds.size, [self squareExperimentEnabledForCurrentWindows]);
+            LCPiPPreferredSize(self.autoContainer.bounds.size, LCSquareExperimentEnabled());
     }
     [self configurePiPAudioSession];
     self.autoLastError = nil;
@@ -787,19 +787,10 @@ static PiPManager* sharedInstance = nil;
     [self.pipController startPictureInPicture];
 }
 
-// Called from AppDelegate on didBecomeActive so the controller is already warm.
+// 预热已删：arm 过的 controller 常驻 + 全屏 source view，切后台会被系统自动起 PiP。
+// 保留空方法兼容旧调用方；arm 只发生在 startAutoPiP 手动路径内。
 - (void)prepareAutoPiP {
-    if (self.pipController.isPictureInPictureActive && !self.autoPipMode) return;
-    if (self.autoPipMode) return;
-    if (![self armAutoPiP]) {
-        __weak typeof(self) weakSelf = self;
-        NSArray<NSNumber *> *delays = @[@0.5, @1.5, @3.0];
-        for (NSNumber *delay in delays) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [weakSelf armAutoPiP];
-            });
-        }
-    }
+    LCPiPLog(@"prepareAutoPiP ignored: no warm-up, manual start only");
 }
 
 - (void)startAutoPiP {
@@ -835,6 +826,11 @@ static PiPManager* sharedInstance = nil;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             PiPManager *strongSelf = weakSelf;
             if (!strongSelf || !strongSelf.autoPendingStart) return;
+            if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+                LCPiPLog(@"retry aborted: app not active, no background auto-start");
+                strongSelf.autoPendingStart = NO;
+                return;
+            }
             if (strongSelf.pipController.isPictureInPictureActive) return;
             [strongSelf attemptAutoPiPStart:[NSString stringWithFormat:@"retry %.2fs", delay.doubleValue]];
         });
@@ -858,7 +854,7 @@ static PiPManager* sharedInstance = nil;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self.displayingVC = vc;
         self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        self.pipVideoCallViewController.preferredContentSize = LCPiPPreferredSize(vc.view.bounds.size, LCSquareExperimentEnabled(vc.bundleId));
+        self.pipVideoCallViewController.preferredContentSize = LCPiPPreferredSize(vc.view.bounds.size, NO);
         if(vc.usesHostingControllerAPI) {
             self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
             self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
@@ -872,9 +868,35 @@ static PiPManager* sharedInstance = nil;
         self.pipController.canStartPictureInPictureAutomaticallyFromInline = NO;   // 禁止系统在进后台时自动起画中画，只允许手动开启
         self.pipController.delegate = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+                LCPiPLog(@"single-app start aborted: app not active, no background auto-start");
+                return;
+            }
+            LCPiPLog(@"single-app startPictureInPicture (manual menu)");
             [self.pipController startPictureInPicture];
         });
     });
+}
+
+// 进后台硬保险：PiP 没手动开着（也没在手动开启过渡中）就销毁常驻 controller，
+// 系统切后台自动起无从下手。手动开着的 PiP 切后台继续，不受影响。
+- (void)handleDidEnterBackground {
+    if (!self.pipController || self.pipController.isPictureInPictureActive || self.autoTransitionStarted) return;
+    LCPiPLog(@"didEnterBackground: PiP not active, destroying idle controller (auto=%d)", self.autoPipMode);
+    self.autoPendingStart = NO;
+    if (self.autoPipMode) {
+        [self restoreAutoPiP];
+        [self notifyAutoPiPState];
+        return;
+    }
+    if (self.displayingVC) {
+        [self pictureInPictureControllerDidStopPictureInPicture:self.pipController];
+    } else {
+        [self stopObservingPiPBounds];
+        self.pipVideoCallContentView = nil;
+        self.pipVideoCallViewController = nil;
+        self.pipController = nil;
+    }
 }
 
 - (void)stopAutoPiPIfNeeded {
@@ -925,11 +947,12 @@ static PiPManager* sharedInstance = nil;
         }
     }
     [self stopObservingPiPBounds];
-    if (!self.displayingVC) {
-        self.pipVideoCallContentView = nil;
-        self.pipVideoCallViewController = nil;
-        self.pipController = nil;
-    }
+    // 停了无条件销毁 controller：video-call 型 PiP 的 source view 全屏时，
+    // canStart...=NO 拦不住系统切后台自动起；controller 不存在才绝不自动起。
+    self.pipVideoCallContentView = nil;
+    self.pipVideoCallViewController = nil;
+    self.pipController = nil;
+    self.displayingVC = nil;
     [self endAutoBackgroundTask];
     [self broadcastMirrorState:NO];
     // Drop stale frame files so the next session cannot show an old picture.
@@ -945,6 +968,13 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)stopPiP {
+    if (self.autoPipMode && !self.pipController.isPictureInPictureActive) {
+        // 已 arm 未起时手动关：直接销毁，不留常驻 controller 给系统自动起。
+        self.autoPendingStart = NO;
+        [self restoreAutoPiP];
+        [self notifyAutoPiPState];
+        return;
+    }
     [self.pipController stopPictureInPicture];
 }
 
@@ -959,6 +989,11 @@ static PiPManager* sharedInstance = nil;
         LCPiPLog(@"willStart (auto)");
         return;
     }
+    self.autoTransitionStarted = YES;
+    LCPiPLog(@"willStart (auto=0) appState=%ld want=%.0fx%.0f",
+             (long)[UIApplication sharedApplication].applicationState,
+             self.pipVideoCallViewController.preferredContentSize.width,
+             self.pipVideoCallViewController.preferredContentSize.height);
     [self.displayingDecoratedVC minimizeWindowPiP];
     if(self.displayingVC.usesHostingControllerAPI) {
         self.pipVideoCallContentView.frame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
@@ -970,7 +1005,7 @@ static PiPManager* sharedInstance = nil;
     [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
     [self observePiPBoundsOnce];
     self.pipVideoCallViewController.preferredContentSize =
-        LCPiPPreferredSize(self.displayingVC.view.bounds.size, LCSquareExperimentEnabled(self.displayingVC.bundleId));
+        LCPiPPreferredSize(self.displayingVC.view.bounds.size, NO);
     self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
     if (self.pipVideoCallContentView) self.pipVideoCallContentView.backgroundColor = UIColor.blackColor;
     [self.displayingVC setBackgroundNotificationEnabled:false];
@@ -1008,11 +1043,20 @@ static PiPManager* sharedInstance = nil;
                  pipBounds.width, pipBounds.height,
                  UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         [self notifyAutoPiPState];
+        return;
     }
+    self.autoTransitionStarted = NO;
+    CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
+    CGSize want = self.pipVideoCallViewController.preferredContentSize;
+    LCPiPLog(@"PiP did start (auto=0), appState=%ld want=%.0fx%.0f got=%.0fx%.0f",
+             (long)[UIApplication sharedApplication].applicationState,
+             want.width, want.height, pipBounds.width, pipBounds.height);
 }
 
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     if (self.autoPipMode) { LCPiPLog(@"willStop (auto)"); return; }
+    LCPiPLog(@"willStop (auto=0) appState=%ld",
+             (long)[UIApplication sharedApplication].applicationState);
     self.displayingVC.shouldIgnoreSceneUpdates = NO;
     [self.displayingDecoratedVC unminimizeWindowPiP];
 }
@@ -1024,6 +1068,9 @@ static PiPManager* sharedInstance = nil;
         [self notifyAutoPiPState];
         return;
     }
+    self.autoTransitionStarted = NO;
+    LCPiPLog(@"didStop (auto=0) appState=%ld",
+             (long)[UIApplication sharedApplication].applicationState);
     self.autoPendingStart = NO;
     [self stopObservingPiPBounds];
     [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
@@ -1032,10 +1079,17 @@ static PiPManager* sharedInstance = nil;
     [self.displayingDecoratedVC updateVerticalConstraints];
 
     self.pipVideoCallContentView.transform = CGAffineTransformIdentity;
-    if([NSUserDefaults.lcSharedDefaults boolForKey:@"LCAutoEndPiP"]) {
-        self.pipController = nil;
-        self.pipVideoCallViewController = nil;
+    // 无条件销毁，不再看 LCAutoEndPiP：常驻 controller + 全屏 source 切后台会被系统自动起。
+    if (self.pipController) {
+        @try {
+            [self.pipController removeObserver:self forKeyPath:@"isPictureInPicturePossible"];
+        } @catch (__unused NSException *exception) {
+        }
     }
+    self.pipVideoCallContentView = nil;
+    self.pipVideoCallViewController = nil;
+    self.pipController = nil;
+    self.displayingVC = nil;
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
@@ -1048,7 +1102,8 @@ static PiPManager* sharedInstance = nil;
     if (context == &kAutoPiPPossibleContext) {
         BOOL possible = [change[NSKeyValueChangeNewKey] boolValue];
         LCPiPLog(@"isPictureInPicturePossible=%d (pending=%d)", possible, self.autoPendingStart);
-        if (possible && self.autoPendingStart && self.pipController && !self.pipController.isPictureInPictureActive) {
+        if (possible && self.autoPendingStart && self.pipController && !self.pipController.isPictureInPictureActive &&
+            [UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self attemptAutoPiPStart:@"kvo-possible"];
             });

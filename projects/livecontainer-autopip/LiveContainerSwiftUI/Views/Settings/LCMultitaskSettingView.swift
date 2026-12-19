@@ -15,7 +15,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCAutoEndPiP", store: LCUtils.appGroupUserDefault) var autoEndPiP = false
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
-    @AppStorage("LCAutoPiPOnBackground", store: LCUtils.appGroupUserDefault) var autoPiPOnBackground = false
+    @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipSquareExperiment = false
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -49,10 +49,18 @@ struct LCMultitaskSettingView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("画中画完整显示")
-                        Text("默认小窗口，捏大后内容完整不裁、跟着窗口适应。想要方形大窗口，在单个 App 的设置里开「画中画方窗大画面（实验）」。")
+                        Text("容器画中画完整显示")
+                        Text("只能点 dock 图标手动开，切后台不会自动起。默认小窗口，捏大后内容完整不裁、跟着窗口适应；回前台不结束。")
                             .font(.footnote)
                             .foregroundColor(.gray)
+                    }
+                    Toggle(isOn: $pipSquareExperiment) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("容器画中画方窗大画面（实验）")
+                            Text("默认关闭。开后容器画中画窗口变方、面积更大（约 418×418），画面完整居中、两边可能留黑边；关掉恢复默认小窗口。下次手动开画中画时生效。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
                     }
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
@@ -118,13 +126,6 @@ struct LCMultitaskSettingView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(pipDiagnostics)
-        }
-        .onChange(of: autoPiPOnBackground) { enabled in
-            if enabled, #available(iOS 16.0, *) {
-                // Warm the controller right away so the next background transition
-                // only has to call startPictureInPicture().
-                PiPManager.shared.prepareAutoPiP()
-            }
         }
     }
 }
