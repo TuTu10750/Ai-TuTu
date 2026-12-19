@@ -215,6 +215,14 @@ static void sf152_scan(id self, NSString *where) {
         id rl = sf152_ivar(self, "_mRootLayer");
         static int pn = 0;
         if (pn++ < 10) BHLog(@"[BHScreenshot] tag=076ALBUMCITY152 %@ realHack=%@ weak=%@ root=%@", where, hv?NSStringFromClass([hv class]):@"nil", wc?NSStringFromClass([wc class]):@"nil", rl?NSStringFromClass([rl class]):@"nil");
+        // EXP153：真 hack view 其实是 UITextField（遮挡/防截图层），把它藏掉；内容在 weakContent，不受影响
+        if ([hv isKindOfClass:[UIView class]]) {
+            UIView *hvv = (UIView *)hv;
+            if (!hvv.hidden || hvv.alpha != 0.0) {
+                hvv.hidden = YES; hvv.alpha = 0.0;
+                if (gSF152n++ < 5) BHLog(@"[BHScreenshot] tag=076ALBUMCITY153 hide realHack cls=%@ frame=%@", NSStringFromClass([hv class]), NSStringFromCGRect(hvv.frame));
+            }
+        }
         NSInteger n = 0;
         n += sf152_disableSecure(hv);
         n += sf152_disableSecure(wc);
