@@ -34,4 +34,4 @@
 #define BHKeyFindTarget        @"BHSwitch_find_target"      // 076ALBUMCITY33：寻找目标入口（筛选球）
 #define BHKeyReadReceipt       @"BHSwitch_read_receipt"      // 076ALBUMCITY31：悄悄查看（原版 switch_read_receipt）
 #define BHKeySecretViewAll    @"BHSwitch_secret_view_all"  // 076ALBUMCITY31：悄悄看全部（原版 switch_secret_view_all）
-#define BHKeyTrackPanel        @"BHSwitch_track_panel"      // 076ALBUMCITY109：追踪面板入口（点开面板，不作功能开关）
+#define BHKeyTrackPanel        @"BHSwitch_track_panel"      // 076ALBUMCITY111：追踪面板入口（点开面板，不作功能开关）
