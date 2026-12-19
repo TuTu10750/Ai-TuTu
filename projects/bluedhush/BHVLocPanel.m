@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY108 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY109 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY108");
-    BHLog(@"[BHTrack] build=076ALBUMCITY108");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY109");
+    BHLog(@"[BHTrack] build=076ALBUMCITY109");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY108");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY109");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY108 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY109 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3583,7 +3583,7 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(timeout*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(!done){BHLog(@"[BHTrack] fold timeout"); fin(NO,0,0);} });
 }
 
-// ===== 076ALBUMCITY108：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
+// ===== 076ALBUMCITY109：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
 static NSString *bh_argo_token(void) {
     NSDictionary *h = BHCapturedHTTPHeaders();
     NSString *a = h[@"Authorization"] ?: h[@"authorization"];
@@ -3686,6 +3686,7 @@ static void bh_track_run_argo(NSInteger mode, NSString *uid, void (^done)(BOOL,d
 }
 
 static NSInteger gTrackToken=0;
+static BOOL gNoFold=NO;
 static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
                          void (^done)(BOOL ok, double lat, double lng, double residual, double realDist, NSInteger probes, NSString *err)) {
     NSInteger myToken = ++gTrackToken;
@@ -3695,12 +3696,28 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
     double origLat = lat0, origLng = lng0;
     BHLog(@"[BHTrack] solve start mode=%ld uidLen=%lu startDist=%.2f", (long)mode, (unsigned long)uid.length, startDist);
     NSString *argoTok = BHCapturedHTTPHeaders()[@"Authorization"] ?: BHCapturedHTTPHeaders()[@"authorization"];
+    if (argoTok.length && !gNoFold) {
+        BHLog(@"[BHTrack] route=fold-raw-first");
+        bh_track_fold_try(uid, ^(BOOL ok, double fla, double fln) {
+            if (myToken != gTrackToken) return;
+            if (ok) {
+                BHLog(@"[BHTrack] fold hit exact %.6f,%.6f", fla, fln);
+                bh_track_apply_location(fla, fln);
+                done(YES, fla, fln, 0, 0, 0, nil);
+            } else {
+                gNoFold = YES;
+                BHLog(@"[BHTrack] fold miss -> argo once");
+                bh_track_run(mode, uid, -1, done);
+            }
+        }, 3.0);
+        return;
+    }
     if (argoTok.length) {
         BHLog(@"[BHTrack] route=argo");
         bh_track_run_argo(mode, uid, done);
         return;
     }
-    BOOL foldOn = YES; // 076ALBUMCITY108：原版 fold 开关 ON，且 fold 是唯一实证精确通道，先走 fold
+    BOOL foldOn = !gNoFold;
     if (foldOn) {
         bh_track_fold_try(uid, ^(BOOL ok, double fla, double fln) {
             if (myToken != gTrackToken) return;
@@ -3710,6 +3727,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
                 done(YES, fla, fln, 0, 0, 0, nil);
             } else {
                 BHLog(@"[BHTrack] fold miss -> distance probes");
+                gNoFold = YES;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (myToken == gTrackToken) bh_track_run(mode, uid, -1, done); });
             }
         }, 3.0);
@@ -4099,7 +4117,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY108", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY109", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4154,6 +4172,7 @@ static BHTrackFlowController *bh_track_flow(void) {
     BHLog(@"[BHTrack] flow loading ok mode=%@", kBHTrackModeNames[idx]);
 
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    gNoFold = NO;
     bh_track_run(idx, self.trackUID ?: @"", self.startDistance, ^(BOOL ok, double lat, double lng, double residual, double realDist, NSInteger probes, NSString *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (gen != self.generation || !self.overlay) return;
@@ -4595,7 +4614,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY108");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY109");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4615,7 +4634,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY108");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY109");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
