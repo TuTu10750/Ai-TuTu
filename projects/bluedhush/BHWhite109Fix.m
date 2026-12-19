@@ -21,7 +21,7 @@ extern BOOL BHSwitchEnabled(NSString *key);
 
 #define WHITE_BLOCK_109     109.0
 #define WHITE_BLOCK_277     277.0
-#define WHITE_BLOCK_TARGET  140.0   // EXP10：总高 277→140（列表紧贴筛选）
+#define WHITE_BLOCK_TARGET  73.0    // EXP122: 140 still contained 67 footer empty segment (FLEX UIView 0,109,440,67 white); 140-67=73 list贴筛选
 
 static NSString *const kSwitchKey = @"BHSwitch_no_nearby_ad";
 
@@ -79,6 +79,18 @@ static double w5_pTotalHeight(id self, SEL _cmd) {
         }
     }
     return out;
+}
+
+#pragma mark - 1.5) EXP122 p_footerHeight 67 -> 0 (empty white segment source)
+static double (*gW5_pFooterOrig)(id, SEL) = NULL;
+static int gW5_footerLog = 0;
+static double w5_pFooterHeight(id self, SEL _cmd) {
+    double ret = gW5_pFooterOrig ? gW5_pFooterOrig(self, _cmd) : 0.0;
+    if (W5SwitchOn() && ret > 0.01) {
+        if (gW5_footerLog++ < 10) BHLog(@"[BHWhite109] v122 footerHeight %.1f -> 0 tag=076ALBUMCITY122", ret);
+        return 0.0;
+    }
+    return ret;
 }
 
 #pragma mark - 2) synchronizeTopHeaderWithHeight: 恒钳 140
@@ -218,6 +230,33 @@ static void W12ClearHeader(UIView *header) {
 }
 
 
+// EXP122: collapse the 440x67 white empty segment view wherever it sits in
+// header/host direct subtree (not row/backing, no TabSwitch inside).
+static int gW122_collapseLog = 0;
+static void W122Collapse67(UIView *root, UIView *row, UIView *backing, int depth) {
+    if (!root || depth > 3) return;
+    for (UIView *v in [root.subviews copy]) {
+        if (v != row && v != backing && v.frame.size.width >= 400.0 &&
+            v.frame.size.height >= 60.0 && v.frame.size.height <= 74.0 &&
+            !W7FindRow(v, 0)) {
+            UIColor *bg = v.backgroundColor;
+            CGFloat r=0,g=0,b=0,a=0;
+            BOOL white = bg && [bg getRed:&r green:&g blue:&b alpha:&a] && r>0.95 && g>0.95 && b>0.95 && a>0.95;
+            if (white) {
+                if (!v.hidden || v.frame.size.height > 0.5) {
+                    if (gW122_collapseLog++ < 10)
+                        BHLog(@"[BHWhite109] v122 collapse67 cls=%@ frame=%@ tag=076ALBUMCITY122",
+                              NSStringFromClass([v class]), W5Fstr(v));
+                    v.hidden = YES;
+                    CGRect f = v.frame; f.size.height = 0.0; v.frame = f;
+                }
+                continue;
+            }
+        }
+        W122Collapse67(v, row, backing, depth + 1);
+    }
+}
+
 static void W8Ensure(UIView *header, UIView *topFix) {
     @try {
         if (!header || gW5_inPin) return;
@@ -321,6 +360,8 @@ static void W8Ensure(UIView *header, UIView *topFix) {
                       backingNew ? 1 : 0, backingMoved ? 1 : 0, fBefore, W5Fstr(row), wBefore, W5WStr(row));
             }
         }
+        W122Collapse67(header, row, gW7Backing, 0);
+        W122Collapse67(host, row, gW7Backing, 2);
         W12ClearHeader(header);
     } @catch (__unused NSException *e) {}
 }
@@ -460,6 +501,7 @@ void BHWhite109FixInstall(void) {
     BHLog(@"[BHWhite109] install begin build=074W109EXP12 switch=%@ target=%.1f row={15,108,425,27} backing={0,102,440,38} displaylink=1 headerClear=1",
           kSwitchKey, WHITE_BLOCK_TARGET);
     W5Install(topFix, @"p_totalHeight", @"d@:", (IMP)w5_pTotalHeight, (IMP *)&gW5_pTotalOrig, @"W109EXP8.p_totalHeight");
+    W5Install(topFix, @"p_footerHeight", @"d@:", (IMP)w5_pFooterHeight, (IMP *)&gW5_pFooterOrig, @"W122.p_footerHeight");
     W5Install(topFix, @"refreshUI", @"v@:", (IMP)w5_refreshUI, (IMP *)&gW5_refreshOrig, @"W109EXP8.refreshUI(pin)");
     Class subVC = NSClassFromString(@"BDNearbyMakeFriendsSubPageController");
     W5Install(subVC, @"synchronizeTopHeaderWithHeight:", @"v@:d", (IMP)w5_syncTopHeader, (IMP *)&gW5_syncOrig, @"W109EXP8.synchronizeTopHeaderWithHeight");

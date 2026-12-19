@@ -111,17 +111,27 @@ static void TGRefreshEntryIn(UIWindow *kw,UIViewController *nv,BOOL forceShow){
     if(!gEntry)return; if(!kw)kw=TGWindow(); if(!kw)return;
     if(gEntry.superview!=kw){[gEntry removeFromSuperview]; gHost=kw; [kw addSubview:gEntry];}
     UIViewController *topVC=TGTopVC();
-    BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&(forceShow||TGIsNearby(topVC)||(nv&&TGIsNearby(nv)&&(!topVC||TGIsNearby(topVC))));
+    // EXP122: entry flickered out on panel open/scroll: topVC becomes the
+    // panel (not Nearby) and sort-bar frame moves with scroll. Show whenever
+    // nearby tab is selected underneath; position clamped below.
+    BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&(forceShow||TGIsNearby(topVC)||(nv&&TGIsNearby(nv)));
     CGRect sf=CGRectZero; UIView *sort=nv?TGFindSortBar(nv.view,0):nil;
     if(sort){ sf=[sort convertRect:sort.bounds toView:kw]; }
     CGFloat W=kw.bounds.size.width, top=44; if([kw respondsToSelector:@selector(safeAreaInsets)]) top=kw.safeAreaInsets.top+2;
     CGFloat x=W/2-48, y=top+56;
-    if(sf.size.height>4){ x=MIN(MAX(W/2-48,sf.origin.x+8),W-104); y=sf.origin.y+sf.size.height/2-16; }
+    if(sf.size.height>4 && sf.origin.y>80 && sf.origin.y<180){ x=MIN(MAX(W/2-48,sf.origin.x+8),W-104); y=sf.origin.y+sf.size.height/2-16; }
+    y=MIN(MAX(y,top+44),top+84); // EXP122 clamp: never follow sort bar off-screen
     gEntry.frame=CGRectMake(x,y,96,32); gEntry.hidden=!show; gEntry.alpha=show?1:0; if(show)[kw bringSubviewToFront:gEntry];
     static NSUInteger sLog=0; if(show&&sLog<8){sLog++; BHLog(@"[BHTarget] v64 entry show frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} force=%d topVC=%@",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height,forceShow?1:0,topVC?NSStringFromClass([topVC class]):@"-");}
     if(!show&&sLog<14){sLog++; BHLog(@"[BHTarget] v64 entry hide reason=not-nearby-or-off topVC=%@ nearbyVC=%d switch=%d",topVC?NSStringFromClass([topVC class]):@"-",nv?1:0,BHSwitchEnabled(BHKeyFindTarget)?1:0);}
 }
-void BHTargetRefreshEntry(void){ TGRefreshEntryIn(nil,TGNearbyVC(),NO); }
+void BHTargetRefreshEntry(void){ TGRefreshEntryIn(nil,TGNearbyVC(),NO);
+    // EXP122 keep-alive: host layout/panel can cover or hide entry between
+    // events; re-assert visibility+z-order twice a second while nearby.
+    if(!gTimer){ gTimer=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t){
+        if(!gEntry) return; UIViewController *nv=TGNearbyVC();
+        if(nv && BHSwitchEnabled(BHKeyFindTarget)) TGRefreshEntryIn(nil,nv,NO);
+    }]; } }
 __attribute__((unused)) static void TGTick(void){ UIViewController *t=TGTopVC(); NSString *cn=t?NSStringFromClass([t class]):@""; if(!([cn containsString:@"Nearby"]||[cn containsString:@"MakeFriends"])){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; } return; } BHTargetRefreshEntry(); }
 
 // ---- skip helpers ----
