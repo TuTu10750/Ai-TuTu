@@ -405,31 +405,86 @@ static long long BH78Uid(id item){ @try{ return [[item valueForKey:@"uid"] longL
 // per launch before willAppear merge, so entry shows list immediately.
 static NSString *BH121SnapPath(void){
     NSString *dir=[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES) firstObject];
-    return [dir stringByAppendingPathComponent:@"BHVisitorSnap121.archive"];
+    return [dir stringByAppendingPathComponent:@"BHVisitorSnap124.plist"];
+}
+// EXP124 root cause (log a06ac5eb): UserVisitorData has no encodeWithCoder:,
+// NSKeyedArchiver failed every persist (Code=4866), restore always empty,
+// entry flashed loading/empty ~1s. Serialize manually: dump plist-safe ivars
+// via runtime, rebuild objects with KVC on restore.
+static id BH124PlistSafe(id v,int depth){
+    if(!v||depth>4) return nil;
+    if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]||
+       [v isKindOfClass:[NSDate class]]||[v isKindOfClass:[NSData class]]) return v;
+    if([v isKindOfClass:[NSArray class]]){ NSMutableArray *o=[NSMutableArray array];
+        for(id e in (NSArray*)v){ id x=BH124PlistSafe(e,depth+1); if(x) [o addObject:x]; } return o; }
+    if([v isKindOfClass:[NSDictionary class]]){ NSMutableDictionary *o=[NSMutableDictionary dictionary];
+        for(id k in (NSDictionary*)v){ if(![k isKindOfClass:[NSString class]]) continue;
+            id x=BH124PlistSafe([(NSDictionary*)v objectForKey:k],depth+1); if(x) o[k]=x; } return o; }
+    return nil;
+}
+static NSDictionary *BH124EncodeItem(id item){
+    NSMutableDictionary *iv=[NSMutableDictionary dictionary];
+    for(Class c=[item class]; c && c!=[NSObject class]; c=class_getSuperclass(c)){
+        unsigned int n=0; Ivar *list=class_copyIvarList(c,&n);
+        for(unsigned int i=0;i<n;i++){
+            const char *nm=ivar_getName(list[i]); const char *tp=ivar_getTypeEncoding(list[i]);
+            if(!nm||!tp) continue; NSString *name=@(nm);
+            if(iv[name]) continue;
+            @try{
+                if(tp[0]=='@'){ id v=object_getIvar(item,list[i]); id x=BH124PlistSafe(v,0); if(x) iv[name]=x; }
+                else if(strchr("cislqCISLQfdB",tp[0])){
+                    id v=[item valueForKey:name];
+                    if([v isKindOfClass:[NSNumber class]]) iv[name]=v;
+                }
+            }@catch(__unused NSException *e){}
+        }
+        if(list) free(list);
+    }
+    return @{@"cls":NSStringFromClass([item class]),@"iv":iv};
+}
+static id BH124DecodeItem(NSDictionary *d){
+    Class c=NSClassFromString(d[@"cls"]); if(!c) return nil;
+    id obj=nil; @try{ obj=[[c alloc] init]; }@catch(__unused NSException *e){ return nil; }
+    NSDictionary *iv=d[@"iv"];
+    for(NSString *name in iv){ @try{ [obj setValue:iv[name] forKey:name]; }@catch(__unused NSException *e){} }
+    return obj;
 }
 static void BH121PersistSnap(void){
     if(!g78SnapV || [g78SnapV count]<6) return;
-    // EXP122: was async+5s throttle; archive could die with process / fail
-    // silently, restore then empty every cold entry. Persist synchronously.
     @try{
+        NSMutableArray *rows=[NSMutableArray array];
+        for(id it in g78SnapV){ NSDictionary *d=BH124EncodeItem(it); if(d) [rows addObject:d]; }
         NSError *err=nil;
-        NSData *d=[NSKeyedArchiver archivedDataWithRootObject:[g78SnapV copy] requiringSecureCoding:NO error:&err];
-        if(d.length && [d writeToFile:BH121SnapPath() atomically:YES])
-            BHLog(@"[BHChatFix] v122 snap persisted n=%lu bytes=%lu tag=076ALBUMCITY123",(unsigned long)[g78SnapV count],(unsigned long)d.length);
-        else BHLog(@"[BHChatFix] v122 snap persist failed err=%@ tag=076ALBUMCITY123",err);
-    }@catch(NSException *e){ BHLog(@"[BHChatFix] v122 snap persist exception %@ tag=076ALBUMCITY123",e.name); }
+        NSData *data=[NSPropertyListSerialization dataWithPropertyList:rows format:NSPropertyListBinaryFormat_v1_0 options:0 error:&err];
+        if(data.length && [data writeToFile:BH121SnapPath() atomically:YES])
+            BHLog(@"[BHChatFix] v124 snap persisted n=%lu bytes=%lu tag=076ALBUMCITY124",(unsigned long)[rows count],(unsigned long)data.length);
+        else BHLog(@"[BHChatFix] v124 snap persist failed err=%@ tag=076ALBUMCITY124",err);
+    }@catch(NSException *e){ BHLog(@"[BHChatFix] v124 snap persist exception %@ tag=076ALBUMCITY124",e.name); }
 }
 static void BH121RestoreSnap(void){
-    if(g78SnapV && [g78SnapV count]>0) return; // EXP122: retry every entry until restored
+    if(g78SnapV && [g78SnapV count]>0) return;
     @try{
-        NSData *d=[NSData dataWithContentsOfFile:BH121SnapPath()];
-        if(!d.length) { BHLog(@"[BHChatFix] v122 snap restore empty tag=076ALBUMCITY123"); return; }
-        id obj=[NSKeyedUnarchiver unarchiveObjectWithData:d];
-        if([obj isKindOfClass:[NSArray class]] && [obj count]>0){
-            g78SnapV=[NSMutableArray arrayWithArray:obj];
-            BHLog(@"[BHChatFix] v122 snap restored n=%lu tag=076ALBUMCITY123",(unsigned long)[g78SnapV count]);
+        NSData *data=[NSData dataWithContentsOfFile:BH121SnapPath()];
+        if(!data.length) { BHLog(@"[BHChatFix] v124 snap restore empty tag=076ALBUMCITY124"); return; }
+        id rows=[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+        if([rows isKindOfClass:[NSArray class]] && [rows count]>0){
+            NSMutableArray *objs=[NSMutableArray array];
+            for(id d in (NSArray*)rows){ if([d isKindOfClass:[NSDictionary class]]){ id o=BH124DecodeItem(d); if(o) [objs addObject:o]; } }
+            if([objs count]>0){ g78SnapV=objs;
+                BHLog(@"[BHChatFix] v124 snap restored n=%lu tag=076ALBUMCITY124",(unsigned long)[objs count]); }
         }
-    }@catch(__unused NSException *e){ BHLog(@"[BHChatFix] v122 snap restore failed tag=076ALBUMCITY123"); }
+    }@catch(__unused NSException *e){ BHLog(@"[BHChatFix] v124 snap restore failed tag=076ALBUMCITY124"); }
+}
+// EXP124: empty-state views (_visitorNoDataView BDDefaultMapView etc, v78 ivar
+// dump) flash on entry before first page lands. Hide at source points.
+static void BH124HideEmpty(id vc){
+    if(!vc||!BH73VisitorOn()) return;
+    @try{ for(NSString *k in @[@"visitorNoDataView",@"visitorFailedView",@"myVisitNoDataView",@"myVisitFailedView"]){
+        id v=nil; @try{ v=[vc valueForKey:k]; }@catch(__unused NSException *e){}
+        if([v isKindOfClass:[UIView class]] && !((UIView*)v).hidden){
+            ((UIView*)v).hidden=YES; ((UIView*)v).alpha=0;
+            BHLog(@"[BHChatFix] v124 empty-state hidden %@ tag=076ALBUMCITY124",k); }
+    } }@catch(__unused NSException *e){}
 }
 static void BH78Snapshot(id vc){
     @try{ id a=[vc valueForKey:@"visitorArray"]; if(![a isKindOfClass:[NSArray class]]) return;
@@ -446,7 +501,7 @@ static NSInteger BH78MergeRestore(id vc,NSString *why){
             @try{ [vc setValue:na forKey:@"visitorArray"]; }@catch(__unused NSException *e){ return 0; }
             id t=nil; @try{ t=[vc valueForKey:@"visitorTable"]; }@catch(__unused NSException *e){}
             if([t isKindOfClass:[UITableView class]]) [(UITableView*)t reloadData];
-            BHLog(@"[BHChatFix] v122 cache-first seeded n=%lu why=%@ tag=076ALBUMCITY123",(unsigned long)[na count],why);
+            BHLog(@"[BHChatFix] v122 cache-first seeded n=%lu why=%@ tag=076ALBUMCITY124",(unsigned long)[na count],why);
             return (NSInteger)[na count];
         }
         NSMutableArray *arr=(NSMutableArray*)a;
@@ -502,7 +557,7 @@ static void cf74_procVisitors(id self,SEL _cmd,id a){
     BH80Log([NSString stringWithFormat:@"procVisitors argCls=%@ argCount=%ld before=%ld after=%ld page=%ld visitorPage=%ld idSet=%ld",a?NSStringFromClass([a class]):@"nil",(long)argCount,(long)before,(long)after,(long)BH80Int(self,@"page"),(long)BH80Int(self,@"visitorPage"),(long)BH74Count(self,@"visitorsIDSet")]);
     BOOL refreshReplace=(before==0&&after>0)||(before>0&&after>=0&&after<before&&after<=6);
     if(refreshReplace){
-        BH80Log([NSString stringWithFormat:@"refresh first-page %ld->%ld re-arm chain snap=%lu tag=076ALBUMCITY123",(long)before,(long)after,(unsigned long)(g78SnapV?[g78SnapV count]:0)]);
+        BH80Log([NSString stringWithFormat:@"refresh first-page %ld->%ld re-arm chain snap=%lu tag=076ALBUMCITY124",(long)before,(long)after,(unsigned long)(g78SnapV?[g78SnapV count]:0)]);
         BH74ResetChain();
         // EXP119: entering visitor page flashed empty/loading because refresh
         // first page (0->6) reset snapshot. Keep cached list merged in so
@@ -516,7 +571,7 @@ static void cf74_procVisitors(id self,SEL _cmd,id a){
     BH74Chain(self,@"visitorArray",@"loadMoreVisitor",argCount); }
 static void (*g74_procVisits)(id,SEL,id)=NULL;
 static void cf74_procVisits(id self,SEL _cmd,id a){
-    BHLog(@"[BHChatFix] v117 entry p_processWithNewVisits tag=076ALBUMCITY123");
+    BHLog(@"[BHChatFix] v117 entry p_processWithNewVisits tag=076ALBUMCITY124");
     NSInteger before=BH74Count(self,@"visitArray");
     if(g74_procVisits)g74_procVisits(self,_cmd,a);
     NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
@@ -532,7 +587,7 @@ static void BH117RefreshVisit(id vc,NSString *why){
     NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
     if(now-g117LastRefresh<8.0) return; g117LastRefresh=now;
     SEL sel=NSSelectorFromString(@"refreshVisit");
-    BHLog(@"[BHChatFix] v117 refreshVisit why=%@ visit=%ld responds=%d tag=076ALBUMCITY123",why,(long)BH74Count(vc,@"visitArray"),(int)[vc respondsToSelector:sel]);
+    BHLog(@"[BHChatFix] v117 refreshVisit why=%@ visit=%ld responds=%d tag=076ALBUMCITY124",why,(long)BH74Count(vc,@"visitArray"),(int)[vc respondsToSelector:sel]);
     if([vc respondsToSelector:sel]){ @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){} }
 }
 static void (*g74_visScroll)(id,SEL,id)=NULL;
@@ -586,13 +641,13 @@ static void BH79RemoveTopBlock(id vc, NSString *src);
 static void BH80RemoveVisitHeader(id vc, NSString *src);
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
 static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); g117VisitShown=NO; BH73Log(@"v75 chain reset viewWillAppear");
-    BH121RestoreSnap();
+    BH121RestoreSnap(); BH124HideEmpty(self);
     @try{ BH78MergeRestore(self,@"willAppear-cache"); }@catch(__unused NSException *e){} // EXP119/121 cache-first, no empty flash
     @try{ BH79RemoveTopBlock(self,@"viewWillAppear-pre"); BH80RemoveVisitHeader(self,@"viewWillAppear-pre"); }@catch(__unused NSException *e){}
     if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
     // EXP122: host orig willAppear may reset array / show loading HUD even
     // with cache seeded pre-orig. Re-merge post-orig and hide spinners.
-    @try{ BH78MergeRestore(self,@"willAppear-post"); }@catch(__unused NSException *e){}
+    @try{ BH78MergeRestore(self,@"willAppear-post"); BH124HideEmpty(self); }@catch(__unused NSException *e){}
     { __weak id w2=self; for(NSNumber *dly in @[@0.05,@0.3,@0.8])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)([dly doubleValue]*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             @try{ if(BH74Count(w2,@"visitorArray")<=0) return;
@@ -601,7 +656,7 @@ static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); g117V
                 while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
                     if([v isKindOfClass:[UIActivityIndicatorView class]] && !v.hidden){ [(UIActivityIndicatorView*)v stopAnimating]; v.hidden=YES; hid++; }
                     else [stack addObjectsFromArray:v.subviews]; }
-                if(hid) BHLog(@"[BHChatFix] v122 loading spinner hidden n=%d tag=076ALBUMCITY123",hid);
+                if(hid) BHLog(@"[BHChatFix] v122 loading spinner hidden n=%d tag=076ALBUMCITY124",hid);
             }@catch(__unused NSException *e){}
         }); }
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); BH77FixVisitor(self,@"viewWillAppear"); }@catch(__unused NSException *e){}
@@ -610,7 +665,7 @@ static void (*g73_visLayout)(id,SEL)=NULL;
 static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
     @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
         if(now-last<0.4) return; last=now;
-        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); BH77FixVisitor(self,@"viewDidLayoutSubviews");
+        BH124HideEmpty(self); BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); BH77FixVisitor(self,@"viewDidLayoutSubviews");
         if(!g117VisitShown){ id tt=nil; @try{ tt=[self valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
             if([tt isKindOfClass:[UIView class]]){ UIView *tv=(UIView*)tt;
                 CGRect r=[tv convertRect:tv.bounds toView:nil];
@@ -959,7 +1014,7 @@ static NSString *g117SortType=nil; static int g117SortLog=0;
 static NSArray *BH117Sorted(id arr,NSString *which);
 static void (*g117_parse)(id,SEL,id,unsigned long long,BOOL,id)=NULL;
 static void cf117_parse(id self,SEL _cmd,id model,unsigned long long off,BOOL cached,id sortType){
-    BHLog(@"[BHNearbySort] v117 entry p_parseWithModel sortType=%@ tag=076ALBUMCITY123",sortType);
+    BHLog(@"[BHNearbySort] v117 entry p_parseWithModel sortType=%@ tag=076ALBUMCITY124",sortType);
     if([sortType isKindOfClass:[NSString class]]) g117SortType=[sortType copy];
     if(g117_parse)g117_parse(self,_cmd,model,off,cached,sortType);
     // EXP118 root cause: setListArray:/setGridArray: entry never fired in
@@ -996,7 +1051,7 @@ static NSArray *BH117Sorted(id arr,NSString *which){
         if(da<0&&db<0) return NSOrderedSame; if(da<0) return NSOrderedDescending; if(db<0) return NSOrderedAscending;
         return da<db?NSOrderedAscending:(da>db?NSOrderedDescending:NSOrderedSame);
     }];
-    if(g117SortLog++<20) BHLog(@"[BHNearbySort] v120 sorted %@ n=%lu have=%ld d0=%.3f d1=%.3f d2=%.3f last=%.3f tag=076ALBUMCITY123",which,(unsigned long)[sorted count],(long)have,BH117Distance(sorted[0]),[sorted count]>1?BH117Distance(sorted[1]):-1,[sorted count]>2?BH117Distance(sorted[2]):-1,BH117Distance(sorted.lastObject));
+    if(g117SortLog++<20) BHLog(@"[BHNearbySort] v120 sorted %@ n=%lu have=%ld d0=%.3f d1=%.3f d2=%.3f last=%.3f tag=076ALBUMCITY124",which,(unsigned long)[sorted count],(long)have,BH117Distance(sorted[0]),[sorted count]>1?BH117Distance(sorted[1]):-1,[sorted count]>2?BH117Distance(sorted[2]):-1,BH117Distance(sorted.lastObject));
     return sorted;
 }
 static void (*g117_setList)(id,SEL,id)=NULL;
@@ -1006,7 +1061,7 @@ static void __attribute__((unused)) cf117_setList(id self,SEL _cmd,id arr){
 }
 static void (*g118_input)(id,SEL,id,long long,BOOL,long long,id)=NULL;
 static void __attribute__((unused)) cf118_input(id self,SEL _cmd,id arr,long long off,BOOL more,long long limit,id headline){
-    BHLog(@"[BHNearbySort] v118 entry inputWithArray n=%lu sortType=%@ tag=076ALBUMCITY123",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    BHLog(@"[BHNearbySort] v118 entry inputWithArray n=%lu sortType=%@ tag=076ALBUMCITY124",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
     if(g118_input)g118_input(self,_cmd,BH117Sorted(arr,@"input"),off,more,limit,headline);
 }
 static void (*g117_setGrid)(id,SEL,id)=NULL;
@@ -1047,15 +1102,39 @@ static id BH119SortedCopy(id arr,NSString *which){
 }
 static id (*g119_listArray)(id,SEL)=NULL;
 static id cf119_listArray(id self,SEL _cmd){ id arr=g119_listArray?g119_listArray(self,_cmd):nil;
-    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry listArray n=%lu sortType=%@ tag=076ALBUMCITY123",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry listArray n=%lu sortType=%@ tag=076ALBUMCITY124",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
     return BH119SortedCopy(arr,@"listArray"); }
 static id (*g119_gridArray)(id,SEL)=NULL;
 static id cf119_gridArray(id self,SEL _cmd){ id arr=g119_gridArray?g119_gridArray(self,_cmd):nil;
     return BH119SortedCopy(arr,@"gridArray"); }
 static id (*g119_objects)(id,SEL,id)=NULL;
 static id cf119_objects(id self,SEL _cmd,id a){ id arr=g119_objects?g119_objects(self,_cmd,a):nil;
-    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry objectsForListAdapter n=%lu sortType=%@ tag=076ALBUMCITY123",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry objectsForListAdapter n=%lu sortType=%@ tag=076ALBUMCITY124",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
     return BH119SortedCopy(arr,@"objects"); }
+
+
+// EXP124: host "设置动态+筛选" icons (BDNearbyTopFixAtTheMomentView_V2
+// @341,108 84x29, FLEX) reappear on scroll-down: sweep hide is undone by host
+// scroll logic. Source removal like BDVisitorTopView precedent: force hidden
+// in setHidden:/layout/didMove + isAtTheMomentState_show_V2 gate returns NO.
+// Gate BHKeyNoDatingBanner (same key sweep used for this class in BHRemove).
+static BOOL BH124MomentOn(void){ return BHSwitchEnabled(BHKeyNoDatingBanner); }
+static int g124Log=0;
+static void BH124Log(NSString *w){ if(g124Log++<40) BHLog(@"[BHChatFix] v124 %@",w); }
+static void (*g124_momentSetHidden)(id,SEL,BOOL)=NULL;
+static void cf124_momentSetHidden(id self,SEL _cmd,BOOL b){
+    if(BH124MomentOn()&&!b){ BH124Log(@"entry AtTheMoment_V2 setHidden:0 -> forced 1"); b=YES; }
+    if(g124_momentSetHidden)g124_momentSetHidden(self,_cmd,b);
+}
+static void (*g124_momentLayout)(id,SEL)=NULL;
+static void cf124_momentLayout(id self,SEL _cmd){ if(g124_momentLayout)g124_momentLayout(self,_cmd);
+    @try{ if(BH124MomentOn()&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).alpha=0; ((UIView*)self).userInteractionEnabled=NO; BH124Log(@"AtTheMoment_V2 hidden layout"); } }@catch(__unused NSException *e){} }
+static void (*g124_momentMove)(id,SEL)=NULL;
+static void cf124_momentMove(id self,SEL _cmd){ if(g124_momentMove)g124_momentMove(self,_cmd);
+    @try{ if(BH124MomentOn()&&((UIView*)self).superview&&!((UIView*)self).hidden){ ((UIView*)self).hidden=YES; ((UIView*)self).alpha=0; ((UIView*)self).userInteractionEnabled=NO; BH124Log(@"AtTheMoment_V2 hidden didMove"); } }@catch(__unused NSException *e){} }
+static BOOL (*g124_momentShow)(id,SEL)=NULL;
+static BOOL cf124_momentShow(id self,SEL _cmd){ BOOL v=g124_momentShow?g124_momentShow(self,_cmd):NO;
+    if(BH124MomentOn()&&v){ BH124Log(@"entry isAtTheMomentState_show_V2 1 -> 0"); return NO; } return v; }
 
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
@@ -1126,7 +1205,12 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(nbAd,@"listArray",@"@@:",(IMP)cf119_listArray,(IMP*)&g119_listArray,@"v119 NearbyAdapter.listArray");
     BHCFInstallOverride(nbAd,@"gridArray",@"@@:",(IMP)cf119_gridArray,(IMP*)&g119_gridArray,@"v119 NearbyAdapter.gridArray");
     BHCFInstallOverride(nbAd,@"objectsForListAdapter:",@"@@:@",(IMP)cf119_objects,(IMP*)&g119_objects,@"v119 NearbyAdapter.objects");
-    BHLog(@"[BHChatFix] v118 install end tag=076ALBUMCITY123");
+    Class momentV2=NSClassFromString(@"BDNearbyTopFixAtTheMomentView_V2");
+    BHCFInstallOverride(momentV2,@"setHidden:",@"v@:B",(IMP)cf124_momentSetHidden,(IMP*)&g124_momentSetHidden,@"v124 AtMomentV2.setHidden");
+    BHCFInstallOverride(momentV2,@"layoutSubviews",@"v@:",(IMP)cf124_momentLayout,(IMP*)&g124_momentLayout,@"v124 AtMomentV2.layout");
+    BHCFInstallOverride(momentV2,@"didMoveToSuperview",@"v@:",(IMP)cf124_momentMove,(IMP*)&g124_momentMove,@"v124 AtMomentV2.didMove");
+    BHCFInstallOverride(NSClassFromString(@"BDNearbyTopFixView"),@"isAtTheMomentState_show_V2",@"B@:",(IMP)cf124_momentShow,(IMP*)&g124_momentShow,@"v124 TopFix.isAtMomentShowV2");
+    BHLog(@"[BHChatFix] v124 install end tag=076ALBUMCITY124");
 }
 
 void BHChatLiveFixInstall(void) {
