@@ -1073,21 +1073,8 @@ struct PiPButtonView: View {
     @State private var isActive = false
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isActive ? Color.blue.opacity(0.9) : Color.gray.opacity(0.8))
-                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
-
-            Image(systemName: isActive ? "pip.exit" : "pip.enter")
-                .foregroundColor(.white)
-                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.white.opacity(0.2), lineWidth: 1)
-        )
-        // 长按才切换：滑动/误触不会把画中画拉起来
-        .onLongPressGesture(minimumDuration: 0.45) {
+        // 用 Button：点击必响应，拖拽/滑动时自动取消，不会误触
+        Button {
             let manager = PiPManager.shared!
             if manager.isPiP {
                 manager.stopPiP()
@@ -1095,7 +1082,23 @@ struct PiPButtonView: View {
                 manager.startAutoPiP()
             }
             isActive = manager.isPiP
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isActive ? Color.blue.opacity(0.9) : Color.gray.opacity(0.8))
+                    .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
+
+                Image(systemName: isActive ? "pip.exit" : "pip.enter")
+                    .foregroundColor(.white)
+                    .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
+        .buttonStyle(.plain)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LCAutoPiPStateChanged"))) { _ in
             isActive = PiPManager.shared!.isPiP
         }
