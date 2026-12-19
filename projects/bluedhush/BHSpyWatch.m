@@ -11,7 +11,7 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY140"
+#define SWTAG @"076ALBUMCITY141"
 static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
@@ -1148,7 +1148,8 @@ static void SWFetchAlbumPage(long long uid,int page){
             SWLog([NSString stringWithFormat:@"album fetch urls=%lu",(unsigned long)uniq.count]);
             if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWReloadNearby(); }
             else if([resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count]==0){
-                SWLog(@"album fetch empty mark-empty no-retry"); [gAlbumEmpty addObject:@(uid)]; }
+                if(page==1){ SWLog(@"album fetch empty page1 -> page0 probe"); SWFetchAlbumPage(uid,0); }
+                else { SWLog(@"album fetch empty mark-empty no-retry"); [gAlbumEmpty addObject:@(uid)]; } }
             else { // EXP139 nonempty but unparsed: mark empty, no retry storm
                 static int un=0; if(un++<5&&[resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count])
                     SWLog([NSString stringWithFormat:@"album unparsed elemCls=%@",NSStringFromClass([[(NSArray*)resp firstObject] class])]);
@@ -1162,7 +1163,7 @@ static void SWFetchAlbumPage(long long uid,int page){
         });
     };
     @try{
-        ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,page,@(uid),ok,fail);
+        ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,page,[NSString stringWithFormat:@"%lld",uid],ok,fail);
     }@catch(NSException *e){
         gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
         SWLog([NSString stringWithFormat:@"album fetch exception %@",e.name]);
