@@ -39,10 +39,10 @@ static CGSize LCSquarePiPSize(void) {
     CGSize s = w.bounds.size;
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
     // 窗口比例跟内容一致（竖屏），这样内容能完整铺满、不裁切也不留黑边
-    CGFloat wd = s.width * 0.55;
-    wd = MAX(180.0, MIN(wd, 330.0));
+    CGFloat wd = s.width * 0.85;
+    wd = MAX(260.0, MIN(wd, 460.0));
     CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例，通常 ~2.1
-    CGFloat ht = MIN(wd * aspect, s.height * 0.62);
+    CGFloat ht = MIN(wd * aspect, s.height * 0.85);
     return CGSizeMake(wd, ht);
 }
 
