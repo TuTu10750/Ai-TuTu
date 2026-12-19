@@ -42,8 +42,8 @@ static CGSize LCSquarePiPSize(void) {
     // 申请满屏基准，让系统按它能给的最大尺寸开窗（内容比例另行约束）
     CGFloat wd = s.width * 1.15;
     wd = MAX(380.0, MIN(wd, 640.0));
-    CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例，通常 ~2.1
-    CGFloat ht = MIN(wd * aspect, s.height);
+    CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例
+    CGFloat ht = wd * aspect;                        // 严格按内容比例，不压高（否则会出现黑边/裁切）
     return CGSizeMake(wd, ht);
 }
 
@@ -894,6 +894,7 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startAutoPiP {
+    LCPiPLog(@"startAutoPiP called from: %@", [[NSThread callStackSymbols] componentsJoinedByString:@" <- "]);
     CFTimeInterval requestNow = CACurrentMediaTime();
     if (requestNow - self.autoLastStartRequest < 1.0) return;
     self.autoLastStartRequest = requestNow;
