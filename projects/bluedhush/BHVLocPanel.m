@@ -4123,14 +4123,18 @@ static BHTrackFlowController *bh_track_flow(void) {
     } @catch (NSException *e) { BHLog(@"[BHTrack] home uid read err=%@", e.reason); }
     // EXP118: capture homepage avatar image for result pin (UI only)
     self.trackAvatar = nil;
-    @try{ UIView *root = header ?: [UIApplication sharedApplication].keyWindow;
+    @try{ UIView *root = [UIApplication sharedApplication].keyWindow ?: header;
+        // EXP119: avatar lives in homepage VC view (top-left circle), not
+        // in header subtree; grey empty pin = placeholder captured. Search
+        // whole window, require circular, top area, real image >=80px.
         NSMutableArray *stack=[NSMutableArray arrayWithObject:root]; UIImageView *best=nil; CGFloat bestA=0; int guard=0;
-        while(stack.count && guard++<400){ UIView *x=[stack lastObject]; [stack removeLastObject];
-            if([x isKindOfClass:[UIImageView class]]){ UIImageView *iv=(UIImageView*)x; CGFloat w=iv.frame.size.width,h=iv.frame.size.height;
-                if(iv.image && w>=40 && w<=140 && fabs(w-h)<6 && w*h>bestA){ best=iv; bestA=w*h; } }
+        while(stack.count && guard++<800){ UIView *x=[stack lastObject]; [stack removeLastObject];
+            if([x isKindOfClass:[UIImageView class]] && x.window){ UIImageView *iv=(UIImageView*)x; CGFloat w=iv.frame.size.width,h=iv.frame.size.height;
+                CGRect wf=[iv convertRect:iv.bounds toView:nil];
+                if(iv.image && iv.image.size.width>=80 && w>=56 && w<=160 && fabs(w-h)<6 && iv.layer.cornerRadius>=w/3.0 && wf.origin.y<420 && wf.origin.x<240 && w*h>bestA){ best=iv; bestA=w*h; } }
             for(UIView *sub in x.subviews) [stack addObject:sub]; }
         if(best) self.trackAvatar = best.image;
-        BHLog(@"[BHTrack] v118 avatar capture ok=%d", self.trackAvatar?1:0);
+        BHLog(@"[BHTrack] v119 avatar capture ok=%d size=%.0fx%.0f tag=076ALBUMCITY119", self.trackAvatar?1:0, self.trackAvatar?self.trackAvatar.size.width:0, self.trackAvatar?self.trackAvatar.size.height:0);
     }@catch(__unused NSException *e){}
     self.trackUID = uid ?: @"";
     self.startDistance = dist;

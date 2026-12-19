@@ -1519,7 +1519,7 @@ static UIImageView *hq_imageViewIn(UIView *root) {
     for (UIImageView *iv in thumbs) {
         if (iv.frame.size.width <= 90 && iv.frame.size.height <= 90 && iv.image && !iv.hidden) {
             iv.hidden = YES;
-            BHLog(@"[BHPhotoHQ] v117 thumb hidden %.0fx%.0f cls=%@ tag=076ALBUMCITY117", iv.frame.size.width, iv.frame.size.height, NSStringFromClass([iv class]));
+            BHLog(@"[BHPhotoHQ] v117 thumb hidden %.0fx%.0f cls=%@ tag=076ALBUMCITY119", iv.frame.size.width, iv.frame.size.height, NSStringFromClass([iv class]));
         }
     }
     return best;
@@ -1563,14 +1563,18 @@ static void hq_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell,
 
         CGFloat needW = cv.bounds.size.width;
         if (iv.frame.size.width > 1.0 && iv.frame.size.width < needW * 0.5) {
-            BHLog(@"[BHPhotoHQ] v117 skip small-frame iv=%.0fx%.0f need=%.0f tag=076ALBUMCITY117", iv.frame.size.width, iv.frame.size.height, needW);
+            BHLog(@"[BHPhotoHQ] v117 skip small-frame iv=%.0fx%.0f need=%.0f tag=076ALBUMCITY119", iv.frame.size.width, iv.frame.size.height, needW);
             iv.hidden = YES; return;
         }
         CGSize imgSize = iv.image ? iv.image.size : CGSizeZero;
         BOOL degraded = (iv.image != nil) && needW > 1.0 && (imgSize.width + 0.5 < needW * 0.9);
         BOOL missing = (iv.image == nil);
         gHQ_n++;
-        if (!degraded && !missing) {
+        // EXP119: missing (image nil at willDisplay, host still loading)
+        // must NOT sd_setImage: it cancels host load -> host shows
+        // load-failed toast every swipe though image displays. Only
+        // reload truly degraded (loaded but small) images.
+        if (!degraded) {
             if (gHQ_n <= 8) {
                 BHLog(@"[BHPhotoHQ] tag=076ALBUMCITY11 q=%@ ok img=%.0fx%.0f need=%.0f n=%lu",
                       NSStringFromClass([c class]), imgSize.width, imgSize.height, needW, gHQ_n);

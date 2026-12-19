@@ -66,7 +66,7 @@ static double w5_pTotalHeight(id self, SEL _cmd) {
     double ret = gW5_pTotalOrig ? gW5_pTotalOrig(self, _cmd) : -1.0;
     BOOL sw = W5SwitchOn();
     double out = ret;
-    if (sw && fabs(ret - WHITE_BLOCK_277) < 0.01) {
+    if (sw && ret > WHITE_BLOCK_TARGET + 0.01) { // EXP119: 321 case passed through -> white segment + filter flash (7005eb73 log)
         out = WHITE_BLOCK_TARGET;
         gW5Hit++;
         BHLog(@"[BHWhite109] hit tag=074W109EXP12 self=%p ret=%.1f returned=%.1f delta=%.1f n=%lu",
