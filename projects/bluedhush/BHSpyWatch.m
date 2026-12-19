@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY132"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v132 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY133"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v133 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -873,6 +873,68 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
     [content addSubview:chip];
     static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chip=%.0f,%.0f",attr,chip.frame.origin.x,chip.frame.origin.y]);
 }
+
+// EXP133 emoji/dynamic pill in tag row: screenshot shows image-type pill
+// (yellow face image, no text label) after body tag; EXP131 only hid
+// text-emoji labels so it survived. Hide tag-row pills that carry a small
+// image (or emoji/attachment-only text) and no meaningful text. Info pill
+// (digits/CJK), attr chip (ours), dynamic-count pill (CJK) are meaningful
+// and never touched; signature row (y>70) and nickname row (y<22) excluded.
+static BOOL SWTextMeaningful(NSString *t){
+    for(NSUInteger i=0;i<t.length;i++){
+        unichar c=[t characterAtIndex:i];
+        if((c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>=0x4E00&&c<=0x9FFF)) return YES;
+    }
+    return NO;
+}
+static void SWHideEmojiPills(UIView *cell,UIView *content){
+    static BOOL busy=NO; if(busy) return; busy=YES;
+    // restore first: reused pill may now hold real text
+    NSMutableArray *all=[NSMutableArray array];
+    NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
+    while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+        [all addObject:v]; [st addObjectsFromArray:v.subviews]; }
+    for(UIView *v in all) if(objc_getAssociatedObject(v,@"swEmojiHidden")){
+        v.hidden=NO;
+        objc_setAssociatedObject(v,@"swEmojiHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat cw=content.bounds.size.width;
+    for(UIView *v in all){
+        if(v==cell||v==content||v.tag==12901||v.tag==12701||v.hidden) continue;
+        BOOL isImg=[v isKindOfClass:[UIImageView class]]&&((UIImageView*)v).image
+                   &&v.bounds.size.width<=36&&v.bounds.size.height<=36;
+        BOOL isEmojiText=[v isKindOfClass:[UILabel class]]&&((UILabel*)v).text.length
+                   &&((UILabel*)v).text.length<=4&&!SWTextMeaningful(((UILabel*)v).text);
+        if(!isImg&&!isEmojiText) continue;
+        // ascend to pill container (gray rounded bg), stop at tag-row container
+        UIView *root=v;
+        while(root.superview&&root.superview!=content&&root.superview!=cell){
+            UIView *sup=root.superview;
+            CGRect sr=[sup convertRect:sup.bounds toView:content];
+            if(sr.size.width>96||sr.size.height>34||sr.origin.y<20||sr.origin.y>72) break;
+            root=sup;
+        }
+        CGRect r=[root convertRect:root.bounds toView:content];
+        if(r.origin.y<22||r.origin.y>70||r.size.height<12||r.size.height>32) continue;
+        if(r.origin.x<70||CGRectGetMaxX(r)>cw-56||r.size.width<16||r.size.width>96) continue;
+        if(root.tag==12901||root.tag==12701) continue;
+        // any meaningful text inside root -> real pill, keep
+        BOOL meaningful=NO;
+        NSMutableArray *st2=[NSMutableArray arrayWithObject:root];
+        while(st2.count){ UIView *x=st2.lastObject; [st2 removeLastObject];
+            if([x isKindOfClass:[UILabel class]]&&SWTextMeaningful(((UILabel*)x).text)){ meaningful=YES; break; }
+            [st2 addObjectsFromArray:x.subviews]; }
+        if(meaningful) continue;
+        if(!root.hidden){
+            static int en=0; if(en++<8) SWLog([NSString stringWithFormat:
+                @"emoji pill hidden cls=%@ frame=%.0f,%.0f,%.0f,%.0f img=%d",
+                NSStringFromClass([root class]),r.origin.x,r.origin.y,r.size.width,r.size.height,isImg]);
+        }
+        root.hidden=YES;
+        objc_setAssociatedObject(root,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    busy=NO;
+}
 static void (*gOrigSetUser)(id,SEL,id)=NULL;
 static void SWDecorateCell(UIView *cell,id user){
     SWDumpOnce(user,@"nearbyUser");
@@ -905,23 +967,8 @@ static void SWDecorateCell(UIView *cell,id user){
             pill.hidden=BHSwitchEnabled(BHKeyShowAttr);
             continue;
         }
-        // EXP131 emoji pill (e.g. 😮 in tag row) removed per dad
-        BOOL isEmoji=NO;
-        if(l.text.length&&l.text.length<=4){
-            for(NSUInteger i=0;i<l.text.length;i++){
-                unichar c=[l.text characterAtIndex:i];
-                if(c>=0xD800||(c>=0x2600&&c<=0x27BF)||c==0xFE0F){ isEmoji=YES; break; }
-            }
-        }
-        if(isEmoji){
-            if(!pill.hidden){ static int en=0; if(en++<5) SWLog(@"emoji pill hidden"); }
-            pill.hidden=YES;
-            objc_setAssociatedObject(pill,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        } else if(objc_getAssociatedObject(pill,@"swEmojiHidden")){
-            pill.hidden=NO; // reused pill now holds real text
-            objc_setAssociatedObject(pill,@"swEmojiHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
     }
+    SWHideEmojiPills(cell,content); // EXP133 image/text emoji pill
     if(BHSwitchEnabled(BHKeyShowAttr)){
         NSString *attr=SWAttrOf(user);
         if(attr){
@@ -1137,6 +1184,8 @@ static void sw_prepareReuse(id self,SEL _cmd){
         while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
             if([v isKindOfClass:[UILabel class]]&&((UILabel*)v).text&&[((UILabel*)v).text containsString:@"条动态"])
                 (v.superview?:v).hidden=NO;
+            if(objc_getAssociatedObject(v,@"swEmojiHidden")){ v.hidden=NO;
+                objc_setAssociatedObject(v,@"swEmojiHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             [st addObjectsFromArray:v.subviews]; }
     }@catch(NSException *e){}
 }
@@ -1146,9 +1195,10 @@ static void sw_cellLayout(id self,SEL _cmd){
     if(gOrigCellLayout) gOrigCellLayout(self,_cmd);
     @try{
         UIView *cell=(UIView*)self;
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        SWHideEmojiPills(cell,content); // EXP133 host layout may revive pill
         NSString *attr=objc_getAssociatedObject(cell,@"swAttr");
         if(!attr||!BHSwitchEnabled(BHKeyShowAttr)) return;
-        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         NSMutableArray *ls=[NSMutableArray array]; NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
         while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
             if([v isKindOfClass:[UILabel class]]) [ls addObject:v]; [st addObjectsFromArray:v.subviews]; }
