@@ -11,7 +11,7 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY145"
+#define SWTAG @"076ALBUMCITY146"
 static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
@@ -1187,6 +1187,104 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     }
 }
 
+
+// EXP146 1:1 original (hooo AlbumSniff/NearbyAlbum evidence):
+// sniff every response for photo arrays; users list personal_card_album
+// (NSString array), photowall pics[{pid,url,audit_status}]; record
+// uid->photos in memory, refresh visible rows, row height +64.
+static NSMutableDictionary *gRowUid=nil;
+static void SWAlbumStore(long long uid,NSArray *urls,NSString *src){
+    if(!uid||!urls.count) return;
+    if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
+    NSMutableArray *uniq=[NSMutableArray array];
+    for(id u in urls) if([u isKindOfClass:[NSString class]]&&[u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
+    if(!uniq.count) return;
+    gAlbumCache[@(uid)]=uniq;
+    SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view]; int refreshed=0;
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UITableView class]]){
+                UITableView *tv=(UITableView*)v;
+                NSArray *vis=[tv indexPathsForVisibleRows];
+                if(vis.count){ [tv reloadRowsAtIndexPaths:vis withRowAnimation:UITableViewRowAnimationNone]; refreshed+=(int)vis.count; }
+            }
+            [stack addObjectsFromArray:v.subviews]; }
+        SWLog([NSString stringWithFormat:@"NearbyAlbum photos updated refreshVisible=%d",refreshed]);
+    });
+}
+static void SWSniffWalk(id o,long long urlUid,int depth){
+    if(!o||depth>8) return;
+    if([o isKindOfClass:[NSDictionary class]]){
+        NSDictionary *d=o;
+        id pca=d[@"personal_card_album"];
+        if([pca isKindOfClass:[NSArray class]]&&[(NSArray*)pca count]){
+            long long uid=0;
+            for(NSString *k in @[@"uid",@"id",@"user_id"]) if([d[k] respondsToSelector:@selector(longLongValue)]){ uid=[d[k] longLongValue]; if(uid) break; }
+            SWLog([NSString stringWithFormat:@"AlbumSniff hit key=personal_card_album n=%lu",(unsigned long)[(NSArray*)pca count]]);
+            SWAlbumStore(uid?:urlUid,pca,@"personal_card_album");
+        }
+        id pics=d[@"pics"];
+        if([pics isKindOfClass:[NSArray class]]&&[(NSArray*)pics count]){
+            NSMutableArray *urls=[NSMutableArray array];
+            for(id e in (NSArray*)pics) if([e isKindOfClass:[NSDictionary class]]&&[e[@"url"] isKindOfClass:[NSString class]]) [urls addObject:e[@"url"]];
+            if(urls.count){ SWLog([NSString stringWithFormat:@"AlbumSniff hit key=pics n=%lu",(unsigned long)urls.count]);
+                SWAlbumStore(urlUid,urls,@"pics"); }
+        }
+        for(id k in d) SWSniffWalk(d[k],urlUid,depth+1);
+    } else if([o isKindOfClass:[NSArray class]]){
+        for(id e in (NSArray*)o) SWSniffWalk(e,urlUid,depth+1);
+    }
+}
+static void SWSniffData(NSData *data,NSURL *url){
+    if(!data.length||data.length>8000000) return;
+    static NSData *k1=nil,*k2=nil;
+    if(!k1){ k1=[@"personal_card_album" dataUsingEncoding:NSUTF8StringEncoding];
+             k2=[@"\"pics\"" dataUsingEncoding:NSUTF8StringEncoding]; }
+    if([data rangeOfData:k1 options:0 range:NSMakeRange(0,data.length)].location==NSNotFound &&
+       [data rangeOfData:k2 options:0 range:NSMakeRange(0,data.length)].location==NSNotFound) return;
+    long long urlUid=0;
+    NSArray *parts=[url.path componentsSeparatedByString:@"/"];
+    for(NSUInteger i=0;i+1<parts.count;i++)
+        if([parts[i] isEqualToString:@"users"]) urlUid=[parts[i+1] longLongValue];
+    id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if(json) SWSniffWalk(json,urlUid,0);
+}
+typedef void (^SWSniffCompletion)(NSData*,NSURLResponse*,NSError*);
+static id (*gOrigDataTaskReq)(id,SEL,id,id)=NULL;
+static id sw_dataTaskReq(id self,SEL _cmd,id req,id completion){
+    SWLog(@"entry NSURLSession.dataTaskWithRequest:completionHandler:");
+    SWSniffCompletion orig=completion;
+    SWSniffCompletion wrapped=^(NSData *d,NSURLResponse *r,NSError *e){
+        @try{ SWSniffData(d,r.URL); }@catch(NSException *ex){}
+        if(orig) orig(d,r,e);
+    };
+    return gOrigDataTaskReq(self,_cmd,req,completion?wrapped:nil);
+}
+static id (*gOrigDataTaskURL)(id,SEL,id,id)=NULL;
+static id sw_dataTaskURL(id self,SEL _cmd,id url,id completion){
+    SWLog(@"entry NSURLSession.dataTaskWithURL:completionHandler:");
+    SWSniffCompletion orig=completion;
+    SWSniffCompletion wrapped=^(NSData *d,NSURLResponse *r,NSError *e){
+        @try{ SWSniffData(d,r.URL); }@catch(NSException *ex){}
+        if(orig) orig(d,r,e);
+    };
+    return gOrigDataTaskURL(self,_cmd,url,completion?wrapped:nil);
+}
+static double (*gOrigRowHeight)(id,SEL,id,id)=NULL;
+static double sw_rowHeight(id self,SEL _cmd,id tv,id ip){
+    double h=gOrigRowHeight?gOrigRowHeight(self,_cmd,tv,ip):80;
+    @try{
+        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&gRowUid){
+            NSNumber *uid=gRowUid[@(((NSIndexPath*)ip).row)];
+            if(uid&&gAlbumCache[uid]){ h+=64.0;
+                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +64",(long)((NSIndexPath*)ip).row]); }
+        }
+    }@catch(NSException *e){}
+    return h;
+}
+
 // ---------- nearby cell decoration ----------
 static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
     for(UIView *v in [content.subviews copy]) if(v.tag==12901) [v removeFromSuperview];
@@ -1345,6 +1443,10 @@ static void SWDecorateCellInner(UIView *cell,id user){
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
+        @try{ UIView *sup=cell.superview; while(sup&&![sup isKindOfClass:[UITableView class]]) sup=sup.superview;
+            if(sup){ NSIndexPath *ip=[(UITableView*)sup indexPathForCell:(UITableViewCell*)cell];
+                if(ip&&uid){ if(!gRowUid) gRowUid=[NSMutableDictionary dictionary]; gRowUid[@(ip.row)]=@(uid); } }
+        }@catch(NSException *e){}
         NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
             urls=SWAlbumURLs(user); } // EXP143 orig: model/sniff data only, no per-cell fetch
@@ -1739,6 +1841,9 @@ void BHSpyWatchInstall(void){
            (IMP*)&gOrigNearbyLayout,@"nearby.viewDidLayoutSubviews");
     SWHook(objc_getClass("BDNearbyBViewController"),@"viewWillDisappear:",(IMP)sw_nearbyWillDisappear,
            (IMP*)&gOrigNearbyWillDisappear,@"nearby.viewWillDisappear:");
+    SWHook([NSURLSession class],@"dataTaskWithRequest:completionHandler:",(IMP)sw_dataTaskReq,(IMP*)&gOrigDataTaskReq,@"urlsession.dataTaskReq");
+    SWHook([NSURLSession class],@"dataTaskWithURL:completionHandler:",(IMP)sw_dataTaskURL,(IMP*)&gOrigDataTaskURL,@"urlsession.dataTaskURL");
+    SWHookOwn(objc_getClass("BDNearbyBViewController"),@"tableView:heightForRowAtIndexPath:",(IMP)sw_rowHeight,(IMP*)&gOrigRowHeight,@"nearby.heightForRow");
     [NSTimer scheduledTimerWithTimeInterval:.6 repeats:YES block:^(NSTimer *t){
         @try{ SWEnsureEntry(); SWChatCardTick(); SWSwitchWatch(); SWWatchTick(); SWFetchVisitorsBG(); }@catch(NSException *e){}
     }];
