@@ -1,4 +1,4 @@
-// BHSpyWatch.m — EXP127 你瞅啥？/瞅你咋滴！双面板 + 显示对方属性 + 身边列表相册
+// BHSpyWatch.m — EXP129 你瞅啥？/瞅你咋滴！双面板 + 显示对方属性 + 身边列表相册
 // Evidence: four-features-evidence.md + v13 preview. Field names unknown ->
 // runtime ivar dump probe (log first) + value-shape scan, never guessed keys
 // for attribute/album. Watch = panel shell + local list only (no monitoring).
@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY128"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v128 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY129"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v129 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -39,7 +39,6 @@ static UIViewController *SWTopVC(void){
     }
     return vc;
 }
-static BOOL SWIsNearby(UIViewController *vc){ if(!vc)return NO; NSString *c=NSStringFromClass([vc class]); return [c containsString:@"Nearby"]||[c containsString:@"MakeFriends"]; }
 
 // ---------- model scan (evidence-first) ----------
 static NSString *SWStr(id o,NSArray *keys){
@@ -82,13 +81,14 @@ static void SWDumpOnce(id o,NSString *what){
 }
 // attribute value: known host-hidden set (dad evidence), found by value shape
 static NSString *SWAttrOf(id user){
-    // EXP128 evidence: probe dump SearchUsersData _role=str1 (host-hidden attr);
+    // EXP129 evidence: probe dump SearchUsersData _role=str1 (host-hidden attr);
     // _adm_type_source=0 was a false hit. _role/role is the only source.
     NSSet *known=[NSSet setWithObjects:@"其他",@"1",@"0",@"0.5",@"side",@"偏1",@"偏0",@"偏0.5",@"Side",@"SIDE",nil];
     for(NSString *k in @[@"_role",@"role"]){
         @try{ id v=[user valueForKey:k];
             if([v isKindOfClass:[NSString class]]&&[v length]&&[v length]<=6){
                 static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr hit key=%@ val=%@",k,v]);
+                if([v hasPrefix:@"-"]) return @"其他"; // EXP129 -1/-2 = unfilled, never bare
                 return v; }
         }@catch(NSException *e){}
     }
@@ -103,7 +103,10 @@ static NSString *SWAttrOf(id user){
     }
     return nil;
 }
+static NSMutableDictionary *gAlbumCache=nil; // uid -> [url]
 static NSArray *SWAlbumURLs(id user){
+    long long uid=SWUid(user);
+    if(uid&&gAlbumCache[@(uid)]) return gAlbumCache[@(uid)];
     NSDictionary *iv=SWIvars(user);
     NSMutableArray *best=nil;
     for(NSString *k in iv){
@@ -300,38 +303,38 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
 @implementation BHSpyPanel
 - (instancetype)initWithFrame:(CGRect)f{
     if(self=[super initWithFrame:f]){
-        self.backgroundColor=[UIColor clearColor]; // EXP128 dim alpha0 like virtual panel
+        self.backgroundColor=[UIColor clearColor]; // EXP129 dim alpha0 like virtual panel
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bgTap:)];
         [self addGestureRecognizer:tap];
         CGFloat W=f.size.width, cardW=MIN(340,W-24), x=(W-cardW)/2;
-        CGFloat top=MAX(96,f.size.height*0.11);
-        // EXP128 adaptive height: empty list compact, cap 3 rows scroll
+        // EXP129 compact + vertically centered as a pair
         CGFloat spyRows=MIN((NSInteger)3,(NSInteger)SWSpyRows().count);
         CGFloat watchRows=MIN((NSInteger)3,(NSInteger)SWWatchList().count);
-        CGFloat spyTableH=spyRows?spyRows*30:22, watchTableH=watchRows?watchRows*30:22;
-        CGFloat spyH=124+spyTableH+44, watchH=124+watchTableH+44;
+        CGFloat spyTableH=spyRows?spyRows*30:20, watchTableH=watchRows?watchRows*30:20;
+        CGFloat spyH=108+spyTableH+38, watchH=108+watchTableH+38;
+        CGFloat top=MAX(70,(f.size.height-spyH-watchH-10)/2);
         UIView *spy=[self card:CGRectMake(x,top,cardW,spyH) title:@"你瞅啥？" badge:@""];
         UIView *watch=[self card:CGRectMake(x,top+spyH+10,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"];
         // spy controls
         _spyBadge=(UILabel*)[spy viewWithTag:900];
         UILabel *sub=SWLabel(@"高频访问你的人进名单 · 次数降序",11,NO,[UIColor secondaryLabelColor]);
-        sub.frame=CGRectMake(16,40,cardW-32,16); [spy addSubview:sub];
-        [self settingRow:spy y:60 text:@"统计窗口" field:&_winField val:SWI(@"BHSpyWinVal",30)
+        sub.frame=CGRectMake(16,34,cardW-32,15); [spy addSubview:sub];
+        [self settingRow:spy y:52 text:@"统计窗口" field:&_winField val:SWI(@"BHSpyWinVal",30)
                     unitBtn:&_winUnitBtn unit:SWI(@"BHSpyWinUnit",2) unitSel:@selector(winUnitTap)
                     tail:@"内访问 ≥" field2:&_thrField val2:SWI(@"BHSpyThreshold",3) tail2:@"次才算"];
-        [self switchRow:spy y:92 text:@"你瞅啥" on:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
-        _spyTable=[self table:CGRectMake(8,124,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:124 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
-        UIButton *clear=[self bottomBtn:CGRectMake(16,124+spyTableH+8,cardW-32,30) title:@"一键清空" sel:@selector(clearSpy)];
+        [self switchRow:spy y:80 text:@"你瞅啥" on:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
+        _spyTable=[self table:CGRectMake(8,108,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:108 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
+        UIButton *clear=[self bottomBtn:CGRectMake(16,108+spyTableH+6,cardW-32,30) title:@"一键清空" sel:@selector(clearSpy)];
         [spy addSubview:clear];
         // watch controls
         UILabel *wsub=SWLabel(@"名单本地增删 · 定时访问未接入",11,NO,[UIColor secondaryLabelColor]);
-        wsub.frame=CGRectMake(16,40,cardW-32,16); [watch addSubview:wsub];
-        [self settingRow:watch y:60 text:@"访问间隔" field:&_gapField val:SWI(@"BHWatchGapVal",30)
+        wsub.frame=CGRectMake(16,34,cardW-32,15); [watch addSubview:wsub];
+        [self settingRow:watch y:52 text:@"访问间隔" field:&_gapField val:SWI(@"BHWatchGapVal",30)
                     unitBtn:&_gapUnitBtn unit:SWI(@"BHWatchGapUnit",0) unitSel:@selector(gapUnitTap)
                     tail:@"（占位）" field2:NULL val2:0 tail2:nil];
-        [self switchRow:watch y:92 text:@"瞅你咋滴" on:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
-        _watchTable=[self table:CGRectMake(8,124,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:124 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
-        UIButton *add=[self bottomBtn:CGRectMake(16,124+watchTableH+8,cardW-32,30) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
+        [self switchRow:watch y:80 text:@"瞅你咋滴" on:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
+        _watchTable=[self table:CGRectMake(8,108,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:108 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
+        UIButton *add=[self bottomBtn:CGRectMake(16,108+watchTableH+6,cardW-32,30) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
         [watch addSubview:add];
         [self bounce:spy delay:0]; [self bounce:watch delay:.09];
         [self refreshBadge];
@@ -343,7 +346,7 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     l.textAlignment=NSTextAlignmentCenter; l.frame=CGRectMake(16,y,w-32,22); return l;
 }
 - (UIView*)card:(CGRect)fr title:(NSString*)title badge:(NSString*)badge{
-    // EXP128 same structure as virtual panel: clear card, glass subview
+    // EXP129 same structure as virtual panel: clear card, glass subview
     // (frame=bounds, autoresizing), fringe on card, water on top.
     UIView *card=[[UIView alloc] initWithFrame:fr];
     card.backgroundColor=[UIColor clearColor];
@@ -541,22 +544,28 @@ void BHSpyWatchPanelShow(void){
 }
 @end
 static SWEntryBtn *gEntryBtn=nil;
-static void SWEnsureEntry(void){
-    UIViewController *top=SWTopVC();
-    UIWindow *kw=SWWindow(); if(!kw) return;
-    if(!SWIsNearby(top)){ gEntryBtn.hidden=YES; return; }
+static __weak UIViewController *gNearbyVC=nil;
+// EXP129 root cause: willAppear never fired in log, TopVC gate failed until
+// scroll/click (icon created 4s after install). Fix: button lives in the
+// nearby VC's own view (not window, not scrollview) -> present with page,
+// gone when pushed away, no TopVC guessing.
+static void SWEnsureEntryIn(UIViewController *vc,NSString *src){
+    if(!vc||!vc.view) return;
+    gNearbyVC=vc;
     if(!gEntryBtn){
         gEntryBtn=[[SWEntryBtn alloc] initWithFrame:CGRectMake(88,54,30,30)];
         gEntryBtn.backgroundColor=[UIColor clearColor];
         [gEntryBtn addTarget:[BHSpyPanel class] action:@selector(swEntryTap) forControlEvents:UIControlEventTouchUpInside];
-        SWLog(@"entry police icon created");
+        SWLog([NSString stringWithFormat:@"entry police icon created src=%@",src]);
     }
-    if(gEntryBtn.superview!=kw){ [gEntryBtn removeFromSuperview]; [kw addSubview:gEntryBtn]; }
-    CGFloat topInset=kw.safeAreaInsets.top;
+    if(gEntryBtn.superview!=vc.view){ [gEntryBtn removeFromSuperview]; [vc.view addSubview:gEntryBtn]; }
+    CGFloat topInset=vc.view.safeAreaInsets.top;
     gEntryBtn.frame=CGRectMake(88,topInset+4,30,30);
     gEntryBtn.hidden=NO;
-    [kw bringSubviewToFront:gEntryBtn];
-    if(gPanel) [kw bringSubviewToFront:gPanel];
+    [vc.view bringSubviewToFront:gEntryBtn];
+}
+static void SWEnsureEntry(void){ // timer fallback only
+    if(gNearbyVC) SWEnsureEntryIn(gNearbyVC,@"timer");
 }
 @implementation BHSpyPanel (Entry)
 + (void)swEntryTap{ BHSpyWatchPanelShow(); }
@@ -632,6 +641,76 @@ static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString
 }
 @end
 
+
+// EXP129 album data: nearby model carries no photo URLs (dump evidence:
+// _photos_count=0, no url arrays). Host fetch path from objc_meta:
+// +[BDHomeAlbumManager fecthAllPhotosWithPage:userId:success:failure:]
+// (host typo fecth). Fetch per visible user, throttled, cache +/-.
+static NSMutableSet *gAlbumPending=nil, *gAlbumEmpty=nil;
+static NSInteger gAlbumInflight=0;
+static void SWExtractURLs(id o,NSMutableArray *out,int depth){
+    if(!o||depth>3||out.count>=12) return;
+    if([o isKindOfClass:[NSString class]]){ if([(NSString*)o hasPrefix:@"http"]) [out addObject:o]; return; }
+    if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtractURLs(e,out,depth+1); return; }
+    if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtractURLs(o[k],out,depth+1); return; }
+    if([o isKindOfClass:[NSNumber class]]) return;
+    NSDictionary *iv=SWIvars(o);
+    for(NSString *k in iv) SWExtractURLs(iv[k],out,depth+1);
+}
+static void SWReloadNearby(void){
+    static NSTimeInterval last=0; NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
+    if(now-last<1.0) return; last=now;
+    if(!gNearbyVC) return;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view];
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+        if([v isKindOfClass:[UITableView class]]) [(UITableView*)v reloadData];
+        [stack addObjectsFromArray:v.subviews]; }
+}
+static void SWFetchAlbum(long long uid){
+    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)) return;
+    if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
+    if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
+    if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
+    if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return;
+    if(gAlbumInflight>=3) return;
+    Class mgr=objc_getClass("BDHomeAlbumManager");
+    SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
+    if(!mgr||![mgr respondsToSelector:sel]){
+        static int n=0; if(n++<3) SWLog(@"album fetch no manager/selector"); return; }
+    [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
+    SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx inflight=%ld",(uid&0xffff),(long)gAlbumInflight]);
+    void (^ok)(id)=^(id resp){
+        dispatch_async(dispatch_get_main_queue(),^{
+            gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
+            static int dn=0;
+            if(dn++<3) SWLog([NSString stringWithFormat:@"album fetch ok cls=%@ descLen=%lu",
+                NSStringFromClass([resp class]),(unsigned long)[[resp description] length]]);
+            if(resp&&![resp isKindOfClass:[NSArray class]]&&![resp isKindOfClass:[NSDictionary class]]&&![resp isKindOfClass:[NSString class]])
+                SWDumpOnce(resp,@"albumResp");
+            NSMutableArray *urls=[NSMutableArray array];
+            SWExtractURLs(resp,urls,0);
+            // dedupe keep order
+            NSMutableArray *uniq=[NSMutableArray array];
+            for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
+            SWLog([NSString stringWithFormat:@"album fetch urls=%lu",(unsigned long)uniq.count]);
+            if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWReloadNearby(); }
+            else [gAlbumEmpty addObject:@(uid)];
+        });
+    };
+    void (^fail)(id)=^(id err){
+        dispatch_async(dispatch_get_main_queue(),^{
+            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumEmpty addObject:@(uid)];
+            static int fn=0; if(fn++<5) SWLog([NSString stringWithFormat:@"album fetch fail cls=%@",NSStringFromClass([err class])]);
+        });
+    };
+    @try{
+        ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,1,[NSString stringWithFormat:@"%lld",uid],ok,fail);
+    }@catch(NSException *e){
+        gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
+        SWLog([NSString stringWithFormat:@"album fetch exception %@",e.name]);
+    }
+}
+
 // ---------- nearby cell decoration ----------
 static void (*gOrigSetUser)(id,SEL,id)=NULL;
 static void SWDecorateCell(UIView *cell,id user){
@@ -651,7 +730,14 @@ static void SWDecorateCell(UIView *cell,id user){
     }
     if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
     // attribute segment: append to body-type label
-    for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801) [v removeFromSuperview];
+    for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801||v.tag==12901) [v removeFromSuperview];
+    // EXP129 dynamic-count pill covers attr chip: hide it while attr on
+    for(UILabel *l in labels){
+        if(l.text&&[l.text containsString:@"条动态"]){
+            UIView *pill=l.superview?:l;
+            pill.hidden=BHSwitchEnabled(BHKeyShowAttr);
+        }
+    }
     if(BHSwitchEnabled(BHKeyShowAttr)){
         NSString *attr=SWAttrOf(user);
         if(attr){
@@ -659,13 +745,13 @@ static void SWDecorateCell(UIView *cell,id user){
             for(UILabel *l in labels){
                 NSString *base=[[l.text componentsSeparatedByString:@" / "] firstObject];
                 if(base&&[body containsObject:base]){
-                    if(![l.text isEqualToString:base]) l.text=base; // undo EXP127 mutation
+                    if(![l.text isEqualToString:base]) l.text=base; // undo EXP129 mutation
                     // own chip right after host tag pill; host label never resized/truncated
                     UIView *pill=l.superview?:l;
                     CGRect pr=[pill convertRect:pill.bounds toView:cell];
                     CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
                     UILabel *chip=[[UILabel alloc] initWithFrame:CGRectMake(CGRectGetMaxX(pr)+4,pr.origin.y,cw,pr.size.height)];
-                    chip.tag=12801; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
+                    chip.tag=12901; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
                     chip.font=[UIFont systemFontOfSize:12]; chip.textColor=[UIColor secondaryLabelColor];
                     chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
                     chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
@@ -679,9 +765,11 @@ static void SWDecorateCell(UIView *cell,id user){
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
         NSArray *urls=SWAlbumURLs(user);
+        if(!urls.count) SWFetchAlbum(uid);
         if(urls.count){
-            CGFloat stripH=46, y=cell.bounds.size.height-stripH-4;
-            if(y>60){
+            CGFloat stripH=40, y=cell.bounds.size.height-stripH-2;
+            { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
+            if(y>30){
                 UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,y,cell.bounds.size.width-84,stripH)];
                 strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
                 CGFloat x=0;
@@ -799,14 +887,14 @@ static void (*gOrigNearbyWillAppear)(id,SEL,BOOL)=NULL;
 static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
     SWLog(@"entry BDNearbyBViewController.viewWillAppear:");
     if(gOrigNearbyWillAppear) gOrigNearbyWillAppear(self,_cmd,animated);
-    SWEnsureEntry();
-    dispatch_async(dispatch_get_main_queue(),^{ SWEnsureEntry(); });
+    SWEnsureEntryIn((UIViewController*)self,@"willAppear");
+    dispatch_async(dispatch_get_main_queue(),^{ SWEnsureEntryIn((UIViewController*)self,@"willAppear-async"); });
 }
 static void (*gOrigNearbyLayout)(id,SEL)=NULL;
 static void sw_nearbyLayout(id self,SEL _cmd){
     static int n=0; if(n++<5) SWLog(@"entry BDNearbyBViewController.viewDidLayoutSubviews");
     if(gOrigNearbyLayout) gOrigNearbyLayout(self,_cmd);
-    SWEnsureEntry();
+    SWEnsureEntryIn((UIViewController*)self,@"layout");
 }
 static void SWSwitchWatch(void){ // attr/album toggle -> reload visible list now
     static int lastAttr=-1,lastAlbum=-1;
@@ -839,7 +927,7 @@ void BHSpyWatchInstall(void){
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
            (IMP*)&gOrigHeaderLayout,@"homeHeader.layoutSubviews");
-    // EXP128 entry resident on nearby willAppear/layout, not scroll/timer only
+    // EXP129 entry resident on nearby willAppear/layout, not scroll/timer only
     SWHook(objc_getClass("BDNearbyBViewController"),@"viewWillAppear:",(IMP)sw_nearbyWillAppear,
            (IMP*)&gOrigNearbyWillAppear,@"nearby.viewWillAppear:");
     SWHook(objc_getClass("BDNearbyBViewController"),@"viewDidLayoutSubviews",(IMP)sw_nearbyLayout,
