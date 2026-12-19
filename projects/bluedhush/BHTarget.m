@@ -1776,6 +1776,12 @@ static id TGDataTask(id self,SEL _cmd,NSURLRequest *req,id handler){
     return nil;
 }
 NSDictionary *BHCapturedHTTPHeaders(void){ return gHTTPHeaders; }
+NSString *BHCapturedHeader(NSString *name){
+    if(!gHTTPHeaders) return nil;
+    id v=gHTTPHeaders[name]; if([v isKindOfClass:[NSString class]]&&[v length]) return v;
+    for(NSString *k in gHTTPHeaders){ if([k caseInsensitiveCompare:name]==NSOrderedSame){ id x=gHTTPHeaders[k]; if([x isKindOfClass:[NSString class]]&&[x length]) return x; } }
+    return nil;
+}
 double BHFindTargetDistanceForUID(NSString *uidString){
     NSInteger target=[uidString integerValue];
     if(target<=0||!gUserDist) return -1;
