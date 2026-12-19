@@ -462,7 +462,7 @@ static void cf74_procVisitors(id self,SEL _cmd,id a){
     BH80Log([NSString stringWithFormat:@"procVisitors argCls=%@ argCount=%ld before=%ld after=%ld page=%ld visitorPage=%ld idSet=%ld",a?NSStringFromClass([a class]):@"nil",(long)argCount,(long)before,(long)after,(long)BH80Int(self,@"page"),(long)BH80Int(self,@"visitorPage"),(long)BH74Count(self,@"visitorsIDSet")]);
     BOOL refreshReplace=(before==0&&after>0)||(before>0&&after>=0&&after<before&&after<=6);
     if(refreshReplace){
-        BH80Log([NSString stringWithFormat:@"refresh first-page %ld->%ld re-arm chain snap=%lu tag=076ALBUMCITY119",(long)before,(long)after,(unsigned long)(g78SnapV?[g78SnapV count]:0)]);
+        BH80Log([NSString stringWithFormat:@"refresh first-page %ld->%ld re-arm chain snap=%lu tag=076ALBUMCITY120",(long)before,(long)after,(unsigned long)(g78SnapV?[g78SnapV count]:0)]);
         BH74ResetChain();
         // EXP119: entering visitor page flashed empty/loading because refresh
         // first page (0->6) reset snapshot. Keep cached list merged in so
@@ -476,7 +476,7 @@ static void cf74_procVisitors(id self,SEL _cmd,id a){
     BH74Chain(self,@"visitorArray",@"loadMoreVisitor",argCount); }
 static void (*g74_procVisits)(id,SEL,id)=NULL;
 static void cf74_procVisits(id self,SEL _cmd,id a){
-    BHLog(@"[BHChatFix] v117 entry p_processWithNewVisits tag=076ALBUMCITY119");
+    BHLog(@"[BHChatFix] v117 entry p_processWithNewVisits tag=076ALBUMCITY120");
     NSInteger before=BH74Count(self,@"visitArray");
     if(g74_procVisits)g74_procVisits(self,_cmd,a);
     NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
@@ -492,7 +492,7 @@ static void BH117RefreshVisit(id vc,NSString *why){
     NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
     if(now-g117LastRefresh<8.0) return; g117LastRefresh=now;
     SEL sel=NSSelectorFromString(@"refreshVisit");
-    BHLog(@"[BHChatFix] v117 refreshVisit why=%@ visit=%ld responds=%d tag=076ALBUMCITY119",why,(long)BH74Count(vc,@"visitArray"),(int)[vc respondsToSelector:sel]);
+    BHLog(@"[BHChatFix] v117 refreshVisit why=%@ visit=%ld responds=%d tag=076ALBUMCITY120",why,(long)BH74Count(vc,@"visitArray"),(int)[vc respondsToSelector:sel]);
     if([vc respondsToSelector:sel]){ @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){} }
 }
 static void (*g74_visScroll)(id,SEL,id)=NULL;
@@ -904,7 +904,7 @@ static NSString *g117SortType=nil; static int g117SortLog=0;
 static NSArray *BH117Sorted(id arr,NSString *which);
 static void (*g117_parse)(id,SEL,id,unsigned long long,BOOL,id)=NULL;
 static void cf117_parse(id self,SEL _cmd,id model,unsigned long long off,BOOL cached,id sortType){
-    BHLog(@"[BHNearbySort] v117 entry p_parseWithModel sortType=%@ tag=076ALBUMCITY119",sortType);
+    BHLog(@"[BHNearbySort] v117 entry p_parseWithModel sortType=%@ tag=076ALBUMCITY120",sortType);
     if([sortType isKindOfClass:[NSString class]]) g117SortType=[sortType copy];
     if(g117_parse)g117_parse(self,_cmd,model,off,cached,sortType);
     // EXP118 root cause: setListArray:/setGridArray: entry never fired in
@@ -941,7 +941,7 @@ static NSArray *BH117Sorted(id arr,NSString *which){
         if(da<0&&db<0) return NSOrderedSame; if(da<0) return NSOrderedDescending; if(db<0) return NSOrderedAscending;
         return da<db?NSOrderedAscending:(da>db?NSOrderedDescending:NSOrderedSame);
     }];
-    if(g117SortLog++<20) BHLog(@"[BHNearbySort] v117 sorted %@ n=%lu first=%.0f last=%.0f tag=076ALBUMCITY119",which,(unsigned long)[sorted count],BH117Distance(sorted.firstObject),BH117Distance(sorted.lastObject));
+    if(g117SortLog++<20) BHLog(@"[BHNearbySort] v120 sorted %@ n=%lu have=%ld d0=%.3f d1=%.3f d2=%.3f last=%.3f tag=076ALBUMCITY120",which,(unsigned long)[sorted count],(long)have,BH117Distance(sorted[0]),[sorted count]>1?BH117Distance(sorted[1]):-1,[sorted count]>2?BH117Distance(sorted[2]):-1,BH117Distance(sorted.lastObject));
     return sorted;
 }
 static void (*g117_setList)(id,SEL,id)=NULL;
@@ -951,7 +951,7 @@ static void __attribute__((unused)) cf117_setList(id self,SEL _cmd,id arr){
 }
 static void (*g118_input)(id,SEL,id,long long,BOOL,long long,id)=NULL;
 static void __attribute__((unused)) cf118_input(id self,SEL _cmd,id arr,long long off,BOOL more,long long limit,id headline){
-    BHLog(@"[BHNearbySort] v118 entry inputWithArray n=%lu sortType=%@ tag=076ALBUMCITY119",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    BHLog(@"[BHNearbySort] v118 entry inputWithArray n=%lu sortType=%@ tag=076ALBUMCITY120",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
     if(g118_input)g118_input(self,_cmd,BH117Sorted(arr,@"input"),off,more,limit,headline);
 }
 static void (*g117_setGrid)(id,SEL,id)=NULL;
@@ -963,23 +963,43 @@ static void __attribute__((unused)) cf117_setGrid(id self,SEL _cmd,id arr){
 // EXP119 display-layer sort: adapter listArray/gridArray getters are what
 // the table/collection reads; return distance-sorted copy when online.
 static __weak id g119Src=nil; static NSArray *g119Sorted=nil; static NSUInteger g119Count=0;
+static __weak id g119First=nil; static __weak id g119Last=nil; static __weak id g119Mid=nil;
+// EXP120 global sort: original (android NearbyPeopleHook) locks
+// server sort_by (distance/online) so only first pages stay ordered;
+// here every pagination append changes count/first/mid/last, cache
+// misses and the whole array re-sorts, so deep pages stay ordered.
+// EXP120 hotfix: EXP119 returned an immutable sorted copy from the
+// listArray getter; host calls removeAllObjects on it (crash
+// 1dcb9872) and appends pages through the getter, so a copy also
+// loses host mutations. Sort the underlying mutable array in place
+// and return the array itself; immutable input gets a fresh
+// NSMutableArray copy per call (cache only holds the sorted order).
 static id BH119SortedCopy(id arr,NSString *which){
     if(![arr isKindOfClass:[NSArray class]]||[arr count]<2) return arr;
-    if(g119Src==arr && g119Count==[arr count] && g119Sorted) return g119Sorted;
+    BOOL cacheHit=(g119Src==arr && g119Count==[arr count] && g119First==[arr firstObject] && g119Last==[arr lastObject] && g119Mid==arr[[arr count]/2]);
+    if([arr isKindOfClass:[NSMutableArray class]]){
+        if(cacheHit) return arr;
+        NSArray *sorted=BH117Sorted(arr,which);
+        if(sorted!=arr) [(NSMutableArray*)arr setArray:sorted];
+        g119Src=arr; g119Count=[arr count]; g119First=[arr firstObject]; g119Last=[arr lastObject]; g119Mid=arr[[arr count]/2]; g119Sorted=nil;
+        return arr;
+    }
+    if(cacheHit && g119Sorted) return [NSMutableArray arrayWithArray:g119Sorted];
     NSArray *sorted=BH117Sorted(arr,which);
-    if(sorted!=arr){ g119Src=arr; g119Count=[arr count]; g119Sorted=sorted; return sorted; }
+    if(sorted!=arr){ g119Src=arr; g119Count=[arr count]; g119First=[arr firstObject]; g119Last=[arr lastObject]; g119Mid=arr[[arr count]/2]; g119Sorted=sorted;
+        return [NSMutableArray arrayWithArray:sorted]; }
     return arr;
 }
 static id (*g119_listArray)(id,SEL)=NULL;
 static id cf119_listArray(id self,SEL _cmd){ id arr=g119_listArray?g119_listArray(self,_cmd):nil;
-    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry listArray n=%lu sortType=%@ tag=076ALBUMCITY119",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry listArray n=%lu sortType=%@ tag=076ALBUMCITY120",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
     return BH119SortedCopy(arr,@"listArray"); }
 static id (*g119_gridArray)(id,SEL)=NULL;
 static id cf119_gridArray(id self,SEL _cmd){ id arr=g119_gridArray?g119_gridArray(self,_cmd):nil;
     return BH119SortedCopy(arr,@"gridArray"); }
 static id (*g119_objects)(id,SEL,id)=NULL;
 static id cf119_objects(id self,SEL _cmd,id a){ id arr=g119_objects?g119_objects(self,_cmd,a):nil;
-    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry objectsForListAdapter n=%lu sortType=%@ tag=076ALBUMCITY119",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    if(g117SortLog<20) BHLog(@"[BHNearbySort] v119 entry objectsForListAdapter n=%lu sortType=%@ tag=076ALBUMCITY120",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
     return BH119SortedCopy(arr,@"objects"); }
 
 void BHChatCardHeartInstall(void){
@@ -1051,7 +1071,7 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(nbAd,@"listArray",@"@@:",(IMP)cf119_listArray,(IMP*)&g119_listArray,@"v119 NearbyAdapter.listArray");
     BHCFInstallOverride(nbAd,@"gridArray",@"@@:",(IMP)cf119_gridArray,(IMP*)&g119_gridArray,@"v119 NearbyAdapter.gridArray");
     BHCFInstallOverride(nbAd,@"objectsForListAdapter:",@"@@:@",(IMP)cf119_objects,(IMP*)&g119_objects,@"v119 NearbyAdapter.objects");
-    BHLog(@"[BHChatFix] v118 install end tag=076ALBUMCITY119");
+    BHLog(@"[BHChatFix] v118 install end tag=076ALBUMCITY120");
 }
 
 void BHChatLiveFixInstall(void) {
