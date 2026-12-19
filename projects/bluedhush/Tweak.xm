@@ -1519,7 +1519,7 @@ static UIImageView *hq_imageViewIn(UIView *root) {
     for (UIImageView *iv in thumbs) {
         if (iv.frame.size.width <= 90 && iv.frame.size.height <= 90 && iv.image && !iv.hidden) {
             iv.hidden = YES;
-            BHLog(@"[BHPhotoHQ] v117 thumb hidden %.0fx%.0f cls=%@ tag=076ALBUMCITY120", iv.frame.size.width, iv.frame.size.height, NSStringFromClass([iv class]));
+            BHLog(@"[BHPhotoHQ] v117 thumb hidden %.0fx%.0f cls=%@ tag=076ALBUMCITY121", iv.frame.size.width, iv.frame.size.height, NSStringFromClass([iv class]));
         }
     }
     return best;
@@ -1563,7 +1563,7 @@ static void hq_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell,
 
         CGFloat needW = cv.bounds.size.width;
         if (iv.frame.size.width > 1.0 && iv.frame.size.width < needW * 0.5) {
-            BHLog(@"[BHPhotoHQ] v117 skip small-frame iv=%.0fx%.0f need=%.0f tag=076ALBUMCITY120", iv.frame.size.width, iv.frame.size.height, needW);
+            BHLog(@"[BHPhotoHQ] v117 skip small-frame iv=%.0fx%.0f need=%.0f tag=076ALBUMCITY121", iv.frame.size.width, iv.frame.size.height, needW);
             iv.hidden = YES; return;
         }
         CGSize imgSize = iv.image ? iv.image.size : CGSizeZero;
@@ -1582,6 +1582,12 @@ static void hq_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell,
             return;
         }
         [gHQ_done addObject:key];
+        // EXP121: sd_setImage on host iv cancels host load; host completion
+        // then toasts load-failed every swipe (log b611a879 hi n=1,2 then
+        // toast, image itself fine). EXP11 evidence: host already loads
+        // !original.png, HQ reload was only insurance. Stop reloading.
+        BHLog(@"[BHPhotoHQ] v121 skip reload (host original, no toast) img=%.0fx%.0f need=%.0f tag=076ALBUMCITY121", imgSize.width, imgSize.height, needW);
+        return;
         NSString *hi = [urlStr containsString:@"?"] ? urlStr : [urlStr stringByAppendingString:@"!original.png"];
         NSURL *hiURL = [NSURL URLWithString:hi];
         if (!hiURL) return;
