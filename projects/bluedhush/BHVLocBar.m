@@ -332,7 +332,36 @@ void BHVLocBarSetVirtualAddr(double lat, double lng, NSString *src) {
 }
 
 static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsOut);
+// EXP126: top bar follows nav transition (fade+shrink) instead of hard
+// hide/show. While animating, every hard show/hide path stands down so
+// keep-alive/layout cannot snap alpha/hidden mid-transition.
+static BOOL gBarAnim=NO;
+static CGAffineTransform bhv_topShrink(void){ return CGAffineTransformConcat(CGAffineTransformMakeScale(0.92,0.92), CGAffineTransformMakeTranslation(0,-8)); }
+void BHVLocBarAnimateTop(UIViewController *vc, BOOL show, NSString *src){
+    if(show && !gBar){ BHVLocBarInstall(); }
+    if(!gBar){ BHLog(@"[BHVLoc] v126 bar anim skipped show=%d reason=no-bar src=%@",show?1:0,src?:@"-"); return; }
+    if(!show && gBar.hidden && gBar.alpha<0.01) return;
+    id<UIViewControllerTransitionCoordinator> coord=vc.transitionCoordinator;
+    gBarAnim=YES;
+    if(show){ gBar.hidden=NO; gBar.alpha=0; gBar.transform=bhv_topShrink(); if(gBar.superview)[gBar.superview bringSubviewToFront:gBar]; }
+    BHLog(@"[BHVLoc] v126 bar anim %@ src=%@ coord=%d interactive=%d reduceMotion=%d",show?@"fade-in":@"fade-out",src?:@"-",coord?1:0,(coord&&coord.isInteractive)?1:0,UIAccessibilityIsReduceMotionEnabled()?1:0);
+    void (^anim)(void)=^{ gBar.alpha=show?1:0; gBar.transform=show?CGAffineTransformIdentity:bhv_topShrink(); };
+    void (^done)(BOOL)=^(BOOL cancelled){
+        gBarAnim=NO;
+        if(cancelled){ // swipe-back cancelled: restore pre-transition state
+            if(show){ gBar.hidden=YES; gBar.alpha=0; gBar.transform=bhv_topShrink(); gBarShown=NO; }
+            else { gBar.hidden=NO; gBar.alpha=1; gBar.transform=CGAffineTransformIdentity; gBarShown=YES; }
+        } else if(show){ gBar.hidden=NO; gBar.alpha=1; gBar.transform=CGAffineTransformIdentity; gBarShown=YES; }
+        else { gBar.hidden=YES; gBar.alpha=0; gBarShown=NO; }
+        BHLog(@"[BHVLoc] v126 bar anim done show=%d cancelled=%d hidden=%d",show?1:0,cancelled?1:0,gBar.hidden?1:0);
+    };
+    BOOL ok=NO;
+    if(coord) ok=[coord animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> ctx){ anim(); }
+                                        completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx){ done(ctx.isCancelled); }];
+    if(!ok){ [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:anim completion:^(BOOL f){ done(NO); }]; }
+}
 void BHVLocBarEnsureVisible(NSString *src){
+    if(gBarAnim) return; // EXP126 transition owns alpha/hidden
     UIWindow *kw=bhv_keyWindow();
     if(!kw||!bhv_isMainWindow(kw)) return;
     if(!gBar){ BHVLocBarInstall(); if(!gBar) return; }
@@ -352,7 +381,7 @@ void BHVLocBarEnsureVisible(NSString *src){
     if(covered) [why addObject:@"covered"];
     if(why.count){
         if(gBar.superview!=kw){ [gBar removeFromSuperview]; [kw addSubview:gBar]; }
-        gBar.hidden=NO; gBar.alpha=1; gBar.frame=target; [gBar layoutContent];
+        gBar.hidden=NO; gBar.alpha=1; gBar.transform=CGAffineTransformIdentity; gBar.frame=target; [gBar layoutContent];
         [kw bringSubviewToFront:gBar]; gBarShown=YES; gBarHost=kw;
         BHLog(@"[BHVLoc] v50 bar reattach src=%@ reason=%@ frame=({%.0f},{%.0f},{%.0f},{%.0f}) topVC=%@",src,[why componentsJoinedByString:@","],target.origin.x,target.origin.y,target.size.width,target.size.height,topCls?:@"-");
     } else {
@@ -365,6 +394,7 @@ void BHVLocBarEnsureVisible(NSString *src){
     BHVLocBarRefreshSource(src);
 }
 void BHVLocBarShowInWindow(UIWindow *kw,NSString *src){
+    if(gBarAnim) return; // EXP126 transition owns alpha/hidden
     if(!kw) kw=bhv_keyWindow();
     // EXP125: unconditional show path must not fire mid-transition either.
     if(kw){ NSString *rsn=nil,*tc=nil; int v=bhv_visibility(kw,&rsn,&tc);
@@ -380,12 +410,12 @@ void BHVLocBarShowInWindow(UIWindow *kw,NSString *src){
     CGFloat bw=178; if(bw>kw.bounds.size.width-40) bw=kw.bounds.size.width-40; if(bw<140) bw=140;
     CGRect target=CGRectMake((kw.bounds.size.width-bw)/2.0,kw.safeAreaInsets.top+8,bw,34);
     if(gBar.superview!=kw){ [gBar removeFromSuperview]; [kw addSubview:gBar]; }
-    gBar.hidden=NO; gBar.alpha=1; gBar.frame=target; [gBar layoutContent]; [kw bringSubviewToFront:gBar]; gBarShown=YES; gBarHost=kw;
+    gBar.hidden=NO; gBar.alpha=1; gBar.transform=CGAffineTransformIdentity; gBar.frame=target; [gBar layoutContent]; [kw bringSubviewToFront:gBar]; gBarShown=YES; gBarHost=kw;
     BHLog(@"[BHVLoc] v64 bar show src=%@ frame=({%.0f},{%.0f},{%.0f},{%.0f})",src?:@"-",target.origin.x,target.origin.y,target.size.width,target.size.height);
     BHVLocBarRefreshSource(src);
 }
 void BHVLocBarReattachIfNeeded(void){ BHVLocBarEnsureVisible(@"appear"); }
-void BHVLocBarHide(NSString *src){ if(gBar&&!gBar.hidden){ gBar.hidden=YES; gBarShown=NO; BHLog(@"[BHVLoc] v50 bar hide src=%@ reason=leave-nearby",src?:@"-"); } }
+void BHVLocBarHide(NSString *src){ if(gBarAnim) return; if(gBar&&!gBar.hidden){ gBar.hidden=YES; gBarShown=NO; BHLog(@"[BHVLoc] v50 bar hide src=%@ reason=leave-nearby",src?:@"-"); } }
 void BHVLocBarRefresh(void) {
     BHVLocBarRefreshSource(@"refresh");
 }
