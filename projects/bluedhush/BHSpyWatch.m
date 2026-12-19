@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY127"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v127 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY128"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v128 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -82,11 +82,20 @@ static void SWDumpOnce(id o,NSString *what){
 }
 // attribute value: known host-hidden set (dad evidence), found by value shape
 static NSString *SWAttrOf(id user){
+    // EXP128 evidence: probe dump SearchUsersData _role=str1 (host-hidden attr);
+    // _adm_type_source=0 was a false hit. _role/role is the only source.
     NSSet *known=[NSSet setWithObjects:@"其他",@"1",@"0",@"0.5",@"side",@"偏1",@"偏0",@"偏0.5",@"Side",@"SIDE",nil];
+    for(NSString *k in @[@"_role",@"role"]){
+        @try{ id v=[user valueForKey:k];
+            if([v isKindOfClass:[NSString class]]&&[v length]&&[v length]<=6){
+                static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr hit key=%@ val=%@",k,v]);
+                return v; }
+        }@catch(NSException *e){}
+    }
     NSDictionary *iv=SWIvars(user);
     for(NSString *k in iv){
         NSString *lk=[k lowercaseString];
-        if(!([lk containsString:@"role"]||[lk containsString:@"attr"]||[lk containsString:@"position"]||[lk containsString:@"type"]||[lk containsString:@"side"])) continue;
+        if(!([lk containsString:@"role"]||[lk containsString:@"attr"])) continue;
         id v=iv[k]; NSString *s=nil;
         if([v isKindOfClass:[NSString class]]) s=v;
         else if([v isKindOfClass:[NSNumber class]]) s=[v stringValue];
@@ -291,13 +300,18 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
 @implementation BHSpyPanel
 - (instancetype)initWithFrame:(CGRect)f{
     if(self=[super initWithFrame:f]){
-        self.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.18];
+        self.backgroundColor=[UIColor clearColor]; // EXP128 dim alpha0 like virtual panel
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bgTap:)];
         [self addGestureRecognizer:tap];
         CGFloat W=f.size.width, cardW=MIN(340,W-24), x=(W-cardW)/2;
-        CGFloat top=110;
-        UIView *spy=[self card:CGRectMake(x,top,cardW,252) title:@"你瞅啥？" badge:@""];
-        UIView *watch=[self card:CGRectMake(x,top+262,cardW,252) title:@"瞅你咋滴！" badge:@"未接入"];
+        CGFloat top=MAX(96,f.size.height*0.11);
+        // EXP128 adaptive height: empty list compact, cap 3 rows scroll
+        CGFloat spyRows=MIN((NSInteger)3,(NSInteger)SWSpyRows().count);
+        CGFloat watchRows=MIN((NSInteger)3,(NSInteger)SWWatchList().count);
+        CGFloat spyTableH=spyRows?spyRows*30:22, watchTableH=watchRows?watchRows*30:22;
+        CGFloat spyH=124+spyTableH+44, watchH=124+watchTableH+44;
+        UIView *spy=[self card:CGRectMake(x,top,cardW,spyH) title:@"你瞅啥？" badge:@""];
+        UIView *watch=[self card:CGRectMake(x,top+spyH+10,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"];
         // spy controls
         _spyBadge=(UILabel*)[spy viewWithTag:900];
         UILabel *sub=SWLabel(@"高频访问你的人进名单 · 次数降序",11,NO,[UIColor secondaryLabelColor]);
@@ -306,8 +320,8 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
                     unitBtn:&_winUnitBtn unit:SWI(@"BHSpyWinUnit",2) unitSel:@selector(winUnitTap)
                     tail:@"内访问 ≥" field2:&_thrField val2:SWI(@"BHSpyThreshold",3) tail2:@"次才算"];
         [self switchRow:spy y:92 text:@"你瞅啥" on:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
-        _spyTable=[self table:CGRectMake(8,124,cardW-16,88)]; [spy addSubview:_spyTable];
-        UIButton *clear=[self bottomBtn:CGRectMake(16,214,cardW-32,30) title:@"一键清空" sel:@selector(clearSpy)];
+        _spyTable=[self table:CGRectMake(8,124,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:124 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
+        UIButton *clear=[self bottomBtn:CGRectMake(16,124+spyTableH+8,cardW-32,30) title:@"一键清空" sel:@selector(clearSpy)];
         [spy addSubview:clear];
         // watch controls
         UILabel *wsub=SWLabel(@"名单本地增删 · 定时访问未接入",11,NO,[UIColor secondaryLabelColor]);
@@ -316,19 +330,33 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
                     unitBtn:&_gapUnitBtn unit:SWI(@"BHWatchGapUnit",0) unitSel:@selector(gapUnitTap)
                     tail:@"（占位）" field2:NULL val2:0 tail2:nil];
         [self switchRow:watch y:92 text:@"瞅你咋滴" on:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
-        _watchTable=[self table:CGRectMake(8,124,cardW-16,88)]; [watch addSubview:_watchTable];
-        UIButton *add=[self bottomBtn:CGRectMake(16,214,cardW-32,30) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
+        _watchTable=[self table:CGRectMake(8,124,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:124 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
+        UIButton *add=[self bottomBtn:CGRectMake(16,124+watchTableH+8,cardW-32,30) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
         [watch addSubview:add];
         [self bounce:spy delay:0]; [self bounce:watch delay:.09];
         [self refreshBadge];
     }
     return self;
 }
+- (UILabel*)emptyLabel:(CGFloat)y width:(CGFloat)w text:(NSString*)t{
+    UILabel *l=SWLabel(t,11,NO,[UIColor secondaryLabelColor]);
+    l.textAlignment=NSTextAlignmentCenter; l.frame=CGRectMake(16,y,w-32,22); return l;
+}
 - (UIView*)card:(CGRect)fr title:(NSString*)title badge:(NSString*)badge{
-    UIView *card=BHVLocMakeGlass(18,NULL); card.frame=fr;
+    // EXP128 same structure as virtual panel: clear card, glass subview
+    // (frame=bounds, autoresizing), fringe on card, water on top.
+    UIView *card=[[UIView alloc] initWithFrame:fr];
+    card.backgroundColor=[UIColor clearColor];
+    card.layer.cornerRadius=18; card.layer.cornerCurve=kCACornerCurveContinuous;
+    card.layer.shadowColor=[UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor;
+    card.layer.shadowOpacity=0.42; card.layer.shadowOffset=CGSizeMake(0,22); card.layer.shadowRadius=44;
+    NSString *gm=nil; UIView *glass=BHVLocMakeGlass(18,&gm);
+    glass.frame=card.bounds;
+    glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    glass.userInteractionEnabled=NO;
+    [card addSubview:glass];
     BHVLocApplyEdgeFringe(card,18);
-    UIView *water=BHVLocMakeWaterView(card.bounds,18); water.userInteractionEnabled=NO;
-    [card insertSubview:water atIndex:0];
+    SWLog([NSString stringWithFormat:@"panel card glass=%@",gm?:@"none"]);
     UILabel *t=SWLabel(title,16,YES,nil); t.frame=CGRectMake(16,10,180,24); [card addSubview:t];
     UILabel *b=SWLabel(badge,11,YES,[UIColor secondaryLabelColor]);
     b.tag=900; b.textAlignment=NSTextAlignmentRight;
@@ -339,6 +367,11 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     x.frame=CGRectMake(fr.size.width-42,6,34,34);
     [x addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:x];
+    UIView *water=BHVLocMakeWaterView(card.bounds,18);
+    water.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    water.layer.cornerRadius=18; water.layer.cornerCurve=kCACornerCurveContinuous;
+    water.clipsToBounds=YES; water.userInteractionEnabled=NO;
+    [card addSubview:water];
     [self addSubview:card];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.62*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHVLocSweepOnce(card); });
     return card;
@@ -534,8 +567,13 @@ static UIView *gMenu=nil;
 static void SWShowMenu(NSString *uid,NSString *name,NSString *avatar,CGPoint anchor){
     UIWindow *kw=SWWindow(); if(!kw||!uid.length) return;
     [gMenu removeFromSuperview];
-    UIView *menu=BHVLocMakeGlass(16,NULL);
-    menu.frame=CGRectMake(MIN(anchor.x,kw.bounds.size.width-190),anchor.y,180,88);
+    UIView *menu=[[UIView alloc] initWithFrame:CGRectMake(MIN(anchor.x,kw.bounds.size.width-190),anchor.y,180,88)];
+    menu.backgroundColor=[UIColor clearColor]; menu.layer.cornerRadius=16;
+    menu.layer.cornerCurve=kCACornerCurveContinuous;
+    UIView *mglass=BHVLocMakeGlass(16,NULL); mglass.frame=menu.bounds;
+    mglass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    mglass.userInteractionEnabled=NO; [menu addSubview:mglass];
+    BHVLocApplyEdgeFringe(menu,16);
     NSArray *titles=@[SWWatchHas(uid)?@"已在名单中":@"瞅他（加入名单）",@"瞅你咋滴列表"];
     for(NSInteger i=0;i<2;i++){
         UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -613,18 +651,26 @@ static void SWDecorateCell(UIView *cell,id user){
     }
     if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
     // attribute segment: append to body-type label
-    for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702) [v removeFromSuperview];
+    for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801) [v removeFromSuperview];
     if(BHSwitchEnabled(BHKeyShowAttr)){
         NSString *attr=SWAttrOf(user);
         if(attr){
-            NSSet *body=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",nil];
+            NSSet *body=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
             for(UILabel *l in labels){
-                if(l.text&&[body containsObject:l.text]){
-                    if(![l.text containsString:attr]){
-                        l.text=[NSString stringWithFormat:@"%@ / %@",l.text,attr];
-                        CGRect fr=l.frame; fr.size.width+=44; l.frame=fr;
-                        static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@",attr]);
-                    }
+                NSString *base=[[l.text componentsSeparatedByString:@" / "] firstObject];
+                if(base&&[body containsObject:base]){
+                    if(![l.text isEqualToString:base]) l.text=base; // undo EXP127 mutation
+                    // own chip right after host tag pill; host label never resized/truncated
+                    UIView *pill=l.superview?:l;
+                    CGRect pr=[pill convertRect:pill.bounds toView:cell];
+                    CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
+                    UILabel *chip=[[UILabel alloc] initWithFrame:CGRectMake(CGRectGetMaxX(pr)+4,pr.origin.y,cw,pr.size.height)];
+                    chip.tag=12801; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
+                    chip.font=[UIFont systemFontOfSize:12]; chip.textColor=[UIColor secondaryLabelColor];
+                    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+                    chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
+                    [cell addSubview:chip];
+                    static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chipX=%.0f",attr,chip.frame.origin.x]);
                     break;
                 }
             }
@@ -748,6 +794,34 @@ static void SWChatCardTick(void){
     [kw bringSubviewToFront:gChatCard];
 }
 
+// ---------- nearby entry hooks + switch watch ----------
+static void (*gOrigNearbyWillAppear)(id,SEL,BOOL)=NULL;
+static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
+    SWLog(@"entry BDNearbyBViewController.viewWillAppear:");
+    if(gOrigNearbyWillAppear) gOrigNearbyWillAppear(self,_cmd,animated);
+    SWEnsureEntry();
+    dispatch_async(dispatch_get_main_queue(),^{ SWEnsureEntry(); });
+}
+static void (*gOrigNearbyLayout)(id,SEL)=NULL;
+static void sw_nearbyLayout(id self,SEL _cmd){
+    static int n=0; if(n++<5) SWLog(@"entry BDNearbyBViewController.viewDidLayoutSubviews");
+    if(gOrigNearbyLayout) gOrigNearbyLayout(self,_cmd);
+    SWEnsureEntry();
+}
+static void SWSwitchWatch(void){ // attr/album toggle -> reload visible list now
+    static int lastAttr=-1,lastAlbum=-1;
+    int a=BHSwitchEnabled(BHKeyShowAttr)?1:0, b=BHSwitchEnabled(BHKeyNearbyAlbum)?1:0;
+    if(lastAttr<0){ lastAttr=a; lastAlbum=b; return; }
+    if(a==lastAttr&&b==lastAlbum) return;
+    lastAttr=a; lastAlbum=b;
+    SWLog([NSString stringWithFormat:@"switch changed attr=%d album=%d reload",a,b]);
+    UIViewController *top=SWTopVC(); if(!top) return;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:top.view];
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+        if([v isKindOfClass:[UITableView class]]) [(UITableView*)v reloadData];
+        [stack addObjectsFromArray:v.subviews]; }
+}
+
 // ---------- install ----------
 static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label){
     if(!cls){ SWLog([NSString stringWithFormat:@"hook %@ no-class",label]); return NO; }
@@ -765,7 +839,12 @@ void BHSpyWatchInstall(void){
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
            (IMP*)&gOrigHeaderLayout,@"homeHeader.layoutSubviews");
+    // EXP128 entry resident on nearby willAppear/layout, not scroll/timer only
+    SWHook(objc_getClass("BDNearbyBViewController"),@"viewWillAppear:",(IMP)sw_nearbyWillAppear,
+           (IMP*)&gOrigNearbyWillAppear,@"nearby.viewWillAppear:");
+    SWHook(objc_getClass("BDNearbyBViewController"),@"viewDidLayoutSubviews",(IMP)sw_nearbyLayout,
+           (IMP*)&gOrigNearbyLayout,@"nearby.viewDidLayoutSubviews");
     [NSTimer scheduledTimerWithTimeInterval:.6 repeats:YES block:^(NSTimer *t){
-        @try{ SWEnsureEntry(); SWChatCardTick(); }@catch(NSException *e){}
+        @try{ SWEnsureEntry(); SWChatCardTick(); SWSwitchWatch(); }@catch(NSException *e){}
     }];
 }
