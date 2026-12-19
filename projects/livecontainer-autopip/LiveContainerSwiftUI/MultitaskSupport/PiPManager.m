@@ -48,8 +48,8 @@ static CGSize LCSquarePiPSize(void) {
         CGFloat aspect = s.height / MAX(1.0, s.width);
         return CGSizeMake(wd, wd * aspect);
     }
-    // 大窗口：宽比例（约 95% 屏宽），内容填满、上下裁切
-    return CGSizeMake(wd, wd / 1.55);
+    // 大窗口：方形（系统高度封顶，方形能拿到最大面积 418x418）
+    return CGSizeMake(wd, wd);
 }
 
 static void LCPiPLog(NSString *format, ...) {
@@ -1079,6 +1079,8 @@ static PiPManager* sharedInstance = nil;
                                    options:NSKeyValueObservingOptionNew
                                    context:NULL];
     self.pipVideoCallViewController.preferredContentSize = LCSquarePiPSize();
+    self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
+    if (self.pipVideoCallContentView) self.pipVideoCallContentView.backgroundColor = UIColor.blackColor;
     [self.displayingVC setBackgroundNotificationEnabled:false];
     self.displayingVC.shouldIgnoreSceneUpdates = YES;
 }
