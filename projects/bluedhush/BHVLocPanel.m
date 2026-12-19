@@ -4134,7 +4134,7 @@ static BHTrackFlowController *bh_track_flow(void) {
                 if(iv.image && iv.image.size.width>=80 && w>=56 && w<=160 && fabs(w-h)<6 && iv.layer.cornerRadius>=w/3.0 && wf.origin.y<420 && wf.origin.x<240 && w*h>bestA){ best=iv; bestA=w*h; } }
             for(UIView *sub in x.subviews) [stack addObject:sub]; }
         if(best) self.trackAvatar = best.image;
-        BHLog(@"[BHTrack] v119 avatar capture ok=%d size=%.0fx%.0f tag=076ALBUMCITY119", self.trackAvatar?1:0, self.trackAvatar?self.trackAvatar.size.width:0, self.trackAvatar?self.trackAvatar.size.height:0);
+        BHLog(@"[BHTrack] v119 avatar capture ok=%d size=%.0fx%.0f tag=076ALBUMCITY120", self.trackAvatar?1:0, self.trackAvatar?self.trackAvatar.size.width:0, self.trackAvatar?self.trackAvatar.size.height:0);
     }@catch(__unused NSException *e){}
     self.trackUID = uid ?: @"";
     self.startDistance = dist;
