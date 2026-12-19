@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY131"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v131 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY132"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v132 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -622,6 +622,16 @@ static void SWEnsureEntry(void){ // timer fallback only
 
 // ---------- long-press menu ----------
 static UIView *gMenu=nil;
+static UIView *gMenuBackdrop=nil;
+static __weak UITableView *gSuppressedTable=nil;
+static void SWRestoreSelection(void){
+    if(gSuppressedTable){ gSuppressedTable.allowsSelection=YES; gSuppressedTable.userInteractionEnabled=YES; gSuppressedTable=nil; }
+}
+static void SWCloseMenu(void){
+    [gMenu removeFromSuperview]; gMenu=nil;
+    [gMenuBackdrop removeFromSuperview]; gMenuBackdrop=nil;
+    SWRestoreSelection();
+}
 static void SWShowMenu(NSString *uid,NSString *name,NSString *avatar,CGPoint anchor){
     UIWindow *kw=SWWindow(); if(!kw||!uid.length) return;
     [gMenu removeFromSuperview];
@@ -645,6 +655,12 @@ static void SWShowMenu(NSString *uid,NSString *name,NSString *avatar,CGPoint anc
         [b addTarget:[BHSpyPanel class] action:@selector(swMenuTap:) forControlEvents:UIControlEventTouchUpInside];
         [menu addSubview:b];
     }
+    // EXP132: backdrop captures outside taps; release after long-press must
+    // not fall through to the cell (host selection -> homepage).
+    UIView *bd=[[UIView alloc] initWithFrame:kw.bounds];
+    bd.backgroundColor=[UIColor clearColor];
+    [bd addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swMenuBackdropTap:)]];
+    gMenuBackdrop=bd; [kw addSubview:bd];
     gMenu=menu; [kw addSubview:menu];
     CAKeyframeAnimation *a=[CAKeyframeAnimation animationWithKeyPath:@"transform"];
     a.values=@[[NSValue valueWithCATransform3D:CATransform3DMakeScale(.85,.85,1)],
@@ -652,15 +668,16 @@ static void SWShowMenu(NSString *uid,NSString *name,NSString *avatar,CGPoint anc
                [NSValue valueWithCATransform3D:CATransform3DIdentity]];
     a.duration=.4; [menu.layer addAnimation:a forKey:@"swMenuBounce"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        if(gMenu==menu){ [menu removeFromSuperview]; gMenu=nil; } });
+        if(gMenu==menu){ SWCloseMenu(); } });
     SWLog(@"entry longpress menu show");
 }
 @implementation BHSpyPanel (Menu)
++ (void)swMenuBackdropTap:(UITapGestureRecognizer*)g{ SWLog(@"entry longpress menu backdrop close"); SWCloseMenu(); }
 + (void)swMenuTap:(UIButton*)b{
     NSString *uid=objc_getAssociatedObject(b,@"swUid");
     NSString *name=objc_getAssociatedObject(b,@"swName");
     NSString *avatar=objc_getAssociatedObject(b,@"swAvatar");
-    [gMenu removeFromSuperview]; gMenu=nil;
+    SWCloseMenu();
     if(b.tag==0){
         if(SWWatchHas(uid)) SWToast(@"已在瞅你咋滴名单");
         else { SWWatchAdd(uid,name,avatar); SWToast(@"已加入瞅你咋滴名单"); }
@@ -680,7 +697,12 @@ static void SWShowMenu(NSString *uid,NSString *name,NSString *avatar,CGPoint anc
 @implementation SWGestureHelper
 + (instancetype)shared{ static SWGestureHelper *h=nil; static dispatch_once_t o;
     dispatch_once(&o,^{ h=[[SWGestureHelper alloc] init]; }); return h; }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)o{ return YES; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)o{
+    // EXP132: simultaneous=YES let the host cell receive touch-ended and
+    // select -> homepage on release. Only allow simultaneous with scroll pan
+    // failure handling via movement; other recognizers must wait/fail.
+    if([o isKindOfClass:[UIPanGestureRecognizer class]]) return YES;
+    return NO; }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)g{
     if([g isKindOfClass:[SWLongPress class]]){
         SWLongPress *lp=(SWLongPress*)g;
@@ -699,12 +721,14 @@ static void SWAttachLongPressZone(UIView *view,NSString *uid,NSString *name,NSSt
             SWLongPress *lp=(SWLongPress*)g; lp.uid=uid; lp.swName=name; lp.avatar=avatar; lp.zone=zone; lp.src=src; return; }
     SWLongPress *lp=[[SWLongPress alloc] initWithTarget:[BHSpyPanel class] action:@selector(swLongPress:)];
     lp.minimumPressDuration=.45; lp.allowableMovement=24;
-    lp.cancelsTouchesInView=NO; lp.delaysTouchesBegan=NO; lp.delaysTouchesEnded=NO;
+    lp.cancelsTouchesInView=YES; lp.delaysTouchesBegan=NO; lp.delaysTouchesEnded=YES;
     lp.delegate=[SWGestureHelper shared];
     lp.uid=uid; lp.swName=name; lp.avatar=avatar; lp.zone=zone; lp.src=src;
     view.userInteractionEnabled=YES;
     [view addGestureRecognizer:lp];
-    static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"longpress attached src=%@ view=%@",src,NSStringFromClass([view class])]);
+    static NSMutableDictionary *counts=nil; if(!counts) counts=[NSMutableDictionary dictionary];
+    int cn=[counts[src?:@"?"] intValue]; counts[src?:@"?"]=@(cn+1);
+    if(cn<5) SWLog([NSString stringWithFormat:@"longpress attached src=%@ view=%@ zone=%@",src,NSStringFromClass([view class]),NSStringFromCGRect(zone)]);
 }
 static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString *avatar){
     SWAttachLongPressZone(view,uid,name,avatar,CGRectZero,@"avatar");
@@ -713,6 +737,14 @@ static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString
 + (void)swLongPress:(SWLongPress*)lp{
     SWLog([NSString stringWithFormat:@"entry longpress src=%@ state=%ld",lp.src?:@"?",(long)lp.state]);
     if(lp.state!=UIGestureRecognizerStateBegan) return;
+    // EXP132: freeze host table selection/interaction until menu closes so
+    // finger release cannot select the cell and push homepage.
+    for(UIView *v=lp.view; v; v=v.superview) if([v isKindOfClass:[UITableView class]]){
+        gSuppressedTable=(UITableView*)v;
+        gSuppressedTable.allowsSelection=NO;
+        gSuppressedTable.userInteractionEnabled=NO;
+        SWLog(@"longpress suppress table selection");
+        break; }
     UIWindow *kw=SWWindow();
     CGPoint p=[lp locationInView:kw];
     SWShowMenu(lp.uid,lp.swName,lp.avatar,CGPointMake(p.x+8,p.y+8));
@@ -967,12 +999,21 @@ static void sw_headerLayout(id self,SEL _cmd){
     if(gOrigHeaderLayout) gOrigHeaderLayout(self,_cmd);
     @try{
         // avatar = leftmost round image; uid from any label-free ivar scan of header
-        UIImageView *avatar=nil;
+        // EXP132: old gate (UIImageView w>=56, frame.x<60 in superview coords)
+        // never matched on homepage (no attach/no-uid log). Pick the largest
+        // image-bearing view in header coords instead, log candidates.
+        UIView *avatar=nil; CGFloat bestArea=0; int cand=0;
         NSMutableArray *stack=[NSMutableArray arrayWithObject:self];
         while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
-            if([v isKindOfClass:[UIImageView class]]&&v.bounds.size.width>=56&&v.frame.origin.x<60) avatar=(UIImageView*)v;
+            BOOL img=[v isKindOfClass:[UIImageView class]]||([v isKindOfClass:[UIButton class]]&&((UIButton*)v).currentImage);
+            if(img&&v.bounds.size.width>=40&&v.bounds.size.height>=40){
+                cand++;
+                CGRect r=[v convertRect:v.bounds toView:(UIView*)self];
+                CGFloat area=r.size.width*r.size.height;
+                if(r.origin.y<220&&area>bestArea){ bestArea=area; avatar=v; }
+            }
             [stack addObjectsFromArray:v.subviews]; }
-        if(!avatar) return;
+        if(!avatar){ static int an=0; if(an++<5) SWLog([NSString stringWithFormat:@"home longpress no avatar cand=%d header=%@",cand,NSStringFromCGRect(((UIView*)self).bounds)]); return; }
         // name from largest label
         NSString *name=@""; CGFloat best=0;
         stack=[NSMutableArray arrayWithObject:self];
@@ -1005,8 +1046,10 @@ static void sw_headerLayout(id self,SEL _cmd){
         }
         if(uid){
             CGRect az=[avatar convertRect:avatar.bounds toView:(UIView*)self];
-            SWAttachLongPressZone((UIView*)self,uid,name,@"",CGRectInset(az,-12,-12),@"home");
-            SWAttachLongPress(avatar,uid,name,@"");
+            SWAttachLongPressZone((UIView*)self,uid,name,@"",CGRectInset(az,-16,-16),@"home");
+            if(avatar.superview&&avatar.superview!=(UIView*)self)
+                SWAttachLongPressZone(avatar.superview,uid,name,@"",CGRectInset(avatar.frame,-16,-16),@"homeSuper");
+            SWAttachLongPressZone(avatar,uid,name,@"",CGRectZero,@"homeAvatar");
         } else { static int nn=0; if(nn++<5) SWLog(@"home longpress no uid"); }
     }@catch(NSException *e){}
 }
