@@ -35,3 +35,7 @@
 #define BHKeyReadReceipt       @"BHSwitch_read_receipt"      // 076ALBUMCITY31：悄悄查看（原版 switch_read_receipt）
 #define BHKeySecretViewAll    @"BHSwitch_secret_view_all"  // 076ALBUMCITY31：悄悄看全部（原版 switch_secret_view_all）
 #define BHKeyTrackPanel        @"BHSwitch_track_panel"      // 076ALBUMCITY116：追踪面板入口（点开面板，不作功能开关）
+#define BHKeySpyDetect         @"BHSwitch_spy_detect"       // EXP127 你瞅啥？（原版 switch_spy_detect，默认关）
+#define BHKeyStalk             @"BHSwitch_stalk"            // EXP127 瞅你咋滴！名单壳（原版 switch_stalk，默认关）
+#define BHKeyShowAttr          @"BHSwitch_show_attr"        // EXP127 显示对方属性（原版 switch_spoof_lite，默认关）
+#define BHKeyNearbyAlbum       @"BHSwitch_nearby_album"     // EXP127 身边列表显示相册（原版 switch_nearby_album，默认关）

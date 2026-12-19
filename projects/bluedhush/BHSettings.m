@@ -37,6 +37,7 @@ static void BHRegisterSwitchDefaults(void) {
         BHKeySecretViewAll: @NO,
         BHKeyFindTarget: @NO,
         BHKeyTrackPanel: @NO,   // 076ALBUMCITY116
+        BHKeySpyDetect: @NO, BHKeyStalk: @NO, BHKeyShowAttr: @NO, BHKeyNearbyAlbum: @NO,   // EXP127 原版默认全关
     }];
 
     // REV22 §1④：启动时强制关掉 FLEX 的网络监听（防止历史设置把它打开）
