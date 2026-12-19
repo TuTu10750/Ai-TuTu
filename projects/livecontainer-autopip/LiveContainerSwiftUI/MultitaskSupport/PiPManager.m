@@ -139,6 +139,55 @@ API_AVAILABLE(ios(16.0))
 
 @implementation PiPManager
 
+- (void)dumpPiPPrivateAPI {
+    @try {
+        Class cls = [self.pipController class];
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(cls, &count);
+        NSMutableArray *hits = [NSMutableArray array];
+        for (unsigned int i = 0; i < count; i++) {
+            NSString *name = NSStringFromSelector(method_getName(methods[i]));
+            NSString *low = name.lowercaseString;
+            if ([low containsString:@"size"] || [low containsString:@"scale"] ||
+                [low containsString:@"frame"] || [low containsString:@"window"] ||
+                [low containsString:@"pip"]) {
+                [hits addObject:name];
+            }
+        }
+        free(methods);
+        LCPiPLog(@"PiP私有方法(%lu): %@", (unsigned long)hits.count,
+                 [[hits subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)60, hits.count))] componentsJoinedByString:@", "]);
+
+        unsigned int ivc = 0;
+        Ivar *ivars = class_copyIvarList(cls, &ivc);
+        NSMutableArray *ivh = [NSMutableArray array];
+        for (unsigned int i = 0; i < ivc; i++) {
+            NSString *name = [NSString stringWithUTF8String:ivar_getName(ivars[i])];
+            NSString *low = name.lowercaseString;
+            if ([low containsString:@"size"] || [low containsString:@"scale"] ||
+                [low containsString:@"frame"] || [low containsString:@"window"]) {
+                [ivh addObject:name];
+            }
+        }
+        free(ivars);
+        LCPiPLog(@"PiP私有成员(%lu): %@", (unsigned long)ivh.count, [ivh componentsJoinedByString:@", "]);
+
+        Class viewCls = [self.pipVideoCallViewController.view.window class];
+        unsigned int mc2 = 0;
+        Method *ms2 = class_copyMethodList(viewCls, &mc2);
+        NSMutableArray *h2 = [NSMutableArray array];
+        for (unsigned int i = 0; i < mc2 && h2.count < 40; i++) {
+            NSString *name = NSStringFromSelector(method_getName(ms2[i]));
+            NSString *low = name.lowercaseString;
+            if ([low containsString:@"size"] || [low containsString:@"scale"]) [h2 addObject:name];
+        }
+        free(ms2);
+        LCPiPLog(@"PiP窗口类(%@)方法: %@", NSStringFromClass(viewCls), [h2 componentsJoinedByString:@", "]);
+    } @catch (NSException *e) {
+        LCPiPLog(@"dumpPiPPrivateAPI exception: %@", e.reason);
+    }
+}
+
 - (void)attemptEnlargePiPWindow:(NSString *)tag {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
@@ -1050,8 +1099,11 @@ static PiPManager* sharedInstance = nil;
         // 恢复 AutoPiP v10 删掉的镜像标志写入：guest 侧 LivePlugIn 靠它全速推流，
         // AutoClick 的画中画保活也靠它识别镜像态。不写则 LCMirrorActive 恒 NO。
         [self broadcastMirrorActive:YES];
+        self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
+        if (self.autoContainer) self.autoContainer.backgroundColor = UIColor.blackColor;
         CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
         CGSize want = LCSquarePiPSize();
+        [self dumpPiPPrivateAPI];
         [self attemptEnlargePiPWindow:@"auto"];
         LCPiPLog(@"PiP did start (auto), windows=%lu want=%.0fx%.0f got=%.0fx%.0f screen=%.0fx%.0f",
                  (unsigned long)self.autoItems.count, want.width, want.height,
