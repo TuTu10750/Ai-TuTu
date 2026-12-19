@@ -11,7 +11,7 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY141"
+#define SWTAG @"076ALBUMCITY142"
 static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
@@ -105,9 +105,30 @@ static NSString *SWAttrOf(id user){
     return nil;
 }
 static NSMutableDictionary *gAlbumCache=nil; // uid -> [url]
+static BOOL SWIsURLStr(NSString *v);
+static void SWExtractURLs(id o,NSMutableArray *out,int depth);
+static void SWDumpOnce(id o,NSString *what);
 static NSArray *SWAlbumURLs(id user){
     long long uid=SWUid(user);
     if(uid&&gAlbumCache[@(uid)]) return gAlbumCache[@(uid)];
+    // EXP142: model carries album array (_listSuper_call_album=arr1 in
+    // 21:50 dump); original NearbyAlbum silent-fetch入库+visible refresh.
+    // Prefer model data over host fetch (fetch恒空 page0/1, urls=0).
+    for(NSString *k in @[@"_listSuper_call_album",@"listSuper_call_album",@"_album",@"album",@"_photos",@"photos"]){
+        @try{ id v=[user valueForKey:k];
+            if([v isKindOfClass:[NSArray class]]&&[(NSArray*)v count]){
+                id e0=[(NSArray*)v firstObject];
+                if(e0&&![e0 isKindOfClass:[NSString class]]&&![e0 isKindOfClass:[NSDictionary class]]&&![e0 isKindOfClass:[NSNumber class]])
+                    SWDumpOnce(e0,@"albumElem");
+                NSMutableArray *urls=[NSMutableArray array];
+                SWExtractURLs(v,urls,0);
+                NSMutableArray *uniq=[NSMutableArray array];
+                for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
+                static int mn=0; if(mn++<10) SWLog([NSString stringWithFormat:@"album model key=%@ n=%lu urls=%lu",k,(unsigned long)[(NSArray*)v count],(unsigned long)uniq.count]);
+                if(uniq.count){ if(uid){ if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary]; gAlbumCache[@(uid)]=uniq; } return uniq; }
+            }
+        }@catch(NSException *e){}
+    }
     NSDictionary *iv=SWIvars(user);
     NSMutableArray *best=nil;
     for(NSString *k in iv){
@@ -1104,7 +1125,7 @@ static void SWExtractURLs(id o,NSMutableArray *out,int depth){
         if(list) free(list);
     }
 }
-static void SWReloadNearby(void){
+static void __attribute__((unused)) SWReloadNearby(void){
     static NSTimeInterval last=0; NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     if(now-last<1.0) return; last=now;
     if(!gNearbyVC) return;
@@ -1121,11 +1142,7 @@ static void SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return;
-    if(gAlbumInflight>=1){ // EXP130: queue instead of dropping the user forever
-        static NSMutableDictionary *retry=nil; if(!retry) retry=[NSMutableDictionary dictionary];
-        int rc=[retry[@(uid)] intValue]; if(rc>=6) return; retry[@(uid)]=@(rc+1);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SWFetchAlbumPage(uid,page); });
-        return; }
+    if(gAlbumInflight>=2) return; // EXP142: no dispatch_after retry storm; next setUser retriggers
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -1146,7 +1163,7 @@ static void SWFetchAlbumPage(long long uid,int page){
             NSMutableArray *uniq=[NSMutableArray array];
             for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
             SWLog([NSString stringWithFormat:@"album fetch urls=%lu",(unsigned long)uniq.count]);
-            if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWReloadNearby(); }
+            if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWLog(@"album fetch cached no-reload"); }
             else if([resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count]==0){
                 if(page==1){ SWLog(@"album fetch empty page1 -> page0 probe"); SWFetchAlbumPage(uid,0); }
                 else { SWLog(@"album fetch empty mark-empty no-retry"); [gAlbumEmpty addObject:@(uid)]; } }
@@ -1278,7 +1295,13 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
     busy=NO;
 }
 static void (*gOrigSetUser)(id,SEL,id)=NULL;
+static void SWDecorateCellInner(UIView *cell,id user);
+static BOOL gDecorating=NO;
 static void SWDecorateCell(UIView *cell,id user){
+    if(gDecorating) return; gDecorating=YES;
+    @try{ SWDecorateCellInner(cell,user); }@finally{ gDecorating=NO; }
+}
+static void SWDecorateCellInner(UIView *cell,id user){
     SWDumpOnce(user,@"nearbyUser");
     SWCacheProfile(user);
     SWCaptureUser(user,@"nearby");
@@ -1683,12 +1706,25 @@ static BOOL SWHookOwn(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *l
     if(!m||m==sup){ SWLog([NSString stringWithFormat:@"hook %@ skipped not-own-method",label]); return NO; }
     return SWHook(cls,selName,repl,orig,label);
 }
+// EXP142 dad: remove follow card (BDFollowSomeoneSecretlyVC 普通/悄悄关注)
+// at source: never present it. Chat security view untouched.
+static void (*gOrigPresent)(id,SEL,id,BOOL,id)=NULL;
+static void sw_present(id self,SEL _cmd,id vc,BOOL animated,id completion){
+    SWLog([NSString stringWithFormat:@"entry present cls=%@",NSStringFromClass([vc class])]);
+    if([NSStringFromClass([vc class]) isEqualToString:@"BDFollowSomeoneSecretlyVC"]){
+        SWLog(@"follow card blocked present");
+        if(completion) ((void(^)(void))completion)();
+        return;
+    }
+    if(gOrigPresent) gOrigPresent(self,_cmd,vc,animated,completion);
+}
 void BHSpyWatchInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     SWLog(@"entry BHSpyWatchInstall");
     SWLog([NSString stringWithFormat:@"switch state attr=%d album=%d spy=%d stalk=%d",
         BHSwitchEnabled(BHKeyShowAttr),BHSwitchEnabled(BHKeyNearbyAlbum),
         BHSwitchEnabled(BHKeySpyDetect),BHSwitchEnabled(BHKeyStalk)]);
+    SWHook([UIViewController class],@"presentViewController:animated:completion:",(IMP)sw_present,(IMP*)&gOrigPresent,@"vc.present");
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"setUser:",(IMP)sw_setUser,(IMP*)&gOrigSetUser,@"nearbyCell.setUser:");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"prepareForReuse",(IMP)sw_prepareReuse,(IMP*)&gOrigPrepareReuse,@"nearbyCell.prepareForReuse");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"layoutSubviews",(IMP)sw_cellLayout,(IMP*)&gOrigCellLayout,@"nearbyCell.layoutSubviews");
