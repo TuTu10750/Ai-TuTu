@@ -2809,6 +2809,12 @@ void BHVLocWaterRipple(UIView *water, CGPoint pt, int rings){
 void BHVLocWaterStop(UIView *water){
     if ([water isKindOfClass:[BHVWaterView class]]) [(BHVWaterView *)water stopAll];
 }
+void BHVLocApplyTextShadow(UILabel *l){ bhv_textShadow(l); }
+UIControl *BHVLocMakeGlassSwitch(BOOL on, void (^onChange)(BOOL), void (^onTouchDown)(void)){
+    BHVGlassSwitch *sw=[[BHVGlassSwitch alloc] initWithFrame:CGRectMake(0,0,54,32)];
+    sw.on=on; sw.onChange=onChange; sw.onTouchDown=onTouchDown;
+    return sw;
+}
 void BHVLocSweepOnce(UIView *card){
     if (!card) return;
     UIView *hl = [[UIView alloc] initWithFrame:CGRectMake(-card.bounds.size.width * 0.5, 0,
