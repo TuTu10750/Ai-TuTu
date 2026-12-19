@@ -1418,7 +1418,7 @@ static void psf_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell
         }
         if (p1) p1.clipsToBounds = NO;
         if (p2) p2.clipsToBounds = NO;
-        if (imgView.hidden) { imgView.hidden = NO; fixed = YES; }
+        if (imgView.hidden && imgView.frame.size.width > 90) { imgView.hidden = NO; fixed = YES; } // EXP117 keep small thumb hidden
         gPSF_fixN++;
         if (gPSF_fixN <= 10 || fixed) {
             BHLog(@"[BHPhotoSwipe] tag=076ALBUMCITY10 full-img cls=%@ img=%@ w=%.1f p1=%.1f->%.1f p2=%.1f->%.1f fixed=%d",
@@ -1497,24 +1497,32 @@ static void (*gHQOrigWillDisplay)(id, SEL, UICollectionView *, id, NSIndexPath *
 
 static UIImageView *hq_imageViewIn(UIView *root) {
     if (!root || ![root isKindOfClass:[UIView class]]) return nil;
+    // EXP117 root cause (log d79e9b6d): first-match picked the 48x48 thumbnail
+    // imageView (img=48x48 degraded=1), sd_setImage loaded !original into that
+    // small centered thumb -> small photo overlaid on the full image when
+    // swiping back. Pick the LARGEST imageView; hide small thumbs.
     NSMutableArray *stack = [NSMutableArray arrayWithObject:root];
     int guard = 0;
-    UIImageView *fallback = nil;
+    UIImageView *best = nil; CGFloat bestArea = 0;
+    NSMutableArray *thumbs = [NSMutableArray array];
     while (stack.count && guard++ < 300) {
         UIView *v = stack.firstObject;
         [stack removeObjectAtIndex:0];
         if ([v isKindOfClass:[UIImageView class]]) {
             UIImageView *iv = (UIImageView *)v;
-            NSString *cn = NSStringFromClass([v class]);
-            if (NSNotFound != [cn rangeOfString:@"Image"].location ||
-                NSNotFound != [cn rangeOfString:@"Photo"].location) {
-                return iv;                                   // 最可能是照片本体
-            }
-            if (!fallback) fallback = iv;
+            CGFloat area = iv.frame.size.width * iv.frame.size.height;
+            if (area > bestArea) { if (best) [thumbs addObject:best]; best = iv; bestArea = area; }
+            else [thumbs addObject:iv];
         }
         for (UIView *sub in v.subviews) [stack addObject:sub];
     }
-    return fallback;
+    for (UIImageView *iv in thumbs) {
+        if (iv.frame.size.width <= 90 && iv.frame.size.height <= 90 && iv.image && !iv.hidden) {
+            iv.hidden = YES;
+            BHLog(@"[BHPhotoHQ] v117 thumb hidden %.0fx%.0f cls=%@ tag=076ALBUMCITY117", iv.frame.size.width, iv.frame.size.height, NSStringFromClass([iv class]));
+        }
+    }
+    return best;
 }
 
 static NSString *hq_modelImageUrl(id cell) {
@@ -1554,6 +1562,10 @@ static void hq_willDisplayCell(id self, SEL _cmd, UICollectionView *cv, id cell,
         if ([gHQ_done containsObject:key]) return;
 
         CGFloat needW = cv.bounds.size.width;
+        if (iv.frame.size.width > 1.0 && iv.frame.size.width < needW * 0.5) {
+            BHLog(@"[BHPhotoHQ] v117 skip small-frame iv=%.0fx%.0f need=%.0f tag=076ALBUMCITY117", iv.frame.size.width, iv.frame.size.height, needW);
+            iv.hidden = YES; return;
+        }
         CGSize imgSize = iv.image ? iv.image.size : CGSizeZero;
         BOOL degraded = (iv.image != nil) && needW > 1.0 && (imgSize.width + 0.5 < needW * 0.9);
         BOOL missing = (iv.image == nil);
