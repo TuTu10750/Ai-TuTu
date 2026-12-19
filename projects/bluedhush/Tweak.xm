@@ -1632,7 +1632,7 @@ void BHPhotoHiQualityInstall(void) {
         BHVLocPanelInstall();         // 076ALBUMCITY14
         BHVLocBarInstall();           // 076ALBUMCITY14
         BHSecretInstall();            // 076ALBUMCITY31 悄悄看
-        BHTrackResultInstall();       // 076ALBUMCITY104 追踪两面板主页按钮
+        BHTrackResultInstall();       // 076ALBUMCITY105 追踪两面板主页按钮
         BHTargetInstall();            // 076ALBUMCITY33 寻找目标
         BHLog(@"[BHBoot] v67 essential installs done elapsed=%.0fms deferredAfterActive=1", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
     }); }); }];

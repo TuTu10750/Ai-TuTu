@@ -1751,7 +1751,7 @@ static IMP origSetHeader=NULL, origSetAllHeaders=NULL;
 static id TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
     @try{
         if([field isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]]){
-            if(!gHTTPHeaders) gHTTPHeaders=[NSMutableDictionary dictionary];
+            if(![gHTTPHeaders isKindOfClass:[NSMutableDictionary class]]) gHTTPHeaders=[gHTTPHeaders mutableCopy] ?: [NSMutableDictionary dictionary];
             [(NSMutableDictionary*)gHTTPHeaders setObject:v forKey:field];
             if([field isEqualToString:@"Authorization"]||[field isEqualToString:@"__uid"]) BHLog(@"[BHTarget] v103 header %@ len=%lu",field,(unsigned long)v.length);
         }
@@ -1760,7 +1760,7 @@ static id TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
     return nil;
 }
 static id TGSetAllHeaders(id self,SEL _cmd,NSDictionary *h){
-    @try{ if([h isKindOfClass:[NSDictionary class]] && h.count){ gHTTPHeaders=[h copy]; BHLog(@"[BHTarget] v103 headers all n=%lu",(unsigned long)h.count);} }@catch(NSException *e){}
+    @try{ if([h isKindOfClass:[NSDictionary class]] && h.count){ gHTTPHeaders=[h mutableCopy]; BHLog(@"[BHTarget] v103 headers all n=%lu",(unsigned long)h.count);} }@catch(NSException *e){}
     if(origSetAllHeaders) return ((id(*)(id,SEL,NSDictionary*))origSetAllHeaders)(self,_cmd,h);
     return nil;
 }
