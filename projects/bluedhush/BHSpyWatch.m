@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY133"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v133 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY138"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v138 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -170,27 +170,29 @@ static NSMutableDictionary *SWLedger(void){
 }
 static void SWSaveLedger(NSDictionary *d){ [d writeToFile:SWLedgerPath() atomically:YES]; }
 static NSTimeInterval gSpyLastRecord=0;
-static void SWRecordVisitors(id vc){
+static NSString *SWVisitKey(id it){
+    NSString *vk=nil; @try{ vk=SWStr(it,@[@"visitors_time",@"visit_time"]); }@catch(NSException*e){}
+    return vk;
+}
+static void SWIngestVisitors(NSArray *arr,NSString *src){
     if(!BHSwitchEnabled(BHKeySpyDetect)) return;
-    NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
-    if(now-gSpyLastRecord<20) return; // one accumulation per entry
-    NSArray *arr=nil; @try{ arr=[vc valueForKey:@"visitorArray"]; }@catch(NSException *e){}
-    if(![arr isKindOfClass:[NSArray class]]||!arr.count){ SWLog(@"spy record skip empty"); return; }
-    gSpyLastRecord=now;
+    if(![arr isKindOfClass:[NSArray class]]||!arr.count) return;
     SWDumpOnce(arr.firstObject,@"visitor");
-    NSMutableDictionary *led=SWLedger();
-    NSInteger added=0;
+    NSMutableDictionary *led=SWLedger(); NSInteger added=0;
+    NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     for(id it in arr){
         long long uid=SWUid(it); if(!uid) continue;
         NSString *key=[NSString stringWithFormat:@"%lld",uid];
         NSMutableDictionary *row=[led[key] mutableCopy]?:[NSMutableDictionary dictionary];
         NSMutableArray *times=[row[@"times"] mutableCopy]?:[NSMutableArray array];
-        [times addObject:@(now)];
-        if(times.count>200) [times removeObjectsInRange:NSMakeRange(0,times.count-200)];
+        NSString *vk=SWVisitKey(it); NSString *oldvk=row[@"visitKey"]; BOOL isNew=NO;
+        if(vk){ isNew = !(oldvk && [vk isEqualToString:oldvk]); }
+        else { isNew = (times.count==0); }
+        if(isNew){ [times addObject:@(now)]; if(times.count>200) [times removeObjectsInRange:NSMakeRange(0,times.count-200)];
+            if(vk) row[@"visitKey"]=vk; added++; }
         row[@"times"]=times; row[@"name"]=SWNameOf(it); row[@"avatar"]=SWAvatarOf(it);
-        led[key]=row; added++;
+        led[key]=row;
     }
-    // cap 500 people: drop oldest last-seen
     if(led.count>500){
         NSArray *keys=[led.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a,NSString *b){
             double ta=[led[a][@"times"] lastObject]?[[led[a][@"times"] lastObject] doubleValue]:0;
@@ -199,7 +201,16 @@ static void SWRecordVisitors(id vc){
         for(NSInteger i=0;i<(NSInteger)led.count-500;i++) [led removeObjectForKey:keys[i]];
     }
     SWSaveLedger(led);
-    SWLog([NSString stringWithFormat:@"spy recorded +%ld total=%lu",(long)added,(unsigned long)led.count]);
+    SWLog([NSString stringWithFormat:@"spy ingest src=%@ +%ld total=%lu",src,(long)added,(unsigned long)led.count]);
+}
+static void SWRecordVisitors(id vc){
+    if(!BHSwitchEnabled(BHKeySpyDetect)) return;
+    NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
+    if(now-gSpyLastRecord<20) return;
+    NSArray *arr=nil; @try{ arr=[vc valueForKey:@"visitorArray"]; }@catch(NSException *e){}
+    if(![arr isKindOfClass:[NSArray class]]||!arr.count){ SWLog(@"spy record skip empty"); return; }
+    gSpyLastRecord=now;
+    SWIngestVisitors(arr,@"page");
 }
 static NSArray *SWSpyRows(void){ // filtered by window/threshold, count desc
     double win=SWI(@"BHSpyWinVal",30)*SWUnitSec(SWI(@"BHSpyWinUnit",2));
@@ -259,7 +270,7 @@ static void SWLoadImage(UIImageView *iv,NSString *url){
 }
 
 // ---------- open profile (route probe) ----------
-static void SWOpenProfile(NSString *uid,NSString *name){
+static void __attribute__((unused)) SWOpenProfile(NSString *uid,NSString *name){
     SWLog([NSString stringWithFormat:@"open profile uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]);
     UIViewController *top=SWTopVC();
     // try common host routes by selector shape; log result, never crash
@@ -287,13 +298,308 @@ static void SWOpenProfile(NSString *uid,NSString *name){
 @property(nonatomic,strong)UILabel *spyBadge;
 @property(nonatomic,strong)UITextField *winField,*thrField,*gapField;
 @property(nonatomic,strong)UIButton *winUnitBtn,*gapUnitBtn;
+@property(nonatomic,strong)UILabel *watchBadge;
+- (void)refreshWatchTable;
 @end
 static BHSpyPanel *gPanel=nil;
+static BOOL gPanelWanted=NO;
 static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     UILabel *l=[[UILabel alloc] init]; l.text=t;
     l.font=bold?[UIFont systemFontOfSize:size weight:UIFontWeightHeavy]:[UIFont systemFontOfSize:size];
     l.textColor=color?:[UIColor labelColor]; return l;
 }
+// ================= 瞅你咋滴 监控引擎 (EXP134) =================
+// Evidence(objc_meta 7.50.3):
+//  HomeDataProvider -getUserInformationWithUID:success:failure:  (instance, +init)
+//  UserProfileData{name, online_state, last_operate, latitude, longitude, status, note}
+//  身边 cell user(SearchUsersData/UserBasic){distance, online_state, name}
+// 口径: 名字含「已注销」->注销(次+1) / 含「已封禁」->封禁 / 否则变了->改名;
+//  位置: 身边 distance -> 主页 lat,lng (一处值变即记, 以面板周期为准);
+//  在线态翻转 -> 上下线时间点。仅 BHKeyStalk 开时跑; 关=暂停留名单。
+static NSString *SWStalkPath(void){
+    NSString *dir=[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES) firstObject];
+    return [dir stringByAppendingPathComponent:@"BHStalkData.plist"];
+}
+static NSMutableDictionary *SWStalkAll(void){ id d=[NSDictionary dictionaryWithContentsOfFile:SWStalkPath()];
+    return [d isKindOfClass:[NSDictionary class]]?[d mutableCopy]:[NSMutableDictionary dictionary]; }
+static void SWStalkSave(NSDictionary *d){ [d writeToFile:SWStalkPath() atomically:YES]; }
+static NSMutableDictionary *SWStalkRow(NSString *uid){ NSDictionary *all=SWStalkAll(); NSDictionary *r=all[uid];
+    return [r isKindOfClass:[NSDictionary class]]?[r mutableCopy]:[NSMutableDictionary dictionary]; }
+static void SWStalkSetRow(NSString *uid,NSDictionary *row){ NSMutableDictionary *all=SWStalkAll(); all[uid]=row; SWStalkSave(all); }
+static NSString * __attribute__((unused)) SWNumStr(id v){ if([v isKindOfClass:[NSNumber class]]) return [v stringValue]; if([v isKindOfClass:[NSString class]]) return v; return nil; }
+static BOOL SWHas(NSString *s,NSString *kw){ return s.length&&[s rangeOfString:kw].location!=NSNotFound; }
+static NSTimeInterval SWIntervalSec(void){ NSInteger v=SWI(@"BHWatchGapVal",30),u=SWI(@"BHWatchGapUnit",0);
+    NSTimeInterval s=(double)v*SWUnitSec(u); return s<60?60:s; }
+static NSString *SWFmtTime(double ts){ if(ts<=0) return @"--";
+    NSDateFormatter *df=[[NSDateFormatter alloc] init]; df.dateFormat=@"MM-dd HH:mm";
+    return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts]]; }
+static void SWStalkPush(NSMutableDictionary *row,NSString *type,NSString *desc){
+    NSMutableArray *ev=[row[@"events"] mutableCopy]?:[NSMutableArray array];
+    [ev addObject:@{@"t":@([[NSDate date] timeIntervalSince1970]),@"type":type,@"desc":desc?:@""}];
+    if(ev.count>200) [ev removeObjectsInRange:NSMakeRange(0,ev.count-200)];
+    row[@"events"]=ev; row[@"lastEvent"]=desc?:type; row[@"lastEventTs"]=@([[NSDate date] timeIntervalSince1970]);
+}
+static NSString *SWStalkStatusText(NSString *uid){
+    NSDictionary *r=SWStalkRow(uid); NSString *st=r[@"state"];
+    if([st isEqual:@"ban"]) return @"已封禁";
+    if([st isEqual:@"cancel"]){ NSInteger c=[r[@"cancelCount"] integerValue]; return c>1?[NSString stringWithFormat:@"已注销×%ld",(long)c]:@"已注销"; }
+    id on=r[@"online"]; if(on){ return [on integerValue]==1?@"在线":@"离线"; }
+    return @"监控中";
+}
+static NSString *SWStalkSubText(NSString *uid){
+    NSDictionary *r=SWStalkRow(uid); NSString *e=r[@"lastEvent"];
+    if(e.length) return [NSString stringWithFormat:@"%@ · %@",e,SWFmtTime([r[@"lastEventTs"] doubleValue])];
+    return @"暂无变动";
+}
+// live capture cache filled from nearby cell / homepage; consumed by cycle
+static NSMutableDictionary *gWatchLive=nil;
+static void SWLiveNote(NSString *uid,NSDictionary *info){
+    if(!uid.length||info.count==0||!BHSwitchEnabled(BHKeyStalk)) return;
+    if(!gWatchLive) gWatchLive=[NSMutableDictionary dictionary];
+    NSMutableDictionary *cur=[gWatchLive[uid] mutableCopy]?:[NSMutableDictionary dictionary];
+    for(NSString *k in info){ id v=info[k]; if(v) cur[k]=v; }
+    cur[@"ts"]=@([[NSDate date] timeIntervalSince1970]); gWatchLive[uid]=cur;
+}
+static void SWProcessSnap(NSString *uid,NSString *wname,NSDictionary *s);
+static void SWCaptureUser(id user,NSString *src){
+    if(!user||!BHSwitchEnabled(BHKeyStalk)) return;
+    long long u=SWUid(user); if(!u) return; NSString *uid=[NSString stringWithFormat:@"%lld",u];
+    if(!SWWatchHas(uid)) return;
+    NSMutableDictionary *i=[NSMutableDictionary dictionary]; NSString *nm=SWNameOf(user); if(nm.length) i[@"name"]=nm;
+    id on=nil; @try{ on=[user valueForKey:@"online_state"]; }@catch(NSException*e){}
+    if(on) i[@"online"]=on;
+    i[@"src"]=src;
+    SWLiveNote(uid,i);
+    @try{ SWProcessSnap(uid,nil,i); }@catch(NSException*e){} // 实时: 在线/改名即记; 位置由资料周期取
+}
+static id SWHomeProvider(void){ static id p=nil; if(p) return p; Class c=objc_getClass("HomeDataProvider"); if(!c) return nil;
+    @try{ SEL ss=NSSelectorFromString(@"sharedInstance"); if([c respondsToSelector:ss]) p=((id(*)(id,SEL))objc_msgSend)(c,ss); }@catch(NSException*e){}
+    if(!p){ @try{ p=[[c alloc] init]; }@catch(NSException*e){} } return p; }
+static void SWFetchProfile(NSString *uid,void(^cb)(id)){
+    id p=SWHomeProvider(); SEL s=NSSelectorFromString(@"getUserInformationWithUID:success:failure:");
+    if(!p||![p respondsToSelector:s]){ cb(nil); return; }
+    id ok=^(id obj){ SWDumpOnce(obj,@"profileFetch"); dispatch_async(dispatch_get_main_queue(),^{ cb(obj); }); };
+    id no=^(id err){ SWLog([NSString stringWithFormat:@"stalk profile fail uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]); dispatch_async(dispatch_get_main_queue(),^{ cb(nil); }); };
+    @try{ ((void(*)(id,SEL,id,id,id))objc_msgSend)(p,s,uid,ok,no); }
+    @catch(NSException*e){ SWLog([NSString stringWithFormat:@"stalk profile exc %@",e.name]); cb(nil); }
+}
+static NSDictionary *SWSnapFromLive(NSString *uid,NSString *fallbackName){
+    NSDictionary *live=gWatchLive[uid]; if(!live) return nil;
+    if(!live[@"pos"]) return nil;
+    double now=[[NSDate date] timeIntervalSince1970];
+    if(now-[live[@"ts"] doubleValue] > MAX(SWIntervalSec()*2,300)) return nil;
+    NSMutableDictionary *s=[NSMutableDictionary dictionary];
+    s[@"name"]=live[@"name"]?:fallbackName?:@""; s[@"online"]=live[@"online"]?:@(-1);
+    s[@"pos"]=live[@"pos"]; s[@"src"]=live[@"src"]?:@"nearby"; return s;
+}
+static void SWProcessSnap(NSString *uid,NSString *wname,NSDictionary *s){
+    if(!s) return; NSMutableDictionary *row=SWStalkRow(uid); BOOL dirty=NO;
+    NSString *nn=s[@"name"]?:@""; if(!nn.length) nn=wname?:@"";
+    NSString *on=row[@"name"]; NSString *stat=s[@"status"];
+    if(SWHas(nn,@"已注销")||SWHas(stat,@"已注销")){
+        if(!(SWHas(on,@"已注销")||[row[@"state"] isEqual:@"cancel"])){ NSInteger c=[row[@"cancelCount"] integerValue]+1;
+            row[@"cancelCount"]=@(c); row[@"state"]=@"cancel"; SWStalkPush(row,@"cancel",[NSString stringWithFormat:@"注销（第%ld次）",(long)c]); dirty=YES; }
+    } else if(SWHas(nn,@"已封禁")||SWHas(stat,@"已封禁")){
+        if(!(SWHas(on,@"已封禁")||[row[@"state"] isEqual:@"ban"])){ row[@"state"]=@"ban"; SWStalkPush(row,@"ban",@"已封禁"); dirty=YES; }
+    } else if(on.length&&nn.length&&![nn isEqualToString:on]){
+        SWStalkPush(row,@"rename",[NSString stringWithFormat:@"改名:%@→%@",on,nn]); dirty=YES;
+    }
+    if(nn.length && ![nn isEqualToString:(row[@"name"]?:@"")]){ row[@"name"]=nn; dirty=YES; }
+    NSInteger no=[s[@"online"] integerValue];
+    if(no>=0){
+        if(!row[@"online"]){ row[@"online"]=@(no); dirty=YES; }
+        else if(no!=[row[@"online"] integerValue]){ SWStalkPush(row,no==1?@"online":@"offline",no==1?@"上线":@"下线"); row[@"online"]=@(no); dirty=YES; }
+    }
+    NSString *np=s[@"pos"],*op=row[@"pos"];
+    if(np.length){
+        if(op.length && ![np isEqualToString:op]){ NSString *h=s[@"posHuman"]?:np; SWStalkPush(row,@"move",[NSString stringWithFormat:@"位置:%@",h]); dirty=YES; }
+        if(![np isEqualToString:(op?:@"")]){ row[@"pos"]=np; row[@"posHuman"]=s[@"posHuman"]?:@""; row[@"posSrc"]=s[@"src"]?:@""; dirty=YES; }
+    }
+    if(dirty){ row[@"uid"]=uid; row[@"lastCheck"]=@([[NSDate date] timeIntervalSince1970]); SWStalkSetRow(uid,row);
+        SWLog([NSString stringWithFormat:@"stalk uidHash=%04lx nm=%@ ev=%lu pos=%@ src=%@",(unsigned long)(uid.hash&0xffff),nn,(unsigned long)[(NSArray*)(row[@"events"]?:@[]) count],row[@"pos"]?:@"-",s[@"src"]?:@"-"]); }
+}
+static NSString *SWCoordStr(id la,id lo){ if(!la||!lo) return nil; double a=[la doubleValue],b=[lo doubleValue]; if(a==0&&b==0) return nil; return [NSString stringWithFormat:@"c:%.5f,%.5f",a,b]; }
+static NSString *SWFindCoordsD(id o,int depth){
+    if(!o||depth>5) return nil;
+    if([o isKindOfClass:[NSDictionary class]]){ NSDictionary *d=(NSDictionary*)o;
+        NSString *c=SWCoordStr(d[@"latitude"]?:d[@"lat"], d[@"longitude"]?:d[@"lng"]?:d[@"lon"]); if(c) return c;
+        for(id v in [d allValues]){ NSString *r=SWFindCoordsD(v,depth+1); if(r) return r; } return nil; }
+    id la=nil,lo=nil; @try{ la=[o valueForKey:@"latitude"]; lo=[o valueForKey:@"longitude"]; }@catch(NSException*e){}
+    NSString *c=SWCoordStr(la,lo); if(c) return c;
+    @try{ for(Class cl=[o class]; cl&&cl!=[NSObject class]; cl=class_getSuperclass(cl)){
+        unsigned int n=0; Ivar *list=class_copyIvarList(cl,&n); if(!list) continue;
+        for(unsigned int i=0;i<n;i++){ const char *te=ivar_getTypeEncoding(list[i]); if(!te||te[0]!='@') continue;
+            id v=nil; @try{ v=object_getIvar(o,list[i]); }@catch(NSException*e){}
+            if(!v||[v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]) continue;
+            NSString *r=SWFindCoordsD(v,depth+1); if(r){ free(list); return r; } }
+        free(list); } }@catch(NSException*e){}
+    return nil;
+}
+static NSString *SWFindCoords(id o){ return SWFindCoordsD(o,0); }
+static id SWHTTPShared(void){ static id p=nil; if(p) return p; Class c=objc_getClass("UserHTTPRequest");
+    @try{ SEL ss=NSSelectorFromString(@"sharedInstance"); if([c respondsToSelector:ss]) p=((id(*)(id,SEL))objc_msgSend)(c,ss); }@catch(NSException*e){} return p; }
+static NSArray *SWFindVisitorArrayD(id o,int depth){
+    if(!o||depth>6) return nil;
+    if([o isKindOfClass:[NSArray class]]){ NSArray *a=(NSArray*)o;
+        if(a.count){ long long u=0; @try{ u=SWUid(a.firstObject); }@catch(NSException*e){} if(u>0) return a; } return nil; }
+    if([o isKindOfClass:[NSDictionary class]]){ NSDictionary *d=(NSDictionary*)o;
+        for(NSString *k in @[@"visitors",@"list",@"data",@"items",@"users",@"array",@"visitorArray"]){ NSArray *r=SWFindVisitorArrayD(d[k],depth+1); if(r) return r; }
+        for(id v in [d allValues]){ NSArray *r=SWFindVisitorArrayD(v,depth+1); if(r) return r; } return nil; }
+    @try{ for(Class c=[o class]; c&&c!=[NSObject class]; c=class_getSuperclass(c)){
+        unsigned int n=0; Ivar *list=class_copyIvarList(c,&n); if(!list) continue;
+        for(unsigned int i=0;i<n;i++){ const char *te=ivar_getTypeEncoding(list[i]); if(!te||te[0]!='@') continue;
+            id v=nil; @try{ v=object_getIvar(o,list[i]); }@catch(NSException*e){}
+            if(!v) continue; NSArray *r=SWFindVisitorArrayD(v,depth+1); if(r){ free(list); return r; } }
+        free(list); } }@catch(NSException*e){}
+    return nil;
+}
+static double gLastVisitorPoll=0;
+static void SWFetchVisitorsBG(void){
+    if(!BHSwitchEnabled(BHKeySpyDetect)) return;
+    double now=[[NSDate date] timeIntervalSince1970];
+    if(gLastVisitorPoll>0 && now-gLastVisitorPoll<30) return;
+    gLastVisitorPoll=now;
+    id p=SWHTTPShared(); if(!p) return;
+    SEL s=NSSelectorFromString(@"getMyVisitorsByPage:success:failure:");
+    if(![p respondsToSelector:s]){ SWLog(@"spy bg no api"); return; }
+    for(unsigned long page=0; page<2; page++){
+        id ok=^(id resp){ NSArray *arr=SWFindVisitorArrayD(resp,0);
+            if(arr.count){ dispatch_async(dispatch_get_main_queue(),^{ SWIngestVisitors(arr,@"bg"); }); }
+            else { SWDumpOnce(resp,@"visitorResp"); } };
+        id no=^(id err){ SWLog([NSString stringWithFormat:@"spy bg fail page=%lu",(unsigned long)page]); };
+        @try{ ((void(*)(id,SEL,unsigned long,id,id))objc_msgSend)(p,s,page,ok,no); }
+        @catch(NSException*e){ SWLog([NSString stringWithFormat:@"spy bg exc %@",e.name]); break; }
+    }
+}
+static double SWParseKm(NSString *s,BOOL *ok){
+    if(ok)*ok=NO;
+    if(![s isKindOfClass:[NSString class]]||!s.length) return 0;
+    NSString *t=[[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    NSRange kr=[t rangeOfString:@"km"];
+    if(kr.location!=NSNotFound){ NSString *num=[t substringToIndex:kr.location]; num=[num stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]; if(ok)*ok=YES; return [num doubleValue]; }
+    NSCharacterSet *nz=[NSCharacterSet characterSetWithCharactersInString:@"0123456789."];
+    if([[t stringByTrimmingCharactersInSet:nz] length]==0){ if(ok)*ok=YES; return [t doubleValue]; }
+    return 0;
+}
+static NSString *SWPosFromProfile(id obj,NSString **human){
+    NSString *coord=SWFindCoords(obj);
+    if(coord){ if(human)*human=coord; return coord; }
+    id ploc=nil,pip=nil; @try{ ploc=[obj valueForKey:@"location"]; }@catch(NSException*e){}
+    @try{ pip=[obj valueForKey:@"ip_location"]; }@catch(NSException*e){}
+    NSString *locStr=[ploc isKindOfClass:[NSString class]]?ploc:@"";
+    NSString *ipStr=[pip isKindOfClass:[NSString class]]?pip:@"";
+    BOOL kok=NO; double km=SWParseKm(locStr,&kok);
+    if(kok){ if(human)*human=[NSString stringWithFormat:@"%.2fkm %@",km,ipStr]; return [NSString stringWithFormat:@"k%.1f|%@",km,ipStr]; }
+    if(locStr.length){ if(human)*human=[NSString stringWithFormat:@"%@ %@",locStr,ipStr]; return [NSString stringWithFormat:@"p:%@|%@",locStr,ipStr]; }
+    if(ipStr.length){ if(human)*human=ipStr; return [NSString stringWithFormat:@"ip:%@",ipStr]; }
+    return nil;
+}
+static void SWProcessUid(NSString *uid,NSString *wname){
+    NSDictionary *live=SWSnapFromLive(uid,wname);
+    if(live){ SWProcessSnap(uid,wname,live); return; }
+    SWFetchProfile(uid,^(id obj){
+        if(!obj){ return; }
+        NSMutableDictionary *s=[NSMutableDictionary dictionary];
+        NSString *nm=SWStr(obj,@[@"name",@"nick_name",@"nickname"]); if(!nm.length) nm=SWNameOf(obj);
+        s[@"name"]=nm?:wname?:@"";
+        id on=nil,st=nil; @try{ on=[obj valueForKey:@"online_state"]; }@catch(NSException*e){}
+        @try{ st=[obj valueForKey:@"status"]; }@catch(NSException*e){}
+        if(on) s[@"online"]=on;
+        if([st isKindOfClass:[NSString class]]&&[st length]) s[@"status"]=st;
+        NSString *human=nil; NSString *pose=SWPosFromProfile(obj,&human);
+        if(pose){ s[@"pos"]=pose; s[@"posHuman"]=human?:@""; }
+        SWLog([NSString stringWithFormat:@"stalk profile uidHash=%04lx pos=%@ human=%@",(unsigned long)(uid.hash&0xffff),pose?:@"-",human?:@"-"]);
+        s[@"src"]=@"home";
+        SWProcessSnap(uid,wname,s);
+    });
+}
+static double gLastCycle=0;
+static void SWWatchTick(void){
+    if(!BHSwitchEnabled(BHKeyStalk)) return;
+    double now=[[NSDate date] timeIntervalSince1970];
+    if(gLastCycle>0 && now-gLastCycle<SWIntervalSec()) return;
+    NSArray *list=SWWatchList(); if(!list.count) return;
+    gLastCycle=now;
+    SWLog([NSString stringWithFormat:@"stalk cycle start n=%lu gap=%.0f",(unsigned long)list.count,SWIntervalSec()]);
+    for(NSDictionary *it in list){ NSString *uid=it[@"uid"]; if(uid.length) SWProcessUid(uid,it[@"name"]); }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(gPanel) [gPanel refreshWatchTable]; });
+}
+// history floating window (glass, same material as panel); only from tapping a watch row
+static void SWOpenUserHome(NSString *uid,NSString *name){
+    if(!uid.length) return;
+    Class c=objc_getClass("BDHomeViewController"); SEL sel=NSSelectorFromString(@"homeViewControllerWithUserId:userInfo:");
+    UIViewController *top=SWTopVC();
+    @try{
+        if(c && [c respondsToSelector:sel]){
+            id vc=((id(*)(id,SEL,id,id))objc_msgSend)(c,sel,uid,nil);
+            if(![vc isKindOfClass:[UIViewController class]]){ id vc2=((id(*)(id,SEL,id,id))objc_msgSend)(c,sel,@([uid longLongValue]),nil); if([vc2 isKindOfClass:[UIViewController class]]) vc=vc2; }
+            if([vc isKindOfClass:[UIViewController class]]){
+                UINavigationController *nav=top.navigationController;
+                if(nav){ [nav pushViewController:(UIViewController*)vc animated:YES]; SWLog([NSString stringWithFormat:@"open home pushed uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]); return; }
+                if(top){ [top presentViewController:(UIViewController*)vc animated:YES completion:nil]; SWLog(@"open home presented"); return; }
+            }
+        }
+    }@catch(NSException*e){ SWLog([NSString stringWithFormat:@"open home exc %@",e.name]); }
+    SWToast(@"主页打开失败"); SWLog(@"open home fail");
+}
+@interface SWWatchHist : NSObject @end
+@implementation SWWatchHist
++ (void)close:(UIButton*)b{ UIView *ov=objc_getAssociatedObject(b,@"swOv");
+    [UIView animateWithDuration:.22 animations:^{ ov.alpha=0; } completion:^(BOOL f){ [ov removeFromSuperview]; }]; }
++ (void)bgTap:(UITapGestureRecognizer*)g{ UIView *ov=g.view; UIView *card=objc_getAssociatedObject(ov,@"swCard");
+    if(card&&CGRectContainsPoint(card.frame,[g locationInView:ov])) return;
+    [UIView animateWithDuration:.22 animations:^{ ov.alpha=0; } completion:^(BOOL f){ [ov removeFromSuperview]; }]; }
++ (void)titleTap:(UITapGestureRecognizer*)g{ NSString *uid=objc_getAssociatedObject(g.view,@"swHuid"); NSString *nm=objc_getAssociatedObject(g.view,@"swHName"); UIView *ov=objc_getAssociatedObject(g.view,@"swOv");
+    if(ov){ [UIView animateWithDuration:.15 animations:^{ ov.alpha=0; } completion:^(BOOL f){ [ov removeFromSuperview]; }]; }
+    if(gPanel){ [gPanel removeFromSuperview]; gPanel=nil; } // 进主页前收起面板
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.16*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SWOpenUserHome(uid,nm); }); }
+@end
+static void SWShowGlassTimeline(NSString *title,NSString *subtitle,NSArray *lines,NSString *uid){
+    UIWindow *kw=SWWindow(); if(!kw) return;
+    for(UIView *v in kw.subviews) if(v.tag==13401) [v removeFromSuperview];
+    CGFloat cw=MIN(320.0,kw.bounds.size.width-32), ch=MIN(460.0,kw.bounds.size.height-120);
+    UIView *ov=[[UIView alloc] initWithFrame:kw.bounds]; ov.backgroundColor=[UIColor clearColor]; ov.tag=13401;
+    UIView *card=[[UIView alloc] initWithFrame:CGRectMake((kw.bounds.size.width-cw)/2,(kw.bounds.size.height-ch)/2,cw,ch)];
+    card.backgroundColor=[UIColor clearColor]; card.layer.cornerRadius=38; card.layer.cornerCurve=kCACornerCurveContinuous;
+    card.layer.shadowColor=[UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor; card.layer.shadowOpacity=.42; card.layer.shadowOffset=CGSizeMake(0,22); card.layer.shadowRadius=44;
+    NSString *gm=nil; UIView *glass=BHVLocMakeGlass(38,&gm); glass.frame=card.bounds; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; glass.userInteractionEnabled=NO; [card addSubview:glass];
+    for(CALayer *l in glass.layer.sublayers) if([l.name isEqualToString:@"bhvReflect"]||[l.name isEqualToString:@"bhvTintGrad"]) l.frame=glass.bounds;
+    BHVLocApplyEdgeFringe(card,38);
+    UILabel *t=SWLabel(uid.length?[NSString stringWithFormat:@"%@  ›",title?:@""]:(title?:@""),17,YES,nil); t.font=[UIFont systemFontOfSize:17 weight:UIFontWeightBold]; t.frame=CGRectMake(18,16,cw-70,26); BHVLocApplyTextShadow(t); [card addSubview:t];
+    if(uid.length){ t.userInteractionEnabled=YES; objc_setAssociatedObject(t,@"swHuid",uid,OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(t,@"swHName",title?:@"",OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(t,@"swOv",ov,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [t addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[SWWatchHist class] action:@selector(titleTap:)]]; }
+    UILabel *st=SWLabel(subtitle?:@"",11,YES,[UIColor secondaryLabelColor]); st.frame=CGRectMake(18,42,cw-36,16); BHVLocApplyTextShadow(st); [card addSubview:st];
+    UIButton *x=[UIButton buttonWithType:UIButtonTypeSystem]; x.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.22]; x.layer.cornerRadius=17; x.layer.cornerCurve=kCACornerCurveContinuous; x.layer.borderWidth=1; x.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:.85].CGColor; UIImage *xi=[UIImage systemImageNamed:@"xmark"]; if(xi)[x setImage:xi forState:UIControlStateNormal]; else [x setTitle:@"✕" forState:UIControlStateNormal]; x.tintColor=[UIColor labelColor]; x.frame=CGRectMake(cw-16-34,12,34,34); objc_setAssociatedObject(x,@"swOv",ov,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [x addTarget:[SWWatchHist class] action:@selector(close:) forControlEvents:UIControlEventTouchUpInside]; [card addSubview:x];
+    UIScrollView *sv=[[UIScrollView alloc] initWithFrame:CGRectMake(14,66,cw-28,ch-66-14)]; sv.showsVerticalScrollIndicator=YES; [card addSubview:sv];
+    if(!lines.count){ UILabel *e=SWLabel(@"暂无记录",11,NO,[UIColor secondaryLabelColor]); e.frame=CGRectMake(0,20,cw-28,20); e.textAlignment=NSTextAlignmentCenter; [sv addSubview:e]; }
+    CGFloat y=0;
+    for(NSString *ln in lines){ UILabel *row=SWLabel(ln,12,NO,nil); row.numberOfLines=2; row.frame=CGRectMake(2,y,cw-32,20); BHVLocApplyTextShadow(row); [sv addSubview:row]; y+=24; }
+    sv.contentSize=CGSizeMake(cw-28,MAX(y,40));
+    [ov addSubview:card];
+    UITapGestureRecognizer *bg=[[UITapGestureRecognizer alloc] initWithTarget:[SWWatchHist class] action:@selector(bgTap:)];
+    bg.cancelsTouchesInView=NO; [ov addGestureRecognizer:bg]; objc_setAssociatedObject(ov,@"swCard",card,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [kw addSubview:ov];
+    card.transform=CGAffineTransformMakeScale(.94,.94); card.alpha=0;
+    [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.88 initialSpringVelocity:.25 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState animations:^{ card.transform=CGAffineTransformIdentity; card.alpha=1; } completion:^(BOOL f){ BHVLocSweepOnce(card); }];
+}
+static void SWShowWatchHistory(NSString *uid,NSString *name){
+    NSDictionary *r=SWStalkRow(uid); NSArray *ev=[r[@"events"] isKindOfClass:[NSArray class]]?r[@"events"]:@[];
+    NSMutableArray *lines=[NSMutableArray array];
+    for(NSInteger i=(NSInteger)ev.count-1;i>=0;i--){ NSDictionary *e=ev[i];
+        [lines addObject:[NSString stringWithFormat:@"%@  %@",SWFmtTime([e[@"t"] doubleValue]),e[@"desc"]?:e[@"type"]?:@""]]; }
+    SWShowGlassTimeline(name?:@"用户",SWStalkStatusText(uid),lines,uid);
+    SWLog([NSString stringWithFormat:@"stalk history open uidHash=%04lx ev=%lu",(unsigned long)(uid.hash&0xffff),(unsigned long)ev.count]);
+}
+static void SWShowSpyHistory(NSString *uid,NSString *name){
+    NSDictionary *led=SWLedger(); NSDictionary *r=[led[uid] isKindOfClass:[NSDictionary class]]?led[uid]:nil;
+    NSArray *times=[r[@"times"] isKindOfClass:[NSArray class]]?r[@"times"]:@[];
+    NSMutableArray *lines=[NSMutableArray array]; NSInteger n=times.count;
+    for(NSInteger i=n-1;i>=0;i--){ double ts=[times[i] doubleValue];
+        [lines addObject:[NSString stringWithFormat:@"第%ld次访问 · %@",(long)(i+1),SWFmtTime(ts)]]; }
+    NSString *sub=[NSString stringWithFormat:@"共访问 %ld 次",(long)n];
+    SWShowGlassTimeline(name?:@"用户",sub,lines,uid);
+    SWLog([NSString stringWithFormat:@"spy history open uidHash=%04lx n=%ld",(unsigned long)(uid.hash&0xffff),(long)n]);
+}
+
 @implementation BHSpyPanel
 - (instancetype)initWithFrame:(CGRect)f{
     if(self=[super initWithFrame:f]){
@@ -309,10 +615,11 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
         CGFloat top=MAX(60,(f.size.height-spyH-watchH-12)/2);
         UIView *spy=[self card:CGRectMake(x,top,cardW,spyH) title:@"你瞅啥？" badge:@""
                         switchOn:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
-        UIView *watch=[self card:CGRectMake(x,top+spyH+12,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"
+        UIView *watch=[self card:CGRectMake(x,top+spyH+12,cardW,watchH) title:@"瞅你咋滴！" badge:(BHSwitchEnabled(BHKeyStalk)?@"监控中":@"未开启")
                         switchOn:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
         // spy controls
         _spyBadge=(UILabel*)[spy viewWithTag:900];
+        _watchBadge=(UILabel*)[watch viewWithTag:900];
         UILabel *sub=SWLabel(@"高频访问你的人进名单 · 次数降序",11,NO,[UIColor secondaryLabelColor]);
         sub.frame=CGRectMake(16,46,cardW-32,16); [spy addSubview:sub];
         [self settingRow:spy y:70 text:@"统计窗口" field:&_winField val:SWI(@"BHSpyWinVal",30)
@@ -322,11 +629,11 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
         UIButton *clear=[self bottomBtn:CGRectMake(16,116+spyTableH+10,cardW-32,46) title:@"一键清空" sel:@selector(clearSpy)];
         [spy addSubview:clear];
         // watch controls
-        UILabel *wsub=SWLabel(@"名单本地增删 · 定时访问未接入",11,NO,[UIColor secondaryLabelColor]);
+        UILabel *wsub=SWLabel(@"名单监控 · 轮询 位置/上下线/改名注销",11,NO,[UIColor secondaryLabelColor]);
         wsub.frame=CGRectMake(16,46,cardW-32,16); [watch addSubview:wsub];
         [self settingRow:watch y:70 text:@"访问间隔" field:&_gapField val:SWI(@"BHWatchGapVal",30)
                     unitBtn:&_gapUnitBtn unit:SWI(@"BHWatchGapUnit",0) unitSel:@selector(gapUnitTap)
-                    tail:@"（占位）" field2:NULL val2:0 tail2:nil];
+                    tail:@"" field2:NULL val2:0 tail2:nil];
         _watchTable=[self table:CGRectMake(8,116,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:128 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
         UIButton *add=[self bottomBtn:CGRectMake(16,116+watchTableH+10,cardW-32,46) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
         [watch addSubview:add];
@@ -488,6 +795,7 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     NSInteger total=rows.count?[[rows.firstObject objectForKey:@"total"] integerValue]:(NSInteger)SWLedger().count;
     _spyBadge.text=[NSString stringWithFormat:@"可疑 %lu / 共 %ld",(unsigned long)rows.count,(long)total];
 }
+- (void)refreshWatchTable{ [self refreshBadge]; _watchBadge.text=(BHSwitchEnabled(BHKeyStalk)?@"监控中":@"未开启"); [_watchTable reloadData]; }
 - (void)saveSettings{
     SWSD(@"BHSpyWinVal",@([_winField.text integerValue]?:30));
     SWSD(@"BHSpyThreshold",@([_thrField.text integerValue]?:3));
@@ -499,8 +807,8 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     [_winUnitBtn setTitle:SWUnits()[u] forState:UIControlStateNormal]; [self saveSettings]; }
 - (void)gapUnitTap{ NSInteger u=(SWI(@"BHWatchGapUnit",0)+1)%3; SWSD(@"BHWatchGapUnit",@(u));
     [_gapUnitBtn setTitle:SWUnits()[u] forState:UIControlStateNormal]; [self saveSettings]; }
-- (void)spySwitch:(UISwitch*)s{ BHSetSwitch(BHKeySpyDetect,s.on); SWToast(s.on?@"你瞅啥？开（进访客页累计）":@"你瞅啥？关"); }
-- (void)watchSwitch:(UISwitch*)s{ BHSetSwitch(BHKeyStalk,s.on); SWToast(s.on?@"瞅你咋滴！开（名单壳）":@"瞅你咋滴！关"); }
+- (void)spySwitch:(UISwitch*)s{ BHSetSwitch(BHKeySpyDetect,s.on); if(s.on) gLastVisitorPoll=0; SWToast(s.on?@"你瞅啥？开（后台累计）":@"你瞅啥？关"); }
+- (void)watchSwitch:(UISwitch*)s{ BHSetSwitch(BHKeyStalk,s.on); if(s.on) gLastCycle=0; _watchBadge.text=(s.on?@"监控中":@"未开启"); SWLog([NSString stringWithFormat:@"watch switch=%d",s.on?1:0]); SWToast(s.on?@"瞅你咋滴！开（监控中）":@"瞅你咋滴！关（暂停·名单保留）"); }
 - (void)clearSpy{ SWSaveLedger(@{}); [self refreshBadge]; [_spyTable reloadData]; SWToast(@"可疑名单已清空"); }
 - (void)addHint{ SWToast(@"在身边列表或主页长按头像加入"); [self close]; }
 - (void)bgTap:(UITapGestureRecognizer*)g{
@@ -509,6 +817,7 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     [self close];
 }
 - (void)close{
+    gPanelWanted=NO;
     [self endEditing:YES]; [self saveSettings];
     for(UIView *c in self.subviews){ UIView *w=[c viewWithTag:13001]; if(w) BHVLocWaterStop(w); }
     [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseIn|UIViewAnimationOptionBeginFromCurrentState
@@ -523,16 +832,17 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     if(!c) c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sw"];
     c.backgroundColor=[UIColor clearColor]; c.selectionStyle=UITableViewCellSelectionStyleNone;
     for(UIView *v in [c.contentView.subviews copy]) [v removeFromSuperview];
-    NSDictionary *row=nil; NSString *right=nil;
+    NSDictionary *row=nil; NSString *right=nil; NSString *subText=nil;
     if(t==_spyTable){ NSArray *rows=SWSpyRows(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row];
         right=row?[NSString stringWithFormat:@"%@ 次",row[@"count"]]:@""; }
-    else { NSArray *rows=SWWatchList(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row]; right=@"未接入"; }
+    else { NSArray *rows=SWWatchList(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row];
+        right=row?SWStalkStatusText(row[@"uid"]):@""; subText=row?SWStalkSubText(row[@"uid"]):@""; }
     UIImageView *av=[[UIImageView alloc] initWithFrame:CGRectMake(6,4,30,30)];
     av.layer.cornerRadius=15; av.clipsToBounds=YES; av.contentMode=UIViewContentModeScaleAspectFill;
     av.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.12];
     SWLoadImage(av,row[@"avatar"]); [c.contentView addSubview:av];
     UILabel *n=SWLabel(row[@"name"]?:@"",14,YES,nil); n.frame=CGRectMake(44,3,170,18); BHVLocApplyTextShadow(n); [c.contentView addSubview:n];
-    UILabel *s=SWLabel(t==_spyTable?@"高频访问你":@"名单内 · 状态占位",10,NO,[UIColor secondaryLabelColor]);
+    UILabel *s=SWLabel(t==_spyTable?@"高频访问你":(subText?:@"监控中"),10,NO,[UIColor secondaryLabelColor]);
     s.frame=CGRectMake(44,21,170,13); [c.contentView addSubview:s];
     UILabel *r=SWLabel(right,12,YES,[UIColor secondaryLabelColor]);
     r.textAlignment=NSTextAlignmentRight;
@@ -544,8 +854,9 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     NSDictionary *row=nil;
     if(t==_spyTable){ NSArray *rows=SWSpyRows(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row]; }
     else { NSArray *rows=SWWatchList(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row]; }
-    if(row){ [self close]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.3*NSEC_PER_SEC)),
-        dispatch_get_main_queue(),^{ SWOpenProfile(row[@"uid"],row[@"name"]); }); }
+    if(!row) return;
+    if(t==_watchTable){ SWShowWatchHistory(row[@"uid"],row[@"name"]); return; } // 名单用户->监控历史浮窗
+    if(t==_spyTable){ SWShowSpyHistory(row[@"uid"],row[@"name"]); return; }     // 你瞅啥用户->访问时间浮窗
 }
 - (BOOL)tableView:(UITableView*)t canEditRowAtIndexPath:(NSIndexPath*)ip{ return YES; }
 - (void)tableView:(UITableView*)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath*)ip{
@@ -564,7 +875,9 @@ void BHSpyWatchPanelShow(void){
     if(gPanel){ [gPanel removeFromSuperview]; gPanel=nil; }
     gPanel=[[BHSpyPanel alloc] initWithFrame:kw.bounds];
     [kw addSubview:gPanel];
+    gPanelWanted=YES;
 }
+static void SWPanelHideKeepWanted(void){ if(gPanel){ [gPanel removeFromSuperview]; gPanel=nil; } }
 
 // ---------- police entry icon ----------
 @interface SWEntryBtn : UIButton @end
@@ -939,6 +1252,7 @@ static void (*gOrigSetUser)(id,SEL,id)=NULL;
 static void SWDecorateCell(UIView *cell,id user){
     SWDumpOnce(user,@"nearbyUser");
     SWCacheProfile(user);
+    SWCaptureUser(user,@"nearby");
     long long uid=SWUid(user);
     NSString *uidStr=[NSString stringWithFormat:@"%lld",uid];
     // long press on avatar (leftmost large image view)
@@ -1072,23 +1386,27 @@ static void sw_headerLayout(id self,SEL _cmd){
         NSString *uid=nil;
         for(NSNumber *k in gProfile) if([gProfile[k][@"name"] isEqualToString:name]){ uid=[k stringValue]; break; }
         if(!uid){
-            NSMutableArray *objs=[NSMutableArray arrayWithObject:self];
+            id carriers[2]; int nc=0; carriers[nc++]=self;
             UIViewController *vc=nil;
             for(UIResponder *r=[(UIView*)self nextResponder]; r; r=[r nextResponder])
                 if([r isKindOfClass:[UIViewController class]]){ vc=(UIViewController*)r; break; }
-            if(vc) [objs addObject:vc];
-            for(id o in objs){
-                NSDictionary *iv=SWIvars(o);
-                for(NSString *k in iv){
-                    id v=iv[k];
-                    if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]||[v isKindOfClass:[NSArray class]]) continue;
-                    long long u=SWUid(v);
-                    if(u>10000){ uid=[NSString stringWithFormat:@"%lld",u];
-                        if(!name.length) name=SWNameOf(v);
-                        static int un=0; if(un++<5) SWLog([NSString stringWithFormat:@"home uid via ivar %@.%@",NSStringFromClass([o class]),k]);
-                        break; }
+            if(vc) carriers[nc++]=vc;
+            for(int ci=0; ci<nc && !uid; ci++){ id o=carriers[ci];
+                for(Class c=[o class]; c && c!=[NSObject class] && !uid; c=class_getSuperclass(c)){
+                    unsigned int n=0; Ivar *list=class_copyIvarList(c,&n); if(!list) continue;
+                    for(unsigned int i=0;i<n;i++){ Ivar iv=list[i]; const char *te=ivar_getTypeEncoding(iv);
+                        if(!te||te[0]!='@') continue; id v=nil;
+                        @try{ v=object_getIvar(o,iv); }@catch(NSException*e){ v=nil; }
+                        if(!v||![v isKindOfClass:[NSObject class]]) continue;
+                        long long u=0; @try{ u=SWUid(v); }@catch(NSException*e){ u=0; }
+                        if(u>10000){ uid=[NSString stringWithFormat:@"%lld",u];
+                            if(!name.length) @try{ name=SWNameOf(v); }@catch(NSException*e){}
+                            @try{ SWCaptureUser(v,@"home"); }@catch(NSException*e){}
+                            static int un=0; if(un++<5) SWLog([NSString stringWithFormat:@"home uid via ivar %@.%@",NSStringFromClass([o class]),@(ivar_getName(iv))]);
+                            break; }
+                    }
+                    free(list);
                 }
-                if(uid) break;
             }
         }
         if(uid){
@@ -1139,6 +1457,12 @@ static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
     if(gOrigNearbyWillAppear) gOrigNearbyWillAppear(self,_cmd,animated);
     SWEnsureEntryIn((UIViewController*)self,@"willAppear");
     dispatch_async(dispatch_get_main_queue(),^{ SWEnsureEntryIn((UIViewController*)self,@"willAppear-async"); });
+    if(gPanelWanted && !gPanel){ BHSpyWatchPanelShow(); } // 回到身边页才恢复面板
+}
+static void (*gOrigNearbyWillDisappear)(id,SEL,BOOL)=NULL;
+static void sw_nearbyWillDisappear(id self,SEL _cmd,BOOL animated){
+    if(gOrigNearbyWillDisappear) gOrigNearbyWillDisappear(self,_cmd,animated);
+    SWPanelHideKeepWanted(); // 离开身边页(进主页/聊天)先收面板
 }
 static void (*gOrigNearbyLayout)(id,SEL)=NULL;
 static void sw_nearbyLayout(id self,SEL _cmd){
@@ -1232,7 +1556,9 @@ void BHSpyWatchInstall(void){
            (IMP*)&gOrigNearbyWillAppear,@"nearby.viewWillAppear:");
     SWHook(objc_getClass("BDNearbyBViewController"),@"viewDidLayoutSubviews",(IMP)sw_nearbyLayout,
            (IMP*)&gOrigNearbyLayout,@"nearby.viewDidLayoutSubviews");
+    SWHook(objc_getClass("BDNearbyBViewController"),@"viewWillDisappear:",(IMP)sw_nearbyWillDisappear,
+           (IMP*)&gOrigNearbyWillDisappear,@"nearby.viewWillDisappear:");
     [NSTimer scheduledTimerWithTimeInterval:.6 repeats:YES block:^(NSTimer *t){
-        @try{ SWEnsureEntry(); SWChatCardTick(); SWSwitchWatch(); }@catch(NSException *e){}
+        @try{ SWEnsureEntry(); SWChatCardTick(); SWSwitchWatch(); SWWatchTick(); SWFetchVisitorsBG(); }@catch(NSException *e){}
     }];
 }
