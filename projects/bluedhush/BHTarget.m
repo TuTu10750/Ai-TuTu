@@ -114,7 +114,12 @@ static void TGRefreshEntryIn(UIWindow *kw,UIViewController *nv,BOOL forceShow){
     // EXP122: entry flickered out on panel open/scroll: topVC becomes the
     // panel (not Nearby) and sort-bar frame moves with scroll. Show whenever
     // nearby tab is selected underneath; position clamped below.
-    BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&(forceShow||TGIsNearby(topVC)||(nv&&TGIsNearby(nv)));
+    // EXP125: during push/pop transition nearby is already nav top / nv exists
+    // underneath, so the EXP122 underneath-show re-showed entry over homepage.
+    // Hide while a transition coordinator is active; viewDidAppear re-shows.
+    BOOL inTransition=(nv&&nv.transitionCoordinator!=nil);
+    BOOL show=BHSwitchEnabled(BHKeyFindTarget)&&!inTransition&&(forceShow||TGIsNearby(topVC)||(nv&&TGIsNearby(nv)));
+    if(inTransition){ static NSUInteger sTransLog=0; if(sTransLog<8){sTransLog++; BHLog(@"[BHTarget] v125 entry hide reason=transition topVC=%@",topVC?NSStringFromClass([topVC class]):@"-");} }
     CGRect sf=CGRectZero; UIView *sort=nv?TGFindSortBar(nv.view,0):nil;
     if(sort){ sf=[sort convertRect:sort.bounds toView:kw]; }
     CGFloat W=kw.bounds.size.width, top=44; if([kw respondsToSelector:@selector(safeAreaInsets)]) top=kw.safeAreaInsets.top+2;
@@ -1661,7 +1666,7 @@ static void TGAutoRefreshOnce(id vc){
 static void TGNearAppear(id self,SEL _cmd,BOOL animated){ gHitNear++; if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHLog(@"[BHTarget] v50 nav appear cls=%@ topVC=%@",NSStringFromClass([self class]),TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); TGFirstScreenVC(self,@"appear"); TGAutoRefreshOnce(self); Class sw=objc_getClass("BHRemoveSweep"); SEL ss=NSSelectorFromString(@"sweepNow"); if(sw&&[sw respondsToSelector:ss]) ((void(*)(id,SEL))objc_msgSend)(sw,ss); }
 static IMP origNearLoad=NULL,origNearWill=NULL,origNearLayout=NULL;
 static void TGNearLoad(id self,SEL _cmd){ if(origNearLoad)((void(*)(id,SEL))origNearLoad)(self,_cmd); BHLog(@"[BHTarget] v50 nav load cls=%@",NSStringFromClass([self class])); TGFirstScreenVC(self,@"load"); }
-static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); TGFirstScreenVC(self,@"willAppear"); }
+static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); if(a){ BHLog(@"[BHTarget] v125 top defer src=willAppear animated=1 show-on-appear"); TGHideTop(@"willAppear-transition"); return; } TGFirstScreenVC(self,@"willAppear"); }
 static void TGNearLayout(id self,SEL _cmd){ if(origNearLayout)((void(*)(id,SEL))origNearLayout)(self,_cmd); TGFirstScreen(@"layout"); }
 // generic page appear log (mine/chat/home/visitor): log only, no UI action
 static NSMutableDictionary *gOrigAppear=nil;

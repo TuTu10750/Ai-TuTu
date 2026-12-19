@@ -366,6 +366,9 @@ void BHVLocBarEnsureVisible(NSString *src){
 }
 void BHVLocBarShowInWindow(UIWindow *kw,NSString *src){
     if(!kw) kw=bhv_keyWindow();
+    // EXP125: unconditional show path must not fire mid-transition either.
+    if(kw){ NSString *rsn=nil,*tc=nil; int v=bhv_visibility(kw,&rsn,&tc);
+        if(v==2&&[rsn isEqualToString:@"transition"]){ if(gBar&&!gBar.hidden){gBar.hidden=YES;gBarShown=NO;} BHLog(@"[BHVLoc] v125 bar hide src=%@ reason=transition topVC=%@",src?:@"-",tc?:@"-"); return; } }
     if(!kw||!bhv_isMainWindow(kw)){ BHLog(@"[BHVLoc] v64 bar show skipped src=%@ mainWindow=0",src?:@"-"); return; }
     if(!gBar){ BHVLocBarInstall(); }
     if(!gBar){ // install may have picked no/other window at ctor; create directly in nearby window
@@ -498,6 +501,22 @@ static int bhv_visibility(UIWindow *kw, NSString **reasonOut, NSString **topClsO
 
     // ① 当前页面就是身边页 → 显示
     if (bhv_clsNearby(cur)) {
+        // EXP125: pop transition sets nav top to nearby at transition start;
+        // showing then puts the bar over the homepage mid-swipe. Hide while
+        // the transition coordinator is active (our own overlay excepted);
+        // viewDidAppear / keep-alive re-shows right at completion.
+        if (cur.transitionCoordinator) {
+            BOOL ourOverlay = NO;
+            UIViewController *pres = cur;
+            while (pres.presentedViewController) {
+                pres = pres.presentedViewController;
+                if (bhv_isOurOverlay(pres)) ourOverlay = YES;
+            }
+            if (!ourOverlay) {
+                if (reasonOut) *reasonOut = @"transition";
+                return 2;
+            }
+        }
         if (reasonOut) *reasonOut = [NSString stringWithFormat:@"top-is-nearby(tab%ld)", (long)tabIndex];
         return 1;
     }
