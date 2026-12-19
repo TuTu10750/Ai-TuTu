@@ -201,22 +201,33 @@ static BOOL sf_pointInside(id self, SEL _cmd, CGPoint point, UIEvent *event) {
 //   这块渲染成空白/黑，把下面聊天内容全遮住。聊天真实内容(BDMessageTableView)是它的兄弟节点、
 //   不在它里面，所以把「空壳」隐藏掉不影响聊天显示，截图也不再空白。
 //   只隐藏空壳；若它变成有真实内容(私密照片/视频容器)则恢复，避免误伤。
+static UIViewController *sf_ownerVC(UIView *v) {
+    UIResponder *r = v;
+    while (r) { r = [r nextResponder]; if ([r isKindOfClass:[UIViewController class]]) return (UIViewController *)r; }
+    return nil;
+}
 static void sf_fixEmpty(id self) {
     if (!BHSwitchEnabled(BHKeyScreenshotOff)) return;
     UIView *v = (UIView *)self; if (!v) return;
-    if (sf_isEmptyShell(v)) {
-        if (!objc_getAssociatedObject(v, @"exp143hidden")) {
-            v.hidden = YES; v.alpha = 0.0;
-            objc_setAssociatedObject(v, @"exp143hidden", @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            static unsigned long hn = 0; if (hn++ < 8 || (hn % 300) == 0)
-                BHLog(@"[BHScreenshot] tag=076ALBUMCITY143 hide empty security overlay n=%lu", hn);
-        }
-    } else {
+    // EXP145：EXP143 一刀切"空壳就藏"把身边/聊天列表/我的等页面里承载内容的 BDSecurityView 也藏了，
+    //   导致列表全空白。现只对【聊天会话页(PrivateChatViewController 等)】藏空壳；其它页一律不动(误藏则恢复)。
+    UIViewController *vc = sf_ownerVC(v);
+    NSString *cn = vc ? NSStringFromClass([vc class]) : @"";
+    BOOL isChat = ([cn rangeOfString:@"Chat"].location != NSNotFound)
+               && ([cn rangeOfString:@"List"].location == NSNotFound)
+               && ([cn rangeOfString:@"Session"].location == NSNotFound);
+    if (!isChat) {
         if (objc_getAssociatedObject(v, @"exp143hidden")) {
             v.hidden = NO; v.alpha = 1.0;
             objc_setAssociatedObject(v, @"exp143hidden", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            BHLog(@"[BHScreenshot] tag=076ALBUMCITY143 restore security overlay (has content)");
         }
+        return;
+    }
+    if (sf_isEmptyShell(v) && !objc_getAssociatedObject(v, @"exp143hidden")) {
+        v.hidden = YES; v.alpha = 0.0;
+        objc_setAssociatedObject(v, @"exp143hidden", @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        static unsigned long hn = 0; if (hn++ < 8 || (hn % 500) == 0)
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY145 hide chat empty security overlay n=%lu", hn);
     }
 }
 static void (*gSFOrigSecLayout)(id, SEL) = NULL;
