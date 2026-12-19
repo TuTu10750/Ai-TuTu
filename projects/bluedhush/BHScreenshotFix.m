@@ -58,8 +58,6 @@ static BOOL SFInstall(Class cls, NSString *selName, NSString *expect, IMP repl, 
     return YES;
 }
 
-static void sf_fixEmpty(id self); // EXP143 forward
-
 #pragma mark - ① 主锚点：secure_updateSecure: 直接 return
 
 static void (*gSFOrigUpdateSecure)(id, SEL, BOOL) = NULL;
@@ -72,7 +70,6 @@ static void sf_updateSecure(id self, SEL _cmd, BOOL secure) {
             BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 updateSecure blocked n=%lu secure=%d cls=%@",
                   gSF_updN, secure ? 1 : 0, NSStringFromClass([self class]));
         }
-        @try { sf_fixEmpty(self); } @catch (__unused NSException *e) {}
         return;   // 不启用安全层
     }
     if (gSFOrigUpdateSecure) gSFOrigUpdateSecure(self, _cmd, secure);
@@ -197,39 +194,6 @@ static BOOL sf_pointInside(id self, SEL _cmd, CGPoint point, UIEvent *event) {
     return gSFOrigPointInside ? gSFOrigPointInside(self, _cmd, point, event) : NO;
 }
 
-// EXP143：聊天页有个全屏空壳 BDSecurityView（secure 层、无子视图、盖在最上层），系统截图会把
-//   这块渲染成空白/黑，把下面聊天内容全遮住。聊天真实内容(BDMessageTableView)是它的兄弟节点、
-//   不在它里面，所以把「空壳」隐藏掉不影响聊天显示，截图也不再空白。
-//   只隐藏空壳；若它变成有真实内容(私密照片/视频容器)则恢复，避免误伤。
-static void sf_fixEmpty(id self) {
-    if (!BHSwitchEnabled(BHKeyScreenshotOff)) return;
-    UIView *v = (UIView *)self; if (!v) return;
-    if (sf_isEmptyShell(v)) {
-        if (!objc_getAssociatedObject(v, @"exp143hidden")) {
-            v.hidden = YES; v.alpha = 0.0;
-            objc_setAssociatedObject(v, @"exp143hidden", @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            static unsigned long hn = 0; if (hn++ < 8 || (hn % 300) == 0)
-                BHLog(@"[BHScreenshot] tag=076ALBUMCITY143 hide empty security overlay n=%lu", hn);
-        }
-    } else {
-        if (objc_getAssociatedObject(v, @"exp143hidden")) {
-            v.hidden = NO; v.alpha = 1.0;
-            objc_setAssociatedObject(v, @"exp143hidden", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            BHLog(@"[BHScreenshot] tag=076ALBUMCITY143 restore security overlay (has content)");
-        }
-    }
-}
-static void (*gSFOrigSecLayout)(id, SEL) = NULL;
-static void sf_secLayout(id self, SEL _cmd) {
-    if (gSFOrigSecLayout) gSFOrigSecLayout(self, _cmd);
-    @try { sf_fixEmpty(self); } @catch (__unused NSException *e) {}
-}
-static void (*gSFOrigSecDidMove)(id, SEL) = NULL;
-static void sf_secDidMove(id self, SEL _cmd) {
-    if (gSFOrigSecDidMove) gSFOrigSecDidMove(self, _cmd);
-    @try { sf_fixEmpty(self); } @catch (__unused NSException *e) {}
-}
-
 // class_addMethod 版安装：只加在本类，orig 取 UIView 的实现
 static void SFInstallAddMethod(Class cls, NSString *selName, NSString *expect,
                                IMP repl, IMP *orig, NSString *label) {
@@ -319,8 +283,6 @@ void BHScreenshotFixInstall(void) {
     SFInstall(sec, @"secure_updateSecure:", @"v@:B", (IMP)sf_updateSecure, (IMP *)&gSFOrigUpdateSecure, @"shot.secure_updateSecure");
     SFInstall(sec, @"mHackView", @"@16@0:8", (IMP)sf_hackView, (IMP *)&gSFOrigHackView, @"shot.mHackView");
     SFInstall(sec, @"secure_addSubview:", @"v@:@", (IMP)sf_addSubview, (IMP *)&gSFOrigAddSubview, @"shot.secure_addSubview");
-    SFInstall(sec, @"layoutSubviews", @"v16@0:8", (IMP)sf_secLayout, (IMP *)&gSFOrigSecLayout, @"shot.secLayout");
-    SFInstall(sec, @"didMoveToWindow", @"v16@0:8", (IMP)sf_secDidMove, (IMP *)&gSFOrigSecDidMove, @"shot.secDidMove");
 
     BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY12");
     BHPrivacyFixInstall();
