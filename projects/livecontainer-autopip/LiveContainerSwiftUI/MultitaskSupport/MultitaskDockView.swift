@@ -1086,7 +1086,8 @@ struct PiPButtonView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.white.opacity(0.2), lineWidth: 1)
         )
-        .onTapGesture {
+        // 长按才切换：滑动/误触不会把画中画拉起来
+        .onLongPressGesture(minimumDuration: 0.45) {
             let manager = PiPManager.shared!
             if manager.isPiP {
                 manager.stopPiP()

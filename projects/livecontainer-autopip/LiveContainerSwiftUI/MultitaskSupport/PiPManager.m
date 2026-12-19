@@ -43,7 +43,7 @@ static CGSize LCSquarePiPSize(void) {
     CGFloat wd = s.width * 1.15;
     wd = MAX(380.0, MIN(wd, 640.0));
     CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例
-    CGFloat ht = wd * aspect;                        // 严格按内容比例，不压高（否则会出现黑边/裁切）
+    CGFloat ht = wd / 1.55;                          // 系统把高度固定，比例越宽窗口越宽；1.55 可拿到约半屏宽
     return CGSizeMake(wd, ht);
 }
 
@@ -592,8 +592,8 @@ static PiPManager* sharedInstance = nil;
     CGRect bounds = pipView.bounds;
     CGSize content = container.bounds.size;
     if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
-    // 窗口比例已与内容一致：用「适应」即可铺满，且不会裁切
-    CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
+    // 系统高度固定，窗口比内容略宽；用「填满」避免黑边（上下会裁掉一点）
+    CGFloat scale = MAX(bounds.size.width / content.width, bounds.size.height / content.height);
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
@@ -1164,8 +1164,8 @@ static PiPManager* sharedInstance = nil;
     CGRect rect = [change[@"new"] CGRectValue];
     CGSize content = self.displayingVC.contentView.bounds.size;
     if (content.width < 2 || content.height < 2) return;
-    // 窗口比例已与内容一致：适应即铺满，不裁切
-    CGFloat scale = MIN(rect.size.width / content.width, rect.size.height / content.height);
+    // 填满窗口，避免黑边（上下会裁掉一点）
+    CGFloat scale = MAX(rect.size.width / content.width, rect.size.height / content.height);
     if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
     self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
     if (self.displayingVC.usesHostingControllerAPI) {
