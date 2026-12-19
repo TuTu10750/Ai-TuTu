@@ -39,10 +39,11 @@ static CGSize LCSquarePiPSize(void) {
     CGSize s = w.bounds.size;
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
     // 窗口比例跟内容一致（竖屏），这样内容能完整铺满、不裁切也不留黑边
-    CGFloat wd = s.width * 0.85;
-    wd = MAX(260.0, MIN(wd, 460.0));
+    // 申请满屏基准，让系统按它能给的最大尺寸开窗（内容比例另行约束）
+    CGFloat wd = s.width;
+    wd = MAX(320.0, MIN(wd, 560.0));
     CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例，通常 ~2.1
-    CGFloat ht = MIN(wd * aspect, s.height * 0.85);
+    CGFloat ht = MIN(wd * aspect, s.height);
     return CGSizeMake(wd, ht);
 }
 
@@ -1026,7 +1027,12 @@ static PiPManager* sharedInstance = nil;
         // 恢复 AutoPiP v10 删掉的镜像标志写入：guest 侧 LivePlugIn 靠它全速推流，
         // AutoClick 的画中画保活也靠它识别镜像态。不写则 LCMirrorActive 恒 NO。
         [self broadcastMirrorActive:YES];
-        LCPiPLog(@"PiP did start (auto), windows=%lu", (unsigned long)self.autoItems.count);
+        CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
+        CGSize want = LCSquarePiPSize();
+        LCPiPLog(@"PiP did start (auto), windows=%lu want=%.0fx%.0f got=%.0fx%.0f screen=%.0fx%.0f",
+                 (unsigned long)self.autoItems.count, want.width, want.height,
+                 pipBounds.width, pipBounds.height,
+                 UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         [self notifyAutoPiPState];
     }
 }
