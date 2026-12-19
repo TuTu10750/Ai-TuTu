@@ -377,8 +377,11 @@ static void BH74LoadMore(id vc,NSString *selName,NSString *why){
     NSInteger cur=BH74Count(vc,[selName isEqualToString:@"loadMoreVisit"]?@"visitArray":@"visitorArray");
     if(cur<=0){ BH73Log([NSString stringWithFormat:@"v75 %@ skipped why=%@ count=%ld first-load",selName,why,(long)cur]); return; }
     SEL sel=NSSelectorFromString(selName); if(![vc respondsToSelector:sel]){ BH73Log([NSString stringWithFormat:@"v74 %@ absent",selName]); return; }
-    static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
-    if(now-last<0.45) return; last=now; *inF=now;
+    // EXP117: per-list throttle (was one shared 0.45s gate: visitor+visit chains
+    // serialised against each other, 6/page -> entering visitor page crawled).
+    static NSTimeInterval lastV=0,lastT=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+    NSTimeInterval *lastP=isV?&lastV:&lastT;
+    if(now-*lastP<0.12) return; *lastP=now; *inF=now;
     BH73Log([NSString stringWithFormat:@"v74 %@ why=%@ visitor=%ld visit=%ld",selName,why,(long)BH74Count(vc,@"visitorArray"),(long)BH74Count(vc,@"visitArray")]);
     @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){}
 }
@@ -437,11 +440,11 @@ static void BH74Chain(id vc,NSString *key,NSString *selName,NSInteger argCount){
     if(argCount==0){ BH80Log([NSString stringWithFormat:@"chain done empty-page count=%ld",(long)c]); if(isV) g78ChainDead=YES; return; }
     if(inc>0 && argCount>0 && *maxInc>argCount && rounds>2){ BH80Log([NSString stringWithFormat:@"chain done partial-page arg=%ld maxInc=%ld count=%ld",(long)argCount,(long)*maxInc,(long)c]); if(isV) g78ChainDead=YES; return; }
     if(rounds>200){ if(isV) g78ChainDead=YES; return; }
-    NSTimeInterval delay=0.45;
+    NSTimeInterval delay=0.08; // EXP117 chain fast path (in-flight guard still serialises per list)
     if(inc<=0 && rounds>1){
         (*retry)++;
         if(*retry>6){ BH80Log([NSString stringWithFormat:@"chain paused duplicate-page retries=%d count=%ld scroll/refresh re-arms",*retry,(long)c]); if(isV) g78ChainDead=YES; return; }
-        delay=1.2;
+        delay=0.8;
         BH80Log([NSString stringWithFormat:@"chain duplicate-page retry=%d delay=%.1f count=%ld",*retry,delay,(long)c]);
     }
     __weak id weakVC=vc;
@@ -467,9 +470,26 @@ static void cf74_procVisitors(id self,SEL _cmd,id a){
     BH77FixVisitor(self,@"procVisitors");
     BH74Chain(self,@"visitorArray",@"loadMoreVisitor",argCount); }
 static void (*g74_procVisits)(id,SEL,id)=NULL;
-static void cf74_procVisits(id self,SEL _cmd,id a){ if(g74_procVisits)g74_procVisits(self,_cmd,a);
+static void cf74_procVisits(id self,SEL _cmd,id a){
+    BHLog(@"[BHChatFix] v117 entry p_processWithNewVisits tag=076ALBUMCITY117");
+    NSInteger before=BH74Count(self,@"visitArray");
+    if(g74_procVisits)g74_procVisits(self,_cmd,a);
     NSInteger argCount=[a respondsToSelector:@selector(count)]?(NSInteger)[a count]:-1;
+    BH80Log([NSString stringWithFormat:@"procVisits argCount=%ld before=%ld after=%ld visitPage=%ld", (long)argCount,(long)before,(long)BH74Count(self,@"visitArray"),(long)BH80Int(self,@"visitPage")]);
     BH74Chain(self,@"visitArray",@"loadMoreVisit",argCount); }
+// EXP117: \u6211\u67e5\u770b\u8fc7\u7684\u4eba stale (yesterday's list): host keeps cached visitArray and
+// tab-switch inside the VC triggers no reload. Evidence: objc_meta
+// RecentlyVisitorViewController refreshVisit v16@0:8 exists. Force one
+// refreshVisit per appearance when the visit table first becomes visible.
+static BOOL g117VisitShown=NO; static NSTimeInterval g117LastRefresh=0;
+static void BH117RefreshVisit(id vc,NSString *why){
+    if(!vc||!BH73VisitorOn()) return;
+    NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+    if(now-g117LastRefresh<8.0) return; g117LastRefresh=now;
+    SEL sel=NSSelectorFromString(@"refreshVisit");
+    BHLog(@"[BHChatFix] v117 refreshVisit why=%@ visit=%ld responds=%d tag=076ALBUMCITY117",why,(long)BH74Count(vc,@"visitArray"),(int)[vc respondsToSelector:sel]);
+    if([vc respondsToSelector:sel]){ @try{ ((void(*)(id,SEL))[vc methodForSelector:sel])(vc,sel); }@catch(__unused NSException *e){} }
+}
 static void (*g74_visScroll)(id,SEL,id)=NULL;
 static void cf74_visScroll(id self,SEL _cmd,id sv){ if(g74_visScroll)g74_visScroll(self,_cmd,sv);
     @try{ if(!BH73VisitorOn()||![sv isKindOfClass:[UIScrollView class]]) return;
@@ -520,7 +540,7 @@ static int BH73ScanVisitor(UIView *root, NSString *src){
 static void BH79RemoveTopBlock(id vc, NSString *src);
 static void BH80RemoveVisitHeader(id vc, NSString *src);
 static void (*g73_visWillAppear)(id,SEL,BOOL)=NULL;
-static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); BH73Log(@"v75 chain reset viewWillAppear");
+static void cf73_visWillAppear(id self,SEL _cmd,BOOL a){ BH74ResetChain(); g117VisitShown=NO; BH73Log(@"v75 chain reset viewWillAppear");
     @try{ BH79RemoveTopBlock(self,@"viewWillAppear-pre"); BH80RemoveVisitHeader(self,@"viewWillAppear-pre"); }@catch(__unused NSException *e){}
     if(g73_visWillAppear)g73_visWillAppear(self,_cmd,a);
     @try{ BH73ScanVisitor(((UIViewController*)self).view,@"viewWillAppear"); BH77FixVisitor(self,@"viewWillAppear"); }@catch(__unused NSException *e){} }
@@ -528,7 +548,13 @@ static void (*g73_visLayout)(id,SEL)=NULL;
 static void cf73_visLayout(id self,SEL _cmd){ if(g73_visLayout)g73_visLayout(self,_cmd);
     @try{ static NSTimeInterval last=0; NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
         if(now-last<0.4) return; last=now;
-        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); BH77FixVisitor(self,@"viewDidLayoutSubviews"); }@catch(__unused NSException *e){} }
+        BH73ScanVisitor(((UIViewController*)self).view,@"viewDidLayoutSubviews"); BH77FixVisitor(self,@"viewDidLayoutSubviews");
+        if(!g117VisitShown){ id tt=nil; @try{ tt=[self valueForKey:@"visitTable"]; }@catch(__unused NSException *e){}
+            if([tt isKindOfClass:[UIView class]]){ UIView *tv=(UIView*)tt;
+                CGRect r=[tv convertRect:tv.bounds toView:nil];
+                if(tv.window && !tv.hidden && tv.alpha>0.05 && r.size.width>100 && r.origin.x>-50 && r.origin.x<200){
+                    g117VisitShown=YES; BH117RefreshVisit(self,@"visitTable-visible"); } } }
+    }@catch(__unused NSException *e){} }
 
 
 // EXP76 visitor top VIP cards (经常看你16人/互相看过56人, VIP badge may stay) +
@@ -859,6 +885,52 @@ static void BH77FixVisitor(id vc, NSString *src){
     }@catch(__unused NSException *e){}
 }
 
+
+// EXP117 nearby online filter -> sort by distance near-to-far.
+// Evidence: objc_meta BDNearbyMakeFriendsSubPageManager
+// p_parseWithModel:offset:isCached:sortType: v44@0:8@16Q24B32@36 (sortType
+// string, host request sort_by=online per original log); BDNearbyDataAdapter
+// setListArray:/setGridArray: v24@0:8@16; UserBasic distance d16@0:8.
+static NSString *g117SortType=nil; static int g117SortLog=0;
+static void (*g117_parse)(id,SEL,id,unsigned long long,BOOL,id)=NULL;
+static void cf117_parse(id self,SEL _cmd,id model,unsigned long long off,BOOL cached,id sortType){
+    BHLog(@"[BHNearbySort] v117 entry p_parseWithModel sortType=%@ tag=076ALBUMCITY117",sortType);
+    if([sortType isKindOfClass:[NSString class]]) g117SortType=[sortType copy];
+    if(g117_parse)g117_parse(self,_cmd,model,off,cached,sortType);
+}
+static double BH117Distance(id item){
+    @try{ id v=[item valueForKey:@"distance"];
+        if([v respondsToSelector:@selector(doubleValue)]){ double d=[v doubleValue]; if(d>0) return d; }
+    }@catch(__unused NSException *e){}
+    for(NSString *k in @[@"user",@"basic",@"userBasic",@"model",@"data"]){
+        @try{ id sub=[item valueForKey:k]; if(sub&&sub!=item){ double d=BH117Distance(sub); if(d>0) return d; } }@catch(__unused NSException *e){}
+    }
+    return -1;
+}
+static NSArray *BH117Sorted(id arr,NSString *which){
+    if(![arr isKindOfClass:[NSArray class]]||[arr count]<2) return arr;
+    if(!g117SortType||![g117SortType containsString:@"online"]) return arr;
+    NSInteger have=0; for(id it in arr) if(BH117Distance(it)>0) have++;
+    if(have<(NSInteger)[arr count]*4/5){ if(g117SortLog++<20) BHLog(@"[BHNearbySort] v117 skip %@ haveDist=%ld/%lu sortType=%@",which,(long)have,(unsigned long)[arr count],g117SortType); return arr; }
+    NSArray *sorted=[arr sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a,id b){
+        double da=BH117Distance(a),db=BH117Distance(b);
+        if(da<0&&db<0) return NSOrderedSame; if(da<0) return NSOrderedDescending; if(db<0) return NSOrderedAscending;
+        return da<db?NSOrderedAscending:(da>db?NSOrderedDescending:NSOrderedSame);
+    }];
+    if(g117SortLog++<20) BHLog(@"[BHNearbySort] v117 sorted %@ n=%lu first=%.0f last=%.0f tag=076ALBUMCITY117",which,(unsigned long)[sorted count],BH117Distance(sorted.firstObject),BH117Distance(sorted.lastObject));
+    return sorted;
+}
+static void (*g117_setList)(id,SEL,id)=NULL;
+static void cf117_setList(id self,SEL _cmd,id arr){
+    BHLog(@"[BHNearbySort] v117 entry setListArray n=%lu sortType=%@",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    if(g117_setList)g117_setList(self,_cmd,BH117Sorted(arr,@"list"));
+}
+static void (*g117_setGrid)(id,SEL,id)=NULL;
+static void cf117_setGrid(id self,SEL _cmd,id arr){
+    BHLog(@"[BHNearbySort] v117 entry setGridArray n=%lu sortType=%@",(unsigned long)([arr respondsToSelector:@selector(count)]?[arr count]:0),g117SortType);
+    if(g117_setGrid)g117_setGrid(self,_cmd,BH117Sorted(arr,@"grid"));
+}
+
 void BHChatCardHeartInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     BHLog(@"[BHChatFix] v70 install begin cardsKey=%@ heartKey=%@",BHKeyNoSessionCallCard,BHKeyNoChatHeart);
@@ -919,7 +991,13 @@ void BHChatCardHeartInstall(void){
     BHCFInstallOverride(visitHeader,@"setFrame:",@"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",(IMP)cf80_hdrSetFrame,(IMP*)&g80_hdrSetFrame,@"v80 VisitHeader.setFrame");
     BHCFInstallOverride(visitHeader,@"layoutSubviews",@"v@:",(IMP)cf80_hdrLayout,(IMP*)&g80_hdrLayout,@"v80 VisitHeader.layout");
     BHCFInstallOverride(visitHeader,@"didMoveToSuperview",@"v@:",(IMP)cf80_hdrMove,(IMP*)&g80_hdrMove,@"v80 VisitHeader.didMove");
-    BHLog(@"[BHChatFix] v80 install end tag=076ALBUMCITY80");
+
+    Class nbMgr=NSClassFromString(@"BDNearbyMakeFriendsSubPageManager");
+    BHCFInstallOverride(nbMgr,@"p_parseWithModel:offset:isCached:sortType:",@"v@:@QB@",(IMP)cf117_parse,(IMP*)&g117_parse,@"v117 NearbyMgr.p_parse");
+    Class nbAd=NSClassFromString(@"BDNearbyDataAdapter");
+    BHCFInstallOverride(nbAd,@"setListArray:",@"v@:@",(IMP)cf117_setList,(IMP*)&g117_setList,@"v117 NearbyAdapter.setListArray");
+    BHCFInstallOverride(nbAd,@"setGridArray:",@"v@:@",(IMP)cf117_setGrid,(IMP*)&g117_setGrid,@"v117 NearbyAdapter.setGridArray");
+    BHLog(@"[BHChatFix] v117 install end tag=076ALBUMCITY117");
 }
 
 void BHChatLiveFixInstall(void) {
