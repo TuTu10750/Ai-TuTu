@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY111 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY112 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY111");
-    BHLog(@"[BHTrack] build=076ALBUMCITY111");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY112");
+    BHLog(@"[BHTrack] build=076ALBUMCITY112");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY111");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY112");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY111 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY112 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3579,7 +3579,7 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(timeout*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(!done){BHLog(@"[BHTrack] fold timeout"); fin(NO,0,0);} });
 }
 
-// ===== 076ALBUMCITY111：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
+// ===== 076ALBUMCITY112：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
 static NSString *bh_argo_token(void) {
     NSDictionary *h = BHCapturedHTTPHeaders();
     NSString *a = h[@"Authorization"] ?: h[@"authorization"];
@@ -3659,7 +3659,7 @@ static void bh_track_run_argo(NSInteger mode, NSString *uid, void (^done)(BOOL,d
             lat=nLat; lng=nLng; r=r2;
             if (r2 < 0.001) break;
         }
-        if (mode == 1 && r > 0.001 && r < 0.05) {
+        if (r > 0.001 && r < 0.05) {
             // 物理追踪精修一轮：步长 0.4r，压到 5m 内
             double step = MAX(0.002, r * 0.4);
             double dLat = step/111.32, dLng = step/(111.32*cos(lat*M_PI/180.0));
@@ -3675,7 +3675,22 @@ static void bh_track_run_argo(NSInteger mode, NSString *uid, void (^done)(BOOL,d
                 BHLog(@"[BHTrack] argo fine step=%.3f r2=%.4f", step, r);
             }
         }
-        BOOL ok = (r >= 0 && r < 0.03);
+        // 最终再压一轮，争取服务端四舍五入到 0.00
+        for (int k=0; k<2 && r > 0.004 && r < 0.05 && mode != 1; k++) {
+            double step = MAX(0.002, r*0.3);
+            double dLat=step/111.32, dLng=step/(111.32*cos(lat*M_PI/180.0));
+            double rN=bh_argo_distanance_once(uid, lat+dLat, lng, token); probes++;
+            double rE=bh_argo_distanance_once(uid, lat, lng+dLng, token); probes++;
+            if (rN>0 && rE>0) {
+                double d=r*r, off2=step*step, den=2*step;
+                double xE=((d-rE*rE)+off2)/den, yN=((d-rN*rN)+off2)/den;
+                double nLat=lat+yN/111.32, nLng=lng+xE/(111.32*cos(lat*M_PI/180.0));
+                double r2=bh_argo_distanance_once(uid,nLat,nLng,token); probes++;
+                if (r2>=0 && r2<r){ lat=nLat; lng=nLng; r=r2; }
+                BHLog(@"[BHTrack] argo fine2 step=%.3f r2=%.4f", step, r);
+            }
+        }
+        BOOL ok = (r >= 0 && r < 0.02);
         BHLog(@"[BHTrack] argo done ok=%d residual=%.4f probes=%ld", ok?1:0, r, (long)probes);
         dispatch_async(dispatch_get_main_queue(),^{ done(ok, lat, lng, r, r, probes, ok?nil:@"not converged"); });
     });
@@ -4113,7 +4128,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY111", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY112", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4337,9 +4352,14 @@ static BHTrackFlowController *bh_track_flow(void) {
     NSString *coordText = self.resultValid
         ? [NSString stringWithFormat:@"%.6f, %.6f", self.resultLat, self.resultLng]
         : @"——, ——";
-    UILabel *coord = [self pill:coordText frame:CGRectMake(10, mapH - 10 - 28, 168, 28)];
+    UILabel *coord = [self pill:coordText frame:CGRectMake(10, mapH - 70, 168, 28)];
     [self.mapView addSubview:coord];
     self.coordLabel = coord;
+    UILabel *found = [self label:@"找到你了！" frame:CGRectMake(10, mapH - 40, 168, 22)
+                             size:13 bold:YES color:[UIColor whiteColor] align:NSTextAlignmentLeft];
+    found.shadowColor = [UIColor colorWithWhite:0 alpha:0.35];
+    found.shadowOffset = CGSizeMake(0, 1);
+    [self.mapView addSubview:found];
 
     // 图钉：阴影 + 果冻本体（钉尖为变换原点）
     CGFloat pinCX = mapW / 2.0;
@@ -4354,13 +4374,22 @@ static BHTrackFlowController *bh_track_flow(void) {
     pinBody.userInteractionEnabled = NO;
     pinBody.layer.anchorPoint = CGPointMake(0.5, 1.0);
     pinBody.layer.position = CGPointMake(pinCX, pinTipY);
-    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(13, 0, 34, 34)];
-    dot.backgroundColor = [UIColor colorWithRed:0.90 green:0.28 blue:0.30 alpha:1];
-    dot.layer.cornerRadius = 17;
-    dot.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner;
-    dot.layer.borderWidth = 3;
-    dot.layer.borderColor = [UIColor whiteColor].CGColor;
-    dot.transform = CGAffineTransformMakeRotation(-M_PI_4);
+    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(13, 0, 34, 38)];
+    dot.backgroundColor = [UIColor clearColor];
+    CAShapeLayer *pinShape = [CAShapeLayer layer];
+    UIBezierPath *pp = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 34, 34)];
+    UIBezierPath *tail = [UIBezierPath bezierPath];
+    [tail moveToPoint:CGPointMake(9, 26)];
+    [tail addLineToPoint:CGPointMake(25, 26)];
+    [tail addLineToPoint:CGPointMake(17, 38)];
+    [tail closePath];
+    [pp appendPath:tail];
+    pinShape.path = pp.CGPath;
+    pinShape.fillColor = [UIColor colorWithRed:0.90 green:0.28 blue:0.30 alpha:1].CGColor;
+    pinShape.strokeColor = [UIColor whiteColor].CGColor;
+    pinShape.lineWidth = 3;
+    pinShape.lineJoin = kCALineJoinRound;
+    [dot.layer addSublayer:pinShape];
     [pinBody addSubview:dot];
     UIView *hole = [[UIView alloc] initWithFrame:CGRectMake(24, 11, 12, 12)];
     hole.backgroundColor = [UIColor whiteColor];
@@ -4610,7 +4639,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY111");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY112");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4630,7 +4659,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY111");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY112");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
