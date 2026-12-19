@@ -3399,6 +3399,7 @@ static UIViewController *bh_find_home_vc(void) {
     return bh_find_vc_of_class(top, cls);
 }
 
+static id bh_argo_get(NSString *url, NSString *token, double timeout);
 static void bh_track_apply_location(double lat, double lng) {
     BHVLocSetTarget(lat, lng);
     BHVLocPrimeHost();
