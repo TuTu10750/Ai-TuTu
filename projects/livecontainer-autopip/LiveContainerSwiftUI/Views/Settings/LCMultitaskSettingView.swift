@@ -11,6 +11,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
     @AppStorage("LCLaunchMultitaskMaximized") var launchMultitaskMaximized = false
+    @State private var pipZoom: Double = LCUtils.appGroupUserDefault.object(forKey: "LCPiPContentZoom") == nil ? 1.0 : LCUtils.appGroupUserDefault.double(forKey: "LCPiPContentZoom")
     @AppStorage("LCMultitaskBottomWindowBar", store: LCUtils.appGroupUserDefault) var bottomWindowBar = false
     @AppStorage("LCAutoEndPiP", store: LCUtils.appGroupUserDefault) var autoEndPiP = false
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
@@ -54,6 +55,15 @@ struct LCMultitaskSettingView: View {
                     )) {
                         Text("画中画完整显示内容（取消则用大窗口，会裁切）")
                     }
+                    HStack {
+                        Text("画中画放大 \(String(format: "%.2f", pipZoom))×")
+                        Slider(value: Binding(
+                            get: { LCUtils.appGroupUserDefault.object(forKey: "LCPiPContentZoom") == nil ? 1.0 : LCUtils.appGroupUserDefault.double(forKey: "LCPiPContentZoom") },
+                            set: { LCUtils.appGroupUserDefault.set($0, forKey: "LCPiPContentZoom"); pipZoom = $0 }
+                        ), in: 1.0...1.4, step: 0.05)
+                    }
+                    Text("1.0 = 铺满且尽量少裁；越大画面越大、边缘裁得越多")
+                        .font(.caption).foregroundColor(.secondary)
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
                     }

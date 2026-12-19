@@ -603,7 +603,7 @@ static PiPManager* sharedInstance = nil;
         : MAX(bounds.size.width / content.width, bounds.size.height / content.height);
     // 内容跟随窗口尺寸之外，再按系数整体放大（字更大，边缘多裁一点）
     NSNumber *zoomNum = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPContentZoom"];
-    CGFloat zoom = zoomNum ? zoomNum.doubleValue : 1.15;
+    CGFloat zoom = zoomNum ? zoomNum.doubleValue : 1.0;
     scale *= zoom;
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
@@ -1182,7 +1182,7 @@ static PiPManager* sharedInstance = nil;
         ? MIN(rect.size.width / content.width, rect.size.height / content.height)
         : MAX(rect.size.width / content.width, rect.size.height / content.height);
     NSNumber *zoomNum = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPContentZoom"];
-    CGFloat zoom = zoomNum ? zoomNum.doubleValue : 1.15;
+    CGFloat zoom = zoomNum ? zoomNum.doubleValue : 1.0;
     scale *= zoom;
     if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
     self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
