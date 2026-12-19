@@ -15,7 +15,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCAutoEndPiP", store: LCUtils.appGroupUserDefault) var autoEndPiP = false
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
-    @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLarge34Experiment = false
+    @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLargeWindow = true
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -50,14 +50,14 @@ struct LCMultitaskSettingView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("容器画中画完整显示")
-                        Text("只能点 dock 图标手动开，切后台不会自动起。默认小窗口，捏大后内容完整不裁、跟着窗口适应；回前台不结束。")
+                        Text("只能点 dock 图标手动开，切后台不会自动起。内容完整不裁、等比跟着窗口适应；回前台不结束。")
                             .font(.footnote)
                             .foregroundColor(.gray)
                     }
-                    Toggle(isOn: $pipLarge34Experiment) {
+                    Toggle(isOn: $pipLargeWindow) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("容器画中画大画面 3:4 拉伸（实验）")
-                            Text("默认关闭。开后窗口变成 3:4、最大约 313×418，内容拉伸填满、不裁切、无黑边，画面会变宽；关掉恢复竖屏完整小窗。下次手动开画中画时生效。")
+                            Text("容器画中画大窗口")
+                            Text("默认开启。开后宽高同等拉大、开窗即大窗口（约 192×418），内容等比放大、不变形、不裁切；关掉恢复小窗。下次手动开画中画时生效。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }
