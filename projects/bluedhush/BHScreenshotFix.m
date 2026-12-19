@@ -106,6 +106,39 @@ static void sf_secureSetup(id self, SEL _cmd) {
     @try { sf_probeSecure(@"setup", self); sf_scanSecureTextFields(self, @"setup"); } @catch (__unused NSException *e) {}
 }
 
+// ===== EXP149：全窗口扫「安全文本框」采集抹除 =====
+// EXP148 probe 结论：BDSecurityView 的 mHackView/weakContent 里没有 UITextField（secureTextEntry OFF 一条没打），
+//   故不是 BDSecurityView 内部文本框。但系统截图整屏白、只有我们自己的覆盖层能截到 →
+//   判断为【窗口级安全文本框】把整个 Blued 内容排除出采集。故改扫全部 UIWindow 子树，关掉所有 secureTextEntry。
+static unsigned long gSF149n = 0;
+static NSInteger sf049_disableSecureInView(UIView *root, NSMutableSet *classes) {
+    NSInteger found = 0;
+    NSMutableArray *st = [NSMutableArray arrayWithObject:root];
+    while (st.count) {
+        UIView *v = st.lastObject; [st removeLastObject];
+        NSString *cn = NSStringFromClass([v class]);
+        if (cn && ([cn rangeOfString:@"Secure"].location != NSNotFound || [cn rangeOfString:@"Canvas"].location != NSNotFound || [cn rangeOfString:@"Text"].location != NSNotFound)) [classes addObject:cn];
+        if ([v isKindOfClass:[UITextField class]]) { UITextField *tf = (UITextField *)v; if (tf.secureTextEntry) { tf.secureTextEntry = NO; found++; } }
+        [st addObjectsFromArray:v.subviews];
+    }
+    return found;
+}
+static void sf049_sweepWindows(void) {
+    @try {
+        UIApplication *app = [UIApplication sharedApplication];
+        NSMutableArray *wins = [NSMutableArray array];
+        if ([app respondsToSelector:@selector(connectedScenes)]) {
+            for (UIScene *sc in app.connectedScenes) if ([sc isKindOfClass:[UIWindowScene class]]) [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
+        }
+        if (!wins.count) wins = [[app windows] mutableCopy];
+        NSInteger total = 0; NSMutableSet *cls = [NSMutableSet set];
+        for (UIWindow *w in wins) total += sf049_disableSecureInView(w, cls);
+        if (gSF149n++ < 20 || (gSF149n % 400) == 0)
+            BHLog(@"[BHScreenshot] tag=076ALBUMCITY149 sweep wins=%lu secureTF_off=%ld classes=%@",
+                  (unsigned long)wins.count, (long)total, [[cls allObjects] componentsJoinedByString:@","]);
+    } @catch (__unused NSException *e) {}
+}
+
 static void (*gSFOrigUpdateSecure)(id, SEL, BOOL) = NULL;
 static unsigned long gSF_updN = 0;
 
@@ -334,5 +367,8 @@ void BHScreenshotFixInstall(void) {
     SFInstall(sec, @"setup", @"v16@0:8", (IMP)sf_secureSetup, (IMP *)&gSFOrigSetup, @"shot.secureSetup");
 
     BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY12");
+    [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t){
+        if (BHSwitchEnabled(BHKeyScreenshotOff)) sf049_sweepWindows();
+    }];
     BHPrivacyFixInstall();
 }
