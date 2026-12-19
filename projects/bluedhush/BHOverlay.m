@@ -609,7 +609,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyPhotoSwipeFix, @"short": @"滑动" },
                @{ @"key": BHKeyHiQuality, @"short": @"画质" },
                @{ @"key": BHKeyChatScreenshotOff, @"short": @"聊截" },
-               @{ @"key": BHKeyLocalCache, @"short": @"缓存" },   // 076ALBUMCITY12i   // 076ALBUMCITY12
+               @{ @"key": BHKeyLocalCache, @"short": @"缓存" },   // 076ALBUMCITY12i
+               @{ @"key": BHKeyNearbyAlbum, @"short": @"列表相册" }   // EXP127
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         // 076ALBUMCITY13：独立「定位」球（点「虚拟」= 开关并在开启时弹设点框）
@@ -621,6 +622,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
         @{ @"name": @"增强", @"full": @"增强", @"icon": @"wand.and.stars",
            @"items": @[
                @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" },
+               @{ @"key": BHKeyShowAttr, @"short": @"属性" },   // EXP127 显示对方属性
                @{ @"key": BHKeyFlexDebug, @"short": @"调试" }   // REV22：FLEX 调试球开关（默认关）
            ] },
         @{ @"name": @"筛选", @"full": @"筛选", @"icon": @"slider.horizontal.3",
