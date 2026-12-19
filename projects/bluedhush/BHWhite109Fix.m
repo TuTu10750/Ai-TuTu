@@ -21,7 +21,7 @@ extern BOOL BHSwitchEnabled(NSString *key);
 
 #define WHITE_BLOCK_109     109.0
 #define WHITE_BLOCK_277     277.0
-#define WHITE_BLOCK_TARGET  73.0    // EXP122: 140 still contained 67 footer empty segment (FLEX UIView 0,109,440,67 white); 140-67=73 list贴筛选
+#define WHITE_BLOCK_TARGET  140.0   // EXP123: restore 140 (73 put first cell under fixed top area 0-140, blocked 67); footer0+collapse67 keep white gone
 
 static NSString *const kSwitchKey = @"BHSwitch_no_nearby_ad";
 
@@ -87,7 +87,7 @@ static int gW5_footerLog = 0;
 static double w5_pFooterHeight(id self, SEL _cmd) {
     double ret = gW5_pFooterOrig ? gW5_pFooterOrig(self, _cmd) : 0.0;
     if (W5SwitchOn() && ret > 0.01) {
-        if (gW5_footerLog++ < 10) BHLog(@"[BHWhite109] v122 footerHeight %.1f -> 0 tag=076ALBUMCITY122", ret);
+        if (gW5_footerLog++ < 10) BHLog(@"[BHWhite109] v122 footerHeight %.1f -> 0 tag=076ALBUMCITY123", ret);
         return 0.0;
     }
     return ret;
@@ -245,7 +245,7 @@ static void W122Collapse67(UIView *root, UIView *row, UIView *backing, int depth
             if (white) {
                 if (!v.hidden || v.frame.size.height > 0.5) {
                     if (gW122_collapseLog++ < 10)
-                        BHLog(@"[BHWhite109] v122 collapse67 cls=%@ frame=%@ tag=076ALBUMCITY122",
+                        BHLog(@"[BHWhite109] v122 collapse67 cls=%@ frame=%@ tag=076ALBUMCITY123",
                               NSStringFromClass([v class]), W5Fstr(v));
                     v.hidden = YES;
                     CGRect f = v.frame; f.size.height = 0.0; v.frame = f;
