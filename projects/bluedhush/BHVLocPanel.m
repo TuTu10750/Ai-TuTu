@@ -2845,7 +2845,7 @@ void BHVLocSweepOnce(UIView *card){
     }];
 }
 
-#pragma mark - 076ALBUMCITY110 追踪面板（空壳）
+#pragma mark - 076ALBUMCITY111 追踪面板（空壳）
 // 规格：v6 定版预览。布局为追踪自己的（标题+未接入徽标+状态副文+底部四行开关）；
 // 材质/面板动效/触摸动效与虚拟定位面板同源：玻璃 bhv_makeGlass、边缘色散
 // bhv_applyEdgeFringe、水面 BHVWaterView、玻璃开关 BHVGlassSwitch、高光 BHVLocSweepOnce。
@@ -3002,8 +3002,8 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 }
 
 - (void)show {
-    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY110");
-    BHLog(@"[BHTrack] build=076ALBUMCITY110");
+    BHLog(@"[BHTrack] 入口 show build=076ALBUMCITY111");
+    BHLog(@"[BHTrack] build=076ALBUMCITY111");
     if (self.overlay) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] show fail noWindow=1"); return; }
@@ -3151,14 +3151,14 @@ static void bh_track_home_refresh_all(void); // EXP82：开关变化后刷新主
 @end
 
 void BHTrackPanelShow(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY110");
+    BHLog(@"[BHTrack] 入口 BHTrackPanelShow build=076ALBUMCITY111");
     static BHTrackPanelController *ctrl = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ctrl = [[BHTrackPanelController alloc] init]; });
     dispatch_async(dispatch_get_main_queue(), ^{ [ctrl show]; });
 }
 
-#pragma mark - 076ALBUMCITY110 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
+#pragma mark - 076ALBUMCITY111 追踪两面板（小悬浮窗 + 结果悬浮面板，空壳占位）
 // 规格：track-result-preview 定版。主页只出现开启模式那一项的按钮（三模式互斥，
 // 读 EXP81 追踪面板偏好 kBHTrackModeKeys；无开启则无按钮），位置在关注/聊天按钮行、
 // 关注按钮左侧。点按钮 → 小悬浮窗（标题=模式名/隐藏距离处理 · UID ——/菊花/
@@ -3537,11 +3537,7 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
         BHLog(@"[BHTrack] fold route=raw");
         bh_track_fold_raw(uid, ^(BOOL ok, double la, double ln){
             if (ok) cb(YES,la,ln);
-            else {
-                BHLog(@"[BHTrack] fold raw miss -> host fold");
-                Class ucls2=objc_getClass("UserHTTPRequest");
-                (void)ucls2;
-            }
+            else { BHLog(@"[BHTrack] fold raw miss -> cb(NO) continue argo"); cb(NO,0,0); }
         });
         return;
     }
@@ -3583,7 +3579,7 @@ static void bh_track_fold_try(NSString *uid, void (^cb)(BOOL ok, double lat, dou
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(timeout*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(!done){BHLog(@"[BHTrack] fold timeout"); fin(NO,0,0);} });
 }
 
-// ===== 076ALBUMCITY110：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
+// ===== 076ALBUMCITY111：照抄安卓 PhysicalTrackerHook/CircleIntersectionLocator =====
 static NSString *bh_argo_token(void) {
     NSDictionary *h = BHCapturedHTTPHeaders();
     NSString *a = h[@"Authorization"] ?: h[@"authorization"];
@@ -4117,7 +4113,7 @@ static BHTrackFlowController *bh_track_flow(void) {
 }
 
 - (void)showLoadingForMode:(NSInteger)idx {
-    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY110", (long)idx);
+    BHLog(@"[BHTrack] 入口 flowShowLoading mode=%ld build=076ALBUMCITY111", (long)idx);
     if (self.overlay || idx < 0 || idx > 2) return;
     UIWindow *kw = [self keyWindow];
     if (!kw) { BHLog(@"[BHTrack] flow show fail noWindow=1"); return; }
@@ -4614,7 +4610,7 @@ static void bh_track_home_layout(UIView *header) {
 static void bh_home_header_layout(id self, SEL _cmd) {
     if (bh_home_layout_logs < 3) {
         bh_home_layout_logs++;
-        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY110");
+        BHLog(@"[BHTrack] 入口 BDHomePageHeaderView.layoutSubviews build=076ALBUMCITY111");
     }
     if (origHomeHeaderLayout) ((void (*)(id, SEL))origHomeHeaderLayout)(self, _cmd);
     bh_track_home_layout((UIView *)self);
@@ -4634,7 +4630,7 @@ static void bh_track_home_refresh_all(void) {
 }
 
 void BHTrackResultInstall(void) {
-    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY110");
+    BHLog(@"[BHTrack] 入口 BHTrackResultInstall build=076ALBUMCITY111");
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
