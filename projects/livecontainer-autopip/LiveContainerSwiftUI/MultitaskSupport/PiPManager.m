@@ -40,8 +40,8 @@ static CGSize LCSquarePiPSize(void) {
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
     // 窗口比例跟内容一致（竖屏），这样内容能完整铺满、不裁切也不留黑边
     // 申请满屏基准，让系统按它能给的最大尺寸开窗（内容比例另行约束）
-    CGFloat wd = s.width;
-    wd = MAX(320.0, MIN(wd, 560.0));
+    CGFloat wd = s.width * 1.15;
+    wd = MAX(380.0, MIN(wd, 640.0));
     CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例，通常 ~2.1
     CGFloat ht = MIN(wd * aspect, s.height);
     return CGSizeMake(wd, ht);
@@ -138,6 +138,29 @@ API_AVAILABLE(ios(16.0))
 
 
 @implementation PiPManager
+
+- (void)attemptEnlargePiPWindow:(NSString *)tag {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    NSArray<NSString *> *keys = @[@"_pipWindowScale", @"_contentScale", @"_preferredScale",
+                                 @"_pipSize", @"_windowSize", @"_contentSizeScale"];
+    CGFloat value = 1.8;
+    for (NSString *k in keys) {
+        @try {
+            [self.pipController setValue:@(value) forKey:k];
+            LCPiPLog(@"kvc %@ (%@) set ok", k, tag);
+        } @catch (NSException *e) {
+            LCPiPLog(@"kvc %@ (%@) fail: %@", k, tag, e.reason ?: @"?");
+        }
+    }
+    @try {
+        [self.pipVideoCallViewController.view setValue:@(value) forKey:@"_windowScale"];
+        LCPiPLog(@"kvc pipView._windowScale (%@) ok", tag);
+    } @catch (NSException *e) {}
+#pragma clang diagnostic pop
+}
+
+
 API_AVAILABLE(ios(16.0))
 static PiPManager* sharedInstance = nil;
 
@@ -1029,6 +1052,7 @@ static PiPManager* sharedInstance = nil;
         [self broadcastMirrorActive:YES];
         CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
         CGSize want = LCSquarePiPSize();
+        [self attemptEnlargePiPWindow:@"auto"];
         LCPiPLog(@"PiP did start (auto), windows=%lu want=%.0fx%.0f got=%.0fx%.0f screen=%.0fx%.0f",
                  (unsigned long)self.autoItems.count, want.width, want.height,
                  pipBounds.width, pipBounds.height,
