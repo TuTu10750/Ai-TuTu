@@ -139,6 +139,37 @@ static void sf049_sweepWindows(void) {
     } @catch (__unused NSException *e) {}
 }
 
+// ===== EXP150：窗口/CALayer 采集抹除层探针（一次 dump）=====
+static void sf150_dumpLayers(void) {
+    @try {
+        UIApplication *app = [UIApplication sharedApplication];
+        NSMutableArray *wins = [NSMutableArray array];
+        if ([app respondsToSelector:@selector(connectedScenes)]) {
+            for (UIScene *sc in app.connectedScenes) if ([sc isKindOfClass:[UIWindowScene class]]) [wins addObjectsFromArray:((UIWindowScene *)sc).windows];
+        }
+        if (!wins.count) wins = [[app windows] mutableCopy];
+        NSMutableArray *out = [NSMutableArray array];
+        for (UIWindow *w in wins) {
+            NSMutableArray *sl = [NSMutableArray array];
+            for (CALayer *l in w.layer.sublayers) { NSString *n = NSStringFromClass([l class]); if (n) [sl addObject:n]; if (sl.count > 6) break; }
+            [out addObject:[NSString stringWithFormat:@"%@|L=%@|sub=[%@]", NSStringFromClass([w class]), NSStringFromClass([w.layer class]), [sl componentsJoinedByString:@","]]];
+        }
+        BHLog(@"[BHScreenshot] tag=076ALBUMCITY150 windowLayers %@", [out componentsJoinedByString:@" || "]);
+        NSMutableSet *special = [NSMutableSet set];
+        for (UIWindow *w in wins) {
+            NSMutableArray *st = [NSMutableArray arrayWithObject:(id)w.layer];
+            NSInteger guard = 0;
+            while (st.count && guard++ < 5000) {
+                CALayer *l = st.lastObject; [st removeLastObject];
+                NSString *n = NSStringFromClass([l class]);
+                if (n && ![n isEqualToString:@"CALayer"] && ![n isEqualToString:@"_UILabelLayer"] && ![n isEqualToString:@"_UIImageViewLayer"] && ![n isEqualToString:@"_UIVisualEffectBackdropLayer"] && ![n isEqualToString:@"_UIVisualEffectLayerConfig"]) [special addObject:n];
+                for (CALayer *s2 in l.sublayers) [st addObject:s2];
+            }
+        }
+        BHLog(@"[BHScreenshot] tag=076ALBUMCITY150 specialLayers %@", [[special allObjects] componentsJoinedByString:@","]);
+    } @catch (__unused NSException *e) {}
+}
+
 static void (*gSFOrigUpdateSecure)(id, SEL, BOOL) = NULL;
 static unsigned long gSF_updN = 0;
 
@@ -370,5 +401,7 @@ void BHScreenshotFixInstall(void) {
     [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t){
         if (BHSwitchEnabled(BHKeyScreenshotOff)) sf049_sweepWindows();
     }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ sf150_dumpLayers(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(9*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ sf150_dumpLayers(); });
     BHPrivacyFixInstall();
 }
