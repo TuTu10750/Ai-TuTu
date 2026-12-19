@@ -15,7 +15,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCAutoEndPiP", store: LCUtils.appGroupUserDefault) var autoEndPiP = false
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
-    @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipSquareExperiment = false
+    @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLarge34Experiment = false
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -54,10 +54,10 @@ struct LCMultitaskSettingView: View {
                             .font(.footnote)
                             .foregroundColor(.gray)
                     }
-                    Toggle(isOn: $pipSquareExperiment) {
+                    Toggle(isOn: $pipLarge34Experiment) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("容器画中画方窗大画面（实验）")
-                            Text("默认关闭。开后容器画中画窗口变方、面积更大（约 418×418），画面完整居中、两边可能留黑边；关掉恢复默认小窗口。下次手动开画中画时生效。")
+                            Text("容器画中画大画面 3:4 拉伸（实验）")
+                            Text("默认关闭。开后窗口变成 3:4、最大约 313×418，内容拉伸填满、不裁切、无黑边，画面会变宽；关掉恢复竖屏完整小窗。下次手动开画中画时生效。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }

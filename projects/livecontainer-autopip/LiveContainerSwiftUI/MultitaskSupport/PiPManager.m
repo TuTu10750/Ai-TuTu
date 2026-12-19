@@ -35,15 +35,17 @@ static NSString *LCPiPDiagFilePath(void) {
 
 // 画中画比例只由内容决定：默认按客 App 内容比例申请，内容完整不裁。
 // preferredContentSize 只决定比例，窗口绝对大小由系统定（竖屏完整上限约 192x418）。
-// 方窗实验是容器（宿主）级功能，不是单个 App 的：多任务设置页单键、默认关。
-// 开时容器 PiP 申请方形比例拿约 418x418 大窗，内容仍等比 fit 居中，两边可能留黑边；
-// guest 场景重排未做，不硬改 scene 尺寸。旧的按 bundleId 键不再读，残留无害。
-static BOOL LCSquareExperimentEnabled(void) {
+// 3:4 大画面是容器（宿主）级功能，不是单个 App 的：多任务设置页单键、默认关。
+// 键保留 LCPiPSquareExperiment 兼容已开状态（原方窗实验），语义改为 3:4 拉伸填满：
+// 开时容器 PiP 申请 3:4 比例（750x1000，捏到最大约 313x418），内容非等比拉伸填满、
+// 不裁切、无黑边，画面会变宽但比方形拉伸轻。guest 场景重排未做，不硬改 scene 尺寸。
+// 关时等比 fit 完整不裁。旧的按 bundleId 键不再读，残留无害。
+static BOOL LCLarge34ExperimentEnabled(void) {
     return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPSquareExperiment"];
 }
 
-static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL squareExperiment) {
-    if (squareExperiment) return CGSizeMake(418, 418);
+static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL large34Experiment) {
+    if (large34Experiment) return CGSizeMake(750, 1000);
     if (contentSize.width >= 2 && contentSize.height >= 2) return contentSize;
     CGSize screen = UIScreen.mainScreen.bounds.size;
     return screen.width >= 2 ? screen : CGSizeMake(440, 956);
@@ -344,7 +346,7 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPWindow = window;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
-    videoCallVC.preferredContentSize = LCPiPPreferredSize(size, LCSquareExperimentEnabled());
+    videoCallVC.preferredContentSize = LCPiPPreferredSize(size, LCLarge34ExperimentEnabled());
     videoCallVC.view.backgroundColor = UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
@@ -362,9 +364,9 @@ static PiPManager* sharedInstance = nil;
     self.autoArmed = YES;
     self.autoLiveViews = YES;
     [self syncAutoPiPItems];
-    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d square=%d", size.width, size.height,
+    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d large34=%d", size.width, size.height,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible,
-             LCSquareExperimentEnabled());
+             LCLarge34ExperimentEnabled());
     return YES;
 }
 
@@ -513,7 +515,18 @@ static PiPManager* sharedInstance = nil;
     CGRect bounds = pipView.bounds;
     CGSize content = container.bounds.size;
     if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
-    // 定死完整不裁：等比 fit + 居中，窗口捏合时靠 bounds KVO 重算。
+    container.clipsToBounds = YES;
+    if (LCLarge34ExperimentEnabled()) {
+        // 3:4 大画面：整容器非等比拉伸填满窗口 bounds，不裁切、无黑边。
+        // 容器是整宿主尺寸，多窗 live view 在里面按原 frame 相对位置排布，
+        // 整容器一起拉伸所以相对位置不乱；捏合靠 bounds KVO 每次重算。
+        // 容器 anchorPoint=(0,0)、position=(0,0)，拉伸后正好铺满，不需平移。
+        CGFloat scaleX = bounds.size.width / content.width;
+        CGFloat scaleY = bounds.size.height / content.height;
+        container.transform = CGAffineTransformMakeScale(scaleX, scaleY);
+        return;
+    }
+    // 默认定死完整不裁：等比 fit + 居中，窗口捏合时靠 bounds KVO 重算。
     CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
@@ -776,7 +789,7 @@ static PiPManager* sharedInstance = nil;
     [self syncAutoPiPItems];
     if (self.autoContainer) {
         self.pipVideoCallViewController.preferredContentSize =
-            LCPiPPreferredSize(self.autoContainer.bounds.size, LCSquareExperimentEnabled());
+            LCPiPPreferredSize(self.autoContainer.bounds.size, LCLarge34ExperimentEnabled());
     }
     [self configurePiPAudioSession];
     self.autoLastError = nil;
@@ -1038,9 +1051,14 @@ static PiPManager* sharedInstance = nil;
         [self broadcastMirrorActive:YES];
         CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
         CGSize want = self.pipVideoCallViewController.preferredContentSize;
-        LCPiPLog(@"PiP did start (auto), windows=%lu want=%.0fx%.0f got=%.0fx%.0f screen=%.0fx%.0f",
-                 (unsigned long)self.autoItems.count, want.width, want.height,
-                 pipBounds.width, pipBounds.height,
+        CGSize containerSize = self.autoContainer.bounds.size;
+        CGFloat logScaleX = containerSize.width >= 2 ? pipBounds.width / containerSize.width : 0;
+        CGFloat logScaleY = containerSize.height >= 2 ? pipBounds.height / containerSize.height : 0;
+        if (!LCLarge34ExperimentEnabled()) { CGFloat fit = MIN(logScaleX, logScaleY); logScaleX = fit; logScaleY = fit; }
+        LCPiPLog(@"PiP did start (auto), windows=%lu large34=%d want=%.0fx%.0f got=%.0fx%.0f scaleX=%.3f scaleY=%.3f screen=%.0fx%.0f",
+                 (unsigned long)self.autoItems.count, LCLarge34ExperimentEnabled(),
+                 want.width, want.height,
+                 pipBounds.width, pipBounds.height, logScaleX, logScaleY,
                  UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         [self notifyAutoPiPState];
         return;
