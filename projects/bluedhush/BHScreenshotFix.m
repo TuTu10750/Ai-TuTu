@@ -272,6 +272,34 @@ static void BHPrivacyFixInstall(void) {
     BHLog(@"[BHScreenshot] install end privacy tag=076ALBUMCITY12");
 }
 
+
+// ===== EXP158：屏蔽宿主「截图/录屏提示 + 白色告警遮罩」（原版 dylib 也引用了这些串）=====
+// 原版 OriginalHush.dylib 字符串含 p_screenshotTip / p_screenshotWarning / checkSendScreenshotTip，
+// 怀疑宿主在检测到截图后弹白色安全遮罩→之后每张截图都白。这里把告警/提示方法在开关开时 no-op。
+static void (*gO_tip)(id,SEL)=NULL; static void (*gO_warn)(id,SEL)=NULL; static void (*gO_chk)(id,SEL)=NULL; static void (*gO_white)(id,SEL)=NULL;
+static void (*gO_take)(id,SEL,id)=NULL; static void (*gO_cap)(id,SEL,id)=NULL;
+static void r158_tip(id s,SEL c){ if(BHSwitchEnabled(BHKeyScreenshotOff)){return;} if(gO_tip)gO_tip(s,c); }
+static void r158_warn(id s,SEL c){ if(BHSwitchEnabled(BHKeyScreenshotOff)){return;} if(gO_warn)gO_warn(s,c); }
+static void r158_chk(id s,SEL c){ if(BHSwitchEnabled(BHKeyScreenshotOff)){return;} if(gO_chk)gO_chk(s,c); }
+static void r158_white(id s,SEL c){ if(BHSwitchEnabled(BHKeyScreenshotOff)){return;} if(gO_white)gO_white(s,c); }
+static void r158_take(id s,SEL c,id a){ if(BHSwitchEnabled(BHKeyScreenshotOff)){ static int n=0; if(n++<5) BHLog(@"[BHScreenshot] tag=076ALBUMCITY158 suppress userDidTakeScreenshot"); return;} if(gO_take)gO_take(s,c,a); }
+static void r158_cap(id s,SEL c,id a){ if(BHSwitchEnabled(BHKeyScreenshotOff)){ static int n=0; if(n++<5) BHLog(@"[BHScreenshot] tag=076ALBUMCITY158 suppress screenDidCapture"); return;} if(gO_cap)gO_cap(s,c,a); }
+static void sf158_hook(Class cls,NSString*sel,IMP repl,IMP*orig,NSString*lbl){
+    if(!cls){return;} Method m=class_getInstanceMethod(cls,NSSelectorFromString(sel));
+    if(!m){ BHLog(@"[BHScreenshot] tag=076ALBUMCITY158 skip %@ (no method)",lbl); return; }
+    *orig=method_setImplementation(m,repl);
+    BHLog(@"[BHScreenshot] tag=076ALBUMCITY158 hook %@ ok",lbl);
+}
+static void sf158_install(void){
+    Class vm=NSClassFromString(@"BDMessageViewController"); if(!vm){return;}
+    sf158_hook(vm,@"p_screenshotTip",(IMP)r158_tip,(IMP*)&gO_tip,@"p_screenshotTip");
+    sf158_hook(vm,@"p_screenshotWarning",(IMP)r158_warn,(IMP*)&gO_warn,@"p_screenshotWarning");
+    sf158_hook(vm,@"checkSendScreenshotTip",(IMP)r158_chk,(IMP*)&gO_chk,@"checkSendScreenshotTip");
+    sf158_hook(vm,@"p_whiteAlertShow",(IMP)r158_white,(IMP*)&gO_white,@"p_whiteAlertShow");
+    sf158_hook(vm,@"userDidTakeScreenshot:",(IMP)r158_take,(IMP*)&gO_take,@"userDidTakeScreenshot");
+    sf158_hook(vm,@"screenDidCapture:",(IMP)r158_cap,(IMP*)&gO_cap,@"screenDidCapture");
+}
+
 void BHScreenshotFixInstall(void) {
     BHLog(@"[BHScreenshot] install begin build=076ALBUMCITY12 key=%@", BHKeyScreenshotOff);
 
@@ -286,4 +314,5 @@ void BHScreenshotFixInstall(void) {
 
     BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY12");
     BHPrivacyFixInstall();
+    sf158_install();
 }
