@@ -27,6 +27,7 @@
 #import <UIKit/UIKit.h>
 
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
+static void sf152_scan(id self, NSString *where); // EXP152 forward
 
 static NSString *SFNorm(const char *enc) {
     if (!enc) return nil;
@@ -103,7 +104,7 @@ static void (*gSFOrigSetup)(id, SEL) = NULL;
 static void sf_secureSetup(id self, SEL _cmd) {
     if (gSFOrigSetup) gSFOrigSetup(self, _cmd);
     if (!BHSwitchEnabled(BHKeyScreenshotOff)) return;
-    @try { sf_probeSecure(@"setup", self); sf_scanSecureTextFields(self, @"setup"); } @catch (__unused NSException *e) {}
+    @try { sf_probeSecure(@"setup", self); sf_scanSecureTextFields(self, @"setup"); sf152_scan(self, @"setup"); } @catch (__unused NSException *e) {}
 }
 
 // ===== EXP149：全窗口扫「安全文本框」采集抹除 =====
@@ -170,6 +171,71 @@ static void sf150_dumpLayers(void) {
     } @catch (__unused NSException *e) {}
 }
 
+// ===== EXP152：复刻原版——用 secureTextEntry 关掉真正的安全文本框 =====
+// 原版 dylib 字符串含 isSecureTextEntry / setSecureTextEntry: / BDSecurityView / mHackView，
+//   说明原版是找到 secure 文本框把 secureTextEntry 设 NO。
+// 我们之前把 `mHackView` getter 恒返 nil（蒙眼），真正承载安全的 hack view 根本没拿到。
+// 这里绕开 getter，直接用 object_getIvar 读 BDSecurityView 所有对象 ivar（含 _mHackView/_mWeakContent/_mRootLayer），
+//   递归找任何 respondsToSelector(isSecureTextEntry) 且为 YES 的对象，setSecureTextEntry:NO。
+static id sf152_ivar(id self, const char *name) {
+    Class c = [self class];
+    while (c && c != [NSObject class]) {
+        Ivar iv = class_getInstanceVariable(c, name);
+        if (iv) { @try { return object_getIvar(self, iv); } @catch (__unused NSException *e) {} }
+        c = class_getSuperclass(c);
+    }
+    return nil;
+}
+static unsigned long gSF152n = 0;
+static NSInteger sf152_disableSecure(id root) {
+    if (!root) return 0;
+    NSInteger found = 0;
+    NSMutableArray *st = [NSMutableArray arrayWithObject:root];
+    NSInteger guard = 0;
+    while (st.count && guard++ < 4000) {
+        id v = st.lastObject; [st removeLastObject];
+        @try {
+            if ([v respondsToSelector:@selector(isSecureTextEntry)] && [v respondsToSelector:@selector(setSecureTextEntry:)]) {
+                BOOL sec = ((BOOL (*)(id, SEL))objc_msgSend)(v, @selector(isSecureTextEntry));
+                if (sec) {
+                    ((void (*)(id, SEL, BOOL))objc_msgSend)(v, @selector(setSecureTextEntry:), NO);
+                    found++;
+                    if (gSF152n++ < 12) BHLog(@"[BHScreenshot] tag=076ALBUMCITY152 secureTextEntry OFF cls=%@", NSStringFromClass([v class]));
+                }
+            }
+        } @catch (__unused NSException *e) {}
+        if ([v isKindOfClass:[UIView class]]) { @try { [st addObjectsFromArray:((UIView *)v).subviews]; } @catch (__unused NSException *e) {} }
+    }
+    return found;
+}
+static void sf152_scan(id self, NSString *where) {
+    @try {
+        id hv = sf152_ivar(self, "_mHackView"); if (!hv) hv = sf152_ivar(self, "mHackView");
+        id wc = sf152_ivar(self, "_mWeakContent"); if (!wc) wc = sf152_ivar(self, "mWeakContent");
+        id rl = sf152_ivar(self, "_mRootLayer");
+        static int pn = 0;
+        if (pn++ < 10) BHLog(@"[BHScreenshot] tag=076ALBUMCITY152 %@ realHack=%@ weak=%@ root=%@", where, hv?NSStringFromClass([hv class]):@"nil", wc?NSStringFromClass([wc class]):@"nil", rl?NSStringFromClass([rl class]):@"nil");
+        NSInteger n = 0;
+        n += sf152_disableSecure(hv);
+        n += sf152_disableSecure(wc);
+        if ([rl isKindOfClass:[CALayer class]]) { @try { id d = ((CALayer *)rl).delegate; if (d) n += sf152_disableSecure(d); } @catch (__unused NSException *e) {} }
+        // 兜底：遍历本对象一层的所有对象 ivar
+        for (Class c = [self class]; c && c != [NSObject class]; c = class_getSuperclass(c)) {
+            unsigned int cnt = 0; Ivar *list = class_copyIvarList(c, &cnt); if (!list) continue;
+            for (unsigned int i = 0; i < cnt; i++) { const char *te = ivar_getTypeEncoding(list[i]); if (!te || te[0] != '@') continue;
+                id v = nil; @try { v = object_getIvar(self, list[i]); } @catch (__unused NSException *e) {}
+                if (v && v != hv && v != wc) n += sf152_disableSecure(v); }
+            free(list);
+        }
+        if (where && [where isEqualToString:@"setup"]) BHLog(@"[BHScreenshot] tag=076ALBUMCITY152 scan %@ disabled=%ld", where, (long)n);
+    } @catch (__unused NSException *e) {}
+}
+static void (*gSF152OrigLayout)(id, SEL) = NULL;
+static void sf152_layout(id self, SEL _cmd) {
+    if (gSF152OrigLayout) gSF152OrigLayout(self, _cmd);
+    if (BHSwitchEnabled(BHKeyScreenshotOff)) { @try { sf152_scan(self, @"layout"); } @catch (__unused NSException *e) {} }
+}
+
 static void (*gSFOrigUpdateSecure)(id, SEL, BOOL) = NULL;
 static unsigned long gSF_updN = 0;
 
@@ -180,7 +246,7 @@ static void sf_updateSecure(id self, SEL _cmd, BOOL secure) {
             BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 updateSecure blocked n=%lu secure=%d cls=%@",
                   gSF_updN, secure ? 1 : 0, NSStringFromClass([self class]));
         }
-        @try { sf_probeSecure(@"updateSecure", self); sf_scanSecureTextFields(self, @"updateSecure"); } @catch (__unused NSException *e) {}
+        @try { sf_probeSecure(@"updateSecure", self); sf_scanSecureTextFields(self, @"updateSecure"); sf152_scan(self, @"updateSecure"); } @catch (__unused NSException *e) {}
         return;   // 不启用安全层
     }
     if (gSFOrigUpdateSecure) gSFOrigUpdateSecure(self, _cmd, secure);
@@ -396,6 +462,7 @@ void BHScreenshotFixInstall(void) {
     SFInstall(sec, @"mHackView", @"@16@0:8", (IMP)sf_hackView, (IMP *)&gSFOrigHackView, @"shot.mHackView");
     SFInstall(sec, @"secure_addSubview:", @"v@:@", (IMP)sf_addSubview, (IMP *)&gSFOrigAddSubview, @"shot.secure_addSubview");
     SFInstall(sec, @"setup", @"v16@0:8", (IMP)sf_secureSetup, (IMP *)&gSFOrigSetup, @"shot.secureSetup");
+    SFInstall(sec, @"layoutSubviews", @"v16@0:8", (IMP)sf152_layout, (IMP *)&gSF152OrigLayout, @"shot.sec152Layout");
 
     BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY12");
     [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t){
