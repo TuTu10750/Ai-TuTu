@@ -460,6 +460,8 @@ static void BHPrivacyFixInstall(void) {
 
 void BHScreenshotFixInstall(void) {
     BHLog(@"[BHScreenshot] install begin build=076ALBUMCITY12 key=%@", BHKeyScreenshotOff);
+    BHLog(@"[BHScreenshot] tag=076ALBUMCITY154 PASSIVE: no screenshot hooks (isolation test)");
+    return; // EXP154: fully passive, do not touch BDSecurityView at all
 
     Class sec = NSClassFromString(@"BDSecurityView");
     if (!sec) {
