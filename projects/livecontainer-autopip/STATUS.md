@@ -1,20 +1,20 @@
 # STATUS — LiveContainer + AutoClick（PiP 强化版）
 
-更新时间：2026-12-19 21:58 (+08:00)（容器 PiP：等比拉大放弃拉伸变形，待真机验收）
+更新时间：2026-12-19 22:23 (+08:00)（容器 PiP：跟随方向+尽量最大，待真机验收）
 分支：`autoclick2`（源码；main 只有文档）
-上一构建：run `50493590055` success（3:4 拉伸，真机反馈：高度没加高、内容变形，要求宽高同等拉大）
+上一构建：run `50496222465` success（等比报大4倍，真机反馈：want=1760x3824 仍 got=167x363 细条，报大证伪）
 本轮构建：见本提交触发的 GitHub Actions run，产物名不变；真机验收前不要报已修好
 产物名：`livecontainer-autopip-sidestore-ipa` → `LiveContainer+SideStore-AutoClickDemo.ipa`（约 23.9 MB）
 
-## 容器画中画（PiP）当前行为（2026-12-19 21:58）
+## 容器画中画（PiP）当前行为（2026-12-19 22:23）
 - 这是 LiveContainer **容器**画中画（dock 图标手动开，装多任务宿主里的客窗），不是单个 App 的画中画；单 App 路是原版标题菜单那条
 - **只能手动开**：点 dock 画中画图标（原生 Button）才开；手动关三途径：dock 图标、PiP 左上 X、右上返回按钮；回前台**不自动结束**
 - **切后台绝不自动起**：video-call 型 PiP 的 source view 全屏时 `canStart...=NO` 拦不住系统自动起（只管 inline），治本是停了无条件销毁 controller+清 displayingVC、删预热 arm、重试/KVO/单 App 延迟 start 加前台检查；`canStart...=NO` 保留作保险不靠它
-- 默认大窗口开：比例按客 App 内容，内容等比 fit 完整不裁、居中、随窗口 bounds（KVO）捏合适应；竖屏完整上限约 192×418（系统封顶）
+- **跟随方向**：比例按客窗当前实际内容矩形（可见客窗并集，单窗即主窗）报，竖屏报竖、横屏报横；PiP 开着时每 0.5s 检查比例，变化超 8% 动态改报 preferredContentSize（B站 feed 竖→播视频横自动横宽）；内容等比 fit 完整不裁不变形，捏合 KVO 跟随。不强迫 App 转向、不改 guest scene 方向，GO Play 不动
 - 容器只放客 App live view、背景纯黑；删整窗背景截图（胶囊黑框/漏宿主列表来源）、删私有 KVC 探测、删镜像槽位进容器、tick 只做存活探针
 - **放大滑杆已去除**，完整显示开关已去除，定死完整不裁；旧键 `LCPiPFullContent` / `LCPiPContentZoom` 不再读，残留值无害
-- 大窗口：多任务设置页「容器画中画大窗口」宿主级单键 `LCPiPSquareExperiment`（键保留兼容已开），**默认开**（键不存在按开、明确关掉按关）；开后容器路 preferredContentSize 等比报大 4 倍（440×956→1760×3824，实测 want=506x1099 got=192x418 上限、want=440x956 got=167x363），目标开窗即约 192×418，内容等比 fit 不变形不裁切；关掉按原尺寸报恢复小窗。单 App 路不读此键
-- 窗口大小口径：preferredContentSize 绝对值影响开窗初始尺寸（日志实测同比例 want 大 got 大）；等比报大 4 倍推上限，高度封顶约 418、竖屏宽约 192。内容永远等比 fit，日志 `large= want= got= scale=` 单值
+- 大窗口：多任务设置页「容器画中画跟随方向大窗口」宿主级单键 `LCPiPSquareExperiment`（键保留兼容已开），**默认开**；开后 preferred 尺寸等比缩放到长边 1099 甜点档再报（竖屏 440×956→506×1099，唯一拿到上限 got=192×418 的报法；横屏→1099×506），尽量保持系统支持的最大尺寸。未证实甜点是 want 功劳还是捏合记忆，开窗仍可能是系统默认档 167×363、捏合才到上限 418，不承诺欺骗系统。关掉按内容原尺寸报恢复小窗。单 App 路不读此键
+- 窗口大小口径：preferredContentSize 只报比例（GitHub/原版/Apple 证据 + 本机 A/B：want440 与 want1760 同 got167×363），窗口系统定，高度/宽度封顶约 418。日志 `orientation(...): portrait/landscape rect= aspect= large= want= got=` + didStart `orient= want= got= scale=`
 - `live views attached` 日志改报总数（moved+already），已挂不再误报 0
 
 ## AutoClick 已实现
@@ -28,7 +28,7 @@
 - 性能：画面指纹跳过重复 OCR、自适应降频、后台无 PiP 暂停扫描
 
 ## 已知限制
-1. PiP 窗口尺寸由系统决定，高度封顶约 418；竖屏完整不裁上限约 192×418，等比报大只推开窗初始尺寸到上限，不能突破
+1. PiP 窗口尺寸由系统决定，高度/宽度封顶约 418；开窗是系统默认档（竖屏 167×363），捏合才到上限（192×418），无合法/私有路开窗即上限
 2. 不开 PiP 时 guest 挂起后仍可能被系统回收；guest 侧不可用 beginBackgroundTask（会杀宿主）
 3. OCR 对极花哨艺术字仍可能漏；精确模式比 Fast 慢
 4. 设备上若存在旧版 AutoPiP 组件（日志 `autopip.log` 的 `background detected / start_pip`），会与当前逻辑冲突，需删除旧组件
@@ -39,7 +39,8 @@
 ## 构建历史（近期）
 | run | 内容 | 结果 |
 |---|---|---|
-| 本轮 | 容器 PiP：等比拉大放弃拉伸（preferredContentSize 4 倍、等比 fit、大窗口默认开） | 见 Actions |
+| 本轮 | 容器 PiP：跟随方向+尽量最大（客窗矩形比例、长边1099甜点档、动态改报） | 见 Actions |
+| 50496222465 | 容器 PiP：等比报大4倍 | success（真机：仍167×363细条） |
 | 50493590055 | 容器 PiP：3:4 拉伸填满 | success（真机：高度没加高、变形） |
 | 50491674449 | 容器 PiP：后台不自动起+方窗宿主级 | success（真机：方框黑边/竖形太小） |
 | 50488081476 | PiP 干净版+方窗按 App | success（真机：后台自动起/窗口没变大） |

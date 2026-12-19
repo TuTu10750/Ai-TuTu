@@ -56,8 +56,8 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $pipLargeWindow) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("容器画中画大窗口")
-                            Text("默认开启。开后宽高同等拉大、开窗即大窗口（约 192×418），内容等比放大、不变形、不裁切；关掉恢复小窗。下次手动开画中画时生效。")
+                            Text("容器画中画跟随方向大窗口")
+                            Text("默认开启。画中画跟着 App 当前方向走：竖屏竖窗、横屏播视频自动横宽大窗，内容完整不变形、不裁切，并尽量保持系统支持的最大尺寸；关掉恢复小窗。不强迫 App 转向。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }

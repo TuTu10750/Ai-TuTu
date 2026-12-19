@@ -5,8 +5,8 @@
 ## 0. 结论
 - 项目：`projects/livecontainer-autopip`
 - 源码分支：`autoclick2`
-- 上一构建：run `50493590055` success（3:4 拉伸，真机：高度没加高、内容变形）
-- 本轮：容器 PiP 等比拉大放弃拉伸变形，构建见本提交 Actions run，产物名 `livecontainer-autopip-sidestore-ipa` 不变
+- 上一构建：run `50496222465` success（报大4倍，真机：仍167×363，报大证伪）
+- 本轮：容器 PiP 跟随方向+尽量最大，构建见本提交 Actions run，产物名 `livecontainer-autopip-sidestore-ipa` 不变
 - 真机验收前不要报已修好（验收清单见 PIP_NOTES）
 
 ## 1. 构建
@@ -15,20 +15,21 @@
 - 本地无 Xcode；全部 GitHub Actions
 - 文档：下载 artifact，同证书重签覆盖安装
 
-## 2. 本轮（2026-12-19 21:58 容器 PiP 等比拉大）
+## 2. 本轮（2026-12-19 22:23 容器 PiP 跟随方向+尽量最大）
 - 这是容器画中画不是单 App 画中画；只能 dock 图标手动开，手动关三途径，回前台不结束保留
 - 切后台绝不自动起：两条路停了无条件销毁 controller+清 displayingVC（全屏 source 时 canStart=NO 拦不住系统自动起）；prepare 预热改空操作、设置页 onChange 删；重试/KVO/单 App 延迟 start 加前台检查，后台放弃
-- 默认大窗口开、内容比例、等比 fit 完整不裁居中、捏合 KVO 跟随；竖屏上限约 192×418
+- 跟随方向：preferred 比例按可见客窗并集矩形（单窗即主窗），PiP 开着每0.5s查比例、变超8%动态改报；等比 fit 完整不裁不变形，捏合 KVO 跟随。不强迫转向，GO Play 不动
 - 删：整窗背景截图（胶囊黑框/漏宿主）、放大滑杆、完整显示开关、私有 KVC 探测、`controlsStyle`、镜像槽位进容器、tick 重摆
 - `attachLiveViews` 返回已挂总数，DidStart 不再误判重试；bounds KVO 只注册一次、注销配对
-- 大窗口：多任务设置页宿主级单键 `LCPiPSquareExperiment`（保留兼容）默认开（键不存在按开）；开后 preferredContentSize 等比报大 4 倍（1760×3824）推开窗到约 192×418 上限（实测 want506→192×418、want440→167×363），内容等比 fit 不变形；关时原尺寸小窗。日志 `large= want= got= scale=`
+- 大窗口：多任务设置页「跟随方向大窗口」单键 `LCPiPSquareExperiment` 默认开；开后 preferred 等比缩放到长边1099甜点档（506×1099 唯一到上限的报法，未证实因果），尽量最大；关时原尺寸小窗。报大1760已证无效不要再试。日志 `orientation(...)/orient= want= got=`
 - 单 App 路补 willStart/didStart/willStop/didStop 日志（auto=0 + appState + want/got）
 - dock 原生 Button、最大化还原兜底不动；AutoClick/窗口化四开关不动
 
 ## 3. 已排除的做法（不要再试）
 - guest 侧 `beginBackgroundTask` 保活（会让宿主计数归零 → 整包被杀）
 - 宿主侧长时后台任务保活（到期被系统终止）
-- 私有 KVC 改 PiP 窗口尺寸（无对应键/ivar）
+- 私有 KVC 改 PiP 窗口尺寸（无对应键/ivar，GitHub 无成功实证）
+- preferredContentSize 报大绝对值推上限（本机 A/B 证伪：440 与 1760 同 got167×363）
 
 ## 4. 交付要点
 - 球默认「关」，手动点球启动

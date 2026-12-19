@@ -33,14 +33,18 @@ static NSString *LCPiPDiagFilePath(void) {
     return path;
 }
 
-// 容器画中画等比拉大：内容比例不变、宽高同等放大，不拉伸变形、不裁切。
-// 实测 preferredContentSize 绝对值影响开窗初始尺寸：want=440x956 got=167x363，
-// want=506x1099 got=192x418（系统上限）。所以大窗口模式把内容尺寸等比报大 4 倍
-// （440x956 -> 1760x3824），目标开窗即约 192x418。不是私有 KVC，只是公开 API 报大。
-// 大窗口是容器（宿主）级功能，不是单个 App 的：多任务设置页单键，默认开。
-// 键保留 LCPiPSquareExperiment 兼容已开状态；键不存在（没动过开关）按默认开，
-// 用户明确关掉后 objectForKey 有值、按存的值走。关时按原尺寸报、恢复小窗。
-// 内容缩放永远等比 fit，比例对齐时无黑边。旧按 bundleId 键不读。
+// 容器画中画跟随方向 + 尽量最大（2026-12-19 22:23 爸爸定版）：
+// 证据：GitHub 真实项目/原版/Apple 官方都只报内容真实比例，窗口大小系统定；
+// 报大绝对值已被本机 A/B 证伪（want=1760x3824 与 want=440x956 同 got=167x363），
+// 私有 KVC 改尺寸无成功实证。所以不欺骗系统：比例跟客窗当前实际内容矩形走
+// （竖屏报竖、横屏报横，B站 feed 竖 / 播视频横自动跟），内容等比 fit 不变形不裁切。
+// 尽量最大只做一件事：把比例尺寸等比缩放到长边 1099 这一档再报——这是日志里
+// 唯一拿到上限 got=192x418 的报法（want=506x1099，竖屏 440x956 等比放大 1.15 倍）。
+// 未证实是 want 的功劳还是系统记住捏合档位；1760 那种已证无效的不再报。
+// 开窗若仍是系统默认档（167x363），捏合才到上限 418，不承诺开窗即上限。
+// 开关是容器（宿主）级：多任务设置页单键，默认开。键保留 LCPiPSquareExperiment
+// 兼容已开状态；键不存在按默认开，明确关掉按存的值。关时按内容原尺寸报、恢复小窗。
+// 不强迫 App 转向、不改 guest scene 方向，GO Play 类不动。旧按 bundleId 键不读。
 static BOOL LCLargeWindowEnabled(void) {
     id stored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPSquareExperiment"];
     if (!stored) return YES;
@@ -53,8 +57,17 @@ static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
         CGSize screen = UIScreen.mainScreen.bounds.size;
         base = screen.width >= 2 ? screen : CGSizeMake(440, 956);
     }
-    if (largeWindow) return CGSizeMake(base.width * 4, base.height * 4);
-    return base;
+    if (!largeWindow) return base;
+    // 甜点档：长边缩放到 1099（竖屏 440x956 -> 506x1099；横屏 956x440 -> 1099x506）。
+    CGFloat longest = MAX(base.width, base.height);
+    CGFloat factor = 1099.0 / longest;
+    return CGSizeMake(base.width * factor, base.height * factor);
+}
+
+static NSString *LCPiPOrientationName(CGSize size) {
+    if (size.width > size.height * 1.05) return @"landscape";
+    if (size.height > size.width * 1.05) return @"portrait";
+    return @"square";
 }
 
 static void LCPiPLog(NSString *format, ...) {
@@ -144,6 +157,9 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, copy) NSString *autoLastProbeResult;
 @property(nonatomic) NSUInteger autoFrameCount;
 @property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
+@property(nonatomic) CGRect autoContentRect;
+@property(nonatomic) CGFloat autoReportedAspect;
+@property(nonatomic) CFTimeInterval autoLastOrientationCheck;
 @end
 
 
@@ -313,6 +329,79 @@ static PiPManager* sharedInstance = nil;
     [self broadcastMirrorState:YES];
 }
 
+
+// 跟随方向口径：有效内容矩形 = 可见客窗在宿主坐标里的并集。
+// 单窗/主窗时就是主窗矩形（方向以主窗为准）；多窗时并集整体比例。
+// 这样窗口化客窗不被整屏宿主的竖屏比例拖成细条，横屏客窗自然报横宽。
+- (CGRect)autoEffectiveContentRectFromHost {
+    UIView *host = [self autoHostView];
+    CGRect unionRect = CGRectNull;
+    if (host) {
+        for (UIView *view in host.subviews) {
+            DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
+            if (!decorated || view.hidden || view.alpha < 0.05) continue;
+            CGRect rect = view.frame;
+            if (rect.size.width < 2 || rect.size.height < 2) continue;
+            unionRect = CGRectIsNull(unionRect) ? rect : CGRectUnion(unionRect, rect);
+        }
+    }
+    if (CGRectIsNull(unionRect) || unionRect.size.width < 2 || unionRect.size.height < 2) {
+        CGSize hostSize = host ? host.bounds.size : UIScreen.mainScreen.bounds.size;
+        unionRect = CGRectMake(0, 0, hostSize.width, hostSize.height);
+    }
+    return unionRect;
+}
+
+// PiP 开着时从已挂 live view 反推内容矩形：客 App 转横屏播视频时
+// contentView bounds/位置会变，这里读实际视觉矩形（bounds x 自身缩放）。
+- (CGRect)autoEffectiveContentRectFromAttached {
+    CGRect unionRect = CGRectNull;
+    for (NSDictionary *entry in self.autoAttachedViews) {
+        UIView *content = entry[@"view"];
+        if (!content || content.superview != self.autoContainer) continue;
+        CGSize boundsSize = content.bounds.size;
+        if (boundsSize.width < 2 || boundsSize.height < 2) continue;
+        CGFloat sx = fabs(content.transform.a);
+        CGFloat sy = fabs(content.transform.d);
+        if (sx < 0.01) sx = fabs(content.layer.sublayerTransform.m11);
+        if (sy < 0.01) sy = fabs(content.layer.sublayerTransform.m22);
+        if (sx < 0.01) sx = 1.0;
+        if (sy < 0.01) sy = sx;
+        CGSize visual = CGSizeMake(boundsSize.width * sx, boundsSize.height * sy);
+        CGPoint anchor = content.layer.anchorPoint;
+        CGRect rect = CGRectMake(content.layer.position.x - visual.width * anchor.x,
+                                 content.layer.position.y - visual.height * anchor.y,
+                                 visual.width, visual.height);
+        unionRect = CGRectIsNull(unionRect) ? rect : CGRectUnion(unionRect, rect);
+    }
+    return unionRect;
+}
+
+// 比例变了才动态改报 preferredContentSize（DeltaChat 同路：动态改只改比例）。
+// 阈值 8% 防抖；只在容器 PiP 已开/已 arm 时调用，不强迫 App 转向。
+- (void)refreshAutoPiPOrientationIfNeeded:(NSString *)reason force:(BOOL)force {
+    if (!self.autoPipMode || !self.pipVideoCallViewController) return;
+    CGRect rect = [self autoEffectiveContentRectFromAttached];
+    if (CGRectIsNull(rect) || rect.size.width < 2 || rect.size.height < 2) {
+        rect = [self autoEffectiveContentRectFromHost];
+    }
+    if (rect.size.width < 2 || rect.size.height < 2) return;
+    CGFloat aspect = rect.size.width / rect.size.height;
+    BOOL changed = self.autoReportedAspect < 0.01 ||
+        fabs(aspect - self.autoReportedAspect) / self.autoReportedAspect > 0.08;
+    self.autoContentRect = rect;
+    if (!force && !changed) { [self applyAutoContainerScale]; return; }
+    self.autoReportedAspect = aspect;
+    CGSize want = LCPiPPreferredSize(rect.size, LCLargeWindowEnabled());
+    self.pipVideoCallViewController.preferredContentSize = want;
+    [self applyAutoContainerScale];
+    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d want=%.0fx%.0f got=%.0fx%.0f",
+             reason, LCPiPOrientationName(rect.size), rect.size.width, rect.size.height, aspect,
+             LCLargeWindowEnabled(), want.width, want.height,
+             self.pipVideoCallViewController.view.bounds.size.width,
+             self.pipVideoCallViewController.view.bounds.size.height);
+}
+
 - (BOOL)armAutoPiP {
     if (self.autoPipMode && self.pipController) return YES;
     if (![AVPictureInPictureController isPictureInPictureSupported]) {
@@ -332,6 +421,9 @@ static PiPManager* sharedInstance = nil;
 
     CGSize size = host.bounds.size;
     if (size.width < 2 || size.height < 2) size = window.bounds.size;
+    // 跟随方向：arm 时先按客窗并集矩形定比例，容器仍是宿主尺寸承载 live view。
+    self.autoContentRect = [self autoEffectiveContentRectFromHost];
+    self.autoReportedAspect = 0;
     if (size.width < 2 || size.height < 2) {
         LCPiPLog(@"arm: host has zero size");
         return NO;
@@ -352,7 +444,7 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPWindow = window;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
-    videoCallVC.preferredContentSize = LCPiPPreferredSize(size, LCLargeWindowEnabled());
+    videoCallVC.preferredContentSize = LCPiPPreferredSize(self.autoContentRect.size, LCLargeWindowEnabled());
     videoCallVC.view.backgroundColor = UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
@@ -370,6 +462,7 @@ static PiPManager* sharedInstance = nil;
     self.autoArmed = YES;
     self.autoLiveViews = YES;
     [self syncAutoPiPItems];
+    [self refreshAutoPiPOrientationIfNeeded:@"arm" force:YES];
     LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d large=%d", size.width, size.height,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible,
              LCLargeWindowEnabled());
@@ -519,16 +612,18 @@ static PiPManager* sharedInstance = nil;
     UIView *pipView = self.pipVideoCallViewController.view;
     if (!container || !pipView) return;
     CGRect bounds = pipView.bounds;
-    CGSize content = container.bounds.size;
-    if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
+    // 有效内容矩形（客窗并集）等比 fit 进 PiP 窗：空宿主区域不占画面，
+    // 比例跟方向走时无黑边；矩形无效时退回整容器。
+    CGRect rect = self.autoContentRect;
+    if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
+    if (bounds.size.width < 2 || bounds.size.height < 2) return;
     container.clipsToBounds = YES;
     // 定死等比完整不裁：宽高同一缩放，不拉伸变形；窗口捏合时靠 bounds KVO 重算。
-    // 大窗口靠 preferredContentSize 等比报大把开窗推到系统上限，缩放本身不变。
-    CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
-    CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
-    CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
+    CGFloat scale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
+    CGFloat dx = (bounds.size.width - rect.size.width * scale) * 0.5;
+    CGFloat dy = (bounds.size.height - rect.size.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
-    transform = CGAffineTransformTranslate(transform, dx / scale, dy / scale);
+    transform = CGAffineTransformTranslate(transform, dx / scale - rect.origin.x, dy / scale - rect.origin.y);
     container.transform = transform;
 }
 
@@ -728,6 +823,11 @@ static PiPManager* sharedInstance = nil;
     // 缩放唯一事实源是 bounds KVO -> applyAutoContainerScale。
     if (!self.autoPipMode) return;
     CFTimeInterval now = CACurrentMediaTime();
+    // 跟随方向：PiP 开着时每 0.5s 看客窗比例，feed 竖 -> 视频横就动态改报。
+    if (self.pipController.isPictureInPictureActive && now - self.autoLastOrientationCheck > 0.5) {
+        self.autoLastOrientationCheck = now;
+        [self refreshAutoPiPOrientationIfNeeded:@"tick" force:NO];
+    }
     if (now - self.autoLastProbe > 2.0) {
         self.autoLastProbe = now;
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -784,10 +884,7 @@ static PiPManager* sharedInstance = nil;
         [self startAutoFramePipeline];
     }
     [self syncAutoPiPItems];
-    if (self.autoContainer) {
-        self.pipVideoCallViewController.preferredContentSize =
-            LCPiPPreferredSize(self.autoContainer.bounds.size, LCLargeWindowEnabled());
-    }
+    [self refreshAutoPiPOrientationIfNeeded:@"start" force:YES];
     [self configurePiPAudioSession];
     self.autoLastError = nil;
     self.autoStartAttemptTime = CACurrentMediaTime();
@@ -948,6 +1045,8 @@ static PiPManager* sharedInstance = nil;
     self.autoPipSaved = nil;
     self.autoPipMode = NO;
     self.autoArmed = NO;
+    self.autoContentRect = CGRectZero;
+    self.autoReportedAspect = 0;
     self.autoPendingStart = NO;
     self.autoTransitionStarted = NO;
     if (self.pipController) {
@@ -994,6 +1093,7 @@ static PiPManager* sharedInstance = nil;
         self.autoTransitionStarted = YES;
         if (self.autoLiveViews) {
             [self attachLiveViews];
+            [self refreshAutoPiPOrientationIfNeeded:@"willStart" force:NO];
             [self applyAutoContainerScale];
         }
         LCPiPLog(@"willStart (auto)");
@@ -1048,11 +1148,13 @@ static PiPManager* sharedInstance = nil;
         [self broadcastMirrorActive:YES];
         CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
         CGSize want = self.pipVideoCallViewController.preferredContentSize;
-        CGSize containerSize = self.autoContainer.bounds.size;
+        [self refreshAutoPiPOrientationIfNeeded:@"didStart" force:NO];
+        CGSize containerSize = self.autoContentRect.size;
         CGFloat logScale = (containerSize.width >= 2 && containerSize.height >= 2)
             ? MIN(pipBounds.width / containerSize.width, pipBounds.height / containerSize.height) : 0;
-        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d want=%.0fx%.0f got=%.0fx%.0f scale=%.3f screen=%.0fx%.0f",
+        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f screen=%.0fx%.0f",
                  (unsigned long)self.autoItems.count, LCLargeWindowEnabled(),
+                 LCPiPOrientationName(containerSize),
                  want.width, want.height,
                  pipBounds.width, pipBounds.height, logScale,
                  UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);

@@ -1,19 +1,21 @@
 # 画中画（PiP）专项对接文档
 
-更新时间：2026-12-19 21:58（容器 PiP 等比拉大放弃拉伸变形，待真机验收，不要报已修好）
+更新时间：2026-12-19 22:23（容器 PiP 跟随方向+尽量最大，待真机验收，不要报已修好）
 适用范围：LiveContainer **容器**画中画（dock 手动开，`armAutoPiP/startAutoPiP`）为主；单 App 路（原版 `startPiPWithVC:`）只做不自动起+补日志
 
 ## 1. 目标与口径
 - 只允许**手动**开启/结束容器画中画；**切后台绝不自动起**（没手动开过、手动关过之后切后台都不许自己起；手动开着时切后台继续是正常）
 - 结束途径只有三个：PiP 左上角 X、PiP 右上角「返回 App」、LiveContainer dock 的画中画图标
 - 回 LiveContainer 前台**不结束** PiP
-- 默认大窗口开（等比报大推上限）；内容完整不裁、等比适应不变形；竖屏完整上限约 192×418（系统封顶）
+- **跟随方向**：比例跟客窗当前实际矩形走，竖报竖、横报横，开着时动态改报；内容完整不裁、等比不变形。不强迫 App 转向（GO Play 横屏空白风险）
+- 尽量最大：preferred 长边缩放到 1099 甜点档，系统判断有效范围内尽量大；开窗可能是默认档，捏合到上限 418
 - 无胶囊黑框、不漏宿主列表：容器只放客 App live view，背景纯黑
 
 ## 2. 关键代码位置
 | 位置 | 作用 |
 |---|---|
-| `PiPManager.m` `LCPiPPreferredSize()` | `preferredContentSize`：大窗口开时内容尺寸等比报大 4 倍，关时原尺寸 |
+| `PiPManager.m` `LCPiPPreferredSize()` | `preferredContentSize`：比例=内容矩形，大窗口开时等比缩放到长边1099甜点档，关时原尺寸 |
+| `PiPManager.m` `autoEffectiveContentRectFromHost/Attached` + `refreshAutoPiPOrientationIfNeeded` | 跟随方向：客窗并集矩形定比例，tick 每0.5s查、变超8%动态改报+重算缩放 |
 | `PiPManager.m` `LCLargeWindowEnabled()` | 读宿主级单键 `LCPiPSquareExperiment`（键保留兼容，多任务设置页、默认开，键不存在按开） |
 | `PiPManager.m` `restoreAutoPiP`/单 App DidStop | 停了无条件销毁 controller+清 displayingVC，治系统后台自动起 |
 | `PiPManager.m` `prepareAutoPiP` | 空操作（预热已删，arm 只在手动 start 内） |
@@ -22,7 +24,7 @@
 | `PiPManager.m` `attachLiveViews` | 返回已挂总数（moved+already），已在容器=成功 |
 | `PiPManager.m` `stopAutoPiPIfNeeded` | 回前台不停（日志 `foreground: keep PiP alive (manual stop mode)`） |
 | `MultitaskDockView.swift` `PiPButtonView` | dock 图标（原生 Button） |
-| `LCMultitaskSettingView.swift` | 「容器画中画大窗口」宿主级开关默认开；完整显示开关与放大滑杆已删 |
+| `LCMultitaskSettingView.swift` | 「容器画中画跟随方向大窗口」宿主级开关默认开；完整显示开关与放大滑杆已删 |
 | `LCAppSettingsView.swift` | 单 App 开关已删（容器功能不放单 App 页） |
 
 已删（不要加回）：整窗背景截图层、私有 KVC 探测（`dumpPiPPrivateAPI/attemptEnlargePiPWindow`）、`controlsStyle`、镜像槽位进容器、tick 重摆 live view、旧键 `LCPiPFullContent/LCPiPContentZoom` 的读取。
@@ -32,16 +34,17 @@
 |---|---|
 | 0.46（竖屏内容） | 192×418 |
 | 1.00（方形，旧） | 308×308 开窗 / 418×418 捏满，内容 fit 两边黑边（已弃） |
-| 0.46 报大4倍（1760×3824） | 目标开窗即 192×418（want=506x1099 已实测到上限） |
+| 0.46 报大4倍（1760×3824） | 167×363（报大证伪，已弃） |
+| 0.46 甜点档（506×1099） | 曾 got 192×418 上限（疑似捏合记忆，未证实，本轮 A/B） |
 | 0.75（3:4 拉伸，旧） | 272×363，scaleX≠scaleY 变形、高度没加高（已弃） |
 
-规律：高度封顶 ≈418，宽度 = 高度 × 比例；`preferredContentSize` 绝对值影响开窗初始尺寸（440→167×363，506→192×418），等比报大能推到上限。
+规律：高度/宽度封顶 ≈418；`preferredContentSize` 只报比例，绝对值无效（440 与 1760 同 got167×363）；开窗系统默认档、捏合到上限。
 
-## 4. 等比拉大大窗口做到哪一层
-- 开关宿主级单键存多任务设置，默认开（键不存在按开、明确关按关，已开状态兼容）；下次手动开容器 PiP 时生效
-- 开后：容器路 preferredContentSize 等比报大 4 倍（440×956→1760×3824）+ 内容等比 fit，目标开窗即约 192×418、宽高同等拉大、不变形不裁切无黑边；多窗相对位置不变，捏合 KVO 重算
-- 关时按原尺寸报，小窗开窗约 167×363，捏到最大约 192×418
-- guest 场景重排**未做**；拉伸变形方案已弃，不要加回非等比缩放
+## 4. 跟随方向+尽量最大做到哪一层
+- 开关宿主级单键存多任务设置，默认开（键不存在按开、明确关按关，已开状态兼容）
+- 比例口径：可见客窗并集矩形（单窗即主窗方向，多窗整体比例）；arm/start/willStart/didStart/tick(0.5s) 查比例，变超8%动态改报 preferred + 等比 fit 重算，内容矩形外空宿主不占画面
+- 尽量最大：开时 preferred 长边1099甜点档（竖506×1099/横1099×506），关时原尺寸；开窗仍可能是默认档167×363，捏合到192×418上限，不承诺欺骗系统
+- 不强迫 App 转向、不改 guest scene；guest 重排未做；拉伸变形已弃，不要加回非等比缩放
 
 ## 5. 已知系统限制
 1. PiP 窗口不可超过 418×418 方框，私有 KVC 改尺寸已实测 fail
@@ -54,10 +57,11 @@
 - [ ] 没开过 PiP 直接切后台不自动起；手动开→关→切后台不自动起；单 App PiP 开→关→切后台不自动起
 - [ ] 手动开/关（dock、X、返回各一次），回前台 PiP 不结束；手动开着切后台 PiP 继续
 - [ ] 设置里放大滑杆和完整显示开关已消失
-- [ ] 大窗口：默认开手动开容器 PiP 开窗即约 192×418、内容等比不变形不裁切无黑边、捏合跟随、多窗不乱；关→恢复小窗
+- [ ] 跟随方向：B站 feed 竖屏完整、播视频横屏 PiP 自动横宽大窗填满；GO Play 不空白不裁切；关开关恢复小窗
+- [ ] 尽量最大：记录开窗 got 是否接近上限（竖192×418/横418宽），捏合到上限
 - [ ] AutoClick 球/画布/全局词、窗口化四开关不回归；晚上息屏挂机继续
 - [ ] 日志：`live views attached` 总数稳定、无 KVC fail、无 attach retry 误报
 
 ## 7. 日志
 - 路径：`Documents/LC-AutoPiP.log`
-- 关键行：`PiP did start (auto), windows=N large=0/1 want=WxH got=WxH scale=`（等比单值）、`armed: ... large=0/1`、`willStart/didStop (auto=0) appState=N`（单 App 路，appState 非 0 时 willStart 即自动起证据）、`start(...) aborted: app not active`、`live views attached: N`、`foreground: keep PiP alive (manual stop mode)`
+- 关键行：`orientation(reason): portrait/landscape rect= aspect= large= want= got=`、`PiP did start (auto), windows=N large= orient= want= got= scale=`、`armed: ... large=0/1`、`willStart/didStop (auto=0) appState=N`、`start(...) aborted: app not active`、`live views attached: N`、`foreground: keep PiP alive (manual stop mode)`
