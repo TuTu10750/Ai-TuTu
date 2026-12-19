@@ -1619,6 +1619,7 @@ void BHPhotoHiQualityInstall(void) {
 // 入口：悬浮球（常驻，可拖，点开水晶球面板）
 // ============================================================
 %ctor {
+    return; // EXP155 skeleton: inert, no installs
     double bhBootT0 = CFAbsoluteTimeGetCurrent();
     NSLog(@"[BLUEDHOOK] Loaded.");
     BHLog(@"[BHBoot] v65 ctor begin");
@@ -1691,6 +1692,7 @@ static void BHDataLog(NSString *fmt, ...) {
 }
 
 %ctor {
+    return; // EXP155 skeleton: inert, no installs
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         // ---- 1) BDNearbyDataAdapter 数据层 ----
