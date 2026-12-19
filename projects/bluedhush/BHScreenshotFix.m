@@ -60,6 +60,52 @@ static BOOL SFInstall(Class cls, NSString *selName, NSString *expect, IMP repl, 
 
 #pragma mark - ① 主锚点：secure_updateSecure: 直接 return
 
+// ===== EXP148：BDSecurityView 采集抹除机制逆向 =====
+// 证据(objc_meta)：BDSecurityView : NSObject，且是 UITextFieldDelegate
+//   （有 textFieldShouldBeginEditing:/textFieldDidChangeSelection:），
+//   属性 mRootLayer/mHackView/mWeakContent。→ 典型 iOS「安全文本框」防截图：
+//   内容被塞进 secureTextEntry 的 UITextField（或被其 layer 承载），系统截图/录屏会把这部分抹成空白。
+//   破解=把该 UITextField.secureTextEntry 关掉（=NO），内容就会被正常采集。
+static unsigned long gSF_tfN = 0;
+static unsigned long gSF_probeN = 0;
+static void sf_killSecureTF(UIView *root) {
+    if (!root) return;
+    NSMutableArray *st = [NSMutableArray arrayWithObject:root];
+    while (st.count) {
+        UIView *v = st.lastObject; [st removeLastObject];
+        if ([v isKindOfClass:[UITextField class]]) {
+            UITextField *tf = (UITextField *)v;
+            if (tf.secureTextEntry) {
+                tf.secureTextEntry = NO;
+                if (gSF_tfN++ < 12) BHLog(@"[BHScreenshot] tag=076ALBUMCITY148 secureTextEntry OFF cls=%@ n=%lu", NSStringFromClass([tf class]), gSF_tfN);
+            }
+        }
+        [st addObjectsFromArray:v.subviews];
+    }
+}
+static void sf_probeSecure(NSString *where, id self) {
+    if (gSF_probeN++ > 15) return;
+    @try {
+        id hv = [self valueForKey:@"mHackView"];
+        id wc = [self valueForKey:@"mWeakContent"];
+        id rl = [self valueForKey:@"mRootLayer"];
+        BHLog(@"[BHScreenshot] tag=076ALBUMCITY148 probe %@ hackView=%@ weakContent=%@ rootLayer=%@",
+              where, hv?NSStringFromClass([hv class]):@"nil", wc?NSStringFromClass([wc class]):@"nil", rl?NSStringFromClass([rl class]):@"nil");
+    } @catch (__unused NSException *e) {}
+}
+static void sf_scanSecureTextFields(id self, NSString *where) {
+    @try {
+        id hv = [self valueForKey:@"mHackView"]; if ([hv isKindOfClass:[UIView class]]) sf_killSecureTF((UIView *)hv);
+        id wc = [self valueForKey:@"mWeakContent"]; if ([wc isKindOfClass:[UIView class]]) sf_killSecureTF((UIView *)wc);
+    } @catch (__unused NSException *e) {}
+}
+static void (*gSFOrigSetup)(id, SEL) = NULL;
+static void sf_secureSetup(id self, SEL _cmd) {
+    if (gSFOrigSetup) gSFOrigSetup(self, _cmd);
+    if (!BHSwitchEnabled(BHKeyScreenshotOff)) return;
+    @try { sf_probeSecure(@"setup", self); sf_scanSecureTextFields(self, @"setup"); } @catch (__unused NSException *e) {}
+}
+
 static void (*gSFOrigUpdateSecure)(id, SEL, BOOL) = NULL;
 static unsigned long gSF_updN = 0;
 
@@ -70,6 +116,7 @@ static void sf_updateSecure(id self, SEL _cmd, BOOL secure) {
             BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 updateSecure blocked n=%lu secure=%d cls=%@",
                   gSF_updN, secure ? 1 : 0, NSStringFromClass([self class]));
         }
+        @try { sf_probeSecure(@"updateSecure", self); sf_scanSecureTextFields(self, @"updateSecure"); } @catch (__unused NSException *e) {}
         return;   // 不启用安全层
     }
     if (gSFOrigUpdateSecure) gSFOrigUpdateSecure(self, _cmd, secure);
@@ -135,6 +182,7 @@ static void sf_addSubview(id self, SEL _cmd, id v) {
     }
     // 其余（内容视图）照常加，不能吞——吞掉就是"点不了"
     if (gSFOrigAddSubview) gSFOrigAddSubview(self, _cmd, v);
+    if (BHSwitchEnabled(BHKeyScreenshotOff) && [v isKindOfClass:[UIView class]]) { @try { sf_killSecureTF((UIView *)v); } @catch (__unused NSException *e) {} }
 }
 
 
@@ -283,6 +331,7 @@ void BHScreenshotFixInstall(void) {
     SFInstall(sec, @"secure_updateSecure:", @"v@:B", (IMP)sf_updateSecure, (IMP *)&gSFOrigUpdateSecure, @"shot.secure_updateSecure");
     SFInstall(sec, @"mHackView", @"@16@0:8", (IMP)sf_hackView, (IMP *)&gSFOrigHackView, @"shot.mHackView");
     SFInstall(sec, @"secure_addSubview:", @"v@:@", (IMP)sf_addSubview, (IMP *)&gSFOrigAddSubview, @"shot.secure_addSubview");
+    SFInstall(sec, @"setup", @"v16@0:8", (IMP)sf_secureSetup, (IMP *)&gSFOrigSetup, @"shot.secureSetup");
 
     BHLog(@"[BHScreenshot] install end tag=076ALBUMCITY12");
     BHPrivacyFixInstall();
