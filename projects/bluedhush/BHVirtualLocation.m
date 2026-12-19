@@ -43,6 +43,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <UIKit/UIKit.h>
+#import <CoreLocation/CoreLocation.h>
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
@@ -107,6 +108,53 @@ static void bhv_save(id self, SEL _cmd, id lot, id lat) {
     if (gBVOrigSave) gBVOrigSave(self, _cmd, lot, lat);
 }
 
+// EXP121 drift root cause: only latitude/longitude/save were hooked. Host
+// BDLocationService still receives real GPS via
+// locationManager:didUpdateLocations: (orig registry HushLocation.m) and
+// other readers use p_getCacheLatitude/Longitude + CLLocationManager.location,
+// so effective position slowly drifted toward real GPS. Close the app-layer
+// chain: replace delivered locations, cache getters, reverse-geocode input,
+// and manager.location when its delegate is the host location service.
+static void (*gBVOrigDidUpdate)(id, SEL, id, id) = NULL;
+static NSString *(*gBVOrigCacheLat)(id, SEL) = NULL;
+static NSString *(*gBVOrigCacheLng)(id, SEL) = NULL;
+static void (*gBVOrigReverse)(id, SEL, id) = NULL;
+static CLLocation *(*gBVOrigMgrLocation)(id, SEL) = NULL;
+static CLLocation *bhv_virtualLocation(void){
+    double la=0,ln=0; BHVLocGetTarget(&la,&ln);
+    return [[CLLocation alloc] initWithCoordinate:CLLocationCoordinate2DMake(la,ln)
+        altitude:0 horizontalAccuracy:5 verticalAccuracy:5 timestamp:[NSDate date]];
+}
+static void bhv_didUpdate(id self, SEL _cmd, id mgr, id locs){
+    if(bhv_active() && gBVOrigDidUpdate){
+        static unsigned long n=0; if(n++<5) BHLog(@"[BHVLoc] v121 didUpdate replaced real->virtual tag=076ALBUMCITY121");
+        gBVOrigDidUpdate(self,_cmd,mgr,@[bhv_virtualLocation()]); return;
+    }
+    if(gBVOrigDidUpdate) gBVOrigDidUpdate(self,_cmd,mgr,locs);
+}
+static NSString *bhv_cacheLat(id self, SEL _cmd){
+    if(bhv_active()){ double la=0,ln=0; BHVLocGetTarget(&la,&ln); return [NSString stringWithFormat:@"%.6f",la]; }
+    return gBVOrigCacheLat?gBVOrigCacheLat(self,_cmd):nil;
+}
+static NSString *bhv_cacheLng(id self, SEL _cmd){
+    if(bhv_active()){ double la=0,ln=0; BHVLocGetTarget(&la,&ln); return [NSString stringWithFormat:@"%.6f",ln]; }
+    return gBVOrigCacheLng?gBVOrigCacheLng(self,_cmd):nil;
+}
+static void bhv_reverse(id self, SEL _cmd, id loc){
+    if(bhv_active() && gBVOrigReverse){ gBVOrigReverse(self,_cmd,bhv_virtualLocation()); return; }
+    if(gBVOrigReverse) gBVOrigReverse(self,_cmd,loc);
+}
+static CLLocation *bhv_mgrLocation(id self, SEL _cmd){
+    if(bhv_active()){
+        id d=nil; @try{ d=[self valueForKey:@"delegate"]; }@catch(NSException*e){}
+        if(d && [NSStringFromClass([d class]) containsString:@"BDLocation"]){
+            static unsigned long n=0; if(n++<5) BHLog(@"[BHVLoc] v121 mgr.location virtual tag=076ALBUMCITY121");
+            return bhv_virtualLocation();
+        }
+    }
+    return gBVOrigMgrLocation?gBVOrigMgrLocation(self,_cmd):nil;
+}
+
 #pragma mark - 安装
 
 static BOOL BVInstall(Class cls, NSString *selName, NSString *expect, IMP repl, IMP *orig, NSString *label) {
@@ -139,6 +187,11 @@ void BHVirtualLocationInstall(void) {
     BVInstall(svc, @"latitude", @"@16@0:8", (IMP)bhv_latitude, (IMP *)&gBVOrigLatitude, @"vloc.latitude");
     BVInstall(svc, @"longitude", @"@16@0:8", (IMP)bhv_longitude, (IMP *)&gBVOrigLongitude, @"vloc.longitude");
     BVInstall(svc, @"p_saveLocationWithLot:lat:", @"v@:@@", (IMP)bhv_save, (IMP *)&gBVOrigSave, @"vloc.saveLocation");
+    BVInstall(svc, @"locationManager:didUpdateLocations:", @"v@:@@", (IMP)bhv_didUpdate, (IMP *)&gBVOrigDidUpdate, @"v121.didUpdate");
+    BVInstall(svc, @"p_getCacheLatitude", @"@16@0:8", (IMP)bhv_cacheLat, (IMP *)&gBVOrigCacheLat, @"v121.cacheLat");
+    BVInstall(svc, @"p_getCacheLongitude", @"@16@0:8", (IMP)bhv_cacheLng, (IMP *)&gBVOrigCacheLng, @"v121.cacheLng");
+    BVInstall(svc, @"p_reverseGeocodeLocation:", @"v@:@", (IMP)bhv_reverse, (IMP *)&gBVOrigReverse, @"v121.reverse");
+    BVInstall([CLLocationManager class], @"location", @"@16@0:8", (IMP)bhv_mgrLocation, (IMP *)&gBVOrigMgrLocation, @"v121.mgrLocation");
     BHLog(@"[BHVLoc] install end tag=076ALBUMCITY13");
 }
 // 076ALBUMCITY44 §3：启动即把虚拟坐标写入宿主定位缓存（原版字符串证据 BDLocationService p_saveLocationWithLot:lat:）
