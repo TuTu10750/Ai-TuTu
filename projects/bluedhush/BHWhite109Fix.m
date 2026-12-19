@@ -87,7 +87,7 @@ static int gW5_footerLog = 0;
 static double w5_pFooterHeight(id self, SEL _cmd) {
     double ret = gW5_pFooterOrig ? gW5_pFooterOrig(self, _cmd) : 0.0;
     if (W5SwitchOn() && ret > 0.01) {
-        if (gW5_footerLog++ < 10) BHLog(@"[BHWhite109] v122 footerHeight %.1f -> 0 tag=076ALBUMCITY124", ret);
+        if (gW5_footerLog++ < 10) BHLog(@"[BHWhite109] v122 footerHeight %.1f -> 0 tag=076ALBUMCITY125", ret);
         return 0.0;
     }
     return ret;
@@ -245,7 +245,7 @@ static void W122Collapse67(UIView *root, UIView *row, UIView *backing, int depth
             if (white) {
                 if (!v.hidden || v.frame.size.height > 0.5) {
                     if (gW122_collapseLog++ < 10)
-                        BHLog(@"[BHWhite109] v122 collapse67 cls=%@ frame=%@ tag=076ALBUMCITY124",
+                        BHLog(@"[BHWhite109] v122 collapse67 cls=%@ frame=%@ tag=076ALBUMCITY125",
                               NSStringFromClass([v class]), W5Fstr(v));
                     v.hidden = YES;
                     CGRect f = v.frame; f.size.height = 0.0; v.frame = f;
