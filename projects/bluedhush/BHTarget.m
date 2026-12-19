@@ -1748,7 +1748,7 @@ NSDictionary *BHTargetProbeTemplate(void){
 }
 
 static IMP origSetHeader=NULL, origSetAllHeaders=NULL;
-static id TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
+static void TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
     @try{
         if([field isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]]){
             if(![gHTTPHeaders isKindOfClass:[NSMutableDictionary class]]) gHTTPHeaders=[gHTTPHeaders mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -1756,13 +1756,11 @@ static id TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
             if([field isEqualToString:@"Authorization"]||[field isEqualToString:@"__uid"]) BHLog(@"[BHTarget] v103 header %@ len=%lu",field,(unsigned long)v.length);
         }
     }@catch(NSException *e){}
-    if(origSetHeader) return ((id(*)(id,SEL,NSString*,NSString*))origSetHeader)(self,_cmd,v,field);
-    return nil;
+    if(origSetHeader) ((void(*)(id,SEL,NSString*,NSString*))origSetHeader)(self,_cmd,v,field);
 }
-static id TGSetAllHeaders(id self,SEL _cmd,NSDictionary *h){
+static void TGSetAllHeaders(id self,SEL _cmd,NSDictionary *h){
     @try{ if([h isKindOfClass:[NSDictionary class]] && h.count){ gHTTPHeaders=[h mutableCopy]; BHLog(@"[BHTarget] v103 headers all n=%lu",(unsigned long)h.count);} }@catch(NSException *e){}
-    if(origSetAllHeaders) return ((id(*)(id,SEL,NSDictionary*))origSetAllHeaders)(self,_cmd,h);
-    return nil;
+    if(origSetAllHeaders) ((void(*)(id,SEL,NSDictionary*))origSetAllHeaders)(self,_cmd,h);
 }
 static IMP origDataTask=NULL;
 static id TGDataTask(id self,SEL _cmd,NSURLRequest *req,id handler){
