@@ -5,9 +5,9 @@
 ## 0. 结论
 - 项目：`projects/livecontainer-autopip`
 - 源码分支：`autoclick2`
-- 最新构建：run `50481782442` success
-- 产物：`livecontainer-autopip-sidestore-ipa` → `LiveContainer+SideStore-AutoClickDemo.ipa`（约 23.9 MB）
-- SHA256：`a75d04c6551cbeb63da545524f17e5f6128398fc44d991829c89d7dddd18e27f`
+- 上一构建：run `50481782442` success（滑杆版，真机胶囊黑框/漏列表）
+- 本轮：PiP 干净版+方窗实验，构建见本提交 Actions run，产物名 `livecontainer-autopip-sidestore-ipa` 不变
+- 真机验收前不要报已修好（验收清单见 PIP_NOTES）
 
 ## 1. 构建
 - Workflow：`.github/workflows/livecontainer-autopip.yml`（macos-26）
@@ -15,12 +15,13 @@
 - 本地无 Xcode；全部 GitHub Actions
 - 文档：下载 artifact，同证书重签覆盖安装
 
-## 2. 本轮（2026-12-19）主要变化
-- PiP 只手动开关；`canStartPictureInPictureAutomaticallyFromInline = NO`
-- 回前台不再结束 PiP（`stopAutoPiPIfNeeded` 保留但不停）
-- dock 画中画图标改原生 Button（点击可靠、拖拽不误触）
-- PiP 尺寸：方形 418×418（系统上限）；内容随窗口缩放；设置里「完整显示内容」开关 + 「放大」滑杆
-- 最大化启动后还原窗口不再消失（`safeWindowedFrameInMaxFrame:`）
+## 2. 本轮（2026-12-19 晚 PiP 干净版+方窗实验）
+- PiP 只手动开关；`canStartPictureInPictureAutomaticallyFromInline = NO`；回前台不结束保留
+- 默认小窗口、内容比例、等比 fit 完整不裁居中、捏合 KVO 跟随；竖屏上限约 192×418
+- 删：整窗背景截图（胶囊黑框/漏宿主）、放大滑杆、完整显示开关、私有 KVC 探测、`controlsStyle`、镜像槽位进容器、tick 重摆
+- `attachLiveViews` 返回已挂总数，DidStart 不再误判重试；bounds KVO 只注册一次、注销配对
+- 方窗实验：单 App 设置 `LCPiPSquareExperiment.<bundleId>` 默认关，开后方形 418×418 + fit 居中（可能留黑边）；guest 重排未做
+- dock 原生 Button、最大化还原兜底不动；AutoClick/窗口化四开关不动
 
 ## 3. 已排除的做法（不要再试）
 - guest 侧 `beginBackgroundTask` 保活（会让宿主计数归零 → 整包被杀）

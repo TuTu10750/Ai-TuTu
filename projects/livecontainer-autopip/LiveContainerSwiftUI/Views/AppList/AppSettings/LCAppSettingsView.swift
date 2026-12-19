@@ -323,6 +323,23 @@ struct LCAppSettingsView: View {
                                 .foregroundColor(.gray)
                         }
                     }
+                    Toggle(isOn: Binding(
+                        get: {
+                            let bundleId = appInfo.bundleIdentifier() ?? ""
+                            return LCUtils.appGroupUserDefault.bool(forKey: "LCPiPSquareExperiment." + bundleId)
+                        },
+                        set: { newValue in
+                            let bundleId = appInfo.bundleIdentifier() ?? ""
+                            LCUtils.appGroupUserDefault.set(newValue, forKey: "LCPiPSquareExperiment." + bundleId)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("画中画方窗大画面（实验）")
+                            Text("只对这个 App 生效，默认关闭。开后画中画窗口变方、面积更大，画面完整居中、两边可能留黑边，App 布局可能变样；关掉恢复默认小窗口。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
+                    }
                 }
             }
             

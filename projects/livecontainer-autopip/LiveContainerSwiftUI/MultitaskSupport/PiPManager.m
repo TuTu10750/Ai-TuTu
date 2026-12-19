@@ -33,23 +33,21 @@ static NSString *LCPiPDiagFilePath(void) {
     return path;
 }
 
-// 画中画固定为横向比例（1.55:1）：最大时接近方形占半屏，缩小时自然成顶部横条
-static CGSize LCSquarePiPSize(void) {
-    UIWindow *w = [UIApplication sharedApplication].keyWindow;
-    CGSize s = w.bounds.size;
-    if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
-    // 窗口比例跟内容一致（竖屏），这样内容能完整铺满、不裁切也不留黑边
-    // 申请满屏基准，让系统按它能给的最大尺寸开窗（内容比例另行约束）
-    BOOL fullContent = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPFullContent"];
-    CGFloat wd = s.width * 1.15;
-    wd = MAX(380.0, MIN(wd, 640.0));
-    if (fullContent) {
-        // 完整显示内容：比例跟内容一致（窗口会窄一些，但不裁不黑边）
-        CGFloat aspect = s.height / MAX(1.0, s.width);
-        return CGSizeMake(wd, wd * aspect);
-    }
-    // 大窗口：方形（系统高度封顶，方形能拿到最大面积 418x418）
-    return CGSizeMake(wd, wd);
+// 画中画比例只由内容决定：默认按客 App 内容比例申请，内容完整不裁。
+// preferredContentSize 只决定比例，窗口绝对大小由系统定（竖屏完整上限约 192x418）。
+// 方窗实验（按 App、默认关）：开时申请方形比例拿 418x418 大窗，内容仍等比 fit 居中，
+// 两边可能留黑边；guest 场景重排未做，不硬改 scene 尺寸。
+static BOOL LCSquareExperimentEnabled(NSString *bundleId) {
+    if (!bundleId.length) return NO;
+    NSString *key = [@"LCPiPSquareExperiment." stringByAppendingString:bundleId];
+    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
+}
+
+static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL squareExperiment) {
+    if (squareExperiment) return CGSizeMake(418, 418);
+    if (contentSize.width >= 2 && contentSize.height >= 2) return contentSize;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    return screen.width >= 2 ? screen : CGSizeMake(440, 956);
 }
 
 static void LCPiPLog(NSString *format, ...) {
@@ -117,7 +115,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
 @property(nonatomic, strong) UIView *autoPiPLayerHost;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
-@property(nonatomic, strong) UIView *autoPiPBackgroundView;
+@property(nonatomic) BOOL pipBoundsObserving;
 // Auto PiP: live guest frame mirroring, no view reparenting at all.
 @property(nonatomic, strong) UIView *autoContainer;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
@@ -143,77 +141,6 @@ API_AVAILABLE(ios(16.0))
 
 
 @implementation PiPManager
-
-- (void)dumpPiPPrivateAPI {
-    @try {
-        Class cls = [self.pipController class];
-        unsigned int count = 0;
-        Method *methods = class_copyMethodList(cls, &count);
-        NSMutableArray *hits = [NSMutableArray array];
-        for (unsigned int i = 0; i < count; i++) {
-            NSString *name = NSStringFromSelector(method_getName(methods[i]));
-            NSString *low = name.lowercaseString;
-            if ([low containsString:@"size"] || [low containsString:@"scale"] ||
-                [low containsString:@"frame"] || [low containsString:@"window"] ||
-                [low containsString:@"pip"]) {
-                [hits addObject:name];
-            }
-        }
-        free(methods);
-        LCPiPLog(@"PiP私有方法(%lu): %@", (unsigned long)hits.count,
-                 [[hits subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)60, hits.count))] componentsJoinedByString:@", "]);
-
-        unsigned int ivc = 0;
-        Ivar *ivars = class_copyIvarList(cls, &ivc);
-        NSMutableArray *ivh = [NSMutableArray array];
-        for (unsigned int i = 0; i < ivc; i++) {
-            NSString *name = [NSString stringWithUTF8String:ivar_getName(ivars[i])];
-            NSString *low = name.lowercaseString;
-            if ([low containsString:@"size"] || [low containsString:@"scale"] ||
-                [low containsString:@"frame"] || [low containsString:@"window"]) {
-                [ivh addObject:name];
-            }
-        }
-        free(ivars);
-        LCPiPLog(@"PiP私有成员(%lu): %@", (unsigned long)ivh.count, [ivh componentsJoinedByString:@", "]);
-
-        Class viewCls = [self.pipVideoCallViewController.view.window class];
-        unsigned int mc2 = 0;
-        Method *ms2 = class_copyMethodList(viewCls, &mc2);
-        NSMutableArray *h2 = [NSMutableArray array];
-        for (unsigned int i = 0; i < mc2 && h2.count < 40; i++) {
-            NSString *name = NSStringFromSelector(method_getName(ms2[i]));
-            NSString *low = name.lowercaseString;
-            if ([low containsString:@"size"] || [low containsString:@"scale"]) [h2 addObject:name];
-        }
-        free(ms2);
-        LCPiPLog(@"PiP窗口类(%@)方法: %@", NSStringFromClass(viewCls), [h2 componentsJoinedByString:@", "]);
-    } @catch (NSException *e) {
-        LCPiPLog(@"dumpPiPPrivateAPI exception: %@", e.reason);
-    }
-}
-
-- (void)attemptEnlargePiPWindow:(NSString *)tag {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-    NSArray<NSString *> *keys = @[@"_pipWindowScale", @"_contentScale", @"_preferredScale",
-                                 @"_pipSize", @"_windowSize", @"_contentSizeScale"];
-    CGFloat value = 1.8;
-    for (NSString *k in keys) {
-        @try {
-            [self.pipController setValue:@(value) forKey:k];
-            LCPiPLog(@"kvc %@ (%@) set ok", k, tag);
-        } @catch (NSException *e) {
-            LCPiPLog(@"kvc %@ (%@) fail: %@", k, tag, e.reason ?: @"?");
-        }
-    }
-    @try {
-        [self.pipVideoCallViewController.view setValue:@(value) forKey:@"_windowScale"];
-        LCPiPLog(@"kvc pipView._windowScale (%@) ok", tag);
-    } @catch (NSException *e) {}
-#pragma clang diagnostic pop
-}
-
 
 API_AVAILABLE(ios(16.0))
 static PiPManager* sharedInstance = nil;
@@ -307,14 +234,6 @@ static PiPManager* sharedInstance = nil;
     if (err) {
         LCPiPLog(@"audio session: %@", err.localizedDescription);
     }
-}
-
-- (UIImage *)lcSnapshotWindow:(UIWindow *)window {
-    if (!window || window.bounds.size.width < 1 || window.bounds.size.height < 1) return nil;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:window.bounds.size];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        [window.layer renderInContext:ctx.CGContext];
-    }];
 }
 
 - (UIView *)findViewNamed:(NSString *)className inView:(UIView *)view depth:(NSInteger)depth {
@@ -413,49 +332,20 @@ static PiPManager* sharedInstance = nil;
     [self configurePiPAudioSession];
 
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-    container.backgroundColor = UIColor.systemGray6Color;
+    container.backgroundColor = UIColor.blackColor;
     container.clipsToBounds = YES;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
 
-    // Keep the LiveContainer look as the backdrop, but take the shot with the window
-    // host and the dock hidden so window chrome / the bottom bar grabber is not baked in.
-    BOOL oldHidden = host.hidden;
-    host.hidden = YES;
-    UIView *dockView = nil;
-    @try {
-        Class dockClass = NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager");
-        if (!dockClass) dockClass = NSClassFromString(@"MultitaskDockManager");
-        id dock = [dockClass performSelector:@selector(shared)];
-        id dockHost = [dock valueForKey:@"hostingController"];
-        dockView = [dockHost valueForKey:@"view"];
-    } @catch (__unused NSException *exception) {
-        dockView = nil;
-    }
-    BOOL dockWasHidden = dockView.hidden;
-    dockView.hidden = YES;
-    if (dockView) {
-        [dockView.superview layoutIfNeeded];
-    }
-    UIImage *background = [self lcSnapshotWindow:window];
-    dockView.hidden = dockWasHidden;
-    host.hidden = oldHidden;
-    if (background) {
-        UIImageView *backgroundView = [[UIImageView alloc] initWithFrame:container.bounds];
-        backgroundView.contentMode = UIViewContentModeScaleAspectFit;
-        backgroundView.image = background;
-        [container addSubview:backgroundView];
-        self.autoPiPBackgroundView = backgroundView;
-    }
-
+    // 容器只放客 App 内容，背景纯色。不拍整窗背景图：那会把宿主列表/胶囊漏进 PiP。
     self.autoContainer = container;
     self.autoItems = [NSMutableArray array];
     self.pipVideoCallContentView = container;
     self.autoPiPWindow = window;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
-    videoCallVC.preferredContentSize = LCSquarePiPSize();
-    videoCallVC.view.backgroundColor = UIColor.systemGray6Color;
+    videoCallVC.preferredContentSize = LCPiPPreferredSize(size, [self squareExperimentEnabledForCurrentWindows]);
+    videoCallVC.view.backgroundColor = UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
     self.pipVideoCallViewController = videoCallVC;
@@ -464,13 +354,8 @@ static PiPManager* sharedInstance = nil;
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
     self.pipController.delegate = self;
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = NO;   // 禁止系统在进后台时自动起画中画，只允许手动开启
-    @try {
-        [self.pipController setValue:@1 forKey:@"controlsStyle"];
-    } @catch (__unused NSException *exception) {
-        LCPiPLog(@"claim: controlsStyle unavailable, ignored");
-    }
     [self.pipController addObserver:self forKeyPath:@"isPictureInPicturePossible" options:NSKeyValueObservingOptionNew context:&kAutoPiPPossibleContext];
-    [videoCallVC.view.layer addObserver:self forKeyPath:@"bounds" options:NSKeyValueObservingOptionNew context:&kAutoPiPBoundsContext];
+    [self observePiPBoundsOnce];
     [self applyAutoContainerScale];
 
     self.autoPipMode = YES;
@@ -496,17 +381,50 @@ static PiPManager* sharedInstance = nil;
     return windows;
 }
 
+- (BOOL)squareExperimentEnabledForCurrentWindows {
+    if (self.displayingVC && LCSquareExperimentEnabled(self.displayingVC.bundleId)) return YES;
+    for (DecoratedAppSceneViewController *decorated in [self decoratedWindowsInHost]) {
+        if (LCSquareExperimentEnabled(decorated.appSceneVC.bundleId)) return YES;
+    }
+    return NO;
+}
+
+// bounds KVO 只注册一次，auto / 单 App 共用一条处理；注销与注册配对。
+- (void)observePiPBoundsOnce {
+    if (self.pipBoundsObserving || !self.pipVideoCallViewController) return;
+    [self.pipVideoCallViewController.view.layer addObserver:self
+                                                 forKeyPath:@"bounds"
+                                                    options:NSKeyValueObservingOptionNew
+                                                    context:&kAutoPiPBoundsContext];
+    self.pipBoundsObserving = YES;
+}
+
+- (void)stopObservingPiPBounds {
+    if (!self.pipBoundsObserving || !self.pipVideoCallViewController) return;
+    @try {
+        [self.pipVideoCallViewController.view.layer removeObserver:self
+                                                         forKeyPath:@"bounds"
+                                                            context:&kAutoPiPBoundsContext];
+    } @catch (__unused NSException *exception) {
+    }
+    self.pipBoundsObserving = NO;
+}
+
+// 返回当前已挂总数（新挂 + 之前已挂）。已在容器里 = 成功，不是失败。
 - (NSInteger)attachLiveViews {
     UIView *host = [self autoHostView];
     if (!host || !self.autoContainer) return 0;
     if (!self.autoAttachedViews) self.autoAttachedViews = [NSMutableArray array];
     NSInteger moved = 0;
+    NSInteger already = 0;
     for (UIView *view in host.subviews) {
         DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
-        if (!decorated || view.hidden) continue;
+        if (!decorated) continue;
         AppSceneViewController *svc = decorated.appSceneVC;
         UIView *content = svc.contentView;
-        if (!content || content.superview == self.autoContainer) continue;
+        if (!content) continue;
+        if (content.superview == self.autoContainer) { already++; continue; }
+        if (view.hidden) continue;
         UIView *originalSuper = content.superview;
         if (!originalSuper) continue;
         // LC renders the guest scene through the content view's own transform /
@@ -520,7 +438,9 @@ static PiPManager* sharedInstance = nil;
         CGPoint originalPosition = content.layer.position;
         [self.autoAttachedViews addObject:@{@"view": content,
                                             @"super": originalSuper,
-                                            @"position": [NSValue valueWithCGPoint:originalPosition]}];
+                                            @"position": [NSValue valueWithCGPoint:originalPosition],
+                                            @"frame": [NSValue valueWithCGRect:content.frame],
+                                            @"bounds": [NSValue valueWithCGRect:content.bounds]}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
         [decorated minimizeWindowPiP];
@@ -531,9 +451,10 @@ static PiPManager* sharedInstance = nil;
     }
     NSInteger hidden = 0;
     for (UIView *v in host.subviews) if (v.hidden) hidden++;
-    LCPiPLog(@"live views attached: %ld (host subviews=%lu hidden=%ld autoContainer=%d)",
-             (long)moved, (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil);
-    return moved;
+    LCPiPLog(@"live views attached: %ld (moved=%ld already=%ld host subviews=%lu hidden=%ld autoContainer=%d)",
+             (long)(moved + already), (long)moved, (long)already,
+             (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil);
+    return moved + already;
 }
 
 - (void)detachLiveViews {
@@ -543,6 +464,8 @@ static PiPManager* sharedInstance = nil;
         NSValue *position = entry[@"position"];
         if (!content || !originalSuper) continue;
         [originalSuper addSubview:content];
+        NSValue *frame = entry[@"frame"];
+        if (frame) content.frame = frame.CGRectValue;
         if (position) content.layer.position = position.CGPointValue;
     }
     [self.autoAttachedViews removeAllObjects];
@@ -597,14 +520,8 @@ static PiPManager* sharedInstance = nil;
     CGRect bounds = pipView.bounds;
     CGSize content = container.bounds.size;
     if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
-    BOOL fullContent = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPFullContent"];
-    CGFloat scale = fullContent
-        ? MIN(bounds.size.width / content.width, bounds.size.height / content.height)
-        : MAX(bounds.size.width / content.width, bounds.size.height / content.height);
-    // 内容跟随窗口尺寸之外，再按系数整体放大（字更大，边缘多裁一点）
-    NSNumber *zoomNum = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPContentZoom"];
-    CGFloat zoom = zoomNum ? zoomNum.doubleValue : 1.0;
-    scale *= zoom;
+    // 定死完整不裁：等比 fit + 居中，窗口捏合时靠 bounds KVO 重算。
+    CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
@@ -634,7 +551,7 @@ static PiPManager* sharedInstance = nil;
             item.imageView.contentMode = UIViewContentModeScaleToFill;
             item.imageView.clipsToBounds = YES;
             item.imageView.backgroundColor = UIColor.clearColor;
-            [container addSubview:item.imageView];
+            // 镜像槽位不再进 PiP 容器：容器只放 live view，避免空槽位与内容叠层漏图。
             LCPiPLog(@"slot %@ frame=%@ content=%@", decorated.title,
                      NSStringFromCGRect(item.imageView.frame), NSStringFromCGRect(container.bounds));
             UIImage *cached = self.autoFrameCache[@(decorated.appSceneVC.pid)];
@@ -803,34 +720,11 @@ static PiPManager* sharedInstance = nil;
     }];
 }
 
-- (void)layoutAttachedLiveViews {
-    UIView *host = [self autoHostView];
-    if (!host || !self.autoContainer) return;
-    for (NSDictionary *entry in self.autoAttachedViews) {
-        UIView *content = entry[@"view"];
-        UIView *originalSuper = entry[@"super"];
-        if (!content || !originalSuper) continue;
-        CGRect rect = [originalSuper convertRect:originalSuper.bounds toView:host];
-        if (rect.size.width < 1 || rect.size.height < 1) continue;
-        CGPoint anchor = content.layer.anchorPoint;
-        content.layer.position = CGPointMake(CGRectGetMinX(rect) + rect.size.width * anchor.x,
-                                             CGRectGetMinY(rect) + rect.size.height * anchor.y);
-    }
-}
-
 - (void)captureAutoPiPFrames {
-    // Frames are pushed by each guest process; this tick keeps the layout slots in
-    // sync, re-asks quiet streams, and collects guest-side window diagnostics.
+    // tick 只做存活探针：不再重摆 live view、不再同步镜像槽位，
+    // 缩放唯一事实源是 bounds KVO -> applyAutoContainerScale。
     if (!self.autoPipMode) return;
-    [self syncAutoPiPItems];
-    if (self.autoLiveViews) [self layoutAttachedLiveViews];
-    [self pollMirrorFiles];
     CFTimeInterval now = CACurrentMediaTime();
-    for (LCPiPWindowItem *item in self.autoItems) {
-        if (item.imageView.image) continue;
-        if (now - item.lastMirrorRequest < 2.0) continue;
-        [self startMirroringForItem:item];
-    }
     if (now - self.autoLastProbe > 2.0) {
         self.autoLastProbe = now;
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -880,6 +774,10 @@ static PiPManager* sharedInstance = nil;
         [self startAutoFramePipeline];
     }
     [self syncAutoPiPItems];
+    if (self.autoContainer) {
+        self.pipVideoCallViewController.preferredContentSize =
+            LCPiPPreferredSize(self.autoContainer.bounds.size, [self squareExperimentEnabledForCurrentWindows]);
+    }
     [self configurePiPAudioSession];
     self.autoLastError = nil;
     self.autoStartAttemptTime = CACurrentMediaTime();
@@ -905,7 +803,7 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startAutoPiP {
-    LCPiPLog(@"startAutoPiP called from: %@", [[NSThread callStackSymbols] componentsJoinedByString:@" <- "]);
+    LCPiPLog(@"startAutoPiP called (manual)");
     CFTimeInterval requestNow = CACurrentMediaTime();
     if (requestNow - self.autoLastStartRequest < 1.0) return;
     self.autoLastStartRequest = requestNow;
@@ -960,7 +858,7 @@ static PiPManager* sharedInstance = nil;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self.displayingVC = vc;
         self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        self.pipVideoCallViewController.preferredContentSize = LCSquarePiPSize();
+        self.pipVideoCallViewController.preferredContentSize = LCPiPPreferredSize(vc.view.bounds.size, LCSquareExperimentEnabled(vc.bundleId));
         if(vc.usesHostingControllerAPI) {
             self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
             self.pipVideoCallContentView.layer.anchorPoint = CGPointMake(0, 0);
@@ -973,7 +871,6 @@ static PiPManager* sharedInstance = nil;
         self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:contentSource];
         self.pipController.canStartPictureInPictureAutomaticallyFromInline = NO;   // 禁止系统在进后台时自动起画中画，只允许手动开启
         self.pipController.delegate = self;
-        [self.pipController setValue:@1 forKey:@"controlsStyle"];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self.pipController startPictureInPicture];
         });
@@ -1013,8 +910,6 @@ static PiPManager* sharedInstance = nil;
     [self.autoItems removeAllObjects];
     self.autoLoggedFirstFrame = NO;
     self.autoItems = nil;
-    [self.autoPiPBackgroundView removeFromSuperview];
-    self.autoPiPBackgroundView = nil;
     [self.autoContainer removeFromSuperview];
     self.autoContainer = nil;
     self.autoPiPWindow = nil;
@@ -1029,12 +924,7 @@ static PiPManager* sharedInstance = nil;
         } @catch (__unused NSException *exception) {
         }
     }
-    if (self.pipVideoCallViewController) {
-        @try {
-            [self.pipVideoCallViewController.view.layer removeObserver:self forKeyPath:@"bounds" context:&kAutoPiPBoundsContext];
-        } @catch (__unused NSException *exception) {
-        }
-    }
+    [self stopObservingPiPBounds];
     if (!self.displayingVC) {
         self.pipVideoCallContentView = nil;
         self.pipVideoCallViewController = nil;
@@ -1078,11 +968,9 @@ static PiPManager* sharedInstance = nil;
         self.displayingVC.contentView.frame = CGRectMake(0, 0, self.displayingVC.view.bounds.size.width, self.displayingVC.view.bounds.size.height);
     }
     [self.pipVideoCallViewController.view addSubview:self.pipVideoCallContentView];
-    [self.pipVideoCallViewController.view.layer addObserver:self
-                                forKeyPath:@"bounds"
-                                   options:NSKeyValueObservingOptionNew
-                                   context:NULL];
-    self.pipVideoCallViewController.preferredContentSize = LCSquarePiPSize();
+    [self observePiPBoundsOnce];
+    self.pipVideoCallViewController.preferredContentSize =
+        LCPiPPreferredSize(self.displayingVC.view.bounds.size, LCSquareExperimentEnabled(self.displayingVC.bundleId));
     self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
     if (self.pipVideoCallContentView) self.pipVideoCallContentView.backgroundColor = UIColor.blackColor;
     [self.displayingVC setBackgroundNotificationEnabled:false];
@@ -1094,8 +982,8 @@ static PiPManager* sharedInstance = nil;
         self.autoPendingStart = NO;
         self.autoTransitionStarted = NO;
         if (self.autoLiveViews) {
-            NSInteger moved = [self attachLiveViews];
-            if (moved == 0) {
+            NSInteger attached = [self attachLiveViews];
+            if (attached == 0) {
                 __weak typeof(self) ws = self;
                 NSArray *delays = @[@0.45, @1.2];
                 for (NSNumber *d in delays) {
@@ -1113,12 +1001,8 @@ static PiPManager* sharedInstance = nil;
         // 恢复 AutoPiP v10 删掉的镜像标志写入：guest 侧 LivePlugIn 靠它全速推流，
         // AutoClick 的画中画保活也靠它识别镜像态。不写则 LCMirrorActive 恒 NO。
         [self broadcastMirrorActive:YES];
-        self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
-        if (self.autoContainer) self.autoContainer.backgroundColor = UIColor.blackColor;
         CGSize pipBounds = self.pipVideoCallViewController.view.bounds.size;
-        CGSize want = LCSquarePiPSize();
-        [self dumpPiPPrivateAPI];
-        [self attemptEnlargePiPWindow:@"auto"];
+        CGSize want = self.pipVideoCallViewController.preferredContentSize;
         LCPiPLog(@"PiP did start (auto), windows=%lu want=%.0fx%.0f got=%.0fx%.0f screen=%.0fx%.0f",
                  (unsigned long)self.autoItems.count, want.width, want.height,
                  pipBounds.width, pipBounds.height,
@@ -1141,6 +1025,7 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     self.autoPendingStart = NO;
+    [self stopObservingPiPBounds];
     [self.displayingVC.view insertSubview:self.displayingVC.contentView atIndex:0];
     [self.displayingVC setBackgroundNotificationEnabled:true];
     // resize if needed (eg orientation differs)
@@ -1171,27 +1056,26 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     if (context == &kAutoPiPBoundsContext) {
-        [self applyAutoContainerScale];
-        return;
-    }
-    CGRect rect = [change[@"new"] CGRectValue];
-    CGSize content = self.displayingVC.contentView.bounds.size;
-    if (content.width < 2 || content.height < 2) return;
-    BOOL fullContent = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPFullContent"];
-    CGFloat scale = fullContent
-        ? MIN(rect.size.width / content.width, rect.size.height / content.height)
-        : MAX(rect.size.width / content.width, rect.size.height / content.height);
-    NSNumber *zoomNum = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPContentZoom"];
-    CGFloat zoom = zoomNum ? zoomNum.doubleValue : 1.0;
-    scale *= zoom;
-    if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
-    self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
-    if (self.displayingVC.usesHostingControllerAPI) {
-        // anchorPoint 是 (0,0)，用 position 把内容摆到居中
+        if (self.autoPipMode) {
+            [self applyAutoContainerScale];
+            return;
+        }
+        // 单 App 路：同一定死完整不裁的等比 fit + 居中。
+        CGRect rect = [change[@"new"] CGRectValue];
+        CGSize content = self.displayingVC.contentView.bounds.size;
+        if (content.width < 2 || content.height < 2 || rect.size.width < 2 || rect.size.height < 2) return;
+        CGFloat scale = MIN(rect.size.width / content.width, rect.size.height / content.height);
+        if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
+        self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
         CGFloat dx = (rect.size.width - content.width * scale) * 0.5;
         CGFloat dy = (rect.size.height - content.height * scale) * 0.5;
-        self.pipVideoCallContentView.layer.position = CGPointMake(dx, dy);
+        CGPoint anchor = self.pipVideoCallContentView.layer.anchorPoint;
+        self.pipVideoCallContentView.layer.position =
+            CGPointMake(dx + content.width * scale * anchor.x,
+                        dy + content.height * scale * anchor.y);
+        return;
     }
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller setPlaying:(BOOL)playing {}
