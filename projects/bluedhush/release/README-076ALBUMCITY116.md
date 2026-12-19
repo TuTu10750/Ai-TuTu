@@ -185,3 +185,33 @@ make -j1 package DEBUG=0 MODULESFLAGS= ARCHS=arm64
 - fold 会临时关注目标再取关（原版行为）；请保留 fold 开关开启以获得 0.00。
 - 结果卡地图为示意路网；「空降地图」打开系统 Maps。
 - 追踪只作用于当前打开的目标主页；不改变其他模块行为（来访页、访客链、虚拟定位面板保持原状）。
+
+---
+
+## 11. 最终结论（真机日志）
+
+2026-12-19 真机 `BHOverlay_13.log`，两次完整 fold 链路：
+
+```
+13:05:23 fold raw add code=200
+13:05:24 fold raw list code=200 len=10951 lat=31.241957 lng=121.447052
+13:05:24 fold raw del code=200
+13:05:24 fold hit exact 31.241957,121.447052
+13:05:25 locate sync server target
+13:05:25 flow solve ok=1 residual=0.0000 probes=0
+---
+13:06:40 fold raw add code=200
+13:06:41 fold raw list code=200 len=10984 lat=31.266971 lng=121.466084
+13:06:41 fold raw del code=200
+13:06:41 fold hit exact 31.266971,121.466084
+13:06:42 locate sync server target
+13:06:43 flow solve ok=1 residual=0.0000 probes=0
+```
+
+结论：
+
+1. fold 精确通道成功：add/list/del 全部 200，0 次距离探测，残余 `0.0000`，直接 0.00。
+2. 定位到此执行 `locate sync server target`，服务端位置同步到精确坐标。
+3. argo 通道作为未命中兜底，实测 `argo done residual=0.0100`；该值为服务端 10m 量化下限，属于预期行为。
+4. 图钉正立，「找到你了！」位于钉尖；坐标、残余、探测次数与结果卡一致。
+5. 最终交付版本 `076ALBUMCITY116`，通过真机验收。
