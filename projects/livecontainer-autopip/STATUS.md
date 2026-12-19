@@ -1,35 +1,53 @@
-# STATUS — LiveContainer AutoClick
+# STATUS — LiveContainer + AutoClick（PiP 强化版）
 
-更新时间：2026-12-07 21:23 (+08:00)
-分支：`autoclick2`（源码）
-基于：`2dd50e5`
-AutoClick 代码：`b668a0c`
-最新构建：run `48016115029` success
+更新时间：2026-12-19 19:47 (+08:00)
+分支：`autoclick2`（源码；main 只有文档）
+最新构建：run `50481782442` success
+SHA256：`a75d04c6551cbeb63da545524f17e5f6128398fc44d991829c89d7dddd18e27f`
+产物名：`livecontainer-autopip-sidestore-ipa` → `LiveContainer+SideStore-AutoClickDemo.ipa`（约 23.9 MB）
 
-## 最新产物
-- 名称：`livecontainer-autopip-sidestore-ipa`
-- 本地：`/var/minis/workspace/auto_pip/LiveContainer+SideStore-AutoClickDemo.ipa`
-- SHA256：`f21e710516fbcee8fb6e0616108c5be5eff20b6a95ad32d2967f27bef0fbfe53`
-- 大小：约 23.8 MB
+## 画中画（PiP）当前行为
+- **手动开启/结束**：只有点 dock 画中画图标（现为原生 Button）、PiP 左上 X、右上返回按钮才结束；回前台**不再自动结束**
+- 系统**禁止自动起 PiP**：`canStartPictureInPictureAutomaticallyFromInline = NO`
+- 窗口几何（实测）：
+  | 申请比例 | 系统实际窗口 |
+  |---|---|
+  | 1.55（横条） | 418×270 |
+  | 1.0（方形，默认） | 418×418（面积最大） |
+  | 0.46（内容比例） | 192×418 |
+  - 系统把高度封顶 ≈418（屏高 44%），宽度 = 高度 × 比例；可用范围是 418×418 的方框
+- 可调项（App Group 键）：
+  - `LCPiPFullContent`（开关）开=按内容比例不裁；关=方形大窗填满
+  - `LCPiPContentZoom`（滑杆 1.00~1.40，默认 1.0）内容整体放大倍数
+- 内容始终随窗口 bounds 变化重算（KVO），用户捏合放大后内容跟着变
 
-## 已实现
-- 单 App 总开关 + 查看日志
-- 手动启动悬浮球：40px 卡通脸、开/关/战徽章、眨眼/微笑/浮动
-- 节点画布：底部第 1 步向上延展、默认最小居中
-- 节点设置：别名、exact/contains、区域、文字中心/固定坐标/只等待、X/Y 取点、重试、order、成功/备用小卡片
-- 方案：命名/新建/切换/重命名/删除（二次确认）/循环次数
-- 引擎：跳过扫描所有节点、允许回退、2s 同节点冷却、防 self-next
-- 战斗模式：Enemy Skill / TURN / DAMAGES 入口，4s 轻量检测，结算/非战斗立即退出
-- 共享日志 `LCAutoClickSharedLog`
+## AutoClick 已实现
+- 三态球（真实图，base64 内嵌）：常态黑发 / 查找金发 / 战斗蓝发；气焰脉动 + 三束火焰 + 闪电 + 命中爆气
+- 手势：点=开关、长按=开画布、拖动=移动；互不误触
+- 节点画布：底部第 1 步向上、连线中点小节点可设「上一节点点完等几秒」
+- 节点设置：别名、完全/包含、区域、识别点/固定坐标/只等待/认颜色、X/Y 取点、顺序、等待、**重试(0=无限)**、成功/备用
+- 全局词：战斗 / 不点 / 必点（必点按列表顺序优先，点过冷却，严格匹配不长句命中）
+- 颜色识别：区域取色 → 找同色像素簇中心点击
+- 屏幕取色/取点：面板隐藏 → 截图 → 点画面采样
+- 性能：画面指纹跳过重复 OCR、自适应降频、后台无 PiP 暂停扫描
 
-## 已知问题
-1. 后台被杀：LiveProcess App Extension 普通后台无保活；建议开 PiP + 修复后台任务标识符。
-2. OCR 偶发漏识艺术字。
-3. 画布/方案 UI 待真机继续细调。
-4. `main` 只有文档，源码在 `autoclick2`。
+## 已知限制
+1. PiP 窗口尺寸由系统决定，无法超过 418×418 方框；「大窗」与「不裁切」不可兼得（用开关/滑杆取舍）
+2. 不开 PiP 时 guest 挂起后仍可能被系统回收；guest 侧不可用 beginBackgroundTask（会杀宿主）
+3. OCR 对极花哨艺术字仍可能漏；精确模式比 Fast 慢
+4. 设备上若存在旧版 AutoPiP 组件（日志 `autopip.log` 的 `background detected / start_pip`），会与当前逻辑冲突，需删除旧组件
 
 ## 禁止
-- 不搬宿主/跨进程点击
-- 不用 ReplayKit
-- 不用定时点击
-- 不用 UIControl sendActions 点 Unity
+- 不搬宿主/跨进程点击；不用 ReplayKit；不用定时点击；不用 UIControl sendActions 点 Unity
+
+## 构建历史（近期）
+| run | 内容 | 结果 |
+|---|---|---|
+| 50481782442 | 画中画放大滑杆（裁切可调） | success |
+| 50477249058 | 内容随窗口 + 1.15 放大 | success |
+| 50469933136 | 方形最大窗 418×418 + 黑底 | success |
+| 50467056799 | 完整显示/大窗 双模式开关 | success |
+| 50465778266 | dock 图标改 Button | success |
+| 50464474236 | 比例 1.55 半屏 + 长按尝试 | success |
+| 50462959572 | 严格内容比例 | success |
+| 50433655163 | PiP 尺寸 85% | success |
