@@ -1,4 +1,4 @@
-// BHSpyWatch.m — EXP130 你瞅啥？/瞅你咋滴！双面板 + 显示对方属性 + 身边列表相册
+// BHSpyWatch.m — EXP131 你瞅啥？/瞅你咋滴！双面板 + 显示对方属性 + 身边列表相册
 // Evidence: four-features-evidence.md + v13 preview. Field names unknown ->
 // runtime ivar dump probe (log first) + value-shape scan, never guessed keys
 // for attribute/album. Watch = panel shell + local list only (no monitoring).
@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY130"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v130 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY131"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v131 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -305,10 +305,12 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
         CGFloat spyRows=MIN((NSInteger)3,(NSInteger)SWSpyRows().count);
         CGFloat watchRows=MIN((NSInteger)3,(NSInteger)SWWatchList().count);
         CGFloat spyTableH=spyRows?spyRows*38:56, watchTableH=watchRows?watchRows*38:56;
-        CGFloat spyH=158+spyTableH+72, watchH=158+watchTableH+72;
+        CGFloat spyH=116+spyTableH+72, watchH=116+watchTableH+72; // EXP131 switch in title row, no dup row
         CGFloat top=MAX(60,(f.size.height-spyH-watchH-12)/2);
-        UIView *spy=[self card:CGRectMake(x,top,cardW,spyH) title:@"你瞅啥？" badge:@""];
-        UIView *watch=[self card:CGRectMake(x,top+spyH+12,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"];
+        UIView *spy=[self card:CGRectMake(x,top,cardW,spyH) title:@"你瞅啥？" badge:@""
+                        switchOn:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
+        UIView *watch=[self card:CGRectMake(x,top+spyH+12,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"
+                        switchOn:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
         // spy controls
         _spyBadge=(UILabel*)[spy viewWithTag:900];
         UILabel *sub=SWLabel(@"高频访问你的人进名单 · 次数降序",11,NO,[UIColor secondaryLabelColor]);
@@ -316,9 +318,8 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
         [self settingRow:spy y:70 text:@"统计窗口" field:&_winField val:SWI(@"BHSpyWinVal",30)
                     unitBtn:&_winUnitBtn unit:SWI(@"BHSpyWinUnit",2) unitSel:@selector(winUnitTap)
                     tail:@"内访问 ≥" field2:&_thrField val2:SWI(@"BHSpyThreshold",3) tail2:@"次才算"];
-        [self switchRow:spy y:116 text:@"你瞅啥" on:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
-        _spyTable=[self table:CGRectMake(8,158,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:170 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
-        UIButton *clear=[self bottomBtn:CGRectMake(16,158+spyTableH+10,cardW-32,46) title:@"一键清空" sel:@selector(clearSpy)];
+        _spyTable=[self table:CGRectMake(8,116,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:128 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
+        UIButton *clear=[self bottomBtn:CGRectMake(16,116+spyTableH+10,cardW-32,46) title:@"一键清空" sel:@selector(clearSpy)];
         [spy addSubview:clear];
         // watch controls
         UILabel *wsub=SWLabel(@"名单本地增删 · 定时访问未接入",11,NO,[UIColor secondaryLabelColor]);
@@ -326,9 +327,8 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
         [self settingRow:watch y:70 text:@"访问间隔" field:&_gapField val:SWI(@"BHWatchGapVal",30)
                     unitBtn:&_gapUnitBtn unit:SWI(@"BHWatchGapUnit",0) unitSel:@selector(gapUnitTap)
                     tail:@"（占位）" field2:NULL val2:0 tail2:nil];
-        [self switchRow:watch y:116 text:@"瞅你咋滴" on:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
-        _watchTable=[self table:CGRectMake(8,158,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:170 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
-        UIButton *add=[self bottomBtn:CGRectMake(16,158+watchTableH+10,cardW-32,46) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
+        _watchTable=[self table:CGRectMake(8,116,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:128 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
+        UIButton *add=[self bottomBtn:CGRectMake(16,116+watchTableH+10,cardW-32,46) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
         [watch addSubview:add];
         [self enter:spy delay:0]; [self enter:watch delay:.09];
         [self refreshBadge];
@@ -339,7 +339,7 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     UILabel *l=SWLabel(t,11,NO,[UIColor secondaryLabelColor]);
     l.textAlignment=NSTextAlignmentCenter; l.frame=CGRectMake(16,y,w-32,22); return l;
 }
-- (UIView*)card:(CGRect)fr title:(NSString*)title badge:(NSString*)badge{
+- (UIView*)card:(CGRect)fr title:(NSString*)title badge:(NSString*)badge switchOn:(BOOL)on sel:(SEL)sel{
     // EXP129 same structure as virtual panel: clear card, glass subview
     // (frame=bounds, autoresizing), fringe on card, water on top.
     UIView *card=[[UIView alloc] initWithFrame:fr];
@@ -361,7 +361,16 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     SWLog([NSString stringWithFormat:@"panel card glass=%@",gm?:@"none"]);
     UILabel *t=SWLabel(title,18,YES,nil); // EXP130 virtual title 18 Bold @16,14 h28
     t.font=[UIFont systemFontOfSize:18 weight:UIFontWeightBold];
-    t.frame=CGRectMake(16,14,160,28); BHVLocApplyTextShadow(t); [card addSubview:t];
+    CGFloat tw=[title sizeWithAttributes:@{NSFontAttributeName:t.font}].width+4;
+    t.frame=CGRectMake(16,14,tw,28); BHVLocApplyTextShadow(t); [card addSubview:t];
+    // EXP131 switch right of title (dad), no duplicate name row below
+    __weak typeof(self) ws=self;
+    UIControl *tsw=BHVLocMakeGlassSwitch(on,^(BOOL v){
+        UISwitch *fake=[[UISwitch alloc] init]; fake.on=v;
+        ((void(*)(id,SEL,id))objc_msgSend)(ws,sel,fake);
+    },^{ UIView *w=[card viewWithTag:13001];
+         if(w) BHVLocWaterRipple(w,CGPointMake(16+tw+8+27,28),4); });
+    tsw.frame=CGRectMake(16+tw+8,12,54,32); [card addSubview:tsw];
     UILabel *b=SWLabel(badge,11,YES,[UIColor secondaryLabelColor]);
     b.tag=900; b.textAlignment=NSTextAlignmentRight;
     b.frame=CGRectMake(fr.size.width-16-34-104,19,100,18); BHVLocApplyTextShadow(b); [card addSubview:b];
@@ -659,21 +668,50 @@ static void SWShowMenu(NSString *uid,NSString *name,NSString *avatar,CGPoint anc
 }
 @end
 @interface SWLongPress : UILongPressGestureRecognizer
-@property(nonatomic,copy)NSString *uid,*swName,*avatar;
+@property(nonatomic,copy)NSString *uid,*swName,*avatar,*src;
+@property(nonatomic,assign)CGRect zone; // touch must start inside (view coords); zero = anywhere
 @end
 @implementation SWLongPress @end
-static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString *avatar){
-    if(!view||!uid.length) return;
+// EXP131: log had zero longpress lines - gesture on avatar image view was
+// swallowed (host cell/table gestures) and attach/handler had no entry log.
+// Fix: attach to cell contentView / header view, simultaneous delegate,
+// zone-gated to avatar area, entry logs at attach + handler.
+@interface SWGestureHelper : NSObject <UIGestureRecognizerDelegate> @end
+@implementation SWGestureHelper
++ (instancetype)shared{ static SWGestureHelper *h=nil; static dispatch_once_t o;
+    dispatch_once(&o,^{ h=[[SWGestureHelper alloc] init]; }); return h; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)o{ return YES; }
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)g{
+    if([g isKindOfClass:[SWLongPress class]]){
+        SWLongPress *lp=(SWLongPress*)g;
+        if(!CGRectIsEmpty(lp.zone)){
+            CGPoint p=[g locationInView:g.view];
+            if(!CGRectContainsPoint(lp.zone,p)) return NO;
+        }
+    }
+    return YES;
+}
+@end
+static void SWAttachLongPressZone(UIView *view,NSString *uid,NSString *name,NSString *avatar,CGRect zone,NSString *src){
+    if(!view||!uid.length){ static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"longpress attach skip src=%@ uid=%d view=%d",src,uid.length>0,view!=nil]); return; }
     for(UIGestureRecognizer *g in view.gestureRecognizers)
         if([g isKindOfClass:[SWLongPress class]]){
-            SWLongPress *lp=(SWLongPress*)g; lp.uid=uid; lp.swName=name; lp.avatar=avatar; return; }
+            SWLongPress *lp=(SWLongPress*)g; lp.uid=uid; lp.swName=name; lp.avatar=avatar; lp.zone=zone; lp.src=src; return; }
     SWLongPress *lp=[[SWLongPress alloc] initWithTarget:[BHSpyPanel class] action:@selector(swLongPress:)];
-    lp.minimumPressDuration=.48; lp.uid=uid; lp.swName=name; lp.avatar=avatar;
+    lp.minimumPressDuration=.45; lp.allowableMovement=24;
+    lp.cancelsTouchesInView=NO; lp.delaysTouchesBegan=NO; lp.delaysTouchesEnded=NO;
+    lp.delegate=[SWGestureHelper shared];
+    lp.uid=uid; lp.swName=name; lp.avatar=avatar; lp.zone=zone; lp.src=src;
     view.userInteractionEnabled=YES;
     [view addGestureRecognizer:lp];
+    static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"longpress attached src=%@ view=%@",src,NSStringFromClass([view class])]);
+}
+static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString *avatar){
+    SWAttachLongPressZone(view,uid,name,avatar,CGRectZero,@"avatar");
 }
 @implementation BHSpyPanel (LongPress)
 + (void)swLongPress:(SWLongPress*)lp{
+    SWLog([NSString stringWithFormat:@"entry longpress src=%@ state=%ld",lp.src?:@"?",(long)lp.state]);
     if(lp.state!=UIGestureRecognizerStateBegan) return;
     UIWindow *kw=SWWindow();
     CGPoint p=[lp locationInView:kw];
@@ -706,7 +744,9 @@ static void SWReloadNearby(void){
         if([v isKindOfClass:[UITableView class]]) [(UITableView*)v reloadData];
         [stack addObjectsFromArray:v.subviews]; }
 }
-static void SWFetchAlbum(long long uid){
+static void SWFetchAlbumPage(long long uid,int page);
+static void SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
+static void SWFetchAlbumPage(long long uid,int page){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)) return;
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
@@ -715,14 +755,14 @@ static void SWFetchAlbum(long long uid){
     if(gAlbumInflight>=3){ // EXP130: queue instead of dropping the user forever
         static NSMutableDictionary *retry=nil; if(!retry) retry=[NSMutableDictionary dictionary];
         int rc=[retry[@(uid)] intValue]; if(rc>=6) return; retry[@(uid)]=@(rc+1);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SWFetchAlbum(uid); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SWFetchAlbumPage(uid,page); });
         return; }
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
         static int n=0; if(n++<3) SWLog(@"album fetch no manager/selector"); return; }
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
-    SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx inflight=%ld",(uid&0xffff),(long)gAlbumInflight]);
+    SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx page=%d inflight=%ld",(uid&0xffff),page,(long)gAlbumInflight]);
     void (^ok)(id)=^(id resp){
         dispatch_async(dispatch_get_main_queue(),^{
             gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
@@ -738,6 +778,7 @@ static void SWFetchAlbum(long long uid){
             for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
             SWLog([NSString stringWithFormat:@"album fetch urls=%lu",(unsigned long)uniq.count]);
             if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWReloadNearby(); }
+            else if(page==1){ SWLog(@"album fetch empty page1 retry page0"); SWFetchAlbumPage(uid,0); }
             else [gAlbumEmpty addObject:@(uid)];
         });
     };
@@ -748,7 +789,7 @@ static void SWFetchAlbum(long long uid){
         });
     };
     @try{
-        ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,1,[NSString stringWithFormat:@"%lld",uid],ok,fail);
+        ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,page,[NSString stringWithFormat:@"%lld",uid],ok,fail);
     }@catch(NSException *e){
         gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
         SWLog([NSString stringWithFormat:@"album fetch exception %@",e.name]);
@@ -816,18 +857,37 @@ static void SWDecorateCell(UIView *cell,id user){
         if([v isKindOfClass:[UILabel class]]) [labels addObject:v];
         [stack addObjectsFromArray:v.subviews];
     }
+    UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+    if(uid) SWAttachLongPressZone(content,uidStr,SWNameOf(user),SWAvatarOf(user),
+                                  CGRectMake(0,0,96,MAX(80,cell.bounds.size.height)),@"cell");
     if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
     // EXP130 reuse cleanup first: chip/strip live in contentView, dynamic pill restored
-    UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
     for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801||v.tag==12901) [v removeFromSuperview];
     for(UIView *v in [content.subviews copy]) if(v.tag==12701||v.tag==12901) [v removeFromSuperview];
     objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [cell layoutIfNeeded]; // anchor only after host layout settles
     // EXP129 dynamic-count pill covers attr chip: hide it while attr on
     for(UILabel *l in labels){
+        UIView *pill=l.superview?:l;
         if(l.text&&[l.text containsString:@"条动态"]){
-            UIView *pill=l.superview?:l;
             pill.hidden=BHSwitchEnabled(BHKeyShowAttr);
+            continue;
+        }
+        // EXP131 emoji pill (e.g. 😮 in tag row) removed per dad
+        BOOL isEmoji=NO;
+        if(l.text.length&&l.text.length<=4){
+            for(NSUInteger i=0;i<l.text.length;i++){
+                unichar c=[l.text characterAtIndex:i];
+                if(c>=0xD800||(c>=0x2600&&c<=0x27BF)||c==0xFE0F){ isEmoji=YES; break; }
+            }
+        }
+        if(isEmoji){
+            if(!pill.hidden){ static int en=0; if(en++<5) SWLog(@"emoji pill hidden"); }
+            pill.hidden=YES;
+            objc_setAssociatedObject(pill,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else if(objc_getAssociatedObject(pill,@"swEmojiHidden")){
+            pill.hidden=NO; // reused pill now holds real text
+            objc_setAssociatedObject(pill,@"swEmojiHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
     if(BHSwitchEnabled(BHKeyShowAttr)){
@@ -920,10 +980,34 @@ static void sw_headerLayout(id self,SEL _cmd){
             if([v isKindOfClass:[UILabel class]]&&((UILabel*)v).text.length&&((UILabel*)v).font.pointSize>best){
                 best=((UILabel*)v).font.pointSize; name=((UILabel*)v).text; }
             [stack addObjectsFromArray:v.subviews]; }
-        // uid: match profile cache by name
+        // uid: match profile cache by name, else scan header/VC ivars for user model
         NSString *uid=nil;
         for(NSNumber *k in gProfile) if([gProfile[k][@"name"] isEqualToString:name]){ uid=[k stringValue]; break; }
-        if(uid) SWAttachLongPress(avatar,uid,name,@"");
+        if(!uid){
+            NSMutableArray *objs=[NSMutableArray arrayWithObject:self];
+            UIViewController *vc=nil;
+            for(UIResponder *r=[(UIView*)self nextResponder]; r; r=[r nextResponder])
+                if([r isKindOfClass:[UIViewController class]]){ vc=(UIViewController*)r; break; }
+            if(vc) [objs addObject:vc];
+            for(id o in objs){
+                NSDictionary *iv=SWIvars(o);
+                for(NSString *k in iv){
+                    id v=iv[k];
+                    if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]||[v isKindOfClass:[NSArray class]]) continue;
+                    long long u=SWUid(v);
+                    if(u>10000){ uid=[NSString stringWithFormat:@"%lld",u];
+                        if(!name.length) name=SWNameOf(v);
+                        static int un=0; if(un++<5) SWLog([NSString stringWithFormat:@"home uid via ivar %@.%@",NSStringFromClass([o class]),k]);
+                        break; }
+                }
+                if(uid) break;
+            }
+        }
+        if(uid){
+            CGRect az=[avatar convertRect:avatar.bounds toView:(UIView*)self];
+            SWAttachLongPressZone((UIView*)self,uid,name,@"",CGRectInset(az,-12,-12),@"home");
+            SWAttachLongPress(avatar,uid,name,@"");
+        } else { static int nn=0; if(nn++<5) SWLog(@"home longpress no uid"); }
     }@catch(NSException *e){}
 }
 
@@ -979,7 +1063,8 @@ static void SWSwitchWatch(void){ // attr/album toggle -> reload visible list now
     if(a==lastAttr&&b==lastAlbum) return;
     lastAttr=a; lastAlbum=b;
     SWLog([NSString stringWithFormat:@"switch changed attr=%d album=%d reload",a,b]);
-    UIViewController *top=SWTopVC(); if(!top) return;
+    if(b){ [gAlbumEmpty removeAllObjects]; } // EXP131 re-open retries fetch, no stale empty
+    UIViewController *top=gNearbyVC?:SWTopVC(); if(!top) return;
     NSMutableArray *stack=[NSMutableArray arrayWithObject:top.view];
     while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
         if([v isKindOfClass:[UITableView class]]) [(UITableView*)v reloadData];
