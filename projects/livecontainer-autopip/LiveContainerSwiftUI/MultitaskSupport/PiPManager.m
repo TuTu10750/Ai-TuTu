@@ -38,9 +38,11 @@ static CGSize LCSquarePiPSize(void) {
     UIWindow *w = [UIApplication sharedApplication].keyWindow;
     CGSize s = w.bounds.size;
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
-    CGFloat wd = MIN(s.width, s.height) * 0.95;
-    wd = MAX(260.0, MIN(wd, 620.0));
-    CGFloat ht = wd / 1.55;
+    // 窗口比例跟内容一致（竖屏），这样内容能完整铺满、不裁切也不留黑边
+    CGFloat wd = s.width * 0.55;
+    wd = MAX(180.0, MIN(wd, 330.0));
+    CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例，通常 ~2.1
+    CGFloat ht = MIN(wd * aspect, s.height * 0.62);
     return CGSizeMake(wd, ht);
 }
 
@@ -517,8 +519,8 @@ static PiPManager* sharedInstance = nil;
     CGRect bounds = pipView.bounds;
     CGSize content = container.bounds.size;
     if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
-    // 填满窗口：取较大的缩放比，超出部分裁掉（不再留黑边）
-    CGFloat scale = MAX(bounds.size.width / content.width, bounds.size.height / content.height);
+    // 窗口比例已与内容一致：用「适应」即可铺满，且不会裁切
+    CGFloat scale = MIN(bounds.size.width / content.width, bounds.size.height / content.height);
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
@@ -1079,8 +1081,8 @@ static PiPManager* sharedInstance = nil;
     CGRect rect = [change[@"new"] CGRectValue];
     CGSize content = self.displayingVC.contentView.bounds.size;
     if (content.width < 2 || content.height < 2) return;
-    // 等比缩放「填满」窗口（超出裁掉），保证画面铺满不黑边
-    CGFloat scale = MAX(rect.size.width / content.width, rect.size.height / content.height);
+    // 窗口比例已与内容一致：适应即铺满，不裁切
+    CGFloat scale = MIN(rect.size.width / content.width, rect.size.height / content.height);
     if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
     self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
     if (self.displayingVC.usesHostingControllerAPI) {
