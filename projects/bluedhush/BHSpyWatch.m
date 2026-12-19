@@ -1,4 +1,4 @@
-// BHSpyWatch.m — EXP129 你瞅啥？/瞅你咋滴！双面板 + 显示对方属性 + 身边列表相册
+// BHSpyWatch.m — EXP130 你瞅啥？/瞅你咋滴！双面板 + 显示对方属性 + 身边列表相册
 // Evidence: four-features-evidence.md + v13 preview. Field names unknown ->
 // runtime ivar dump probe (log first) + value-shape scan, never guessed keys
 // for attribute/album. Watch = panel shell + local list only (no monitoring).
@@ -11,8 +11,8 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY129"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v129 %@ tag=%@",w,SWTAG); }
+#define SWTAG @"076ALBUMCITY130"
+static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v130 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -289,12 +289,6 @@ static void SWOpenProfile(NSString *uid,NSString *name){
 @property(nonatomic,strong)UIButton *winUnitBtn,*gapUnitBtn;
 @end
 static BHSpyPanel *gPanel=nil;
-static UISwitch *SWSwitch(BOOL on,id target,SEL sel){
-    UISwitch *s=[[UISwitch alloc] init]; s.on=on; s.onTintColor=[UIColor colorWithRed:1 green:.84 blue:0 alpha:1];
-    s.transform=CGAffineTransformMakeScale(.82,.82);
-    [s addTarget:target action:sel forControlEvents:UIControlEventValueChanged];
-    return s;
-}
 static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     UILabel *l=[[UILabel alloc] init]; l.text=t;
     l.font=bold?[UIFont systemFontOfSize:size weight:UIFontWeightHeavy]:[UIFont systemFontOfSize:size];
@@ -306,37 +300,37 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
         self.backgroundColor=[UIColor clearColor]; // EXP129 dim alpha0 like virtual panel
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bgTap:)];
         [self addGestureRecognizer:tap];
-        CGFloat W=f.size.width, cardW=MIN(340,W-24), x=(W-cardW)/2;
-        // EXP129 compact + vertically centered as a pair
+        CGFloat W=f.size.width, cardW=332; if(cardW>W-32) cardW=W-32; // EXP130 = virtual cardW
+        CGFloat x=(W-cardW)/2;
         CGFloat spyRows=MIN((NSInteger)3,(NSInteger)SWSpyRows().count);
         CGFloat watchRows=MIN((NSInteger)3,(NSInteger)SWWatchList().count);
-        CGFloat spyTableH=spyRows?spyRows*30:20, watchTableH=watchRows?watchRows*30:20;
-        CGFloat spyH=108+spyTableH+38, watchH=108+watchTableH+38;
-        CGFloat top=MAX(70,(f.size.height-spyH-watchH-10)/2);
+        CGFloat spyTableH=spyRows?spyRows*38:56, watchTableH=watchRows?watchRows*38:56;
+        CGFloat spyH=158+spyTableH+72, watchH=158+watchTableH+72;
+        CGFloat top=MAX(60,(f.size.height-spyH-watchH-12)/2);
         UIView *spy=[self card:CGRectMake(x,top,cardW,spyH) title:@"你瞅啥？" badge:@""];
-        UIView *watch=[self card:CGRectMake(x,top+spyH+10,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"];
+        UIView *watch=[self card:CGRectMake(x,top+spyH+12,cardW,watchH) title:@"瞅你咋滴！" badge:@"未接入"];
         // spy controls
         _spyBadge=(UILabel*)[spy viewWithTag:900];
         UILabel *sub=SWLabel(@"高频访问你的人进名单 · 次数降序",11,NO,[UIColor secondaryLabelColor]);
-        sub.frame=CGRectMake(16,34,cardW-32,15); [spy addSubview:sub];
-        [self settingRow:spy y:52 text:@"统计窗口" field:&_winField val:SWI(@"BHSpyWinVal",30)
+        sub.frame=CGRectMake(16,46,cardW-32,16); [spy addSubview:sub];
+        [self settingRow:spy y:70 text:@"统计窗口" field:&_winField val:SWI(@"BHSpyWinVal",30)
                     unitBtn:&_winUnitBtn unit:SWI(@"BHSpyWinUnit",2) unitSel:@selector(winUnitTap)
                     tail:@"内访问 ≥" field2:&_thrField val2:SWI(@"BHSpyThreshold",3) tail2:@"次才算"];
-        [self switchRow:spy y:80 text:@"你瞅啥" on:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
-        _spyTable=[self table:CGRectMake(8,108,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:108 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
-        UIButton *clear=[self bottomBtn:CGRectMake(16,108+spyTableH+6,cardW-32,30) title:@"一键清空" sel:@selector(clearSpy)];
+        [self switchRow:spy y:116 text:@"你瞅啥" on:BHSwitchEnabled(BHKeySpyDetect) sel:@selector(spySwitch:)];
+        _spyTable=[self table:CGRectMake(8,158,cardW-16,spyTableH)]; if(!spyRows)[spy addSubview:[self emptyLabel:170 width:cardW text:@"暂无可疑名单"]]; [spy addSubview:_spyTable];
+        UIButton *clear=[self bottomBtn:CGRectMake(16,158+spyTableH+10,cardW-32,46) title:@"一键清空" sel:@selector(clearSpy)];
         [spy addSubview:clear];
         // watch controls
         UILabel *wsub=SWLabel(@"名单本地增删 · 定时访问未接入",11,NO,[UIColor secondaryLabelColor]);
-        wsub.frame=CGRectMake(16,34,cardW-32,15); [watch addSubview:wsub];
-        [self settingRow:watch y:52 text:@"访问间隔" field:&_gapField val:SWI(@"BHWatchGapVal",30)
+        wsub.frame=CGRectMake(16,46,cardW-32,16); [watch addSubview:wsub];
+        [self settingRow:watch y:70 text:@"访问间隔" field:&_gapField val:SWI(@"BHWatchGapVal",30)
                     unitBtn:&_gapUnitBtn unit:SWI(@"BHWatchGapUnit",0) unitSel:@selector(gapUnitTap)
                     tail:@"（占位）" field2:NULL val2:0 tail2:nil];
-        [self switchRow:watch y:80 text:@"瞅你咋滴" on:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
-        _watchTable=[self table:CGRectMake(8,108,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:108 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
-        UIButton *add=[self bottomBtn:CGRectMake(16,108+watchTableH+6,cardW-32,30) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
+        [self switchRow:watch y:116 text:@"瞅你咋滴" on:BHSwitchEnabled(BHKeyStalk) sel:@selector(watchSwitch:)];
+        _watchTable=[self table:CGRectMake(8,158,cardW-16,watchTableH)]; if(!watchRows)[watch addSubview:[self emptyLabel:170 width:cardW text:@"名单为空 · 长按头像添加"]]; [watch addSubview:_watchTable];
+        UIButton *add=[self bottomBtn:CGRectMake(16,158+watchTableH+10,cardW-32,46) title:@"＋ 长按头像添加用户" sel:@selector(addHint)];
         [watch addSubview:add];
-        [self bounce:spy delay:0]; [self bounce:watch delay:.09];
+        [self enter:spy delay:0]; [self enter:watch delay:.09];
         [self refreshBadge];
     }
     return self;
@@ -350,91 +344,134 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     // (frame=bounds, autoresizing), fringe on card, water on top.
     UIView *card=[[UIView alloc] initWithFrame:fr];
     card.backgroundColor=[UIColor clearColor];
-    card.layer.cornerRadius=18; card.layer.cornerCurve=kCACornerCurveContinuous;
+    card.layer.cornerRadius=38; card.layer.cornerCurve=kCACornerCurveContinuous; // EXP130 = virtual radius
     card.layer.shadowColor=[UIColor colorWithRed:0.06 green:0.12 blue:0.27 alpha:1].CGColor;
     card.layer.shadowOpacity=0.42; card.layer.shadowOffset=CGSizeMake(0,22); card.layer.shadowRadius=44;
-    NSString *gm=nil; UIView *glass=BHVLocMakeGlass(18,&gm);
+    NSString *gm=nil; UIView *glass=BHVLocMakeGlass(38,&gm);
     glass.frame=card.bounds;
     glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     glass.userInteractionEnabled=NO;
     [card addSubview:glass];
-    BHVLocApplyEdgeFringe(card,18);
+    // EXP130 root cause: glass gradient layers are born 332x410; virtual
+    // layoutCard resizes bhvTintGrad/bhvReflect to bounds, spy never did.
+    for(CALayer *l in glass.layer.sublayers)
+        if([l.name isEqualToString:@"bhvReflect"]||[l.name isEqualToString:@"bhvTintGrad"])
+            l.frame=glass.bounds;
+    BHVLocApplyEdgeFringe(card,38);
     SWLog([NSString stringWithFormat:@"panel card glass=%@",gm?:@"none"]);
-    UILabel *t=SWLabel(title,16,YES,nil); t.frame=CGRectMake(16,10,180,24); [card addSubview:t];
+    UILabel *t=SWLabel(title,18,YES,nil); // EXP130 virtual title 18 Bold @16,14 h28
+    t.font=[UIFont systemFontOfSize:18 weight:UIFontWeightBold];
+    t.frame=CGRectMake(16,14,160,28); BHVLocApplyTextShadow(t); [card addSubview:t];
     UILabel *b=SWLabel(badge,11,YES,[UIColor secondaryLabelColor]);
     b.tag=900; b.textAlignment=NSTextAlignmentRight;
-    b.frame=CGRectMake(fr.size.width-150,13,104,18); [card addSubview:b];
-    UIButton *x=[UIButton buttonWithType:UIButtonTypeSystem];
-    [x setTitle:@"✕" forState:UIControlStateNormal]; x.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightBold];
-    x.tintColor=[UIColor secondaryLabelColor];
-    x.frame=CGRectMake(fr.size.width-42,6,34,34);
+    b.frame=CGRectMake(fr.size.width-16-34-104,19,100,18); BHVLocApplyTextShadow(b); [card addSubview:b];
+    UIButton *x=[UIButton buttonWithType:UIButtonTypeSystem]; // virtual roundIconBtn exact
+    x.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.22];
+    x.layer.cornerRadius=17; x.layer.cornerCurve=kCACornerCurveContinuous;
+    x.layer.borderWidth=1.0;
+    x.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
+    UIImage *xi=[UIImage systemImageNamed:@"xmark"];
+    if(xi) [x setImage:xi forState:UIControlStateNormal]; else [x setTitle:@"✕" forState:UIControlStateNormal];
+    x.tintColor=[UIColor labelColor];
+    x.frame=CGRectMake(fr.size.width-16-34,12,34,34);
     [x addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [x addTarget:self action:@selector(btnDown:) forControlEvents:UIControlEventTouchDown];
+    [x addTarget:self action:@selector(btnUp:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     [card addSubview:x];
-    UIView *water=BHVLocMakeWaterView(card.bounds,18);
+    UIView *water=BHVLocMakeWaterView(card.bounds,38);
     water.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    water.layer.cornerRadius=18; water.layer.cornerCurve=kCACornerCurveContinuous;
+    water.layer.cornerRadius=38; water.layer.cornerCurve=kCACornerCurveContinuous;
     water.clipsToBounds=YES; water.userInteractionEnabled=NO;
+    water.tag=13001;
     [card addSubview:water];
+    // virtual card tap -> water ripple 3 rings, never cancels control touches
+    UITapGestureRecognizer *wtap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cardTapped:)];
+    wtap.cancelsTouchesInView=NO; wtap.delaysTouchesBegan=NO; wtap.delaysTouchesEnded=NO;
+    [card addGestureRecognizer:wtap];
     [self addSubview:card];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.62*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHVLocSweepOnce(card); });
     return card;
 }
-- (void)bounce:(UIView*)v delay:(NSTimeInterval)d{
-    CAKeyframeAnimation *a=[CAKeyframeAnimation animationWithKeyPath:@"transform"];
-    a.values=@[[NSValue valueWithCATransform3D:CATransform3DMakeScale(.82,.88,1)],
-               [NSValue valueWithCATransform3D:CATransform3DMakeScale(1.045,.965,1)],
-               [NSValue valueWithCATransform3D:CATransform3DMakeScale(.985,1.012,1)],
-               [NSValue valueWithCATransform3D:CATransform3DIdentity]];
-    a.keyTimes=@[@0,@.45,@.72,@1]; a.duration=.58; a.beginTime=CACurrentMediaTime()+d;
-    a.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    [v.layer addAnimation:a forKey:@"swBounce"];
-    CABasicAnimation *op=[CABasicAnimation animationWithKeyPath:@"opacity"];
-    op.fromValue=@0; op.toValue=@1; op.duration=.25; op.beginTime=CACurrentMediaTime()+d;
-    [v.layer addAnimation:op forKey:@"swFade"];
+- (void)enter:(UIView*)v delay:(NSTimeInterval)d{ // virtual playEnter exact + sweep on land
+    v.transform=CGAffineTransformMakeScale(0.94,0.94); v.alpha=0.0;
+    [UIView animateWithDuration:0.42 delay:d usingSpringWithDamping:0.88 initialSpringVelocity:0.25
+        options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+        animations:^{ v.transform=CGAffineTransformIdentity; v.alpha=1.0; }
+        completion:^(BOOL fin){ v.transform=CGAffineTransformIdentity; v.alpha=1.0; BHVLocSweepOnce(v); }];
 }
+- (void)cardTapped:(UITapGestureRecognizer*)g{
+    UIView *card=g.view; UIView *water=[card viewWithTag:13001];
+    if(water) BHVLocWaterRipple(water,[g locationInView:water],3);
+}
+- (void)btnDown:(UIButton*)b{ [UIView animateWithDuration:0.10 animations:^{
+    b.transform=CGAffineTransformMakeScale(0.97,0.97); b.alpha=0.85; }]; }
+- (void)btnUp:(UIButton*)b{ [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.6
+    initialSpringVelocity:0.5 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    b.transform=CGAffineTransformIdentity; b.alpha=1.0; } completion:nil]; }
 - (void)settingRow:(UIView*)card y:(CGFloat)y text:(NSString*)text field:(UITextField* __strong*)field val:(NSInteger)val
            unitBtn:(UIButton* __strong*)unitBtn unit:(NSInteger)unit unitSel:(SEL)unitSel
               tail:(NSString*)tail field2:(UITextField* __strong*)field2 val2:(NSInteger)val2 tail2:(NSString*)tail2{
-    CGFloat x=16;
-    UILabel *l=SWLabel(text,12,NO,nil); l.frame=CGRectMake(x,y,62,24); [card addSubview:l]; x+=64;
-    *field=[self numField:CGRectMake(x,y,42,24) val:val]; [card addSubview:*field]; x+=46;
+    UIView *seg=[[UIView alloc] initWithFrame:CGRectMake(16,y,card.bounds.size.width-32,36)]; // virtual segWrap exact
+    seg.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.34];
+    seg.layer.cornerRadius=18; seg.layer.cornerCurve=kCACornerCurveContinuous;
+    seg.layer.borderWidth=1.0;
+    seg.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.55].CGColor;
+    [card addSubview:seg];
+    CGFloat x=12;
+    UILabel *l=SWLabel(text,13,NO,nil); l.frame=CGRectMake(x,6,54,24); BHVLocApplyTextShadow(l); [seg addSubview:l]; x+=56;
+    *field=[self numField:CGRectMake(x,6,40,24) val:val]; [seg addSubview:*field]; x+=44;
     UIButton *ub=[UIButton buttonWithType:UIButtonTypeSystem];
     [ub setTitle:SWUnits()[MIN(2,MAX(0,unit))] forState:UIControlStateNormal];
     ub.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold];
-    ub.frame=CGRectMake(x,y,34,24); ub.layer.cornerRadius=8;
-    ub.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.08];
+    ub.frame=CGRectMake(x,6,32,24); ub.layer.cornerRadius=12; ub.layer.cornerCurve=kCACornerCurveContinuous;
+    ub.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.42];
     [ub addTarget:self action:unitSel forControlEvents:UIControlEventTouchUpInside];
-    [card addSubview:ub]; *unitBtn=ub; x+=38;
-    UILabel *t=SWLabel(tail,12,NO,nil); t.frame=CGRectMake(x,y,64,24); [card addSubview:t]; x+=66;
-    if(field2){ *field2=[self numField:CGRectMake(x,y,36,24) val:val2]; [card addSubview:*field2]; x+=40;
-        UILabel *t2=SWLabel(tail2,12,NO,nil); t2.frame=CGRectMake(x,y,52,24); [card addSubview:t2]; }
+    [ub addTarget:self action:@selector(btnDown:) forControlEvents:UIControlEventTouchDown];
+    [ub addTarget:self action:@selector(btnUp:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
+    [seg addSubview:ub]; *unitBtn=ub; x+=36;
+    UILabel *t=SWLabel(tail,13,NO,nil); t.frame=CGRectMake(x,6,58,24); BHVLocApplyTextShadow(t); [seg addSubview:t]; x+=60;
+    if(field2){ *field2=[self numField:CGRectMake(x,6,34,24) val:val2]; [seg addSubview:*field2]; x+=38;
+        UILabel *t2=SWLabel(tail2,13,NO,nil); t2.frame=CGRectMake(x,6,44,24); BHVLocApplyTextShadow(t2); [seg addSubview:t2]; }
 }
 - (UITextField*)numField:(CGRect)fr val:(NSInteger)val{
     UITextField *tf=[[UITextField alloc] initWithFrame:fr];
     tf.text=[NSString stringWithFormat:@"%ld",(long)val];
     tf.keyboardType=UIKeyboardTypeNumberPad; tf.textAlignment=NSTextAlignmentCenter;
     tf.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    tf.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.08];
-    tf.layer.cornerRadius=8; tf.delegate=self;
+    tf.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.42];
+    tf.layer.cornerRadius=12; tf.layer.cornerCurve=kCACornerCurveContinuous; tf.delegate=self;
     return tf;
 }
 - (void)switchRow:(UIView*)card y:(CGFloat)y text:(NSString*)text on:(BOOL)on sel:(SEL)sel{
-    UILabel *l=SWLabel(text,13,YES,nil); l.frame=CGRectMake(16,y,180,26); [card addSubview:l];
-    UISwitch *s=SWSwitch(on,self,sel); s.frame=CGRectMake(card.bounds.size.width-70,y-2,52,30); [card addSubview:s];
+    UILabel *l=SWLabel(text,15,NO,nil); // virtual switch label 15 Medium + glass switch 54x32
+    l.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    l.frame=CGRectMake(16,y+2,180,28); BHVLocApplyTextShadow(l); [card addSubview:l];
+    __weak typeof(self) ws=self;
+    UIControl *s=BHVLocMakeGlassSwitch(on,^(BOOL v){
+        UISwitch *fake=[[UISwitch alloc] init]; fake.on=v;
+        ((void(*)(id,SEL,id))objc_msgSend)(ws,sel,fake);
+    },^{ UIView *w=[card viewWithTag:13001];
+         if(w) BHVLocWaterRipple(w,CGPointMake(card.bounds.size.width-16-27,y+16),4); });
+    s.frame=CGRectMake(card.bounds.size.width-16-54,y,54,32); [card addSubview:s];
 }
 - (UITableView*)table:(CGRect)fr{
     UITableView *t=[[UITableView alloc] initWithFrame:fr style:UITableViewStylePlain];
     t.backgroundColor=[UIColor clearColor]; t.separatorStyle=UITableViewCellSeparatorStyleNone;
-    t.dataSource=self; t.delegate=self; t.rowHeight=30; t.showsVerticalScrollIndicator=NO;
+    t.dataSource=self; t.delegate=self; t.rowHeight=38; t.showsVerticalScrollIndicator=NO;
     return t;
 }
 - (UIButton*)bottomBtn:(CGRect)fr title:(NSString*)title sel:(SEL)sel{
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:title forState:UIControlStateNormal];
-    b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    b.frame=fr; b.layer.cornerRadius=10;
-    b.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.08];
+    b.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightHeavy]; // virtual confirmBtn exact
+    [b setTitleColor:[UIColor colorWithWhite:0.16 alpha:1] forState:UIControlStateNormal];
+    BHVLocApplyTextShadow(b.titleLabel);
+    b.frame=fr; b.layer.cornerRadius=23; b.layer.cornerCurve=kCACornerCurveContinuous;
+    b.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.42];
+    b.layer.borderWidth=1.5;
+    b.layer.borderColor=[UIColor colorWithWhite:0.45 alpha:0.45].CGColor;
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    [b addTarget:self action:@selector(btnDown:) forControlEvents:UIControlEventTouchDown];
+    [b addTarget:self action:@selector(btnUp:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     return b;
 }
 - (void)refreshBadge{
@@ -464,7 +501,10 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
 }
 - (void)close{
     [self endEditing:YES]; [self saveSettings];
-    [UIView animateWithDuration:.28 animations:^{ self.alpha=0; } completion:^(BOOL f){ [self removeFromSuperview]; gPanel=nil; }];
+    for(UIView *c in self.subviews){ UIView *w=[c viewWithTag:13001]; if(w) BHVLocWaterStop(w); }
+    [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseIn|UIViewAnimationOptionBeginFromCurrentState
+        animations:^{ for(UIView *c in self.subviews){ c.transform=CGAffineTransformMakeScale(0.94,0.94); c.alpha=0.0; } }
+        completion:^(BOOL f){ [self removeFromSuperview]; gPanel=nil; }]; // virtual playExit exact
 }
 - (NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{
     return t==_spyTable?(NSInteger)SWSpyRows().count:(NSInteger)SWWatchList().count;
@@ -478,13 +518,13 @@ static UILabel *SWLabel(NSString *t,CGFloat size,BOOL bold,UIColor *color){
     if(t==_spyTable){ NSArray *rows=SWSpyRows(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row];
         right=row?[NSString stringWithFormat:@"%@ 次",row[@"count"]]:@""; }
     else { NSArray *rows=SWWatchList(); if(ip.row<(NSInteger)rows.count) row=rows[ip.row]; right=@"未接入"; }
-    UIImageView *av=[[UIImageView alloc] initWithFrame:CGRectMake(6,3,24,24)];
-    av.layer.cornerRadius=12; av.clipsToBounds=YES; av.contentMode=UIViewContentModeScaleAspectFill;
+    UIImageView *av=[[UIImageView alloc] initWithFrame:CGRectMake(6,4,30,30)];
+    av.layer.cornerRadius=15; av.clipsToBounds=YES; av.contentMode=UIViewContentModeScaleAspectFill;
     av.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.12];
     SWLoadImage(av,row[@"avatar"]); [c.contentView addSubview:av];
-    UILabel *n=SWLabel(row[@"name"]?:@"",13,YES,nil); n.frame=CGRectMake(38,1,170,16); [c.contentView addSubview:n];
+    UILabel *n=SWLabel(row[@"name"]?:@"",14,YES,nil); n.frame=CGRectMake(44,3,170,18); BHVLocApplyTextShadow(n); [c.contentView addSubview:n];
     UILabel *s=SWLabel(t==_spyTable?@"高频访问你":@"名单内 · 状态占位",10,NO,[UIColor secondaryLabelColor]);
-    s.frame=CGRectMake(38,16,170,12); [c.contentView addSubview:s];
+    s.frame=CGRectMake(44,21,170,13); [c.contentView addSubview:s];
     UILabel *r=SWLabel(right,12,YES,[UIColor secondaryLabelColor]);
     r.textAlignment=NSTextAlignmentRight;
     r.frame=CGRectMake(c.contentView.bounds.size.width-86,6,78,18);
@@ -672,7 +712,11 @@ static void SWFetchAlbum(long long uid){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return;
-    if(gAlbumInflight>=3) return;
+    if(gAlbumInflight>=3){ // EXP130: queue instead of dropping the user forever
+        static NSMutableDictionary *retry=nil; if(!retry) retry=[NSMutableDictionary dictionary];
+        int rc=[retry[@(uid)] intValue]; if(rc>=6) return; retry[@(uid)]=@(rc+1);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SWFetchAlbum(uid); });
+        return; }
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -712,6 +756,50 @@ static void SWFetchAlbum(long long uid){
 }
 
 // ---------- nearby cell decoration ----------
+static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
+    for(UIView *v in [content.subviews copy]) if(v.tag==12901) [v removeFromSuperview];
+    UILabel *best=nil; CGRect bestR=CGRectZero;
+    for(UILabel *l in labels){
+        NSString *base=[[l.text componentsSeparatedByString:@" / "] firstObject];
+        if(!base||![body containsObject:base]) continue;
+        if(![l.text isEqualToString:base]) l.text=base;
+        UIView *pill=l.superview?:l;
+        CGRect pr=[pill convertRect:pill.bounds toView:content];
+        // sanity: tag pill sits right of avatar on tag row; log had chipX=104 (nickname row) = bad anchor
+        if(pr.origin.x<70||CGRectGetMaxX(pr)<170||pr.origin.y<24||pr.origin.y>68||pr.size.height<12||pr.size.height>28){
+            static int bn=0; if(bn++<10) SWLog([NSString stringWithFormat:@"attr anchor rejected pill=%.0f,%.0f,%.0f,%.0f",pr.origin.x,pr.origin.y,pr.size.width,pr.size.height]);
+            continue;
+        }
+        if(!best||pr.origin.y<bestR.origin.y){ best=l; bestR=pr; }
+    }
+    if(!best){ // retry once after next layout pass
+        __weak UIView *wc=cell;
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!wc) return;
+            NSString *a=objc_getAssociatedObject(wc,@"swAttr"); if(!a) return;
+            if([wc viewWithTag:12901]) return;
+            [wc layoutIfNeeded];
+            NSMutableArray *ls=[NSMutableArray array]; NSMutableArray *st=[NSMutableArray arrayWithObject:wc];
+            while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+                if([v isKindOfClass:[UILabel class]]) [ls addObject:v]; [st addObjectsFromArray:v.subviews]; }
+            UIView *ct=[wc respondsToSelector:@selector(contentView)]?[(UITableViewCell*)wc contentView]:wc;
+            // second pass without retry: inline anchor via recursion guard tag
+            if(objc_getAssociatedObject(wc,@"swChipRetry")) return;
+            objc_setAssociatedObject(wc,@"swChipRetry",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            SWAnchorChip(wc,ct,ls,a,body);
+            objc_setAssociatedObject(wc,@"swChipRetry",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        });
+        return;
+    }
+    CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
+    UILabel *chip=[[UILabel alloc] initWithFrame:CGRectMake(CGRectGetMaxX(bestR)+4,bestR.origin.y,cw,bestR.size.height)];
+    chip.tag=12901; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
+    chip.font=[UIFont systemFontOfSize:12]; chip.textColor=[UIColor secondaryLabelColor];
+    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+    chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
+    [content addSubview:chip];
+    static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chip=%.0f,%.0f",attr,chip.frame.origin.x,chip.frame.origin.y]);
+}
 static void (*gOrigSetUser)(id,SEL,id)=NULL;
 static void SWDecorateCell(UIView *cell,id user){
     SWDumpOnce(user,@"nearbyUser");
@@ -729,8 +817,12 @@ static void SWDecorateCell(UIView *cell,id user){
         [stack addObjectsFromArray:v.subviews];
     }
     if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
-    // attribute segment: append to body-type label
+    // EXP130 reuse cleanup first: chip/strip live in contentView, dynamic pill restored
+    UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
     for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801||v.tag==12901) [v removeFromSuperview];
+    for(UIView *v in [content.subviews copy]) if(v.tag==12701||v.tag==12901) [v removeFromSuperview];
+    objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [cell layoutIfNeeded]; // anchor only after host layout settles
     // EXP129 dynamic-count pill covers attr chip: hide it while attr on
     for(UILabel *l in labels){
         if(l.text&&[l.text containsString:@"条动态"]){
@@ -742,24 +834,8 @@ static void SWDecorateCell(UIView *cell,id user){
         NSString *attr=SWAttrOf(user);
         if(attr){
             NSSet *body=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
-            for(UILabel *l in labels){
-                NSString *base=[[l.text componentsSeparatedByString:@" / "] firstObject];
-                if(base&&[body containsObject:base]){
-                    if(![l.text isEqualToString:base]) l.text=base; // undo EXP129 mutation
-                    // own chip right after host tag pill; host label never resized/truncated
-                    UIView *pill=l.superview?:l;
-                    CGRect pr=[pill convertRect:pill.bounds toView:cell];
-                    CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
-                    UILabel *chip=[[UILabel alloc] initWithFrame:CGRectMake(CGRectGetMaxX(pr)+4,pr.origin.y,cw,pr.size.height)];
-                    chip.tag=12901; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
-                    chip.font=[UIFont systemFontOfSize:12]; chip.textColor=[UIColor secondaryLabelColor];
-                    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-                    chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
-                    [cell addSubview:chip];
-                    static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chipX=%.0f",attr,chip.frame.origin.x]);
-                    break;
-                }
-            }
+            objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            SWAnchorChip(cell,content,labels,attr,body);
         }
     }
     // album strip under signature (overlay bottom of cell)
@@ -785,7 +861,7 @@ static void SWDecorateCell(UIView *cell,id user){
                     [strip addSubview:iv]; x+=stripH+6;
                 }
                 strip.contentSize=CGSizeMake(x,stripH);
-                [cell addSubview:strip];
+                [content addSubview:strip];
                 static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"album strip n=%lu",(unsigned long)urls.count]);
             }
         }
@@ -919,10 +995,56 @@ static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *labe
     SWLog([NSString stringWithFormat:@"hook %@ ok enc=%s",label,method_getTypeEncoding(m)]);
     return YES;
 }
+static void (*gOrigPrepareReuse)(id,SEL)=NULL;
+static void sw_prepareReuse(id self,SEL _cmd){
+    static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.prepareForReuse");
+    if(gOrigPrepareReuse) gOrigPrepareReuse(self,_cmd);
+    @try{
+        UIView *cell=(UIView*)self;
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        for(UIView *v in [content.subviews copy]) if(v.tag==12701||v.tag==12901) [v removeFromSuperview];
+        for(UIView *v in [cell.subviews copy]) if(v.tag==12901||v.tag==12701) [v removeFromSuperview];
+        objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
+        while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+            if([v isKindOfClass:[UILabel class]]&&((UILabel*)v).text&&[((UILabel*)v).text containsString:@"条动态"])
+                (v.superview?:v).hidden=NO;
+            [st addObjectsFromArray:v.subviews]; }
+    }@catch(NSException *e){}
+}
+static void (*gOrigCellLayout)(id,SEL)=NULL;
+static void sw_cellLayout(id self,SEL _cmd){
+    static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.layoutSubviews");
+    if(gOrigCellLayout) gOrigCellLayout(self,_cmd);
+    @try{
+        UIView *cell=(UIView*)self;
+        NSString *attr=objc_getAssociatedObject(cell,@"swAttr");
+        if(!attr||!BHSwitchEnabled(BHKeyShowAttr)) return;
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        NSMutableArray *ls=[NSMutableArray array]; NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
+        while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+            if([v isKindOfClass:[UILabel class]]) [ls addObject:v]; [st addObjectsFromArray:v.subviews]; }
+        NSSet *body=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+        SWAnchorChip(cell,content,ls,attr,body); // re-anchor every layout, no scroll drift
+    }@catch(NSException *e){}
+}
+static BOOL SWHookOwn(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label){
+    // only hook if the class itself implements it; replacing an inherited
+    // IMP would hit every UITableViewCell in the host.
+    Method m=class_getInstanceMethod(cls,NSSelectorFromString(selName));
+    Method sup=class_getInstanceMethod(class_getSuperclass(cls),NSSelectorFromString(selName));
+    if(!m||m==sup){ SWLog([NSString stringWithFormat:@"hook %@ skipped not-own-method",label]); return NO; }
+    return SWHook(cls,selName,repl,orig,label);
+}
 void BHSpyWatchInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     SWLog(@"entry BHSpyWatchInstall");
+    SWLog([NSString stringWithFormat:@"switch state attr=%d album=%d spy=%d stalk=%d",
+        BHSwitchEnabled(BHKeyShowAttr),BHSwitchEnabled(BHKeyNearbyAlbum),
+        BHSwitchEnabled(BHKeySpyDetect),BHSwitchEnabled(BHKeyStalk)]);
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"setUser:",(IMP)sw_setUser,(IMP*)&gOrigSetUser,@"nearbyCell.setUser:");
+    SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"prepareForReuse",(IMP)sw_prepareReuse,(IMP*)&gOrigPrepareReuse,@"nearbyCell.prepareForReuse");
+    SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"layoutSubviews",(IMP)sw_cellLayout,(IMP*)&gOrigCellLayout,@"nearbyCell.layoutSubviews");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
