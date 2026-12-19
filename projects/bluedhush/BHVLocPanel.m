@@ -3847,6 +3847,7 @@ static void bh_track_run(NSInteger mode, NSString *uid, double startDist,
 @property (nonatomic, assign) NSInteger generation;
 @property (nonatomic, assign) BOOL closing;
 @property (nonatomic, copy) NSString *trackUID;
+@property (nonatomic, strong) UIImage *trackAvatar; // EXP118 pin avatar (UI only)
 @property (nonatomic, assign) double startDistance;
 @property (nonatomic, assign) double resultLat, resultLng, resultResidual, resultRealDist;
 @property (nonatomic, assign) NSInteger resultProbes;
@@ -4120,6 +4121,21 @@ static BHTrackFlowController *bh_track_flow(void) {
             }
         }
     } @catch (NSException *e) { BHLog(@"[BHTrack] home uid read err=%@", e.reason); }
+    // EXP118: capture homepage avatar image for result pin (UI only)
+    self.trackAvatar = nil;
+    @try{ UIView *root = [UIApplication sharedApplication].keyWindow ?: header;
+        // EXP119: avatar lives in homepage VC view (top-left circle), not
+        // in header subtree; grey empty pin = placeholder captured. Search
+        // whole window, require circular, top area, real image >=80px.
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:root]; UIImageView *best=nil; CGFloat bestA=0; int guard=0;
+        while(stack.count && guard++<800){ UIView *x=[stack lastObject]; [stack removeLastObject];
+            if([x isKindOfClass:[UIImageView class]] && x.window){ UIImageView *iv=(UIImageView*)x; CGFloat w=iv.frame.size.width,h=iv.frame.size.height;
+                CGRect wf=[iv convertRect:iv.bounds toView:nil];
+                if(iv.image && iv.image.size.width>=80 && w>=56 && w<=160 && fabs(w-h)<6 && iv.layer.cornerRadius>=w/3.0 && wf.origin.y<420 && wf.origin.x<240 && w*h>bestA){ best=iv; bestA=w*h; } }
+            for(UIView *sub in x.subviews) [stack addObject:sub]; }
+        if(best) self.trackAvatar = best.image;
+        BHLog(@"[BHTrack] v119 avatar capture ok=%d size=%.0fx%.0f tag=076ALBUMCITY119", self.trackAvatar?1:0, self.trackAvatar?self.trackAvatar.size.width:0, self.trackAvatar?self.trackAvatar.size.height:0);
+    }@catch(__unused NSException *e){}
     self.trackUID = uid ?: @"";
     self.startDistance = dist;
     BHLog(@"[BHTrack] home start mode=%ld header=%d uidLen=%lu dist=%.2f", (long)mode, header?1:0, (unsigned long)self.trackUID.length, dist);
@@ -4387,10 +4403,18 @@ static BHTrackFlowController *bh_track_flow(void) {
     pinShape.lineJoin = kCALineJoinRound;
     [dot.layer addSublayer:pinShape];
     [pinBody addSubview:dot];
-    UIView *hole = [[UIView alloc] initWithFrame:CGRectMake(24, 11, 12, 12)];
-    hole.backgroundColor = [UIColor whiteColor];
-    hole.layer.cornerRadius = 6;
-    [pinBody addSubview:hole];
+    if (self.trackAvatar) { // EXP118 avatar pin: circular avatar + white border, red tail kept
+        UIImageView *av = [[UIImageView alloc] initWithFrame:CGRectMake(13, 0, 34, 34)];
+        av.image = self.trackAvatar; av.contentMode = UIViewContentModeScaleAspectFill;
+        av.layer.cornerRadius = 17; av.layer.masksToBounds = YES;
+        av.layer.borderColor = [UIColor whiteColor].CGColor; av.layer.borderWidth = 3;
+        [pinBody addSubview:av];
+    } else {
+        UIView *hole = [[UIView alloc] initWithFrame:CGRectMake(24, 11, 12, 12)];
+        hole.backgroundColor = [UIColor whiteColor];
+        hole.layer.cornerRadius = 6;
+        [pinBody addSubview:hole];
+    }
     UILabel *pinLab = [self label:@"找到你了！" frame:CGRectMake(-10, 38, 80, 18) size:12 bold:YES
                             color:[UIColor colorWithWhite:0.2 alpha:1] align:NSTextAlignmentCenter];
     [pinBody addSubview:pinLab];
