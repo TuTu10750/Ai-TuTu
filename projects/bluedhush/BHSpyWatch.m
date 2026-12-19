@@ -11,7 +11,7 @@
 #import "BHSettingsKeys.h"
 #import "BHVLocPanel.h"
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY138"
+#define SWTAG @"076ALBUMCITY139"
 static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v138 %@ tag=%@",w,SWTAG); }
 
 // ---------- defaults helpers ----------
@@ -151,7 +151,7 @@ static void SWCacheProfile(id user){
     long long uid=SWUid(user); if(!uid) return;
     if(!gProfile) gProfile=[NSMutableDictionary dictionary];
     NSMutableDictionary *p=[NSMutableDictionary dictionary];
-    p[@"name"]=SWNameOf(user);
+    p[@"name"]=SWNameOf(user); NSString *av=SWAvatarOf(user); if(av.length) p[@"avatar"]=av;
     NSString *at=SWAttrOf(user); if(at) p[@"attr"]=at;
     NSString *age=SWStr(user,@[@"age"]); if(age) p[@"age"]=age;
     NSString *h=SWStr(user,@[@"height"]); if(h) p[@"height"]=h;
@@ -1071,14 +1071,37 @@ static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString
 // (host typo fecth). Fetch per visible user, throttled, cache +/-.
 static NSMutableSet *gAlbumPending=nil, *gAlbumEmpty=nil;
 static NSInteger gAlbumInflight=0;
+static BOOL SWIsURLStr(NSString *v){
+    if(![v isKindOfClass:[NSString class]]||v.length<8) return NO;
+    if([v hasPrefix:@"http://"]||[v hasPrefix:@"https://"]) return YES;
+    if([v hasPrefix:@"//"]) return YES;
+    NSString *l=[v lowercaseString];
+    return ([l containsString:@".jpg"]||[l containsString:@".jpeg"]||[l containsString:@".png"]||[l containsString:@".webp"])&&![l containsString:@" "];
+}
 static void SWExtractURLs(id o,NSMutableArray *out,int depth){
-    if(!o||depth>3||out.count>=12) return;
-    if([o isKindOfClass:[NSString class]]){ if([(NSString*)o hasPrefix:@"http"]) [out addObject:o]; return; }
+    // EXP139: never full-ivar-scan response models (bad-pointer risk, EXP135
+    // precedent). Only URL-shaped ivar names via KVC, depth capped.
+    if(!o||depth>4||out.count>=12) return;
+    if([o isKindOfClass:[NSString class]]){ if(SWIsURLStr(o)) [out addObject:[o hasPrefix:@"//"]?[@"https:" stringByAppendingString:o]:o]; return; }
     if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtractURLs(e,out,depth+1); return; }
     if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtractURLs(o[k],out,depth+1); return; }
-    if([o isKindOfClass:[NSNumber class]]) return;
-    NSDictionary *iv=SWIvars(o);
-    for(NSString *k in iv) SWExtractURLs(iv[k],out,depth+1);
+    if([o isKindOfClass:[NSNumber class]]||[o isKindOfClass:[NSDate class]]) return;
+    for(NSString *k in @[@"url",@"thumb",@"thumbnail",@"image_url",@"photo_url",@"src",@"pic",@"image",@"cover",@"_url",@"_thumb",@"_photo_url",@"_image_url"]){
+        @try{ id v=[o valueForKey:k]; if(v&&v!=o) SWExtractURLs(v,out,depth+1); }@catch(NSException *e){}
+        if(out.count>=12) return;
+    }
+    // ivar names only (no values) matching url-shape, then KVC those
+    for(Class c=[o class]; c&&c!=[NSObject class]; c=class_getSuperclass(c)){
+        unsigned int n=0; Ivar *list=class_copyIvarList(c,&n);
+        for(unsigned int i=0;i<n;i++){
+            const char *nm=ivar_getName(list[i]); if(!nm) continue;
+            NSString *name=@(nm); NSString *ln=[name lowercaseString];
+            if(!([ln containsString:@"url"]||[ln containsString:@"thumb"]||[ln containsString:@"photo"]||[ln containsString:@"pic"])) continue;
+            @try{ id v=[o valueForKey:name]; if(v&&v!=o) SWExtractURLs(v,out,depth+1); }@catch(NSException *e){}
+            if(out.count>=12){ if(list) free(list); return; }
+        }
+        if(list) free(list);
+    }
 }
 static void SWReloadNearby(void){
     static NSTimeInterval last=0; NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
@@ -1097,7 +1120,7 @@ static void SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return;
-    if(gAlbumInflight>=3){ // EXP130: queue instead of dropping the user forever
+    if(gAlbumInflight>=2){ // EXP130: queue instead of dropping the user forever
         static NSMutableDictionary *retry=nil; if(!retry) retry=[NSMutableDictionary dictionary];
         int rc=[retry[@(uid)] intValue]; if(rc>=6) return; retry[@(uid)]=@(rc+1);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SWFetchAlbumPage(uid,page); });
@@ -1123,8 +1146,12 @@ static void SWFetchAlbumPage(long long uid,int page){
             for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
             SWLog([NSString stringWithFormat:@"album fetch urls=%lu",(unsigned long)uniq.count]);
             if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWReloadNearby(); }
-            else if(page==1){ SWLog(@"album fetch empty page1 retry page0"); SWFetchAlbumPage(uid,0); }
-            else [gAlbumEmpty addObject:@(uid)];
+            else if(page==1&&[resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count]==0){
+                SWLog(@"album fetch empty page1 retry page0"); SWFetchAlbumPage(uid,0); }
+            else { // EXP139 nonempty but unparsed: mark empty, no retry storm
+                static int un=0; if(un++<5&&[resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count])
+                    SWLog([NSString stringWithFormat:@"album unparsed elemCls=%@",NSStringFromClass([[(NSArray*)resp firstObject] class])]);
+                [gAlbumEmpty addObject:@(uid)]; }
         });
     };
     void (^fail)(id)=^(id err){
@@ -1293,8 +1320,9 @@ static void SWDecorateCell(UIView *cell,id user){
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
-        NSArray *urls=SWAlbumURLs(user);
-        if(!urls.count) SWFetchAlbum(uid);
+        NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
+        if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
+            urls=SWAlbumURLs(user); if(!urls.count) SWFetchAlbum(uid); }
         if(urls.count){
             CGFloat stripH=40, y=cell.bounds.size.height-stripH-2;
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
@@ -1419,35 +1447,150 @@ static void sw_headerLayout(id self,SEL _cmd){
     }@catch(NSException *e){}
 }
 
-// ---------- chat card ----------
+// ---------- chat card v5 (EXP139) ----------
+// 昵称旁三行紫字无卡 + 点开浮窗(头像/三行/媒体库) + 右侧悬浮球避让
 static UILabel *gChatCard=nil;
+static NSDictionary *gChatProf=nil;
+static UIView *gChatPop=nil;
+static void SWChatPopClose(void){ if(gChatPop){ [gChatPop removeFromSuperview]; gChatPop=nil; } }
+@interface BHSpyPanel (ChatCard)
++ (void)swChatTap:(UITapGestureRecognizer*)g;
++ (void)swPopBgTap:(UITapGestureRecognizer*)g;
++ (void)swMediaTap:(UITapGestureRecognizer*)g;
+@end
+@implementation BHSpyPanel (ChatCard)
++ (void)swPopBgTap:(UITapGestureRecognizer*)g{
+    CGPoint p=[g locationInView:g.view];
+    for(UIView *v in g.view.subviews) if(CGRectContainsPoint(v.frame,p)) return;
+    SWChatPopClose();
+}
++ (void)swMediaTap:(UITapGestureRecognizer*)g{
+    UIImage *im=((UIImageView*)g.view).image; UIWindow *kw=SWWindow(); if(!kw||!im) return;
+    UIView *bg=[[UIView alloc] initWithFrame:kw.bounds];
+    bg.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.92]; bg.tag=12702;
+    UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectInset(kw.bounds,12,90)];
+    iv.contentMode=UIViewContentModeScaleAspectFit; iv.image=im; [bg addSubview:iv];
+    [bg addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swBigTap:)]];
+    [kw addSubview:bg];
+}
++ (void)swChatTap:(UITapGestureRecognizer*)g{
+    UIWindow *kw=SWWindow(); if(!kw||!gChatProf) return;
+    SWChatPopClose();
+    CGFloat W=kw.bounds.size.width,H=kw.bounds.size.height;
+    CGFloat cw=MIN(300,W-92); // 右侧预留悬浮球区
+    UIView *ov=[[UIView alloc] initWithFrame:kw.bounds]; ov.backgroundColor=[UIColor clearColor]; ov.tag=13901;
+    [ov addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swPopBgTap:)]];
+    UIVisualEffectView *card=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    card.layer.cornerRadius=38; card.layer.cornerCurve=kCACornerCurveContinuous; card.clipsToBounds=YES;
+    // collect peer media from visible chat cells (images + video covers)
+    NSMutableArray *media=[NSMutableArray array]; NSMutableSet *seenImg=[NSMutableSet set];
+    UIViewController *top=SWTopVC();
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:top.view?:kw];
+    while(stack.count&&media.count<12){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        if([v isKindOfClass:[UIImageView class]]){
+            UIImageView *iv=(UIImageView*)v; CGRect r=[iv convertRect:iv.bounds toView:kw];
+            BOOL isVideo=[NSStringFromClass([v.superview class]) containsString:@"Video"];
+            if(iv.image&&r.size.width>=56&&r.size.height>=56&&r.origin.y>110&&![seenImg containsObject:iv.image]){
+                [seenImg addObject:iv.image];
+                [media addObject:@{@"img":iv.image,@"video":@(isVideo)}];
+            }
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    NSInteger rows=(media.count+2)/3;
+    CGFloat gridH=media.count?rows*78+8:34;
+    CGFloat ch=84+34+58+gridH+36;
+    card.frame=CGRectMake(W/2-cw/2-30,MAX(70,(H-ch)/2),cw,ch);
+    UIView *cv=card.contentView;
+    UIImageView *av=[[UIImageView alloc] initWithFrame:CGRectMake(cw/2-42,16,84,84)];
+    av.layer.cornerRadius=42; av.clipsToBounds=YES; av.contentMode=UIViewContentModeScaleAspectFill;
+    av.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.12];
+    if(gChatProf[@"avatar"]) SWLoadImage(av,gChatProf[@"avatar"]);
+    [cv addSubview:av];
+    UILabel *nm=[[UILabel alloc] initWithFrame:CGRectMake(12,104,cw-24,22)];
+    nm.text=gChatProf[@"name"]?:@""; nm.textAlignment=NSTextAlignmentCenter;
+    nm.font=[UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]; [cv addSubview:nm];
+    NSDateFormatter *df=[[NSDateFormatter alloc] init]; df.dateFormat=@"yyyy-MM-dd HH:mm";
+    UILabel *info=[[UILabel alloc] initWithFrame:CGRectMake(12,128,cw-24,52)];
+    info.numberOfLines=3; info.textAlignment=NSTextAlignmentCenter;
+    info.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    info.textColor=[UIColor systemPurpleColor];
+    info.text=[NSString stringWithFormat:@"%@ · %@岁\n%@cm · %@kg\n%@",
+        gChatProf[@"attr"]?:@"其他",gChatProf[@"age"]?:@"-",gChatProf[@"height"]?:@"-",gChatProf[@"weight"]?:@"-",
+        [df stringFromDate:[NSDate date]]];
+    [cv addSubview:info];
+    UILabel *mh=[[UILabel alloc] initWithFrame:CGRectMake(16,184,cw-32,20)];
+    mh.text=@"媒体库"; mh.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]; [cv addSubview:mh];
+    if(!media.count){
+        UILabel *em=[[UILabel alloc] initWithFrame:CGRectMake(16,208,cw-32,24)];
+        em.text=@"暂无对方图片/视频（上滑加载更多消息后重开）";
+        em.font=[UIFont systemFontOfSize:11]; em.textColor=[UIColor secondaryLabelColor]; [cv addSubview:em];
+    }
+    CGFloat gx=16,gy=208,gs=(cw-32-12)/3;
+    for(NSInteger i=0;i<(NSInteger)media.count;i++){
+        UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(gx+(i%3)*(gs+6),gy+(i/3)*(gs+6),gs,gs)];
+        iv.image=media[i][@"img"]; iv.contentMode=UIViewContentModeScaleAspectFill;
+        iv.layer.cornerRadius=10; iv.clipsToBounds=YES; iv.userInteractionEnabled=YES;
+        [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swMediaTap:)]];
+        [cv addSubview:iv];
+        if([media[i][@"video"] boolValue]){
+            UILabel *pl=[[UILabel alloc] initWithFrame:CGRectMake(iv.frame.origin.x+gs-24,iv.frame.origin.y+gs-22,20,18)];
+            pl.text=@"▶"; pl.textColor=[UIColor whiteColor]; pl.font=[UIFont systemFontOfSize:12]; [cv addSubview:pl];
+        }
+    }
+    UIButton *x=[UIButton buttonWithType:UIButtonTypeSystem];
+    x.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.22]; x.layer.cornerRadius=17;
+    UIImage *xi=[UIImage systemImageNamed:@"xmark"]; if(xi)[x setImage:xi forState:UIControlStateNormal];
+    x.tintColor=[UIColor labelColor]; x.frame=CGRectMake(cw-50,12,34,34);
+    [x addTarget:[BHSpyPanel class] action:@selector(swPopCloseBtn) forControlEvents:UIControlEventTouchUpInside];
+    [cv addSubview:x];
+    [ov addSubview:card]; [kw addSubview:ov]; gChatPop=ov;
+    card.transform=CGAffineTransformMakeScale(.88,.88); card.alpha=0;
+    [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.72 initialSpringVelocity:.6 options:0
+        animations:^{ card.transform=CGAffineTransformIdentity; card.alpha=1; } completion:nil];
+    SWLog([NSString stringWithFormat:@"v139 chat pop media=%lu",(unsigned long)media.count]);
+}
++ (void)swPopCloseBtn{ SWChatPopClose(); }
+@end
 static void SWChatCardTick(void){
-    if(!BHSwitchEnabled(BHKeyShowAttr)){ gChatCard.hidden=YES; return; }
+    if(!BHSwitchEnabled(BHKeyShowAttr)){ gChatCard.hidden=YES; SWChatPopClose(); return; }
     UIViewController *top=SWTopVC();
     NSString *cls=NSStringFromClass([top class]);
     BOOL isChat=[cls containsString:@"Chat"]&&![cls containsString:@"List"]&&![cls containsString:@"SessionList"];
     static NSMutableSet *seen=nil; if(!seen) seen=[NSMutableSet set];
     if(isChat&&![seen containsObject:cls]){ [seen addObject:cls]; SWLog([NSString stringWithFormat:@"probe chat VC cls=%@",cls]); }
-    UIWindow *kw=SWWindow(); if(!kw||!isChat){ gChatCard.hidden=YES; return; }
-    // match peer by nav title label text vs profile cache name
+    UIWindow *kw=SWWindow();
+    if(!kw||!isChat){ gChatCard.hidden=YES; SWChatPopClose(); return; } // EXP139 离开聊天清浮层,不残留遮页
     NSString *title=top.navigationItem.title?:top.title;
     NSDictionary *prof=nil;
     if(title.length) for(NSNumber *k in gProfile)
         if([gProfile[k][@"name"] isEqualToString:title]){ prof=gProfile[k]; break; }
     if(!prof){ gChatCard.hidden=YES; return; }
+    gChatProf=prof;
     if(!gChatCard){
         gChatCard=[[UILabel alloc] init];
-        gChatCard.numberOfLines=3; gChatCard.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-        gChatCard.textColor=[UIColor systemPurpleColor]; gChatCard.textAlignment=NSTextAlignmentCenter;
+        gChatCard.numberOfLines=3; gChatCard.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+        gChatCard.textColor=[UIColor systemPurpleColor]; gChatCard.textAlignment=NSTextAlignmentLeft;
+        gChatCard.userInteractionEnabled=YES;
+        [gChatCard addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swChatTap:)]];
     }
-    if(gChatCard.superview!=kw){ [gChatCard removeFromSuperview]; [kw addSubview:gChatCard]; }
     NSDateFormatter *df=[[NSDateFormatter alloc] init]; df.dateFormat=@"yyyy-MM-dd HH:mm";
-    gChatCard.text=[NSString stringWithFormat:@"%@ · %@岁\n%@cm %@kg\n%@",
-        prof[@"attr"]?:@"",prof[@"age"]?:@"",prof[@"height"]?:@"",prof[@"weight"]?:@"",
+    gChatCard.text=[NSString stringWithFormat:@"%@ · %@岁\n%@cm · %@kg\n%@",
+        prof[@"attr"]?:@"其他",prof[@"age"]?:@"-",prof[@"height"]?:@"-",prof[@"weight"]?:@"-",
         [df stringFromDate:[NSDate date]]];
-    gChatCard.frame=CGRectMake(kw.bounds.size.width/2-70,kw.safeAreaInsets.top,150,52);
+    UINavigationBar *bar=top.navigationController.navigationBar;
+    if(bar){
+        if(gChatCard.superview!=bar){ [gChatCard removeFromSuperview]; [bar addSubview:gChatCard]; }
+        CGFloat tw=[title sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]}].width;
+        CGFloat x=MIN(bar.bounds.size.width/2+tw/2+8,bar.bounds.size.width-118);
+        gChatCard.frame=CGRectMake(MAX(96,x),1,112,42);
+    }else{
+        if(gChatCard.superview!=kw){ [gChatCard removeFromSuperview]; [kw addSubview:gChatCard]; }
+        gChatCard.frame=CGRectMake(kw.bounds.size.width/2+30,kw.safeAreaInsets.top,112,42);
+    }
     gChatCard.hidden=NO;
-    [kw bringSubviewToFront:gChatCard];
+    [gChatCard.superview bringSubviewToFront:gChatCard];
 }
 
 // ---------- nearby entry hooks + switch watch ----------
