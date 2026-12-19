@@ -13,6 +13,7 @@ extern BOOL BHSwitchEnabled(NSString *key);
 extern void BHSetSwitch(NSString *key, BOOL on);
 extern void BHVLocBarEnsureVisible(NSString *src);
 extern void BHVLocBarShowInWindow(UIWindow *kw,NSString *src);
+extern void BHVLocBarAnimateTop(UIViewController *vc,BOOL show,NSString *src);
 
 static NSString *const kLimit=@"BHFindLimit", *const kInterval=@"BHFindInterval";
 static NSString *const kSkipVal=@"BHFindSkipVisitedValue", *const kSkipUnit=@"BHFindSkipVisitedUnit";
@@ -107,7 +108,9 @@ static UIView *TGFindSortBar(UIView *v,int d){
     }
     return nil;
 }
+static BOOL gTopAnim=NO; // EXP126 transition owns entry alpha/hidden/transform
 static void TGRefreshEntryIn(UIWindow *kw,UIViewController *nv,BOOL forceShow){
+    if(gTopAnim) return;
     if(!gEntry)return; if(!kw)kw=TGWindow(); if(!kw)return;
     if(gEntry.superview!=kw){[gEntry removeFromSuperview]; gHost=kw; [kw addSubview:gEntry];}
     UIViewController *topVC=TGTopVC();
@@ -126,7 +129,7 @@ static void TGRefreshEntryIn(UIWindow *kw,UIViewController *nv,BOOL forceShow){
     CGFloat x=W/2-48, y=top+56;
     if(sf.size.height>4 && sf.origin.y>80 && sf.origin.y<180){ x=MIN(MAX(W/2-48,sf.origin.x+8),W-104); y=sf.origin.y+sf.size.height/2-16; }
     y=MIN(MAX(y,top+44),top+84); // EXP122 clamp: never follow sort bar off-screen
-    gEntry.frame=CGRectMake(x,y,96,32); gEntry.hidden=!show; gEntry.alpha=show?1:0; if(show)[kw bringSubviewToFront:gEntry];
+    gEntry.frame=CGRectMake(x,y,96,32); gEntry.hidden=!show; gEntry.alpha=show?1:0; if(show)gEntry.transform=CGAffineTransformIdentity; if(show)[kw bringSubviewToFront:gEntry];
     static NSUInteger sLog=0; if(show&&sLog<8){sLog++; BHLog(@"[BHTarget] v64 entry show frame={%.0f,%.0f,96,32} sort={%.0f,%.0f,%.0f,%.0f} force=%d topVC=%@",x,y,sf.origin.x,sf.origin.y,sf.size.width,sf.size.height,forceShow?1:0,topVC?NSStringFromClass([topVC class]):@"-");}
     if(!show&&sLog<14){sLog++; BHLog(@"[BHTarget] v64 entry hide reason=not-nearby-or-off topVC=%@ nearbyVC=%d switch=%d",topVC?NSStringFromClass([topVC class]):@"-",nv?1:0,BHSwitchEnabled(BHKeyFindTarget)?1:0);}
 }
@@ -1637,7 +1640,33 @@ static IMP origNearAppear=NULL, origSetList=NULL, origFeed=NULL;
 extern void BHVLocBarEnsureVisible(NSString *src);
 extern void BHVLocBarHide(NSString *src);
 static BOOL gBuilderAligned=NO, gAutoRefreshed=NO;
-static void TGHideTop(NSString *src){ if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; BHLog(@"[BHTarget] v50 entry hide src=%@ reason=leave-nearby topVC=%@",src,TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); } BHVLocBarHide(src); }
+static void TGHideTop(NSString *src){ if(gTopAnim) return; if(gEntry&&!gEntry.hidden){ gEntry.hidden=YES; BHLog(@"[BHTarget] v50 entry hide src=%@ reason=leave-nearby topVC=%@",src,TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); } BHVLocBarHide(src); }
+// EXP126: fade+shrink synced to nav transition (interactive swipe scrubs
+// it, cancel restores). Replaces EXP125 hard hide-until-didAppear, which
+// vanished too early on push and popped in late on pop.
+static void TGAnimateTop(UIViewController *vc,BOOL show,NSString *src){
+    BHVLocBarAnimateTop(vc,show,src);
+    BOOL entryOn=gEntry&&(show?BHSwitchEnabled(BHKeyFindTarget):(!gEntry.hidden||gEntry.alpha>0.01));
+    id<UIViewControllerTransitionCoordinator> coord=vc.transitionCoordinator;
+    gTopAnim=YES;
+    if(entryOn&&show){ gEntry.hidden=NO; gEntry.alpha=0; gEntry.transform=CGAffineTransformConcat(CGAffineTransformMakeScale(0.92,0.92),CGAffineTransformMakeTranslation(0,-8)); if(gEntry.superview)[gEntry.superview bringSubviewToFront:gEntry]; }
+    BHLog(@"[BHTarget] v126 entry anim %@ src=%@ coord=%d interactive=%d entry=%d reduceMotion=%d",show?@"fade-in":@"fade-out",src?:@"-",coord?1:0,(coord&&coord.isInteractive)?1:0,entryOn?1:0,UIAccessibilityIsReduceMotionEnabled()?1:0);
+    void (^anim)(void)=^{ if(entryOn){ gEntry.alpha=show?1:0; gEntry.transform=show?CGAffineTransformIdentity:CGAffineTransformConcat(CGAffineTransformMakeScale(0.92,0.92),CGAffineTransformMakeTranslation(0,-8)); } };
+    void (^done)(BOOL)=^(BOOL cancelled){
+        gTopAnim=NO;
+        if(entryOn){
+            if(cancelled){ if(show){ gEntry.hidden=YES; gEntry.alpha=0; } else { gEntry.hidden=NO; gEntry.alpha=1; gEntry.transform=CGAffineTransformIdentity; } }
+            else if(show){ gEntry.hidden=NO; gEntry.alpha=1; gEntry.transform=CGAffineTransformIdentity; }
+            else { gEntry.hidden=YES; gEntry.alpha=0; }
+        }
+        BHLog(@"[BHTarget] v126 entry anim done show=%d cancelled=%d",show?1:0,cancelled?1:0);
+        if(show&&!cancelled) BHTargetRefreshEntry(); // settle frame/z-order
+    };
+    BOOL ok=NO;
+    if(coord) ok=[coord animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> ctx){ anim(); }
+                                        completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx){ done(ctx.isCancelled); }];
+    if(!ok){ [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:anim completion:^(BOOL f){ done(NO); }]; }
+}
 static void TGFirstScreen(NSString *src){
     if(!TGIsNearby(TGTopVC())&&!TGNearbyVC()){ TGHideTop(src); return; }
     BHTargetRefreshEntry(); BHVLocBarEnsureVisible(src);
@@ -1666,16 +1695,16 @@ static void TGAutoRefreshOnce(id vc){
 static void TGNearAppear(id self,SEL _cmd,BOOL animated){ gHitNear++; if(origNearAppear)((void(*)(id,SEL,BOOL))origNearAppear)(self,_cmd,animated); BHLog(@"[BHTarget] v50 nav appear cls=%@ topVC=%@",NSStringFromClass([self class]),TGTopVC()?NSStringFromClass([TGTopVC() class]):@"-"); TGFirstScreenVC(self,@"appear"); TGAutoRefreshOnce(self); Class sw=objc_getClass("BHRemoveSweep"); SEL ss=NSSelectorFromString(@"sweepNow"); if(sw&&[sw respondsToSelector:ss]) ((void(*)(id,SEL))objc_msgSend)(sw,ss); }
 static IMP origNearLoad=NULL,origNearWill=NULL,origNearLayout=NULL;
 static void TGNearLoad(id self,SEL _cmd){ if(origNearLoad)((void(*)(id,SEL))origNearLoad)(self,_cmd); BHLog(@"[BHTarget] v50 nav load cls=%@",NSStringFromClass([self class])); TGFirstScreenVC(self,@"load"); }
-static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); if(a){ BHLog(@"[BHTarget] v125 top defer src=willAppear animated=1 show-on-appear"); TGHideTop(@"willAppear-transition"); return; } TGFirstScreenVC(self,@"willAppear"); }
+static void TGNearWill(id self,SEL _cmd,BOOL a){ if(origNearWill)((void(*)(id,SEL,BOOL))origNearWill)(self,_cmd,a); BHLog(@"[BHTarget] v50 nav willAppear cls=%@",NSStringFromClass([self class])); if(a){ TGAnimateTop((UIViewController*)self,YES,@"willAppear-pop"); return; } TGFirstScreenVC(self,@"willAppear"); }
 static void TGNearLayout(id self,SEL _cmd){ if(origNearLayout)((void(*)(id,SEL))origNearLayout)(self,_cmd); TGFirstScreen(@"layout"); }
 // generic page appear log (mine/chat/home/visitor): log only, no UI action
 static NSMutableDictionary *gOrigAppear=nil;
-static void TGPageAppear(id self,SEL _cmd,BOOL a){ NSString *cn=NSStringFromClass([self class]); BHLog(@"[BHTarget] v50 nav appear cls=%@",cn); IMP o=gOrigAppear[cn]?[gOrigAppear[cn] pointerValue]:NULL; if(o)((void(*)(id,SEL,BOOL))o)(self,_cmd,a); if(!TGIsNearby(self)) TGHideTop(@"pageAppear"); }
+static void TGPageAppear(id self,SEL _cmd,BOOL a){ NSString *cn=NSStringFromClass([self class]); BHLog(@"[BHTarget] v50 nav appear cls=%@",cn); IMP o=gOrigAppear[cn]?[gOrigAppear[cn] pointerValue]:NULL; if(o)((void(*)(id,SEL,BOOL))o)(self,_cmd,a); if(!TGIsNearby(self)&&!gTopAnim) TGHideTop(@"pageAppear"); }
 static IMP origNearWillDis=NULL, origNearDidDis=NULL;
-static void TGNearWillDis(id self,SEL _cmd,BOOL a){ if(TGIsNearby(self)){ BHLog(@"[BHTarget] v50 nav willDisappear cls=%@",NSStringFromClass([self class])); TGHideTop(@"willDisappear"); } if(origNearWillDis)((void(*)(id,SEL,BOOL))origNearWillDis)(self,_cmd,a); }
-static void TGNearDidDis(id self,SEL _cmd,BOOL a){ TGHideTop(@"didDisappear"); if(origNearDidDis)((void(*)(id,SEL,BOOL))origNearDidDis)(self,_cmd,a); }
+static void TGNearWillDis(id self,SEL _cmd,BOOL a){ if(TGIsNearby(self)){ BHLog(@"[BHTarget] v50 nav willDisappear cls=%@ animated=%d",NSStringFromClass([self class]),a?1:0); if(a) TGAnimateTop((UIViewController*)self,NO,@"willDisappear-push"); else TGHideTop(@"willDisappear"); } if(origNearWillDis)((void(*)(id,SEL,BOOL))origNearWillDis)(self,_cmd,a); }
+static void TGNearDidDis(id self,SEL _cmd,BOOL a){ if(!gTopAnim) TGHideTop(@"didDisappear"); if(origNearDidDis)((void(*)(id,SEL,BOOL))origNearDidDis)(self,_cmd,a); }
 static NSMutableDictionary *gOrigWillAppear=nil;
-static void TGPageWillAppear(id self,SEL _cmd,BOOL a){ NSString *cn=NSStringFromClass([self class]); if(!TGIsNearby(self)){ BHLog(@"[BHTarget] v50 nav willAppear cls=%@",cn); TGHideTop(@"pageWillAppear"); } IMP o=gOrigWillAppear[cn]?[gOrigWillAppear[cn] pointerValue]:NULL; if(o)((void(*)(id,SEL,BOOL))o)(self,_cmd,a); }
+static void TGPageWillAppear(id self,SEL _cmd,BOOL a){ NSString *cn=NSStringFromClass([self class]); if(!TGIsNearby(self)){ BHLog(@"[BHTarget] v50 nav willAppear cls=%@",cn); if(!a&&!gTopAnim) TGHideTop(@"pageWillAppear"); } IMP o=gOrigWillAppear[cn]?[gOrigWillAppear[cn] pointerValue]:NULL; if(o)((void(*)(id,SEL,BOOL))o)(self,_cmd,a); }
 static Method TGOwnMethod(Class c,SEL sel){ unsigned n=0; Method *ms=class_copyMethodList(c,&n); Method found=NULL; for(unsigned i=0;i<n;i++){ if(method_getName(ms[i])==sel){ found=ms[i]; break; } } if(ms) free(ms); return found; }
 static void TGSetList(id self,SEL _cmd,id arr){ if([arr isKindOfClass:[NSArray class]]){ gListArray=[arr copy]; gHitSetList++; BHLog(@"[BHTarget] v48 capture listArray hit=%ld count=%lu",(long)gHitSetList,(unsigned long)gListArray.count); if(gListArray.count&&gState==1) TGStep(); } if(origSetList)((void(*)(id,SEL,id))origSetList)(self,_cmd,arr); @try{ id la=[self valueForKey:@"listArray"]; id ga=[self valueForKey:@"gridArray"]; NSInteger n1=[la respondsToSelector:@selector(count)]?[la count]:-1; NSInteger n2=[ga respondsToSelector:@selector(count)]?[ga count]:-1; BHLog(@"[BHTarget] v48 adapter list=%ld grid=%ld equal=%d",(long)n1,(long)n2,n1==n2?1:0);}@catch(NSException*e){} }
 static void TGFeed(id self,SEL _cmd,id url,id params,id info,id sender,id cb){ static int once=0; if(once<3){ once++; NSArray *keys=[params isKindOfClass:[NSDictionary class]]?[(NSDictionary*)params allKeys]:@[]; gHitFeed++; BHLog(@"[BHTarget] v48 template feed hit=%ld paramKeys=%@",(long)gHitFeed,[keys componentsJoinedByString:@","]); gTplCaptured=YES; } if(origFeed)((void(*)(id,SEL,id,id,id,id,id))origFeed)(self,_cmd,url,params,info,sender,cb); }
