@@ -40,11 +40,16 @@ static CGSize LCSquarePiPSize(void) {
     if (s.width < 10 || s.height < 10) s = UIScreen.mainScreen.bounds.size;
     // 窗口比例跟内容一致（竖屏），这样内容能完整铺满、不裁切也不留黑边
     // 申请满屏基准，让系统按它能给的最大尺寸开窗（内容比例另行约束）
+    BOOL fullContent = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPFullContent"];
     CGFloat wd = s.width * 1.15;
     wd = MAX(380.0, MIN(wd, 640.0));
-    CGFloat aspect = s.height / MAX(1.0, s.width);   // 竖屏比例
-    CGFloat ht = wd / 1.55;                          // 系统把高度固定，比例越宽窗口越宽；1.55 可拿到约半屏宽
-    return CGSizeMake(wd, ht);
+    if (fullContent) {
+        // 完整显示内容：比例跟内容一致（窗口会窄一些，但不裁不黑边）
+        CGFloat aspect = s.height / MAX(1.0, s.width);
+        return CGSizeMake(wd, wd * aspect);
+    }
+    // 大窗口：宽比例（约 95% 屏宽），内容填满、上下裁切
+    return CGSizeMake(wd, wd / 1.55);
 }
 
 static void LCPiPLog(NSString *format, ...) {
@@ -592,8 +597,10 @@ static PiPManager* sharedInstance = nil;
     CGRect bounds = pipView.bounds;
     CGSize content = container.bounds.size;
     if (bounds.size.width < 2 || bounds.size.height < 2 || content.width < 2 || content.height < 2) return;
-    // 系统高度固定，窗口比内容略宽；用「填满」避免黑边（上下会裁掉一点）
-    CGFloat scale = MAX(bounds.size.width / content.width, bounds.size.height / content.height);
+    BOOL fullContent = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPFullContent"];
+    CGFloat scale = fullContent
+        ? MIN(bounds.size.width / content.width, bounds.size.height / content.height)
+        : MAX(bounds.size.width / content.width, bounds.size.height / content.height);
     CGFloat dx = (bounds.size.width - content.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - content.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
@@ -1164,8 +1171,10 @@ static PiPManager* sharedInstance = nil;
     CGRect rect = [change[@"new"] CGRectValue];
     CGSize content = self.displayingVC.contentView.bounds.size;
     if (content.width < 2 || content.height < 2) return;
-    // 填满窗口，避免黑边（上下会裁掉一点）
-    CGFloat scale = MAX(rect.size.width / content.width, rect.size.height / content.height);
+    BOOL fullContent = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPFullContent"];
+    CGFloat scale = fullContent
+        ? MIN(rect.size.width / content.width, rect.size.height / content.height)
+        : MAX(rect.size.width / content.width, rect.size.height / content.height);
     if (self.displayingVC.usesHostingControllerAPI) scale /= MAX(0.0001, self.displayingVC.scaleRatio);
     self.pipVideoCallContentView.transform = CGAffineTransformMakeScale(scale, scale);
     if (self.displayingVC.usesHostingControllerAPI) {

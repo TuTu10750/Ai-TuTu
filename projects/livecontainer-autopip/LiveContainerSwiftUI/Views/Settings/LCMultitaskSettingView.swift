@@ -48,6 +48,12 @@ struct LCMultitaskSettingView: View {
                             Text("lc.settings.onlyOneAppOnStage".loc)
                         }
                     }
+                    Toggle(isOn: Binding(
+                        get: { LCUtils.appGroupUserDefault.bool(forKey: "LCPiPFullContent") },
+                        set: { LCUtils.appGroupUserDefault.set($0, forKey: "LCPiPFullContent") }
+                    )) {
+                        Text("画中画完整显示内容（取消则用大窗口，会裁切）")
+                    }
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
                     }
