@@ -449,6 +449,7 @@ static void BHProbeChatHeader(void) {
 }
 __attribute__((constructor))
 static void BHRemoveDelegateInstall(void) {
+    return; // EXP156 fully-inert: no installs
     BHProbeChatHeader();   // REV7：带开关与恢复
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -655,6 +656,7 @@ static void BHInstallREV12MineService(void);
 
 __attribute__((constructor))
 static void BHInstallREV12Targets(void) {
+    return; // EXP156 fully-inert: no installs
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         // M-2

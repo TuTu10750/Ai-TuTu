@@ -21,6 +21,7 @@ static NSArray<NSString *> *BHAllKeys(void) {
 
 __attribute__((constructor))
 static void BHRegisterSwitchDefaults(void) {
+    return; // EXP156 fully-inert: no installs
     NSMutableDictionary *defaults = [NSMutableDictionary dictionary];
     for (NSString *key in BHAllKeys()) {
         defaults[key] = @YES;
