@@ -25,6 +25,7 @@ static NSInteger SWI(NSString *k,NSInteger d){ id v=SWD(k); return v?[[NSUserDef
 static BOOL SW163FetchOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_fetch"); }
 static BOOL SW163StripOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_strip"); }
 static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_height"); }
+static BOOL SW167DualOn(void){ return BHSwitchEnabled(@"BHSwitch_167_album_dual"); } // EXP167 A/B: dual-source chain+badge, default ON
 static NSTimeInterval g164Win=0; static int g164Cnt=0;
 static BOOL SW164BudgetPeek(void){ NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     if(now-g164Win>60) return YES; return g164Cnt<30; }
@@ -1168,12 +1169,15 @@ static NSMutableArray *gAlbumQueue162=nil; // [uid,page] waiting for inflight sl
 static NSMutableSet *gAlbumQueueSet162=nil;
 static void SWAlbumEnqueue162(long long uid,int page);
 static void SWAlbumDrain162(void);
-static void SWRefreshUid162(long long uid);
+static void SWRefreshUid162(long long uid); static void SWRefreshUid167Now(long long uid); // EXP167
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return; // EXP163 fetch switch
-    if(page==1&&!SW166PwDone(uid)&&SW165PhotowallFetch(uid)) return; // EXP166 public first, privacy chained on pw completion
+    if(page==1&&SW167DualOn()&&!SW166PwDone(uid)){
+        if(SW165PhotowallFetch(uid)) return; // EXP167 dual A/B
+        SW166MarkPw(uid,NO); // EXP167 base not captured (log930a3efe base=0): public unknown, not empty; Decide must still complete
+    } // EXP166 public first, privacy chained on pw completion
     if(page==1&&SW166PvDone(uid)) return; // EXP166 privacy source already done this session
     if(!SW164BudgetPeek()){ SWAlbumEnqueue162(uid,page); return; } // EXP164 defer, log163 budget cap x3 dropped users forever (Req162 already marked)
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,page); return; }
@@ -1337,6 +1341,15 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
     @try{
         if(BHSwitchEnabled(BHKeyNearbyAlbum)&&SW163HeightOn()&&gRowUid160){ // EXP163 height switch
             NSNumber *uid=gRowUid160[@(((NSIndexPath*)ip).row)];
+            // EXP167 align orig row-height rule (dad-confirmed orig log
+            // 12:09:41): orig height 80, add height ONLY on cache-cell
+            //判定 hit. Verify the visible cell at this row really is
+            // that uid (stale row->uid map after reuse = wrong-row +88).
+            if(uid&&[tv isKindOfClass:[UITableView class]]){
+                UITableViewCell *vc167=[(UITableView*)tv cellForRowAtIndexPath:(NSIndexPath*)ip];
+                NSNumber *cellUid=vc167?objc_getAssociatedObject(vc167,@"swUid163"):nil;
+                if(cellUid&&[cellUid longLongValue]!=[uid longLongValue]) uid=nil;
+            }
             if(uid&&(gAlbumCache[uid]||SW166Locked([uid longLongValue]))){ h+=88.0+(SW166Locked([uid longLongValue])&&gAlbumCache[uid]?16.0:0); // EXP166 badge row under strip
                 static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY165",(long)((NSIndexPath*)ip).row]); }
         }
@@ -1988,8 +2001,20 @@ void BHSpyWatchInstall(void){
 // match alone failed); (3) dynamic-count pill hidden at source in
 // setUser (dad explicit removal). Screenshot line untouched.
 static NSString * const SWTag161 = @"076ALBUMCITY161";
+static NSMutableSet *g167Seen=nil; static int g167Nodes=0; // EXP167 extraction guard state (main-serialized below)
 static void SWExtract161(id o,NSMutableArray *out,int depth){
     if(!o||depth>6||out.count>=12) return; // EXP166 opened-album nesting depth (log: _dynamic->_feed_pics arr1, urls missed at cap4)
+    // EXP167 crash fix: log930a3efe died seconds after fetch161 urls=4, no
+    // record/dual/badge log. EXP166 depth4->6 made this walk ALL object
+    // ivars of every nested model (delegate/parent back-refs = graph
+    // explosion + KVC on unrelated ivars). Guard: visited set + node
+    // budget + only album-shaped ivar names below.
+    if(depth==0){ g167Seen=[NSMutableSet set]; g167Nodes=0; }
+    if(++g167Nodes>400) return;
+    if(![o isKindOfClass:[NSString class]]){
+        NSValue *ptr=[NSValue valueWithPointer:(const void*)o];
+        if([g167Seen containsObject:ptr]) return; [g167Seen addObject:ptr];
+    }
     if([o isKindOfClass:[NSString class]]){ if(SWIsURLStr(o)) [out addObject:[o hasPrefix:@"//"]?[@"https:" stringByAppendingString:o]:o]; return; }
     if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtract161(e,out,depth+1); return; }
     if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtract161(o[k],out,depth+1); return; }
@@ -1999,6 +2024,10 @@ static void SWExtract161(id o,NSMutableArray *out,int depth){
     for(NSString *k in iv){
         NSString *lk=[k lowercaseString];
         if([lk containsString:@"avatar"]||[lk containsString:@"head"]) continue;
+        // EXP167: only album-shaped ivars (keeps _dynamic->_feed_pics->url)
+        if(!([lk containsString:@"pic"]||[lk containsString:@"photo"]||[lk containsString:@"album"]||
+             [lk containsString:@"feed"]||[lk containsString:@"dynamic"]||[lk containsString:@"url"]||
+             [lk containsString:@"thumb"]||[lk containsString:@"image"]||[lk containsString:@"cover"])) continue;
         SWExtract161(iv[k],out,depth+1);
         if(out.count>=12) return;
     }
@@ -2015,7 +2044,9 @@ static void sw_fetch161(id self,SEL _cmd,int page,id uidArg,id ok,id fail){
     void (^wrapped)(id)=^(id resp){
         @try{
             NSMutableArray *urls=[NSMutableArray array];
-            SWExtract161(resp,urls,0);
+            // EXP167: extraction guard state is shared; serialize on main
+            if([NSThread isMainThread]) SWExtract161(resp,urls,0);
+            else dispatch_sync(dispatch_get_main_queue(),^{ SWExtract161(resp,urls,0); });
             int httpN=0; for(NSString *u in urls) if([u hasPrefix:@"http"]) httpN++;
             SWLog([NSString stringWithFormat:@"v161 album fetch161 urls=%lu http=%d tag=%@",(unsigned long)urls.count,httpN,SWTag161]);
             if(urls.count&&uid) SWAlbumStore160(uid,urls,@"fetch161");
@@ -2283,7 +2314,18 @@ static void SWAlbumDrain162(void){
         SWFetchAlbumPage([it[0] longLongValue],[it[1] intValue]); // guards cache/pending/empty inside
     }
 }
+static NSMutableSet *g167RefreshPending=nil;
 static void SWRefreshUid162(long long uid){
+    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    // EXP167: coalesce+defer refresh out of host layout/setUser reentry
+    // (begin/endUpdates inside a fetch callback burst = crash suspect).
+    if(!g167RefreshPending) g167RefreshPending=[NSMutableSet set];
+    if([g167RefreshPending containsObject:@(uid)]) return;
+    [g167RefreshPending addObject:@(uid)];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.15*NSEC_PER_SEC)),
+        dispatch_get_main_queue(),^{ [g167RefreshPending removeObject:@(uid)]; SWRefreshUid167Now(uid); });
+}
+static void SWRefreshUid167Now(long long uid){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
     static NSMutableSet *refreshing162=nil;
     if(!refreshing162) refreshing162=[NSMutableSet set];
@@ -2606,6 +2648,7 @@ static void SW166RecordOpened(long long uid,NSUInteger n){
           forKey:[NSString stringWithFormat:@"hush_album_locked_%lld.hintAt",uid]];
 }
 static void SW166Badge(UIView *cell,long long uid){
+    if(!SW167DualOn()) return; // EXP167 dual A/B off: no badge
     @try{
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         UILabel *badge=(UILabel*)[content viewWithTag:12703];
@@ -2635,5 +2678,25 @@ __attribute__((constructor)) static void SW166Init(void){
         [gAlbumEmpty removeAllObjects]; if(g164TrueEmpty) [g164TrueEmpty removeAllObjects];
         SWLog([NSString stringWithFormat:@"v166 dual-source album on staleNegCleared=%lu tag=%@",
             (unsigned long)stale,SWTag166]);
+    });
+}
+
+// EXP167: log BHOverlay-930a3efe (166) nearby entry crash in ~3s.
+// Evidence: photowall base=0, fetch161 urls=4 at 12:08:15 then log ends;
+// zero AlbumPics record / dual done / locked badge / strip logs, so crash
+// layer = fetch extraction/merge-refresh, NOT badge. Prime suspect EXP166
+// SWExtract161 depth4->6 walking all object ivars (graph explosion/KVC).
+// Fixes above: visited+node budget+album-shaped ivar filter, main-serial
+// extraction, refresh coalesce/defer, base=0 Decide completion, dual A/B
+// switch BHSwitch_167_album_dual (panel album group, default ON).
+// Note: dad-pasted 12:09:41 log (Panel/Purify/FindTarget format) is NOT
+// our BHOverlay format (BHSpy/BHRemove) - different build/original, not
+// used for this diagnosis. Orig data census (desensitized): pics 300
+// (44 with pics/256 empty), badge 6366 keys - format unchanged.
+static NSString * const SWTag167 = @"076ALBUMCITY167";
+__attribute__((constructor)) static void SW167Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v167 album extract-guard+refresh-coalesce dual=%d tag=%@",
+            SW167DualOn(),SWTag167]);
     });
 }
