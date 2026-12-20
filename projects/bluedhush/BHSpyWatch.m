@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY184"
+#define SWTAG @"076ALBUMCITY185"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1506,9 +1506,12 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            if(uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0||SW166Locked([uid longLongValue]))){
-                h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // EXP180 no-signature album row tighter (orig ref spacing), unknown=88
-                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY175",(long)((NSIndexPath*)ip).row]); }
+            BOOL hasPics185=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
+            if(uid&&hasPics185){
+                // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
+                if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
+                else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
+                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +72 tag=076ALBUMCITY185",(long)((NSIndexPath*)ip).row]); }
         }
     }@catch(NSException *e){}
     return h;
@@ -1636,7 +1639,16 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         return;
     }
     CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
-    CGRect chipFrame162=CGRectMake(CGRectGetMaxX(bestR)+4,bestR.origin.y,cw,bestR.size.height);
+    CGRect chipFrame162;
+    if(BHSwitchEnabled(@"BHSwitch_184_tag_tight")){ // EXP185: 原版参考图 174cM/ 75KG/其他 —— 紧贴文本末尾同一行
+        CGRect lr=[best convertRect:best.bounds toView:content];
+        UIFont *lf=best.font?:[UIFont systemFontOfSize:12];
+        CGFloat tw=[best.text sizeWithAttributes:@{NSFontAttributeName:lf}].width;
+        chipFrame162=CGRectMake(lr.origin.x+tw+4,lr.origin.y,cw,MAX(12,lr.size.height));
+        static int tn185=0; if(tn185++<10) SWLog([NSString stringWithFormat:@"v185 chip text-end lx=%.0f tw=%.0f cx=%.0f cy=%.0f tag=076ALBUMCITY185",lr.origin.x,tw,chipFrame162.origin.x,chipFrame162.origin.y]);
+    } else {
+        chipFrame162=CGRectMake(CGRectGetMaxX(bestR)+4,bestR.origin.y,cw,bestR.size.height);
+    }
     if(oldChip162&&[oldChip162.text isEqualToString:attr]
        &&fabs(oldChip162.frame.origin.x-chipFrame162.origin.x)<1&&fabs(oldChip162.frame.origin.y-chipFrame162.origin.y)<1)
         return; // EXP162 chip idempotent: same attr+anchor, no remove/re-add on every layout
@@ -2834,6 +2846,7 @@ static void SW165CaptureBase(NSURL *url){
         });
     }
 }
+static NSURLSession *g185Session=nil;
 static NSMutableDictionary *g181Hdrs=nil;
 static NSMutableURLRequest *SW182BuildPhotowall(long long uid){
     if(!g165Base) return nil;
@@ -2878,7 +2891,9 @@ static BOOL SW165PhotowallFetch(long long uid){
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
     SWLog([NSString stringWithFormat:@"v165 photowall fetch uidHash=%04llx inflight=%ld headers=%lu tag=%@",
         (uid&0xffff),(long)gAlbumInflight,(unsigned long)hdrs.count,SWTag165]);
-    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){
+    NSURLSession *sess185=g185Session?:[NSURLSession sharedSession];
+    static int sn185=0; if(sn185++<6) SWLog([NSString stringWithFormat:@"v185 session-reuse=%d tag=076ALBUMCITY185",g185Session?1:0]);
+    [[sess185 dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){
         NSMutableArray *urls=[NSMutableArray array];
         @try{
             id json=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
@@ -3081,7 +3096,7 @@ __attribute__((constructor)) static void SW168Init(void){
 static NSString * const SWTag169 = @"076ALBUMCITY169";
 static id (*gOrigDataTaskReq169)(id,SEL,id)=NULL;
 static id sw_dataTaskReq169(id self,SEL _cmd,id req){
-    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); SW180CaptureReq((NSURLRequest*)req);
+    @try{ if([self isKindOfClass:[NSURLSession class]]) g185Session=(NSURLSession*)self; SW165CaptureBase([(NSURLRequest*)req URL]); SW180CaptureReq((NSURLRequest*)req);
         NSDictionary *hh=[(NSURLRequest*)req allHTTPHeaderFields];
         if(hh.count){ if(!g181Hdrs) g181Hdrs=[NSMutableDictionary dictionary]; [g181Hdrs addEntriesFromDictionary:hh]; } // EXP182 header capture(any host req)
     }@catch(NSException *e){} // EXP180 template
@@ -3089,7 +3104,7 @@ static id sw_dataTaskReq169(id self,SEL _cmd,id req){
 }
 static id (*gOrigDataTaskURL169)(id,SEL,id)=NULL;
 static id sw_dataTaskURL169(id self,SEL _cmd,id url){
-    @try{ SW165CaptureBase((NSURL*)url); }@catch(NSException *e){}
+    @try{ if([self isKindOfClass:[NSURLSession class]]&&!g185Session) g185Session=(NSURLSession*)self; SW165CaptureBase((NSURL*)url); }@catch(NSException *e){}
     return gOrigDataTaskURL169(self,_cmd,url);
 }
 // ===== EXP182: delegate 层 body 嗅探（宿主回包走 delegate 版，completion 钩子拿不到 body）=====
