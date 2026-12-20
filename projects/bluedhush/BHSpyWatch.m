@@ -1373,6 +1373,7 @@ static void SWInstallRowHeight160(Class cls){
     }
     SWLog([NSString stringWithFormat:@"hook nearby.heightForRow ok cls=%@ added=%d enc=%s",name,added,enc?:"?"]);
 }
+static void SW170InstallCellForRow(Class cls); // EXP170
 static void SWAlbumCell160(UIView *cell,long long uid){
     @try{
         if(uid) objc_setAssociatedObject(cell,@"swUid163",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP163 visible-match fallback
@@ -1386,7 +1387,7 @@ static void SWAlbumCell160(UIView *cell,long long uid){
         UIView *sup=cell.superview; while(sup&&![sup isKindOfClass:[UITableView class]]) sup=sup.superview;
         if(sup){
             UITableView *tv=(UITableView*)sup;
-            if(tv.delegate) SWInstallRowHeight160([tv.delegate class]);
+            if(tv.delegate){ SWInstallRowHeight160([tv.delegate class]); SW170InstallCellForRow([tv.delegate class]); } // EXP170
             NSIndexPath *ip=[tv indexPathForCell:(UITableViewCell*)cell];
             if(ip&&uid){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary]; gRowUid160[@(ip.row)]=@(uid); }
         }
@@ -1473,6 +1474,8 @@ static BOOL SWTextMeaningful(NSString *t){
     }
     return NO;
 }
+static void SW170CollapseBlank(UIView *seg,UIView *content); // EXP170
+static void SW170CleanSignature(UIView *cell,UIView *content); // EXP170
 static void SWHideEmojiPills(UIView *cell,UIView *content){
     static BOOL busy=NO; if(busy) return; busy=YES;
     // restore first: reused pill may now hold real text
@@ -1544,7 +1547,9 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
         static int bn169=0; if(bn169++<8) SWLog([NSString stringWithFormat:
             @"v169 blank pill hidden frame=%.0f,%.0f,%.0f,%.0f tag=076ALBUMCITY169",
             r.origin.x,r.origin.y,r.size.width,r.size.height]);
+        SW170CollapseBlank(v,content); // EXP170 hidden segment must not leave placeholder
     }
+    SW170CleanSignature(cell,content); // EXP170 empty signature segments/separators
     busy=NO;
 }
 static void (*gOrigSetUser)(id,SEL,id)=NULL;
@@ -1614,7 +1619,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
         UIView *oldStrip162=[content viewWithTag:12701];
         NSString *stripKey162=urls.count?[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject]:nil;
         if(urls.count&&oldStrip162&&[objc_getAssociatedObject(oldStrip162,@"swStripKey162") isEqualToString:stripKey162]
-           &&(cell.bounds.size.height-60)>30){
+           &&cell.bounds.size.height>=164){ // EXP170 no thin clipped strip on 80pt row
             oldStrip162.frame=CGRectMake(76,108,cell.bounds.size.width-84,56); // EXP165 anchored below signature (info bottom102.7)
         }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
         if(urls.count){
@@ -2461,7 +2466,7 @@ static void SW163PersistIfChanged(void){
         if(!g163Meta) g163Meta=[NSMutableDictionary dictionary];
         NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
         NSMutableDictionary *root=[NSMutableDictionary dictionary];
-        for(NSNumber *uid in gAlbumCache){
+        for(NSNumber *uid in [gAlbumCache copy]){ // EXP170 crash5edd213a dict mutated while enumerated
             NSString *k=[uid stringValue];
             NSMutableDictionary *m=g163Meta[k]?:[NSMutableDictionary dictionary];
             if(!m[@"f"]) m[@"f"]=@(now); m[@"t"]=@(now); g163Meta[k]=m;
@@ -2469,7 +2474,7 @@ static void SW163PersistIfChanged(void){
             root[k]=@{@"u":[u subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,u.count))],
                       @"t":m[@"t"],@"f":m[@"f"]};
         }
-        for(NSNumber *uid in gAlbumEmpty){
+        for(NSNumber *uid in [gAlbumEmpty copy]){ // EXP170
             if(g164TrueEmpty&&![g164TrueEmpty containsObject:uid]) continue; // EXP164 unparsed/fail not persisted
             NSString *k=[uid stringValue]; if(root[k]) continue;
             NSMutableDictionary *m=g163Meta[k]?:[NSMutableDictionary dictionary];
@@ -2521,14 +2526,25 @@ __attribute__((constructor)) static void SW164Init(void){
 // reloadRows; store cap 6 (orig format). No deletions.
 static NSString * const SWTag165 = @"076ALBUMCITY165";
 static NSString *g165Base=nil;
+static NSMutableSet *g166PwDone; // EXP170 fwd (defined EXP166 section below)
+static void SW170RetriggerVisible(void); // EXP170
 static void SW165CaptureBase(NSURL *url){
     if(!url) return;
     NSString *path=url.path?:@"";
-    if(![path containsString:@"/ticktocks/users/"]||![path hasSuffix:@"/photowall"]) return;
+    if(![path containsString:@"/ticktocks/users/"]||![path hasSuffix:@"/photowall"]){
+        // EXP170 orig hooo template ticktocks/users/N/photowall?page=1&size=20:
+        // derive base from ANY ticktocks request host, no profile visit needed
+        if(!g165Base&&[path containsString:@"/ticktocks/"]&&url.host){
+            g165Base=[NSString stringWithFormat:@"%@://%@/ticktocks/users/{uid}/photowall?page=1&size=20",url.scheme?:@"https",url.host];
+            [[NSUserDefaults standardUserDefaults] setObject:g165Base forKey:@"BH165PhotowallBase"];
+            SWLog(@"v170 photowall base derived tag=076ALBUMCITY170");
+            dispatch_async(dispatch_get_main_queue(),^{ SW170RetriggerVisible(); });
+        }
+        return; }
     NSMutableArray *parts=[[path componentsSeparatedByString:@"/"] mutableCopy];
     for(NSUInteger i=0;i+1<parts.count;i++)
         if([parts[i] isEqualToString:@"users"]&&[parts[i+1] longLongValue]) parts[i+1]=@"{uid}";
-    NSString *tmpl=[NSString stringWithFormat:@"%@://%@%@",url.scheme,url.host,[parts componentsJoinedByString:@"/"]];
+    NSString *tmpl=[NSString stringWithFormat:@"%@://%@%@%@",url.scheme,url.host,[parts componentsJoinedByString:@"/"],url.query?[@"?" stringByAppendingString:url.query]:@"?page=1&size=20"]; // EXP170 orig query
     if([tmpl isEqualToString:g165Base]) return;
     BOOL first=!g165Base;
     g165Base=tmpl;
@@ -2538,6 +2554,7 @@ static void SW165CaptureBase(NSURL *url){
         dispatch_async(dispatch_get_main_queue(),^{
             for(NSNumber *u in [gAlbumEmpty copy]) if(!gAlbumCache[u]){ [gAlbumEmpty removeObject:u]; [gAlbumReq162 removeObject:u]; }
             if(g164TrueEmpty) [g164TrueEmpty removeAllObjects];
+            SW170RetriggerVisible(); // EXP170 log5edd213a base captured but photowall fetch=0: pre-capture rows marked done, never retried
         });
     }
 }
@@ -2771,5 +2788,120 @@ __attribute__((constructor)) static void SW169Init(void){
         if(!g165Base) g165Base=[[NSUserDefaults standardUserDefaults] stringForKey:@"BH165PhotowallBase"];
         SWLog([NSString stringWithFormat:@"v169 base-capture-delegate+pill-container+cache-height base=%d tag=%@",
             g165Base?1:0,SWTag169]);
+    });
+}
+
+// EXP170: log BHOverlay-5edd213a. (1) base captured 12:55:18 yet
+// photowall fetch=0: rows decorated pre-capture were marked PwDone
+// (base=0 fallback) + Req162, capture never re-triggered them; only
+// profile-visit sniff (AlbumSniff161 urls=6) filled strips. Fix:
+// capture/derive base -> retrigger visible rows; base derived from
+// any /ticktocks/ host per orig hooo template, no profile visit.
+// (2) thin strip: row->uid recorded after height query, first-frame
+// rows stay 80pt, strip clipped. Fix cellForRow hook records row
+// map synchronously (setUser already ran inside orig) + deferred
+// height refresh; strip reuse requires full height.
+// (3) blank pill/placeholder: blank segment hidden but parent pill
+// kept width = gray placeholder; signature empty segments left
+// separators. Fix collapse parent + shift siblings, clean signature.
+// (4) crash 12:56:19 dict mutated while enumerated (timer path):
+// persist iterates copies.
+static NSString * const SWTag170 = @"076ALBUMCITY170";
+static void SW170RetriggerVisible(void){
+    if(!gNearbyVC) return;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view]; int n=0;
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UITableView class]]){
+                for(NSIndexPath *ip in [(UITableView*)v indexPathsForVisibleRows]){
+                    UITableViewCell *c=[(UITableView*)v cellForRowAtIndexPath:ip];
+                    long long uid=[objc_getAssociatedObject(c,@"swUid163") longLongValue];
+                    if(uid&&!SW166PwDone(uid)){ [gAlbumReq162 removeObject:@(uid)]; SWFetchAlbum(uid); n++; }
+                    else if(uid&&![(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]){
+                        [g166PwDone removeObject:@(uid)]; [gAlbumReq162 removeObject:@(uid)]; SWFetchAlbum(uid); n++; }
+                }
+            }
+            [stack addObjectsFromArray:v.subviews]; }
+        SWLog([NSString stringWithFormat:@"v170 retrigger visible n=%d tag=%@",n,SWTag170]);
+    }@catch(NSException *e){}
+}
+static NSMutableDictionary *g170OrigCellForRow=nil;
+static id sw_cellForRow170(id self,SEL _cmd,id tv,id ip){
+    NSValue *v=g170OrigCellForRow[NSStringFromClass([self class])];
+    id (*orig)(id,SEL,id,id)=v?(id(*)(id,SEL,id,id))[v pointerValue]:NULL;
+    id cell=orig?orig(self,_cmd,tv,ip):nil;
+    @try{
+        long long uid=[objc_getAssociatedObject(cell,@"swUid163") longLongValue];
+        if(uid&&ip){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
+            gRowUid160[@(((NSIndexPath*)ip).row)]=@(uid); // EXP170 first-frame row map
+            if(gAlbumCache[@(uid)]&&[(UIView*)cell bounds].size.height<164) SWRefreshUid162(uid); }
+    }@catch(NSException *e){}
+    return cell;
+}
+static void SW170InstallCellForRow(Class cls){
+    if(!cls) return;
+    if(!g170OrigCellForRow) g170OrigCellForRow=[NSMutableDictionary dictionary];
+    NSString *name=NSStringFromClass(cls);
+    if(g170OrigCellForRow[name]) return;
+    SEL sel=@selector(tableView:cellForRowAtIndexPath:);
+    Method m=class_getInstanceMethod(cls,sel);
+    if(!m) return;
+    g170OrigCellForRow[name]=[NSValue valueWithPointer:(void*)method_getImplementation(m)];
+    if(!class_addMethod(cls,sel,(IMP)sw_cellForRow170,method_getTypeEncoding(m)))
+        method_setImplementation(m,(IMP)sw_cellForRow170);
+    SWLog([NSString stringWithFormat:@"v170 hook cellForRow ok cls=%@ tag=%@",name,SWTag170]);
+}
+static void SW170CollapseBlank(UIView *seg,UIView *content){
+    @try{
+        CGRect r=[seg convertRect:seg.bounds toView:content];
+        UIView *pill=nil;
+        for(UIView *sup=seg.superview; sup&&sup!=content; sup=sup.superview){
+            CGRect sr=[sup convertRect:sup.bounds toView:content];
+            if(sr.size.height>=12&&sr.size.height<=34&&sr.origin.y>=20&&sr.origin.y<=72
+               &&sr.size.width>r.size.width+24) pill=sup; // highest info-pill container
+        }
+        if(!pill) return;
+        NSNumber *done=objc_getAssociatedObject(pill,@"sw170Collapsed");
+        if(done&&fabs([done doubleValue]-pill.frame.size.width)<1) return; // already collapsed this layout
+        CGFloat segW=r.size.width;
+        CGRect pf=pill.frame;
+        if(pf.size.width-segW<40) return;
+        CGFloat oldMaxX=CGRectGetMaxX(pf);
+        pf.size.width-=segW; pill.frame=pf;
+        objc_setAssociatedObject(pill,@"sw170Collapsed",@(pf.size.width),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        for(UIView *sib in pill.superview.subviews){
+            if(sib==pill) continue;
+            CGRect sf=sib.frame;
+            if(sf.origin.x>=oldMaxX-2&&fabs(sf.origin.y-pf.origin.y)<8){ sf.origin.x-=segW; sib.frame=sf; }
+        }
+        static int n=0; if(n++<8) SWLog([NSString stringWithFormat:
+            @"v170 blank segment collapsed segW=%.0f pillW=%.0f tag=%@",segW,pf.size.width,SWTag170]);
+    }@catch(NSException *e){}
+}
+static void SW170CleanSignature(UIView *cell,UIView *content){
+    @try{
+        NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
+        while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+            if([v isKindOfClass:[UILabel class]]&&v.tag!=12901){
+                UILabel *l=(UILabel*)v;
+                CGRect r=[l convertRect:l.bounds toView:content];
+                if(r.origin.y>70&&r.origin.y<108&&l.text.length){
+                    NSMutableArray *keep=[NSMutableArray array];
+                    for(NSString *part in [l.text componentsSeparatedByString:@"|"]){
+                        NSString *t=[part stringByTrimmingCharactersInSet:
+                            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                        if(t.length) [keep addObject:t];
+                    }
+                    NSString *joined=[keep componentsJoinedByString:@" | "];
+                    if(![joined isEqualToString:l.text]) l.text=joined; // EXP170 no empty segments
+                    if(!joined.length) l.hidden=YES;
+                }
+            }
+            [st addObjectsFromArray:v.subviews]; }
+    }@catch(NSException *e){}
+}
+__attribute__((constructor)) static void SW170Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v170 base-retrigger+firstframe-height+blank-collapse tag=%@",SWTag170]);
     });
 }
