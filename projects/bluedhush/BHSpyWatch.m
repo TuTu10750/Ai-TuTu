@@ -1894,3 +1894,274 @@ void BHSpyWatchInstall(void){
         @try{ SWEnsureEntry(); SWChatCardTick(); SWSwitchWatch(); SWWatchTick(); SWFetchVisitorsBG(); }@catch(NSException *e){}
     }];
 }
+
+// EXP161 additions only (baseline EXP160 albumcity160 untouched):
+// log BHOverlay-64189b12: album fetch ok BDOpenedPrivacyAlbum urls=0,
+// AlbumSniff 0 hits, chat VC probe only no card, dynamic pill still shown.
+// Fixes: (1) album model full object-ivar URL extraction + JSON-layer
+// sniff (host does not use NSURLSession completion for these responses);
+// (2) chat card resolve peer uid from VC + fetch profile (title-name
+// match alone failed); (3) dynamic-count pill hidden at source in
+// setUser (dad explicit removal). Screenshot line untouched.
+static NSString * const SWTag161 = @"076ALBUMCITY161";
+static void SWExtract161(id o,NSMutableArray *out,int depth){
+    if(!o||depth>4||out.count>=12) return;
+    if([o isKindOfClass:[NSString class]]){ if(SWIsURLStr(o)) [out addObject:[o hasPrefix:@"//"]?[@"https:" stringByAppendingString:o]:o]; return; }
+    if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtract161(e,out,depth+1); return; }
+    if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtract161(o[k],out,depth+1); return; }
+    if([o isKindOfClass:[NSNumber class]]||[o isKindOfClass:[NSDate class]]) return;
+    SWDumpOnce(o,@"albumElem161");
+    NSDictionary *iv=SWIvars(o);
+    for(NSString *k in iv){
+        NSString *lk=[k lowercaseString];
+        if([lk containsString:@"avatar"]||[lk containsString:@"head"]) continue;
+        SWExtract161(iv[k],out,depth+1);
+        if(out.count>=12) return;
+    }
+}
+static void __attribute__((unused)) SWStore161(long long uid,id payload,NSString *src){
+    NSMutableArray *urls=[NSMutableArray array];
+    SWExtract161(payload,urls,0);
+    if(urls.count) SWAlbumStore160(uid,urls,src);
+}
+// (1a) wrap host album fetch success with full extraction
+static void (*gOrigFetch161)(id,SEL,int,id,id,id)=NULL;
+static void sw_fetch161(id self,SEL _cmd,int page,id uidArg,id ok,id fail){
+    long long uid=[uidArg respondsToSelector:@selector(longLongValue)]?[uidArg longLongValue]:0;
+    void (^wrapped)(id)=^(id resp){
+        @try{
+            NSMutableArray *urls=[NSMutableArray array];
+            SWExtract161(resp,urls,0);
+            int httpN=0; for(NSString *u in urls) if([u hasPrefix:@"http"]) httpN++;
+            SWLog([NSString stringWithFormat:@"v161 album fetch161 urls=%lu http=%d tag=%@",(unsigned long)urls.count,httpN,SWTag161]);
+            if(urls.count&&uid) SWAlbumStore160(uid,urls,@"fetch161");
+        }@catch(NSException *e){}
+        if(ok) ((void(^)(id))ok)(resp);
+    };
+    gOrigFetch161(self,_cmd,page,uidArg,ok?wrapped:nil,fail);
+}
+// (1b) JSON-layer sniff: catches delegate-based networking too
+static BOOL gSniffBusy161=NO;
+static void SWSniffWalk161(id o,long long ctxUid,int depth){
+    if(!o||depth>8) return;
+    if([o isKindOfClass:[NSDictionary class]]){
+        NSDictionary *d=o; long long uid=ctxUid;
+        for(NSString *k in @[@"uid",@"id",@"user_id"])
+            if([d[k] respondsToSelector:@selector(longLongValue)]&&[d[k] longLongValue]){ uid=[d[k] longLongValue]; break; }
+        for(NSString *k in @[@"personal_card_album",@"pics",@"photowall",@"album",@"photos",@"super_call_album",@"listSuper_call_album"]){
+            id v=d[k];
+            if([v isKindOfClass:[NSArray class]]&&[(NSArray*)v count]&&uid){
+                NSMutableArray *urls=[NSMutableArray array];
+                SWExtract161(v,urls,0);
+                if(urls.count){ SWLog([NSString stringWithFormat:@"v161 AlbumSniff161 hit key=%@ urls=%lu tag=%@",k,(unsigned long)urls.count,SWTag161]);
+                    SWAlbumStore160(uid,urls,k); }
+            }
+        }
+        for(id k in d) SWSniffWalk161(d[k],uid,depth+1);
+    } else if([o isKindOfClass:[NSArray class]]){
+        for(id e in (NSArray*)o) SWSniffWalk161(e,ctxUid,depth+1);
+    }
+}
+static id (*gOrigJSON161)(id,SEL,id,NSUInteger,NSError**)=NULL;
+static id sw_json161(id self,SEL _cmd,id data,NSUInteger opt,NSError **err){
+    id r=gOrigJSON161(self,_cmd,data,opt,err);
+    if(r&&!gSniffBusy161&&BHSwitchEnabled(BHKeyNearbyAlbum)&&[data isKindOfClass:[NSData class]]&&[(NSData*)data length]<8000000){
+        gSniffBusy161=YES;
+        @try{
+            NSData *d=data;
+            for(NSString *kw in @[@"personal_card_album",@"\"pics\"",@"photowall",@"super_call_album"]){
+                NSData *kd=[kw dataUsingEncoding:NSUTF8StringEncoding];
+                if([d rangeOfData:kd options:0 range:NSMakeRange(0,d.length)].location!=NSNotFound){
+                    SWSniffWalk161(r,0,0); break;
+                }
+            }
+        }@catch(NSException *e){}
+        gSniffBusy161=NO;
+    }
+    return r;
+}
+// (3) dynamic-count pill cut at source (dad explicit)
+static void SWHideDynamicPill161(UIView *cell){
+    UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+    NSMutableArray *all=[NSMutableArray array]; NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
+    while(st.count){ UIView *v=st.lastObject; [st removeLastObject]; [all addObject:v]; [st addObjectsFromArray:v.subviews]; }
+    for(UIView *v in all){
+        if(![v isKindOfClass:[UILabel class]]) continue;
+        UILabel *l=(UILabel*)v; NSString *t=l.text?:@"";
+        BOOL dyn=[t containsString:@"条动态"];
+        if(!dyn&&t.length>=1&&t.length<=3){
+            BOOL digits=YES;
+            for(NSUInteger i=0;i<t.length;i++){ unichar c=[t characterAtIndex:i]; if(c<'0'||c>'9') digits=NO; }
+            if(digits){
+                // dynamic pill = small image + digit count in same pill root
+                UIView *root=l.superview?:l;
+                NSMutableArray *sub=[NSMutableArray arrayWithObject:root]; BOOL hasImg=NO;
+                while(sub.count){ UIView *x=sub.lastObject; [sub removeLastObject];
+                    if([x isKindOfClass:[UIImageView class]]&&((UIImageView*)x).image&&x.bounds.size.width<=36) hasImg=YES;
+                    [sub addObjectsFromArray:x.subviews]; }
+                dyn=hasImg;
+            }
+        }
+        if(!dyn) continue;
+        UIView *root=l.superview?:l;
+        while(root.superview&&root.superview!=content&&root.superview!=cell
+              &&root.superview.bounds.size.height<=30&&root.superview.bounds.size.width<=96)
+            root=root.superview;
+        if(root.bounds.size.width>96||root.bounds.size.height>32) continue;
+        BOOL otherText=NO; NSMutableArray *sub2=[NSMutableArray arrayWithObject:root];
+        while(sub2.count){ UIView *x=sub2.lastObject; [sub2 removeLastObject];
+            if([x isKindOfClass:[UILabel class]]&&x!=l){ NSString *xt=((UILabel*)x).text?:@"";
+                if(xt.length>3||[xt containsString:@"cm"]||[xt containsString:@"kg"]) otherText=YES; }
+            [sub2 addObjectsFromArray:x.subviews]; }
+        if(otherText) continue;
+        if(root.tag==12901||root.tag==12701) continue;
+        if(!root.hidden){ root.hidden=YES;
+            static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"v161 dynamic pill hidden text=%@ tag=%@",t,SWTag161]); }
+    }
+}
+static void (*gOrigSetUser161)(id,SEL,id)=NULL;
+static void sw_setUser161(id self,SEL _cmd,id user){
+    if(gOrigSetUser161) gOrigSetUser161(self,_cmd,user);
+    @try{
+        SWHideDynamicPill161((UIView*)self);
+        __weak UIView *wc=(UIView*)self;
+        dispatch_async(dispatch_get_main_queue(),^{ if(wc) SWHideDynamicPill161(wc); });
+    }@catch(NSException *e){}
+}
+// (2) chat card: resolve peer uid, fetch profile if cache miss
+static NSMutableSet *gChatFetched161=nil;
+static UILabel *gChatCard161=nil;
+static long long SWChatPeerUid161(UIViewController *vc){
+    for(NSString *k in @[@"userId",@"uid",@"targetUid",@"peerId",@"chatUserId",@"toUid",@"otherUid",@"_userId",@"_uid"]){
+        @try{ id v=[vc valueForKey:k];
+            if([v respondsToSelector:@selector(longLongValue)]&&[v longLongValue]>1000) return [v longLongValue];
+        }@catch(NSException *e){}
+    }
+    NSDictionary *iv=SWIvars(vc);
+    for(NSString *k in iv){
+        id v=iv[k]; NSString *lk=[k lowercaseString];
+        if([v respondsToSelector:@selector(longLongValue)]&&([lk containsString:@"uid"]||[lk containsString:@"userid"])){
+            long long u=[v longLongValue]; if(u>1000) return u;
+        }
+        if([lk containsString:@"user"]&&![v isKindOfClass:[NSString class]]&&![v isKindOfClass:[NSNumber class]]){
+            long long u=SWUid(v); if(u>1000) return u;
+        }
+    }
+    return 0;
+}
+static void SWChatTick161(void){
+    if(!BHSwitchEnabled(BHKeyShowAttr)){ gChatCard161.hidden=YES; return; }
+    UIViewController *top=SWTopVC();
+    NSString *cls=NSStringFromClass([top class]);
+    BOOL isChat=[cls containsString:@"Chat"]&&![cls containsString:@"List"]&&![cls containsString:@"SessionList"];
+    UIWindow *kw=SWWindow();
+    if(!kw||!isChat){ gChatCard161.hidden=YES; return; }
+    long long uid=SWChatPeerUid161(top);
+    NSDictionary *prof=uid?gProfile[@(uid)]:nil;
+    NSString *title=top.navigationItem.title?:top.title;
+    if(!prof&&title.length) for(NSNumber *k in gProfile)
+        if([gProfile[k][@"name"] isEqualToString:title]){ prof=gProfile[k]; break; }
+    static NSString *lastState=nil;
+    NSString *state=[NSString stringWithFormat:@"%@|%lld|%d|%@",cls,uid,prof?1:0,title?:@""];
+    if(![state isEqualToString:lastState]){ lastState=state;
+        SWLog([NSString stringWithFormat:@"v161 chat card cls=%@ uidHash=%04llx prof=%d titleLen=%lu tag=%@",
+            cls,(uid&0xffff),prof?1:0,(unsigned long)title.length,SWTag161]); }
+    if(!prof&&uid){
+        if(!gChatFetched161) gChatFetched161=[NSMutableSet set];
+        if(![gChatFetched161 containsObject:@(uid)]){
+            [gChatFetched161 addObject:@(uid)];
+            SWFetchProfile([NSString stringWithFormat:@"%lld",uid],^(id obj){
+                if(obj){ SWCacheProfile(obj);
+                    if(!gProfile[@(uid)]){
+                        NSMutableDictionary *p=[NSMutableDictionary dictionary];
+                        p[@"name"]=SWNameOf(obj); NSString *av=SWAvatarOf(obj); if(av.length) p[@"avatar"]=av;
+                        NSString *at=SWAttrOf(obj); if(at) p[@"attr"]=at;
+                        NSString *age=SWStr(obj,@[@"age"]); if(age) p[@"age"]=age;
+                        NSString *h=SWStr(obj,@[@"height"]); if(h) p[@"height"]=h;
+                        NSString *w=SWStr(obj,@[@"weight"]); if(w) p[@"weight"]=w;
+                        if(!gProfile) gProfile=[NSMutableDictionary dictionary];
+                        gProfile[@(uid)]=p;
+                    }
+                    SWLog([NSString stringWithFormat:@"v161 chat profile fetched uidHash=%04llx tag=%@",(uid&0xffff),SWTag161]);
+                    dispatch_async(dispatch_get_main_queue(),^{ @try{ SWChatTick161(); }@catch(NSException *e){} });
+                }
+            });
+        }
+        gChatCard161.hidden=YES; return;
+    }
+    if(!prof){ gChatCard161.hidden=YES; return; }
+    gChatProf=prof;
+    if(!gChatCard161){
+        gChatCard161=[[UILabel alloc] init];
+        gChatCard161.numberOfLines=3; gChatCard161.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+        gChatCard161.textColor=[UIColor systemPurpleColor]; gChatCard161.textAlignment=NSTextAlignmentLeft;
+        gChatCard161.userInteractionEnabled=YES;
+        [gChatCard161 addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swChatTap:)]];
+    }
+    NSDateFormatter *df=[[NSDateFormatter alloc] init]; df.dateFormat=@"yyyy-MM-dd HH:mm";
+    gChatCard161.text=[NSString stringWithFormat:@"%@ · %@岁\n%@cm · %@kg\n%@",
+        prof[@"attr"]?:@"其他",prof[@"age"]?:@"-",prof[@"height"]?:@"-",prof[@"weight"]?:@"-",
+        [df stringFromDate:[NSDate date]]];
+    UINavigationBar *bar=top.navigationController.navigationBar;
+    if(bar){
+        if(gChatCard161.superview!=bar){ [gChatCard161 removeFromSuperview]; [bar addSubview:gChatCard161]; }
+        CGFloat tw=[(title?:@"") sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]}].width;
+        CGFloat x=MIN(bar.bounds.size.width/2+tw/2+8,bar.bounds.size.width-118);
+        gChatCard161.frame=CGRectMake(MAX(96,x),1,112,42);
+    }else{
+        if(gChatCard161.superview!=kw){ [gChatCard161 removeFromSuperview]; [kw addSubview:gChatCard161]; }
+        gChatCard161.frame=CGRectMake(kw.bounds.size.width/2+30,kw.safeAreaInsets.top,112,42);
+    }
+    gChatCard161.hidden=NO;
+    [gChatCard161.superview bringSubviewToFront:gChatCard161];
+}
+static void (*gOrigChatAppear161)(id,SEL,BOOL)=NULL;
+static void sw_chatAppear161(id self,SEL _cmd,BOOL animated){
+    if(gOrigChatAppear161) gOrigChatAppear161(self,_cmd,animated);
+    dispatch_async(dispatch_get_main_queue(),^{ @try{ SWChatTick161(); }@catch(NSException *e){} });
+}
+static void (*gOrigChatDisappear161)(id,SEL,BOOL)=NULL;
+static void sw_chatDisappear161(id self,SEL _cmd,BOOL animated){
+    gChatCard161.hidden=YES;
+    if(gOrigChatDisappear161) gOrigChatDisappear161(self,_cmd,animated);
+}
+static void SW161HookSetUser(int attempt){
+    // chain after baseline decorate hook (one method, ordered wrappers):
+    // wait until BHSpyWatchInstall has set gOrigSetUser, else retry briefly
+    if(!gOrigSetUser&&attempt<20){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),
+            dispatch_get_main_queue(),^{ SW161HookSetUser(attempt+1); });
+        return;
+    }
+    SWHook(objc_getClass("BDNearbyListTableViewCell"),@"setUser:",(IMP)sw_setUser161,(IMP*)&gOrigSetUser161,@"nearbyCell.setUser161");
+}
+__attribute__((constructor)) static void SW161Init(void){
+    // sniff/fetch hooks synchronous: early nearby response must not slip past
+    Class mgr=objc_getClass("BDHomeAlbumManager");
+    if(mgr){ Method m=class_getClassMethod(mgr,NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:"));
+        if(m){ gOrigFetch161=(void(*)(id,SEL,int,id,id,id))method_setImplementation(m,(IMP)sw_fetch161);
+            SWLog([NSString stringWithFormat:@"v161 hook albumFetch161 ok tag=%@",SWTag161]); } }
+    Method jm=class_getClassMethod([NSJSONSerialization class],@selector(JSONObjectWithData:options:error:));
+    if(jm){ gOrigJSON161=(id(*)(id,SEL,id,NSUInteger,NSError**))method_setImplementation(jm,(IMP)sw_json161);
+        SWLog([NSString stringWithFormat:@"v161 hook jsonSniff161 ok tag=%@",SWTag161]); }
+    dispatch_async(dispatch_get_main_queue(),^{
+        SW161HookSetUser(0);
+        // chat card event-driven (log cls=PrivateChatViewController):
+        // class_addMethod override, inherited IMP kept, superclass untouched
+        Class chat=objc_getClass("PrivateChatViewController");
+        if(chat){
+            SEL aSel=@selector(viewDidAppear:);
+            Method am=class_getInstanceMethod(chat,aSel);
+            if(am){ gOrigChatAppear161=(void(*)(id,SEL,BOOL))method_getImplementation(am);
+                if(!class_addMethod(chat,aSel,(IMP)sw_chatAppear161,method_getTypeEncoding(am)))
+                    method_setImplementation(am,(IMP)sw_chatAppear161); }
+            SEL dSel=@selector(viewWillDisappear:);
+            Method dm=class_getInstanceMethod(chat,dSel);
+            if(dm){ gOrigChatDisappear161=(void(*)(id,SEL,BOOL))method_getImplementation(dm);
+                if(!class_addMethod(chat,dSel,(IMP)sw_chatDisappear161,method_getTypeEncoding(dm)))
+                    method_setImplementation(dm,(IMP)sw_chatDisappear161); }
+            SWLog([NSString stringWithFormat:@"v161 hook chatAppear161 ok tag=%@",SWTag161]);
+        }
+        SWLog([NSString stringWithFormat:@"v161 install end tag=%@",SWTag161]);
+    });
+}
