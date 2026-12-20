@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY183"
+#define SWTAG @"076ALBUMCITY184"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1580,6 +1580,26 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
 }
 
 // ---------- nearby cell decoration ----------
+// EXP184: 标签行收紧（最小实验，开关 BHSwitch_184_tag_tight 默认开）。
+// 目标: 收掉 age/height/weight 条右侧"空灰尾巴(分隔细线 | | |)"，后颗标签与信息条同行紧贴。
+// 证据缺口: 原版数值未挖出；此为实现层最小实验(仅隐藏末尾分隔细线,不硬改宿主 frame)。
+static NSInteger SW184TightenTrailing(UIView *content, CGRect pillR){
+    if(!BHSwitchEnabled(@"BHSwitch_184_tag_tight")) return 0;
+    NSInteger hid=0;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:content];
+    CGFloat cutoff=CGRectGetMaxX(pillR)-2;
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+        if(v.tag==12901){ continue; }
+        CGRect r=[v convertRect:v.bounds toView:content];
+        BOOL sameRow=(fabs(r.origin.y-pillR.origin.y)<pillR.size.height*0.6+4)&&(r.origin.y<pillR.origin.y+pillR.size.height+6);
+        BOOL sep=NO;
+        if([v isKindOfClass:[UILabel class]]){ NSString *t=[((UILabel*)v).text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(!t.length||[t isEqualToString:@"|"]||[t isEqualToString:@"/"]||[t isEqualToString:@"·"]) sep=YES; }
+        if(r.size.width>0&&r.size.width<=2&&r.size.height<20) sep=YES; // divider
+        if(sep&&sameRow&&r.origin.x>cutoff&&!v.hidden){ v.hidden=YES; hid++; }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return hid;
+}
 static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
     UILabel *oldChip162=(UILabel*)[content viewWithTag:12901]; // EXP162: keep until anchor known, reuse if same
     UILabel *best=nil; CGRect bestR=CGRectZero;
@@ -1628,6 +1648,7 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
     chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
     [content addSubview:chip];
     static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chip=%.0f,%.0f",attr,chip.frame.origin.x,chip.frame.origin.y]);
+    @try{ NSInteger hid184=SW184TightenTrailing(content,bestR); static int tn=0; if((tn++<10)||hid184) SWLog([NSString stringWithFormat:@"v184 tag-tight hid=%ld chip=%.0f,%.0f tag=076ALBUMCITY184",(long)hid184,chip.frame.origin.x,chip.frame.origin.y]); }@catch(NSException*e){}
     // EXP179 chip misplace: 178 log chip y=34 and y=42 same session =
     // anchor read before host layout settled, chip stayed on row above.
     // Re-anchor once next runloop; idempotent check above stops loops.
