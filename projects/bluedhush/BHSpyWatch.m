@@ -39,6 +39,12 @@ static void SW164MarkTrueEmpty(long long uid){ if(!g164TrueEmpty) g164TrueEmpty=
 static void SW163PersistIfChanged(void); static void SW163LoadPersisted(void); static void SW163MarkDirty(void);
 static BOOL SW165PhotowallFetch(long long uid); static void SW165CaptureBase(NSURL *url);
 static void SW165Strip(UIView *cell,long long uid); // EXP165
+// EXP166 dual-source album: public photowall + privacy (opened) merge
+static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src);
+static BOOL SW166PwDone(long long uid); static BOOL SW166PvDone(long long uid);
+static void SW166MarkPw(long long uid,BOOL empty); static void SW166MarkPv(long long uid,BOOL empty);
+static BOOL SW166Locked(long long uid); static void SW166Badge(UIView *cell,long long uid);
+static void SW166RecordOpened(long long uid,NSUInteger n);
 static double SWUnitSec(NSInteger u){ return u==0?60.0:(u==1?3600.0:86400.0); }
 static NSArray *SWUnits(void){ return @[@"分",@"时",@"天"]; }
 static UIWindow *SWWindow(void){
@@ -1167,13 +1173,14 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return; // EXP163 fetch switch
-    if(page==1&&SW165PhotowallFetch(uid)) return; // EXP165 orig silent-fetch = photowall public album; privacy fetch urls=0 for most (log164 15/16)
+    if(page==1&&!SW166PwDone(uid)&&SW165PhotowallFetch(uid)) return; // EXP166 public first, privacy chained on pw completion
+    if(page==1&&SW166PvDone(uid)) return; // EXP166 privacy source already done this session
     if(!SW164BudgetPeek()){ SWAlbumEnqueue162(uid,page); return; } // EXP164 defer, log163 budget cap x3 dropped users forever (Req162 already marked)
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,page); return; }
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
-    if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return;
+    if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return; // EXP166 cache hit still merges privacy source
     if(gAlbumInflight>=2){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
@@ -1195,19 +1202,19 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
             NSMutableArray *uniq=[NSMutableArray array];
             for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
             SWLog([NSString stringWithFormat:@"album fetch urls=%lu",(unsigned long)uniq.count]);
-            if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWLog(@"album fetch cached no-reload"); }
+            if(uniq.count){ SWAlbumStore160(uid,uniq,@"privacy166"); SW166RecordOpened(uid,uniq.count); SW166MarkPv(uid,NO); SWLog(@"v166 privacy opened merged tag=076ALBUMCITY166"); }
             else if([resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count]==0){
                 if(page==1){ SWLog(@"album fetch empty page1 -> page0 probe"); SWFetchAlbumPage(uid,0); }
-                else { SWLog(@"album fetch empty mark-empty no-retry"); [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); } }
+                else { SWLog(@"v166 privacy empty both pages tag=076ALBUMCITY166"); SW166MarkPv(uid,YES); } }
             else { // EXP139 nonempty but unparsed: mark empty, no retry storm
                 static int un=0; if(un++<5&&[resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count])
                     SWLog([NSString stringWithFormat:@"album unparsed elemCls=%@",NSStringFromClass([[(NSArray*)resp firstObject] class])]);
-                /* EXP164: nonempty unparsed (BDOpenedPrivacyAlbum urls=0) is extraction miss, not no-pics: no negative cache, retry allowed next session/decorate after Req clear */ [gAlbumReq162 removeObject:@(uid)]; }
+                /* EXP166 nonempty unparsed: privacy album exists, extraction miss != empty: no negative */ SW166MarkPv(uid,NO); [gAlbumReq162 removeObject:@(uid)]; }
         });
     };
     void (^fail)(id)=^(id err){
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumEmpty addObject:@(uid)]; [gAlbumReq162 removeObject:@(uid)]; SWAlbumDrain162(); // EXP164 fail not persisted
+            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumReq162 removeObject:@(uid)]; SWAlbumDrain162(); // EXP166 fail: source unknown, no negative
             static int fn=0; if(fn++<5) SWLog([NSString stringWithFormat:@"album fetch fail cls=%@",NSStringFromClass([err class])]);
         });
     };
@@ -1248,12 +1255,16 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     NSMutableArray *uniq=[NSMutableArray array];
     for(id u in urls) if([u isKindOfClass:[NSString class]]&&[u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
     if(!uniq.count) return;
-    if(uniq.count>6) uniq=[[uniq subarrayWithRange:NSMakeRange(0,6)] mutableCopy]; // EXP165 orig u<=6 (log164 stored 7 then crash on refresh)
-    if([gAlbumCache[@(uid)] isEqualToArray:uniq]) return; // EXP162: same photos re-sniffed, no churn
+    NSMutableArray *merged=[NSMutableArray arrayWithArray:gAlbumCache[@(uid)]?:@[]]; // EXP166 two sources merge dedupe
+    for(NSString *u in uniq) if(![merged containsObject:u]) [merged addObject:u];
+    if(merged.count>6) merged=[[merged subarrayWithRange:NSMakeRange(0,6)] mutableCopy]; // EXP165 orig u<=6
+    if([gAlbumCache[@(uid)] isEqualToArray:merged]) return; // EXP162: same photos re-sniffed, no churn
     BOOL isNew=!gAlbumCache[@(uid)];
+    uniq=merged;
     gAlbumCache[@(uid)]=uniq; SW163MarkDirty(); // EXP163
+    [gAlbumEmpty removeObject:@(uid)]; if(g164TrueEmpty) [g164TrueEmpty removeObject:@(uid)]; // EXP166 pics exist: not empty
     SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
-    if(isNew) dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); // EXP162 orig: only matching uid row
+    (void)isNew; dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); // EXP166 refresh on merge change too
 }
 static void SWSniffWalk160(id o,long long urlUid,int depth){
     if(!o||depth>8) return;
@@ -1326,7 +1337,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
     @try{
         if(BHSwitchEnabled(BHKeyNearbyAlbum)&&SW163HeightOn()&&gRowUid160){ // EXP163 height switch
             NSNumber *uid=gRowUid160[@(((NSIndexPath*)ip).row)];
-            if(uid&&gAlbumCache[uid]){ h+=88.0; // EXP165 +64 put strip y84 over signature (infoView y41.7 h61 bottom102.7, FLEX); strip y108 needs +88
+            if(uid&&(gAlbumCache[uid]||SW166Locked([uid longLongValue]))){ h+=88.0+(SW166Locked([uid longLongValue])&&gAlbumCache[uid]?16.0:0); // EXP166 badge row under strip
                 static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY165",(long)((NSIndexPath*)ip).row]); }
         }
     }@catch(NSException *e){}
@@ -1366,9 +1377,9 @@ static void SWAlbumCell160(UIView *cell,long long uid){
             NSIndexPath *ip=[tv indexPathForCell:(UITableViewCell*)cell];
             if(ip&&uid){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary]; gRowUid160[@(ip.row)]=@(uid); }
         }
-        if(uid&&!gAlbumCache[@(uid)]&&![gAlbumReq162 containsObject:@(uid)]){
+        if(uid&&![gAlbumReq162 containsObject:@(uid)]&&(!gAlbumCache[@(uid)]||!SW166PvDone(uid))){
             if(!gAlbumReq162) gAlbumReq162=[NSMutableSet set];
-            [gAlbumReq162 addObject:@(uid)]; SWFetchAlbum(uid); } // EXP162: same uid triggers once (empty result stays negative-cached)
+            [gAlbumReq162 addObject:@(uid)]; SWFetchAlbum(uid); } // EXP166 cached public still fetches privacy once
     }@catch(NSException *e){}
 }
 __attribute__((constructor)) static void SWAlbum160Init(void){
@@ -1592,6 +1603,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
             }
         }
         } // EXP162 close strip-reuse else
+        SW166Badge(cell,uid); // EXP166 locked badge, single centered
     }
 }
 @implementation BHSpyPanel (Thumb)
@@ -1977,7 +1989,7 @@ void BHSpyWatchInstall(void){
 // setUser (dad explicit removal). Screenshot line untouched.
 static NSString * const SWTag161 = @"076ALBUMCITY161";
 static void SWExtract161(id o,NSMutableArray *out,int depth){
-    if(!o||depth>4||out.count>=12) return;
+    if(!o||depth>6||out.count>=12) return; // EXP166 opened-album nesting depth (log: _dynamic->_feed_pics arr1, urls missed at cap4)
     if([o isKindOfClass:[NSString class]]){ if(SWIsURLStr(o)) [out addObject:[o hasPrefix:@"//"]?[@"https:" stringByAppendingString:o]:o]; return; }
     if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtract161(e,out,depth+1); return; }
     if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtract161(o[k],out,depth+1); return; }
@@ -2463,7 +2475,7 @@ static BOOL SW165PhotowallFetch(long long uid){
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
-    if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return YES;
+    if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return YES; // EXP166 cache hit still merges
     if(!SW164BudgetPeek()||gAlbumInflight>=2){ SWAlbumEnqueue162(uid,1); return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
     NSString *us=[g165Base stringByReplacingOccurrencesOfString:@"{uid}"
@@ -2488,8 +2500,10 @@ static BOOL SW165PhotowallFetch(long long uid){
             SWLog([NSString stringWithFormat:@"v165 photowall uidHash=%04llx urls=%lu tag=%@",
                 (uid&0xffff),(unsigned long)uniq.count,SWTag165]);
             if(uniq.count) SWAlbumStore160(uid,uniq,@"photowall165");
-            else { [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); SW163MarkDirty(); } // orig: no public album
+            SW166MarkPw(uid,uniq.count==0); // EXP166 public empty alone is not negative
             SWAlbumDrain162();
+            if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]<6) SWFetchAlbumPage(uid,1); // EXP166 chain privacy source
+            else SW166MarkPv(uid,NO); // strip full at cap6
         });
     }] resume];
     return YES;
@@ -2503,7 +2517,7 @@ static void SW165Strip(UIView *cell,long long uid){
                 dispatch_get_main_queue(),^{ if(wc&&wc.bounds.size.height>=164) SW165Strip(wc,uid); });
             return;
         }
-        NSArray *urls=gAlbumCache[@(uid)]; if(!urls.count) return;
+        NSArray *urls=gAlbumCache[@(uid)]; if(!urls.count){ SW166Badge(cell,uid); return; }
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject];
         UIView *old=[content viewWithTag:12701];
@@ -2528,6 +2542,7 @@ static void SW165Strip(UIView *cell,long long uid){
         strip.contentSize=CGSizeMake(x,56);
         objc_setAssociatedObject(strip,@"swStripKey162",key,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [content addSubview:strip];
+        SW166Badge(cell,uid); // EXP166
         SWLog([NSString stringWithFormat:@"v165 album strip uidHash=%04llx n=%lu y=108 cellH=%.0f tag=%@",
             (uid&0xffff),(unsigned long)urls.count,cell.bounds.size.height,SWTag165]);
     }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"v165 strip exception %@ tag=%@",e.name,SWTag165]); }
@@ -2537,5 +2552,88 @@ __attribute__((constructor)) static void SW165Init(void){
         g165Base=[[NSUserDefaults standardUserDefaults] stringForKey:@"BH165PhotowallBase"];
         SWLog([NSString stringWithFormat:@"v165 album strip-y108 +88 photowall base=%d no-reloadRows tag=%@",
             g165Base?1:0,SWTag165]);
+    });
+}
+
+// EXP166: dad asked privacy album. Evidence: orig badge census
+// hush_album_locked_<uid> 2290 keys (924=1/1366=0), actual/declared
+// ~890 counts, .hintAt ts; pics u<=6. Homepage badge spec (finalized):
+// single centered blue "隐私相册 🔓" under album row, only raw islock!=0.
+// Log dump: privacy fetch elem BDOpenedPrivacyAlbum->_dynamic->
+// _feed_pics arr1 = opened privacy pics exist but extract depth cap4
+// missed urls. Fixes: public photowall + privacy fetch both run
+// (sequential), merge dedupe cap6, negative cache only when BOTH
+// sources truly empty, locked badge in list strip zone / under strip.
+static NSString * const SWTag166 = @"076ALBUMCITY166";
+static NSMutableSet *g166PwDone=nil,*g166PwEmpty=nil,*g166PvDone=nil,*g166PvEmpty=nil;
+static BOOL SW166PwDone(long long uid){ return [g166PwDone containsObject:@(uid)]; }
+static BOOL SW166PvDone(long long uid){ return [g166PvDone containsObject:@(uid)]; }
+static void SW166Decide(long long uid){
+    if(!SW166PwDone(uid)||!SW166PvDone(uid)) return;
+    BOOL bothEmpty=[g166PwEmpty containsObject:@(uid)]&&[g166PvEmpty containsObject:@(uid)];
+    if(bothEmpty&&!gAlbumCache[@(uid)]&&!SW166Locked(uid)){
+        if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
+        [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); SW163MarkDirty();
+        SWLog([NSString stringWithFormat:@"v166 both sources empty uidHash=%04llx negative tag=%@",(uid&0xffff),SWTag166]);
+    }else{
+        [gAlbumEmpty removeObject:@(uid)]; if(g164TrueEmpty) [g164TrueEmpty removeObject:@(uid)];
+        SWLog([NSString stringWithFormat:@"v166 dual done uidHash=%04llx pics=%lu locked=%d tag=%@",
+            (uid&0xffff),(unsigned long)[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count],SW166Locked(uid),SWTag166]);
+        dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); });
+    }
+}
+static void SW166MarkPw(long long uid,BOOL empty){
+    if(!g166PwDone) g166PwDone=[NSMutableSet set]; if(!g166PwEmpty) g166PwEmpty=[NSMutableSet set];
+    [g166PwDone addObject:@(uid)]; if(empty) [g166PwEmpty addObject:@(uid)]; else [g166PwEmpty removeObject:@(uid)];
+    SW166Decide(uid);
+}
+static void SW166MarkPv(long long uid,BOOL empty){
+    if(!g166PvDone) g166PvDone=[NSMutableSet set]; if(!g166PvEmpty) g166PvEmpty=[NSMutableSet set];
+    [g166PvDone addObject:@(uid)]; if(empty) [g166PvEmpty addObject:@(uid)]; else [g166PvEmpty removeObject:@(uid)];
+    SW166Decide(uid);
+}
+static BOOL SW166Locked(long long uid){
+    if(!uid) return NO;
+    id v=[[NSUserDefaults standardUserDefaults] objectForKey:
+        [NSString stringWithFormat:@"hush_album_locked_%lld",uid]]; // orig key
+    return v&&[v respondsToSelector:@selector(intValue)]&&[v intValue]!=0;
+}
+static void SW166RecordOpened(long long uid,NSUInteger n){
+    NSUserDefaults *d=[NSUserDefaults standardUserDefaults]; // orig badge keys
+    [d setObject:@0 forKey:[NSString stringWithFormat:@"hush_album_locked_%lld",uid]];
+    if(n) [d setObject:@(n) forKey:[NSString stringWithFormat:@"hush_album_actual_%lld",uid]];
+    [d setObject:@([[NSDate date] timeIntervalSince1970])
+          forKey:[NSString stringWithFormat:@"hush_album_locked_%lld.hintAt",uid]];
+}
+static void SW166Badge(UIView *cell,long long uid){
+    @try{
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        UILabel *badge=(UILabel*)[content viewWithTag:12703];
+        if(!uid||!SW166Locked(uid)||!BHSwitchEnabled(BHKeyNearbyAlbum)){
+            if(badge) [badge removeFromSuperview]; return; }
+        if(cell.bounds.size.height<164) return; // height not landed; refresh re-decorates
+        BOOL hasStrip=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
+        if(!badge){
+            badge=[[UILabel alloc] initWithFrame:CGRectZero];
+            badge.tag=12703; badge.text=@"隐私相册 🔓";
+            badge.font=[UIFont systemFontOfSize:10.0 weight:UIFontWeightMedium];
+            badge.textColor=[UIColor colorWithRed:0.16 green:0.47 blue:0.94 alpha:1.0];
+            badge.backgroundColor=[UIColor clearColor];
+            badge.textAlignment=NSTextAlignmentCenter; badge.userInteractionEnabled=NO;
+            [content addSubview:badge];
+            static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"v166 locked badge uidHash=%04llx strip=%d tag=%@",
+                (uid&0xffff),hasStrip,SWTag166]);
+        }
+        CGFloat w=84,h=14,y=hasStrip?166:108; // centered under strip, or in strip zone
+        badge.frame=CGRectMake((cell.bounds.size.width-w)/2.0,y,w,h);
+        [content bringSubviewToFront:badge];
+    }@catch(NSException *e){}
+}
+__attribute__((constructor)) static void SW166Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        NSUInteger stale=gAlbumEmpty.count; // pre-166 negatives were single-source: recheck dual
+        [gAlbumEmpty removeAllObjects]; if(g164TrueEmpty) [g164TrueEmpty removeAllObjects];
+        SWLog([NSString stringWithFormat:@"v166 dual-source album on staleNegCleared=%lu tag=%@",
+            (unsigned long)stale,SWTag166]);
     });
 }

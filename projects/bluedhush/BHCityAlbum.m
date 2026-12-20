@@ -213,6 +213,16 @@ static void ca_updatePrivateAlbum(id self, SEL _cmd, id uid, id photos, BOOL has
     gCA_album++;
     // 076ALBUMCITY10 §1：把宿主**原始** islock 记下来给角标用（改写前）
     BHAlbumBadgeRecordRawLock(tail, islock, isAccessOpen, picNums);
+    if (us.length) { // EXP166 orig badge keys for list badge (raw values, pre-rewrite)
+        NSUserDefaults *d=[NSUserDefaults standardUserDefaults];
+        [d setObject:@(islock?1:0) forKey:[@"hush_album_locked_" stringByAppendingString:us]];
+        if (picNums>0) {
+            [d setObject:@(picNums) forKey:[@"hush_album_actual_" stringByAppendingString:us]];
+            [d setObject:@(picNums) forKey:[@"hush_album_declared_" stringByAppendingString:us]];
+        }
+        [d setObject:@([[NSDate date] timeIntervalSince1970])
+              forKey:[NSString stringWithFormat:@"hush_album_locked_%@.hintAt",us]];
+    }
     if (gCA_album <= 20 || (gCA_album % 60) == 0) {
         BHLog(@"[BHCityAlbum] album tag=076ALBUMCITY10 n=%lu uid=***%@ islock=%d->1 isAccessOpen=%d->0 picNums=%d",
               gCA_album, tail, islock, isAccessOpen, picNums);
