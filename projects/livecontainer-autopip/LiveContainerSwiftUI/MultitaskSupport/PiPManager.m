@@ -71,22 +71,31 @@ static NSInteger LCPiPAspectTier(void) {
 static CGFloat LCPiPAspectTierValue(NSInteger tier) {
     switch (tier) { case 0: return 0.46; case 2: return 0.65; case 3: return 0.75; default: return 0.55; }
 }
-// 摇杆（内容缩放，只在 PiP 期间生效）：自动铺满是单独开关 LCPiPZoomAuto（默认开），
-// 手动倍数只许 x1.00-x1.40，任何位置都不许把内容缩到比完整 fit 更小。
-// 返回 0 表示自动铺满。旧存值迁移：自动开关未存过时，旧 zoom<1（含 0/0.05/0.30，
-// 旧语义下会被当字面倍数把内容缩没、全黑）一律按自动；旧 zoom>=1 按手动并钳到 1.40。
-static double LCPiPZoomSetting(void) {
+// 摇杆宽高分开调整（内容缩放，只在 PiP 期间生效，容器内不受影响）：
+// 自动铺满开关 LCPiPZoomAuto（默认开）：开时横向自动拉到铺满窗口宽、纵向 x1
+// （非等比横向拉伸消两侧黑框，不裁切）；关时横向 LCPiPZoomX x1.00-x1.80、
+// 纵向 LCPiPZoomY x1.00-x1.40 两滑杆独立调。任何位置都不许把内容缩到比
+// 完整 fit 更小。旧单滑杆 LCPiPZoom 存值迁移到横纵同值（钳 x1.00-x1.40，
+// 旧 zoom<1 含 0/0.05/0.30 按 x1.00 且自动开关未存过时按自动，防全黑小条）。
+static BOOL LCPiPZoomAutoEnabled(void) {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
-    id autoStored = [defaults objectForKey:@"LCPiPZoomAuto"];
-    double zoom = [defaults doubleForKey:@"LCPiPZoom"];
-    if (autoStored) {
-        if ([defaults boolForKey:@"LCPiPZoomAuto"]) return 0;
-        if (!(zoom >= 1.0)) return 1.0;
-        return MIN(zoom, 1.4);
-    }
-    if (!(zoom >= 1.0)) return 0;
-    return MIN(zoom, 1.4);
+    if ([defaults objectForKey:@"LCPiPZoomAuto"]) return [defaults boolForKey:@"LCPiPZoomAuto"];
+    return !([defaults doubleForKey:@"LCPiPZoom"] >= 1.0);
 }
+static double LCPiPZoomAxisSetting(NSString *key, double maxZoom) {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    double zoom;
+    if ([defaults objectForKey:key]) {
+        zoom = [defaults doubleForKey:key];
+    } else {
+        // 旧单滑杆存值迁移到横纵同值。
+        zoom = [defaults doubleForKey:@"LCPiPZoom"];
+    }
+    if (!(zoom >= 1.0)) return 1.0;
+    return MIN(zoom, maxZoom);
+}
+static double LCPiPZoomXSetting(void) { return LCPiPZoomAxisSetting(@"LCPiPZoomX", 1.8); }
+static double LCPiPZoomYSetting(void) { return LCPiPZoomAxisSetting(@"LCPiPZoomY", 1.4); }
 
 static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
     CGSize base = contentSize;
@@ -449,9 +458,9 @@ static PiPManager* sharedInstance = nil;
         self.autoPreferredSetCount++;
     }
     [self applyAutoContainerScale];
-    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d tier=%ld zoom=%.2f want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
+    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d tier=%ld zoomX=%.2f zoomY=%.2f auto=%d want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
              reason, LCPiPOrientationName(rect.size), rect.size.width, rect.size.height, aspect,
-             LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomSetting(), want.width, want.height,
+             LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomXSetting(), LCPiPZoomYSetting(), LCPiPZoomAutoEnabled(), want.width, want.height,
              self.pipVideoCallViewController.view.bounds.size.width,
              self.pipVideoCallViewController.view.bounds.size.height,
              (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount);
@@ -709,18 +718,24 @@ static PiPManager* sharedInstance = nil;
     if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
     container.clipsToBounds = YES;
-    // 摇杆自动缩放铺满（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
-    // zoom=0 自动铺满窗口（等比放大、最小裁切，消黑框）；zoom 为 x1.00-x1.40 手动倍数。
-    // 下限锁死 fitScale：任何存值都不许把内容缩到比完整 fit 更小（防全黑小条）。
+    // 摇杆宽高分开调整（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
+    // 自动开：横向拉到铺满窗口宽、纵向 x1（非等比横向拉伸消黑框，不裁切）；
+    // 自动关：横向 x1.00-x1.80、纵向 x1.00-x1.40 独立倍数。
+    // 两轴下限都锁死 fitScale：任何存值都不许把内容缩到比完整 fit 更小（防全黑小条）。
     // 结束 PiP 容器销毁、live view 恢复原位，平时使用不受影响。
     CGFloat fitScale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
-    CGFloat fillScale = MAX(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
-    double zoom = LCPiPZoomSetting();
-    CGFloat scale = (zoom <= 0.01) ? fillScale : MAX(fitScale, fitScale * (CGFloat)zoom);
-    CGFloat dx = (bounds.size.width - rect.size.width * scale) * 0.5;
-    CGFloat dy = (bounds.size.height - rect.size.height * scale) * 0.5;
-    CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
-    transform = CGAffineTransformTranslate(transform, dx / scale - rect.origin.x, dy / scale - rect.origin.y);
+    CGFloat scaleX, scaleY;
+    if (LCPiPZoomAutoEnabled()) {
+        scaleX = MAX(fitScale, bounds.size.width / rect.size.width);
+        scaleY = fitScale;
+    } else {
+        scaleX = MAX(fitScale, fitScale * (CGFloat)LCPiPZoomXSetting());
+        scaleY = MAX(fitScale, fitScale * (CGFloat)LCPiPZoomYSetting());
+    }
+    CGFloat dx = (bounds.size.width - rect.size.width * scaleX) * 0.5;
+    CGFloat dy = (bounds.size.height - rect.size.height * scaleY) * 0.5;
+    CGAffineTransform transform = CGAffineTransformMakeScale(scaleX, scaleY);
+    transform = CGAffineTransformTranslate(transform, dx / scaleX - rect.origin.x, dy / scaleY - rect.origin.y);
     container.transform = transform;
 }
 
@@ -1249,8 +1264,8 @@ static PiPManager* sharedInstance = nil;
         CGSize containerSize = self.autoContentRect.size;
         CGFloat logScale = (containerSize.width >= 2 && containerSize.height >= 2)
             ? MIN(pipBounds.width / containerSize.width, pipBounds.height / containerSize.height) : 0;
-        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d tier=%ld zoom=%.2f orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f preferredSet=%ld preferredSkippedSame=%ld screen=%.0fx%.0f",
-                 (unsigned long)self.autoItems.count, LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomSetting(),
+        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d tier=%ld zoomX=%.2f zoomY=%.2f auto=%d orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f preferredSet=%ld preferredSkippedSame=%ld screen=%.0fx%.0f",
+                 (unsigned long)self.autoItems.count, LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomXSetting(), LCPiPZoomYSetting(), LCPiPZoomAutoEnabled(),
                  LCPiPOrientationName(containerSize),
                  want.width, want.height,
                  pipBounds.width, pipBounds.height, logScale,

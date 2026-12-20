@@ -18,6 +18,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLargeWindow = true
     @AppStorage("LCPiPAspectTier", store: LCUtils.appGroupUserDefault) var pipAspectTier = 3
     @AppStorage("LCPiPZoom", store: LCUtils.appGroupUserDefault) var pipZoom: Double = 1.0
+    @AppStorage("LCPiPZoomX", store: LCUtils.appGroupUserDefault) var pipZoomX: Double = 1.0
+    @AppStorage("LCPiPZoomY", store: LCUtils.appGroupUserDefault) var pipZoomY: Double = 1.0
     @AppStorage("LCPiPZoomAuto", store: LCUtils.appGroupUserDefault) var pipZoomAuto = true
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
@@ -80,23 +82,34 @@ struct LCMultitaskSettingView: View {
                     Toggle(isOn: $pipZoomAuto) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画摇杆自动铺满")
-                            Text("默认开启，只在画中画时启用，平时容器内 App 不受影响。自动等比放大铺满窗口消黑框。")
+                            Text("默认开启，只在画中画时启用，平时容器内 App 不受影响。横向自动拉到铺满窗口宽、纵向不拉，消两侧黑框不裁切；关掉后下面宽高两滑杆独立调。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("画中画摇杆（手动缩放）")
+                            Text("画中画摇杆横向拉伸")
                             Spacer()
-                            Text(pipZoomAuto ? "自动铺满" : String(format: "×%.2f", min(max(pipZoom, 1.0), 1.4)))
+                            Text(pipZoomAuto ? "自动铺满" : String(format: "×%.2f", min(max(pipZoomX, 1.0), 1.8)))
                                 .foregroundColor(.secondary).font(.caption)
                         }
                         Slider(value: Binding(
-                            get: { min(max(pipZoom, 1.0), 1.4) },
-                            set: { pipZoom = min(max($0, 1.0), 1.4) }
+                            get: { min(max(pipZoomX, 1.0), 1.8) },
+                            set: { pipZoomX = min(max($0, 1.0), 1.8) }
+                        ), in: 1.0...1.8, step: 0.05)
+                        .disabled(pipZoomAuto)
+                        HStack {
+                            Text("画中画摇杆纵向拉伸")
+                            Spacer()
+                            Text(pipZoomAuto ? "×1.00" : String(format: "×%.2f", min(max(pipZoomY, 1.0), 1.4)))
+                                .foregroundColor(.secondary).font(.caption)
+                        }
+                        Slider(value: Binding(
+                            get: { min(max(pipZoomY, 1.0), 1.4) },
+                            set: { pipZoomY = min(max($0, 1.0), 1.4) }
                         ), in: 1.0...1.4, step: 0.05)
                         .disabled(pipZoomAuto)
-                        Text("关掉自动后手动调，×1.00 完整不裁，最大 ×1.40；不会把内容缩到比完整显示更小。")
+                        Text("关掉自动后宽高分开调：横向 ×1.00–×1.80、纵向 ×1.00–×1.40，×1.00 完整不裁；只在画中画时生效，不会把内容缩到比完整显示更小。")
                             .font(.footnote).foregroundColor(.gray)
                     }
                     Toggle(isOn: $autoEndPiP) {
@@ -167,6 +180,13 @@ struct LCMultitaskSettingView: View {
             }
             if pipZoom < 1.0 { pipZoom = 1.0 }
             if pipZoom > 1.4 { pipZoom = 1.4 }
+            // 宽高分开调整：旧单滑杆存值迁移到横纵同值（只迁一次）。
+            if defaults.object(forKey: "LCPiPZoomX") == nil { pipZoomX = pipZoom }
+            if defaults.object(forKey: "LCPiPZoomY") == nil { pipZoomY = pipZoom }
+            if pipZoomX < 1.0 { pipZoomX = 1.0 }
+            if pipZoomX > 1.8 { pipZoomX = 1.8 }
+            if pipZoomY < 1.0 { pipZoomY = 1.0 }
+            if pipZoomY > 1.4 { pipZoomY = 1.4 }
             if defaults.object(forKey: "LCPiPTier34Migrated") == nil {
                 pipAspectTier = 3
                 defaults.set(true, forKey: "LCPiPTier34Migrated")
