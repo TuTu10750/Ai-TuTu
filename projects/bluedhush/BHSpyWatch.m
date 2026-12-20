@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY188"
+#define SWTAG @"076ALBUMCITY189"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1510,8 +1510,8 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
             BOOL hasPics187=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
-            BOOL declared188=uid&&g188Declared&&[g188Declared containsObject:uid]; // EXP188 提前预留
-            if(uid&&(hasPics187||declared188)){
+            BOOL declared189=uid&&g188Declared&&[g188Declared containsObject:uid]&&BHSwitchEnabled(@"BHSwitch_189_declared_reserve"); // EXP189 声明预留=独立开关(默认关,188误预留回收)
+            if(uid&&(hasPics187||declared189)){
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
                 else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
@@ -1642,9 +1642,35 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         });
         return;
     }
-    if(BHSwitchEnabled(@"BHSwitch_186_inline_attr")){ // EXP187: 保留宿主原生信息行(含身材/属性/数字)，不加 chip、不截断
+    if(BHSwitchEnabled(@"BHSwitch_186_inline_attr")){ // EXP189: 把宿主同行小标签(身材/角色/数字)并入信息行文本并隐藏它们
         if(oldChip162) [oldChip162 removeFromSuperview];
-        static int in187=0; if(in187++<8) SWLog([NSString stringWithFormat:@"v187 inline-keep host-text=%@ tag=076ALBUMCITY187",best.text?:@""]);
+        NSString *orig189=objc_getAssociatedObject(best,@"sw189orig");
+        if(!orig189){ orig189=best.text?:@""; objc_setAssociatedObject(best,@"sw189orig",orig189,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        CGRect ir=[best convertRect:best.bounds toView:content];
+        NSMutableString *merged=[orig189 mutableCopy];
+        NSMutableArray *hide189=[NSMutableArray array];
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:content];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            [stack addObjectsFromArray:v.subviews];
+            if(![v isKindOfClass:[UILabel class]]) continue;
+            UILabel *lb2=(UILabel*)v; if(lb2==best) continue;
+            NSString *tt=lb2.text; if(!tt.length||tt.length>6) continue;
+            BOOL hasCJK=NO; for(NSUInteger ci=0;ci<tt.length;ci++){ unichar ch=[tt characterAtIndex:ci]; if(ch>=0x4E00&&ch<=0x9FFF){hasCJK=YES;break;} }
+            // 只并 CJK 或 纯数字(角色数字)且未被并入
+            BOOL num=YES; for(NSUInteger ci=0;ci<tt.length;ci++){ unichar ch=[tt characterAtIndex:ci]; if(!((ch>='0'&&ch<='9')||ch=='.')){num=NO;break;} }
+            if(!hasCJK&&!num) continue;
+            if([tt containsString:@"cm"]||[tt containsString:@"CM"]||[tt containsString:@"kg"]||[tt containsString:@"KG"]||[tt containsString:@"条动态"]||[tt containsString:@"新资料"]||[tt containsString:@"有照片"]||[tt containsString:@"新动态"]) continue;
+            if([merged containsString:tt]) continue;
+            CGRect lr=[lb2 convertRect:lb2.bounds toView:content];
+            if(lr.size.height<8||lr.size.height>30) continue;
+            // 仅取信息行附近那一带(±40px)，避免并入签名/昵称
+            if(lr.origin.y < ir.origin.y-40 || lr.origin.y > ir.origin.y+ir.size.height+34) continue;
+            [merged appendFormat:@"/%@",tt];
+            UIView *pill=lb2.superview?:lb2; [hide189 addObject:pill];
+        }
+        if(![merged isEqualToString:best.text]){ best.text=merged; }
+        for(UIView *hv in hide189){ if(!hv.hidden){ hv.hidden=YES; objc_setAssociatedObject(hv,@"sw189hid",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);} }
+        static int in189=0; if(in189++<10) SWLog([NSString stringWithFormat:@"v189 inline-merge text=%@ hid=%lu tag=076ALBUMCITY189",best.text?:@"",(unsigned long)hide189.count]);
         return;
     }
     CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
@@ -2219,10 +2245,11 @@ static void sw_prepareReuse(id self,SEL _cmd){
     @try{
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        NSMutableArray *st186=[NSMutableArray arrayWithObject:cell]; // EXP186 还原内联文本，防复用串位
+        NSMutableArray *st186=[NSMutableArray arrayWithObject:cell]; // EXP189 还原内联文本/隐藏小标签，防复用串位
         while(st186.count){ UIView *v186=st186.lastObject; [st186 removeLastObject];
-            if([v186 isKindOfClass:[UILabel class]]){ NSString *o186=objc_getAssociatedObject(v186,@"sw186orig");
-                if(o186){ ((UILabel*)v186).text=o186; objc_setAssociatedObject(v186,@"sw186orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
+            if([v186 isKindOfClass:[UILabel class]]){ NSString *o186=objc_getAssociatedObject(v186,@"sw186orig"); if(!o186) o186=objc_getAssociatedObject(v186,@"sw189orig");
+                if(o186){ ((UILabel*)v186).text=o186; objc_setAssociatedObject(v186,@"sw186orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(v186,@"sw189orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
+            if(objc_getAssociatedObject(v186,@"sw189hid")){ v186.hidden=NO; objc_setAssociatedObject(v186,@"sw189hid",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             [st186 addObjectsFromArray:v186.subviews]; }
         for(UIView *v in [content.subviews copy])
             if((v.tag==12701&&!BHSwitchEnabled(BHKeyNearbyAlbum))||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
