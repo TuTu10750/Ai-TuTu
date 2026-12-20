@@ -52,23 +52,40 @@ static BOOL LCLargeWindowEnabled(void) {
 }
 
 // 比例档位（2026-12-20 爸爸：窗口能不能再大一点）：系统只认比例不认绝对值，
-// 放宽竖屏申请比例窗口面积才变大。档位 0原比例0.46/1稍宽0.55(默认)/2宽0.65/3=3:4 0.75。
+// 放宽竖屏申请比例窗口面积才变大。档位 0原比例0.46/1稍宽0.55/2宽0.65/3=3:4 0.75(默认)。
+// 稍宽档真机 got=200x363 面积小于原比例最大档，3:4 档 got=272x363 面积最大，故默认改 3:4；
+// 旧存值一次性迁移到 3:4（迁移后用户再改档位不再覆盖）。档位开关保留。
 // 横屏客窗仍跟随方向原比例，不强迫转向。黑框靠 PiP 自动缩放铺满（摇杆）解决。
 static NSInteger LCPiPAspectTier(void) {
-    id stored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPAspectTier"];
-    if (!stored) return 1;
-    NSInteger tier = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPAspectTier"];
-    return (tier >= 0 && tier <= 3) ? tier : 1;
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if (![defaults objectForKey:@"LCPiPTier34Migrated"]) {
+        [defaults setInteger:3 forKey:@"LCPiPAspectTier"];
+        [defaults setBool:YES forKey:@"LCPiPTier34Migrated"];
+        return 3;
+    }
+    id stored = [defaults objectForKey:@"LCPiPAspectTier"];
+    if (!stored) return 3;
+    NSInteger tier = [defaults integerForKey:@"LCPiPAspectTier"];
+    return (tier >= 0 && tier <= 3) ? tier : 3;
 }
 static CGFloat LCPiPAspectTierValue(NSInteger tier) {
     switch (tier) { case 0: return 0.46; case 2: return 0.65; case 3: return 0.75; default: return 0.55; }
 }
-// 摇杆（内容缩放）：0=自动铺满（默认，只在 PiP 期间生效）；>0 为相对 fit 的倍数。
+// 摇杆（内容缩放，只在 PiP 期间生效）：自动铺满是单独开关 LCPiPZoomAuto（默认开），
+// 手动倍数只许 x1.00-x1.40，任何位置都不许把内容缩到比完整 fit 更小。
+// 返回 0 表示自动铺满。旧存值迁移：自动开关未存过时，旧 zoom<1（含 0/0.05/0.30，
+// 旧语义下会被当字面倍数把内容缩没、全黑）一律按自动；旧 zoom>=1 按手动并钳到 1.40。
 static double LCPiPZoomSetting(void) {
-    id stored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPZoom"];
-    if (!stored) return 0;
-    double zoom = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCPiPZoom"];
-    return (zoom >= 0 && zoom <= 1.6) ? zoom : 0;
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    id autoStored = [defaults objectForKey:@"LCPiPZoomAuto"];
+    double zoom = [defaults doubleForKey:@"LCPiPZoom"];
+    if (autoStored) {
+        if ([defaults boolForKey:@"LCPiPZoomAuto"]) return 0;
+        if (!(zoom >= 1.0)) return 1.0;
+        return MIN(zoom, 1.4);
+    }
+    if (!(zoom >= 1.0)) return 0;
+    return MIN(zoom, 1.4);
 }
 
 static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
@@ -693,12 +710,13 @@ static PiPManager* sharedInstance = nil;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
     container.clipsToBounds = YES;
     // 摇杆自动缩放铺满（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
-    // zoom=0 自动铺满窗口（等比放大、最小裁切，消黑框）；zoom>0 按 fit 倍数。
+    // zoom=0 自动铺满窗口（等比放大、最小裁切，消黑框）；zoom 为 x1.00-x1.40 手动倍数。
+    // 下限锁死 fitScale：任何存值都不许把内容缩到比完整 fit 更小（防全黑小条）。
     // 结束 PiP 容器销毁、live view 恢复原位，平时使用不受影响。
     CGFloat fitScale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
     CGFloat fillScale = MAX(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
     double zoom = LCPiPZoomSetting();
-    CGFloat scale = (zoom <= 0.01) ? fillScale : fitScale * (CGFloat)zoom;
+    CGFloat scale = (zoom <= 0.01) ? fillScale : MAX(fitScale, fitScale * (CGFloat)zoom);
     CGFloat dx = (bounds.size.width - rect.size.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - rect.size.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);

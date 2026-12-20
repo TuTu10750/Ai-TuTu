@@ -16,8 +16,9 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLargeWindow = true
-    @AppStorage("LCPiPAspectTier", store: LCUtils.appGroupUserDefault) var pipAspectTier = 1
-    @AppStorage("LCPiPZoom", store: LCUtils.appGroupUserDefault) var pipZoom: Double = 0
+    @AppStorage("LCPiPAspectTier", store: LCUtils.appGroupUserDefault) var pipAspectTier = 3
+    @AppStorage("LCPiPZoom", store: LCUtils.appGroupUserDefault) var pipZoom: Double = 1.0
+    @AppStorage("LCPiPZoomAuto", store: LCUtils.appGroupUserDefault) var pipZoomAuto = true
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -72,19 +73,30 @@ struct LCMultitaskSettingView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("容器画中画比例档位")
-                            Text("竖屏时放宽申请比例让窗口更大，默认稍宽；横屏仍跟随方向。黑框由下面摇杆自动铺满。")
+                            Text("竖屏时放宽申请比例让窗口更大，默认 3:4（面积最大档）；横屏仍跟随方向。黑框由下面摇杆自动铺满。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Toggle(isOn: $pipZoomAuto) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("画中画摇杆自动铺满")
+                            Text("默认开启，只在画中画时启用，平时容器内 App 不受影响。自动等比放大铺满窗口消黑框。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("画中画摇杆（内容缩放）")
+                            Text("画中画摇杆（手动缩放）")
                             Spacer()
-                            Text(pipZoom <= 0.01 ? "自动铺满" : String(format: "×%.2f", pipZoom))
+                            Text(pipZoomAuto ? "自动铺满" : String(format: "×%.2f", min(max(pipZoom, 1.0), 1.4)))
                                 .foregroundColor(.secondary).font(.caption)
                         }
-                        Slider(value: $pipZoom, in: 0...1.6, step: 0.05)
-                        Text("只在画中画时启用，平时容器内 App 不受影响。拉到最左自动铺满消黑框，×1.00 完整不裁。")
+                        Slider(value: Binding(
+                            get: { min(max(pipZoom, 1.0), 1.4) },
+                            set: { pipZoom = min(max($0, 1.0), 1.4) }
+                        ), in: 1.0...1.4, step: 0.05)
+                        .disabled(pipZoomAuto)
+                        Text("关掉自动后手动调，×1.00 完整不裁，最大 ×1.40；不会把内容缩到比完整显示更小。")
                             .font(.footnote).foregroundColor(.gray)
                     }
                     Toggle(isOn: $autoEndPiP) {
@@ -143,6 +155,21 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $hideCollapsedDock) {
                     Text("lc.settings.hideCollapsedDock".loc)
                 }
+            }
+        }
+        .onAppear {
+            // 旧存值迁移（2026-12-20 摇杆语义修复）：旧 zoom<1（0/0.05/0.30）会被当字面
+            // 倍数把内容缩没，迁为自动铺满；滑杆位置钳回 x1.00-x1.40。
+            // 比例档位默认改 3:4，旧存值一次性迁移，之后用户改档不再覆盖。
+            let defaults = LCUtils.appGroupUserDefault
+            if defaults.object(forKey: "LCPiPZoomAuto") == nil {
+                pipZoomAuto = pipZoom < 1.0
+            }
+            if pipZoom < 1.0 { pipZoom = 1.0 }
+            if pipZoom > 1.4 { pipZoom = 1.4 }
+            if defaults.object(forKey: "LCPiPTier34Migrated") == nil {
+                pipAspectTier = 3
+                defaults.set(true, forKey: "LCPiPTier34Migrated")
             }
         }
         .navigationTitle("lc.appBanner.multitask".loc)
