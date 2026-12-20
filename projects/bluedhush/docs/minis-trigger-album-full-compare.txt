@@ -1,0 +1,9 @@
+Minis，接管沙盒做 BluedHush 身边列表相册完整对照，争取一次性抄作业完成。
+
+先去 GitHub TuTu10750/Ai-TuTu 分支 albumcity180 读任务书全文：projects/bluedhush/docs/minis-taskbook-album-full-compare-2026-12-20.md（链接 https://github.com/TuTu10750/Ai-TuTu/blob/albumcity180/projects/bluedhush/docs/minis-taskbook-album-full-compare-2026-12-20.md ），触发文本同目录 minis-trigger-album-full-compare.txt，按 §0 铁律执行：原版一比一抄、不推理不猜、GitHub 交付零删除、交付前跑 delivery_check 不过不交付、他手做追踪内核原样不动、已定版项不得回归。
+
+当前状态：EXP179 已交付真机未修好（标签错位、只有看过主页的用户出图其他不自动、间距高低不一、细条）；EXP180 三件套已生成但未确认真机版本。开工第一步核沙盒与 GitHub TuTu10750/Ai-TuTu 的 albumcity 最新分支、HEAD commit、EXP 号，与任务书 §1 对账，不一致先报我。
+
+这个功能不止日志，JSON、sqlite、plist、bin 全部数据都要对照。证据文件我逐个上传：最新批 Statistics-de1d0437.sqlite、BHOverlay-74fee652.log、gciopdb-663e9409.sqlite、zxdatabase-d00da325.sqlite、BHSpyLedger127-b2d2988d.plist 和 19:46 截图；原版数据 hooo-45a68ff2.bin、hush_album_badge_v1-28c95441.json、hush_album_pics_v2-25c1ce4b.json、hush_gallery_kv_v1-336a3911.json、hush_local_store_v1-b7f47725.json、hush_rel_events.json、gciopdb-1da5befb.sqlite 等，清单和用途在任务书 §3。没拿到的文件不许编结构，在对照表标注并向我索取。
+
+先按任务书 §4 产出完整对照表（数据文件、JSON/sqlite/plist/bin 结构、缓存与负缓存、取图源、主动取图触发、行高间距、标签锚点、相册条 UI、排序、开关、日志对账，逐项原版证据→我们现状→差异→抄原版改法），改法清单先给我确认，再一轮实现、升 tag、编译三件套 deb/dylib/plist、跑 delivery_check，回传 commit、分支、三件套和对照表。截图规格已在任务书 §5 逐字转录，按那个验收。未真机确认不报修好。
