@@ -452,6 +452,14 @@ static PiPManager* sharedInstance = nil;
     container.layer.position = CGPointMake(0, 0);
 
     // 容器只放客 App 内容，背景纯色。不拍整窗背景图：那会把宿主列表/胶囊漏进 PiP。
+    // A/B 第二步③：纯色占位层铺满容器（替代旧背景截图的位置，无宿主画面），
+    // 位于 live views 之下，验内容层是否影响系统开窗档位。
+    UIView *placeholder = [[UIView alloc] initWithFrame:container.bounds];
+    placeholder.backgroundColor = UIColor.blackColor;
+    placeholder.userInteractionEnabled = NO;
+    placeholder.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [container addSubview:placeholder];
+    LCPiPLog(@"placeholder layer added: %.0fx%.0f", placeholder.bounds.size.width, placeholder.bounds.size.height);
     self.autoContainer = container;
     self.autoItems = [NSMutableArray array];
     self.pipVideoCallContentView = container;
@@ -474,6 +482,14 @@ static PiPManager* sharedInstance = nil;
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
     self.pipController.delegate = self;
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = NO;   // 禁止系统在进后台时自动起画中画，只允许手动开启
+    // A/B 第二步②：按旧版 e4f16be arm 后时机恢复 controlsStyle=@1，验是否影响开窗档位。
+    // 风险：已知它管控件样式，可能藏/改 PiP 控件，真机须验左上 X / 右上返回还在不在。
+    @try {
+        [self.pipController setValue:@1 forKey:@"controlsStyle"];
+        LCPiPLog(@"controlsStyle set ok: @1");
+    } @catch (NSException *e) {
+        LCPiPLog(@"controlsStyle set fail: %@", e.reason ?: e.name);
+    }
     [self.pipController addObserver:self forKeyPath:@"isPictureInPicturePossible" options:NSKeyValueObservingOptionNew context:&kAutoPiPPossibleContext];
     [self observePiPBoundsOnce];
     [self applyAutoContainerScale];

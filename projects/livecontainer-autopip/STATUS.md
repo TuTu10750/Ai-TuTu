@@ -58,3 +58,6 @@
 - 本轮只改这一变量：容器路 refresh 时 want 与当前 preferred 同值跳过设置（preferredSkippedSame 计数），方向/比例真变化时仍动态改报，跟随方向保留。开窗前 preferredSet 应为 1。
 - 不恢复 controlsStyle、背景截图、滑杆、KVC；不改后台不自动起/手动开/回前台不结束。
 - 真机同条件验收（单窗竖屏、手动开）：日志 didStart 看 preferredSet=1、preferredSkippedSame>=2、want=506x1099、got 是否回 192x418；若仍 167x363，下一步才单变量试 controlsStyle。
+
+## A/B 第二步（2026-12-20）
+AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsStyle=@1（arm后，日志controlsStyle set ok/fail）+容器纯色占位层铺满440x956（live views之下，不截图无胶囊）。风险：controlsStyle可能影响PiP控件，须验X/返回。看got是否回192x418。
