@@ -24,13 +24,17 @@ static NSInteger SWI(NSString *k,NSInteger d){ id v=SWD(k); return v?[[NSUserDef
 static BOOL SW163FetchOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_fetch"); }
 static BOOL SW163StripOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_strip"); }
 static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_height"); }
-static BOOL SW163FetchBudgetOK(void){ // EXP163: cap fetch flood (162 log: queue over 114 merged users, fetch to crash)
-    static NSTimeInterval win=0; static int cnt=0;
+static NSTimeInterval g164Win=0; static int g164Cnt=0;
+static BOOL SW164BudgetPeek(void){ NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
+    if(now-g164Win>60) return YES; return g164Cnt<30; }
+static BOOL SW163FetchBudgetOK(void){ // EXP163 cap; EXP164 shared state so drain can peek/defer not drop
     NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
-    if(now-win>60){ win=now; cnt=0; }
-    if(cnt>=30){ static int ln=0; if(ln++<3) SWLog(@"v163 album fetch budget cap 30/min hit tag=076ALBUMCITY163"); return NO; }
-    cnt++; return YES;
+    if(now-g164Win>60){ g164Win=now; g164Cnt=0; }
+    if(g164Cnt>=30){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; }
+    g164Cnt++; return YES;
 }
+static NSMutableSet *g164TrueEmpty=nil; // EXP164 only truly-empty both pages persisted as negative
+static void SW164MarkTrueEmpty(long long uid){ if(!g164TrueEmpty) g164TrueEmpty=[NSMutableSet set]; [g164TrueEmpty addObject:@(uid)]; }
 static void SW163PersistIfChanged(void); static void SW163LoadPersisted(void); static void SW163MarkDirty(void);
 static double SWUnitSec(NSInteger u){ return u==0?60.0:(u==1?3600.0:86400.0); }
 static NSArray *SWUnits(void){ return @[@"分",@"时",@"天"]; }
@@ -1160,7 +1164,8 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return; // EXP163 fetch switch
-    if(!SW163FetchBudgetOK()) return; // EXP163 flood cap
+    if(!SW164BudgetPeek()){ SWAlbumEnqueue162(uid,page); return; } // EXP164 defer, log163 budget cap x3 dropped users forever (Req162 already marked)
+    if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,page); return; }
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
@@ -1189,16 +1194,16 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
             if(uniq.count){ gAlbumCache[@(uid)]=uniq; SWLog(@"album fetch cached no-reload"); }
             else if([resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count]==0){
                 if(page==1){ SWLog(@"album fetch empty page1 -> page0 probe"); SWFetchAlbumPage(uid,0); }
-                else { SWLog(@"album fetch empty mark-empty no-retry"); [gAlbumEmpty addObject:@(uid)]; } }
+                else { SWLog(@"album fetch empty mark-empty no-retry"); [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); } }
             else { // EXP139 nonempty but unparsed: mark empty, no retry storm
                 static int un=0; if(un++<5&&[resp isKindOfClass:[NSArray class]]&&[(NSArray*)resp count])
                     SWLog([NSString stringWithFormat:@"album unparsed elemCls=%@",NSStringFromClass([[(NSArray*)resp firstObject] class])]);
-                [gAlbumEmpty addObject:@(uid)]; }
+                /* EXP164: nonempty unparsed (BDOpenedPrivacyAlbum urls=0) is extraction miss, not no-pics: no negative cache, retry allowed next session/decorate after Req clear */ [gAlbumReq162 removeObject:@(uid)]; }
         });
     };
     void (^fail)(id)=^(id err){
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumEmpty addObject:@(uid)]; SWAlbumDrain162();
+            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumEmpty addObject:@(uid)]; [gAlbumReq162 removeObject:@(uid)]; SWAlbumDrain162(); // EXP164 fail not persisted
             static int fn=0; if(fn++<5) SWLog([NSString stringWithFormat:@"album fetch fail cls=%@",NSStringFromClass([err class])]);
         });
     };
@@ -2010,7 +2015,7 @@ static void SWSniffWalk161(id o,long long ctxUid,int depth){
             if([d[k] respondsToSelector:@selector(longLongValue)]&&[d[k] longLongValue]){ uid=[d[k] longLongValue]; break; }
         for(NSString *k in @[@"personal_card_album",@"pics",@"photowall",@"album",@"photos",@"super_call_album",@"listSuper_call_album"]){
             id v=d[k];
-            if([v isKindOfClass:[NSArray class]]&&[(NSArray*)v count]&&uid){
+            if((([v isKindOfClass:[NSArray class]]&&[(NSArray*)v count])||[v isKindOfClass:[NSDictionary class]])&&uid){ 
                 NSMutableArray *urls=[NSMutableArray array];
                 SWExtract161(v,urls,0);
                 if(urls.count){ SWLog([NSString stringWithFormat:@"v161 AlbumSniff161 hit key=%@ urls=%lu tag=%@",k,(unsigned long)urls.count,SWTag161]);
@@ -2029,7 +2034,7 @@ static id sw_json161(id self,SEL _cmd,id data,NSUInteger opt,NSError **err){
         gSniffBusy161=YES;
         @try{
             NSData *d=data;
-            for(NSString *kw in @[@"personal_card_album",@"\"pics\"",@"photowall",@"super_call_album"]){
+            for(NSString *kw in @[@"personal_card_album",@"\"pics\"",@"photowall",@"super_call_album",@"\"photos\"",@"\"album\""]) { // EXP164
                 NSData *kd=[kw dataUsingEncoding:NSUTF8StringEncoding];
                 if([d rangeOfData:kd options:0 range:NSMakeRange(0,d.length)].location!=NSNotFound){
                     SWSniffWalk161(r,0,0); break;
@@ -2247,12 +2252,12 @@ static void SWAlbumEnqueue162(long long uid,int page){
     if(!gAlbumQueueSet162) gAlbumQueueSet162=[NSMutableSet set];
     NSString *k=[NSString stringWithFormat:@"%lld:%d",uid,page];
     if([gAlbumQueueSet162 containsObject:k]) return;
-    if(gAlbumQueue162.count>=16){ static int qn=0; if(qn++<3) SWLog(@"v163 album fetch queue cap 16 hit tag=076ALBUMCITY163"); return; } // EXP163
+    if(gAlbumQueue162.count>=128){ static int qn=0; if(qn++<3) SWLog(@"v164 album fetch queue cap 128 hit tag=076ALBUMCITY164"); return; }
     [gAlbumQueueSet162 addObject:k];
     [gAlbumQueue162 addObject:@[@(uid),@(page)]];
 }
 static void SWAlbumDrain162(void){
-    while(gAlbumQueue162.count&&gAlbumInflight<2){
+    while(gAlbumQueue162.count&&gAlbumInflight<2&&SW164BudgetPeek()){ // EXP164 leave queued till window resets (1s tick drains)
         NSArray *it=gAlbumQueue162.firstObject;
         [gAlbumQueue162 removeObjectAtIndex:0];
         [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
@@ -2278,7 +2283,7 @@ static void SWRefreshUid162(long long uid){
                        ||[objc_getAssociatedObject(c163,@"swUid163") longLongValue]==uid){ // EXP163 fallback
                         if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
                         gRowUid160[@(ip.row)]=@(uid); [match addObject:ip]; } }
-                if(match.count){ [tv reloadRowsAtIndexPaths:match withRowAnimation:UITableViewRowAnimationNone];
+                if(match.count){ [UIView performWithoutAnimation:^{ [tv beginUpdates]; [tv reloadRowsAtIndexPaths:match withRowAnimation:UITableViewRowAnimationNone]; [tv endUpdates]; [tv layoutIfNeeded]; }]; // EXP164 kill flash/jump on strip appear
                     refreshed+=(int)match.count; }
             }
             [stack addObjectsFromArray:v.subviews]; }
@@ -2347,7 +2352,9 @@ static void SW163LoadPersisted(void){
             g163Meta[k]=m;
             NSArray *u=e[@"u"];
             if([u isKindOfClass:[NSArray class]]&&u.count){ gAlbumCache[@(uid)]=u; withPics++; }
-            else { [gAlbumEmpty addObject:@(uid)]; empty++; }
+            else { NSTimeInterval f=[e[@"f"] doubleValue]; NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
+                if(f&&now-f>3600){ /* EXP164 stale negative expired, allow refetch */ }
+                else { [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); empty++; } }
         }
         SWLog([NSString stringWithFormat:@"v163 album persist loaded n=%lu pics=%d empty=%d tag=%@",
             (unsigned long)root.count,withPics,empty,SWTag163]);
@@ -2371,6 +2378,7 @@ static void SW163PersistIfChanged(void){
                       @"t":m[@"t"],@"f":m[@"f"]};
         }
         for(NSNumber *uid in gAlbumEmpty){
+            if(g164TrueEmpty&&![g164TrueEmpty containsObject:uid]) continue; // EXP164 unparsed/fail not persisted
             NSString *k=[uid stringValue]; if(root[k]) continue;
             NSMutableDictionary *m=g163Meta[k]?:[NSMutableDictionary dictionary];
             if(!m[@"f"]) m[@"f"]=@(now); if(!m[@"t"]) m[@"t"]=@(now); g163Meta[k]=m;
@@ -2385,4 +2393,20 @@ static void SW163PersistIfChanged(void){
         if(d&&[d writeToFile:SW163Path() atomically:YES])
             SWLog([NSString stringWithFormat:@"v163 album persist saved n=%lu tag=%@",(unsigned long)root.count,SWTag163]);
     }@catch(NSException *e){}
+}
+
+// EXP164: 163 device pics show no crash, but some profile-3-pics users
+// missing in list + flash on appear. Log BHOverlay-67c65844: persist
+// loaded empty=28, fetch161 urls=0 x24 vs urls>0 x2, AlbumSniff161 hit 0,
+// budget cap x3. Causes: (1) budget/queue overflow dropped uid after
+// Req162 marked -> never retrigger; (2) nonempty unparsed fetch
+// (BDOpenedPrivacyAlbum) negative-cached+persisted as empty; (3) loaded
+// negative never expired. Orig persist census: empty t==f (fetch time),
+// pics {t,u} no f. Fixes above: defer queue, true-empty only persist,
+// 1h negative expiry, sniff gate broaden, no-animation row update.
+static NSString * const SWTag164 = @"076ALBUMCITY164";
+__attribute__((constructor)) static void SW164Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v164 album defer+negcache-expiry+noflash on tag=%@",SWTag164]);
+    });
 }
