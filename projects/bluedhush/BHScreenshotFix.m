@@ -105,7 +105,7 @@ static void (*gSFOrigAddSubview)(id, SEL, id) = NULL;
 //   即：**这个方法是内容视图的唯一入口**，宿主把消息里的图片/视频视图从这里加进来。
 //   EXP6 把它整条吞掉（直接 return），内容视图永远加不进去 → 私聊图片/视频"点不了"。
 //   修法：只拦真正的遮挡层（mHackView 本身 / 类名含 Hack|Shield|Mask|Protect 的视图），其余原样转发。
-static BOOL __attribute__((unused)) sf_isHackLayer(id self, id v) {
+static BOOL sf_isHackLayer(id self, id v) {
     if (!v) return NO;
     @try {
         if ([self respondsToSelector:NSSelectorFromString(@"mHackView")]) {
@@ -125,7 +125,7 @@ static BOOL __attribute__((unused)) sf_isHackLayer(id self, id v) {
 }
 
 static void sf_addSubview(id self, SEL _cmd, id v) {
-    if (BHSwitchEnabled(BHKeyScreenshotOff)) { // EXP157 EXP6-style: block ALL secure_addSubview (不转发)
+    if (BHSwitchEnabled(BHKeyScreenshotOff) && sf_isHackLayer(self, v)) { // EXP159 final: 只拦遮挡层、转发内容(图片可点)
         gSF_hackN++;
         if (gSF_hackN <= 10) {
             BHLog(@"[BHScreenshot] tag=076ALBUMCITY12 addSubview blocked(hack) cls=%@ n=%lu",
