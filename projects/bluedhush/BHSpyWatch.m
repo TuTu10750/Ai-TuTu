@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY182"
+#define SWTAG @"076ALBUMCITY183"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2830,6 +2830,7 @@ static NSMutableURLRequest *SW182BuildPhotowall(long long uid){
     return r;
 }
 static BOOL SW165PhotowallFetch(long long uid){
+    if(!SW163FetchOn()) return NO; // EXP183 主动取图 A/B 开关(BHSwitch_163_album_fetch)
     if(!g165Base) g165Base=[[NSUserDefaults standardUserDefaults] stringForKey:@"BH165PhotowallBase"];
     if(!g165Base) return NO; // not captured yet: fallback privacy fetch
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
@@ -3073,23 +3074,50 @@ static id sw_dataTaskURL169(id self,SEL _cmd,id url){
 // ===== EXP182: delegate 层 body 嗅探（宿主回包走 delegate 版，completion 钩子拿不到 body）=====
 static NSMutableDictionary *g182DidRecvOrig=nil;
 static NSMutableDictionary *g182CompleteOrig=nil;
+static dispatch_queue_t g182q=NULL;
+static unsigned long g183Hit=0,g183Drop=0,g183Pass=0;
+static BOOL SW182TargetURL(NSURL *u){
+    if(!u) return NO;
+    NSString *p=u.path?:@""; NSString *s=u.absoluteString?:@"";
+    if([p hasSuffix:@".png"]||[p hasSuffix:@".jpg"]||[p hasSuffix:@".jpeg"]||[p hasSuffix:@".webp"]||[p hasSuffix:@".gif"]||[p hasSuffix:@".mp4"]) return NO;
+    if([p containsString:@"/photowall"]) return YES;
+    if([p containsString:@"/ticktocks/users/"]) return YES;
+    if([p containsString:@"/users/"]) return YES;
+    (void)s; return NO;
+}
 static NSMutableData *SW182Buf(NSURLSessionTask *t){
     id b=objc_getAssociatedObject(t,@"sw182buf");
     if(!b){ b=[NSMutableData data]; objc_setAssociatedObject(t,@"sw182buf",b,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     return b;
 }
 static void sw182_didRecv(id self,SEL _cmd,NSURLSession *sess,NSURLSessionDataTask *task,NSData *data){
-    @try{ if(task&&data.length) [SW182Buf(task) appendData:data]; }@catch(NSException *e){}
-    NSValue *v=g182DidRecvOrig[[NSString stringWithFormat:@"%@|d",NSStringFromClass([self class])]];
-    void (*o)(id,SEL,id,id,id)=v?(void(*)(id,SEL,id,id,id))[v pointerValue]:NULL;
+    // EXP183 P0: 原回调必须先行、原样调用（顺序/参数/线程不变）
+    void (*o)(id,SEL,id,id,id)=NULL; Class c=[self class];
+    while(c){ NSValue *v=g182DidRecvOrig[[NSString stringWithFormat:@"%@|d",NSStringFromClass(c)]]; if(v){ o=(void(*)(id,SEL,id,id,id))[v pointerValue]; break; } c=class_getSuperclass(c); }
     if(o) o(self,_cmd,sess,task,data);
+    // 嗅探仅做有界拷贝，绝不反压宿主
+    @try{ if(!BHSwitchEnabled(@"BHSwitch_182_delegate_sniff")) return;
+        if(!task||!data.length) return; if(!SW182TargetURL(task.originalRequest.URL)){ g183Pass++; return; }
+        if(objc_getAssociatedObject(task,@"sw182drop")){ g183Drop++; return; }
+        NSMutableData *b=SW182Buf(task); if(b.length+data.length>2000000){ objc_setAssociatedObject(task,@"sw182drop",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC); g183Drop++; return; }
+        [b appendData:data]; g183Hit++;
+    }@catch(NSException *e){}
 }
 static void sw182_complete(id self,SEL _cmd,NSURLSession *sess,NSURLSessionTask *task,NSError *err){
-    @try{ id b=objc_getAssociatedObject(task,@"sw182buf"); if([b length]){ NSURL *u=task.originalRequest.URL; SWSniffData160(b,u); }
-        objc_setAssociatedObject(task,@"sw182buf",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }@catch(NSException *e){}
-    NSValue *v=g182CompleteOrig[[NSString stringWithFormat:@"%@|c",NSStringFromClass([self class])]];
-    void (*o)(id,SEL,id,id,id)=v?(void(*)(id,SEL,id,id,id))[v pointerValue]:NULL;
+    // EXP183 P0: 原回调先行
+    void (*o)(id,SEL,id,id,id)=NULL; Class c=[self class];
+    while(c){ NSValue *v=g182CompleteOrig[[NSString stringWithFormat:@"%@|c",NSStringFromClass(c)]]; if(v){ o=(void(*)(id,SEL,id,id,id))[v pointerValue]; break; } c=class_getSuperclass(c); }
     if(o) o(self,_cmd,sess,task,err);
+    // 解析/落盘移出回调线程：串行队列
+    @try{ if(!BHSwitchEnabled(@"BHSwitch_182_delegate_sniff")) return;
+        id b=objc_getAssociatedObject(task,@"sw182buf"); id dr=objc_getAssociatedObject(task,@"sw182drop");
+        objc_setAssociatedObject(task,@"sw182buf",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(task,@"sw182drop",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if([b length]&&!dr){ NSData *copy=[b copy]; NSURL *u=task.originalRequest.URL; if(!SW182TargetURL(u)) return;
+            if(!g182q) g182q=dispatch_queue_create("sw182sniff",DISPATCH_QUEUE_SERIAL);
+            static unsigned long comp=0; if((comp++%20)==0) SWLog([NSString stringWithFormat:@"v183 sniff hit=%lu drop=%lu pass=%lu tag=076ALBUMCITY183",g183Hit,g183Drop,g183Pass]);
+            dispatch_async(g182q,^{ @try{ SWSniffData160(copy,u); }@catch(NSException *e){} }); }
+    }@catch(NSException *e){}
 }
 static BOOL SW182ClassHasOwn(Class c,NSString *sel){
     Method m=class_getInstanceMethod(c,NSSelectorFromString(sel)); if(!m) return NO;

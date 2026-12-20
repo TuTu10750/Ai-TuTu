@@ -14,7 +14,7 @@ static NSArray<NSString *> *BHAllKeys(void) {
         BHKeyNoMineVip, BHKeyNoMineService,
         BHKeyNoCallModule, BHKeyNoSessionCallCard, BHKeyNoChatHeart,   // REV13 §1.6
         BHKeyNoOfficialAcct,                                           // REV16 §1.2
-        BHKeyNoSameCityAd, BHKeyPrivacyAlbum, BHKeySaveNoWatermark, BHKeyScreenshotOff, BHKeyPhotoIndexFix, BHKeyPhotoSwipeFix, BHKeyHiQuality, BHKeyChatScreenshotOff, BHKeyLocalCache, BHKeyVirtualLocation,       // 075CITYALBUM1 / 076ALBUMCITY10
+        BHKeyNoSameCityAd, BHKeyPrivacyAlbum, BHKeySaveNoWatermark, BHKeyScreenshotOff, BHKeyPhotoIndexFix, BHKeyPhotoSwipeFix, BHKeyHiQuality, BHKeyChatScreenshotOff, BHKeyLocalCache, BHKeyVirtualLocation, @"BHSwitch_182_delegate_sniff",       // 075CITYALBUM1 / 076ALBUMCITY10
 
     ];
 }
