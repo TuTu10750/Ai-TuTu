@@ -1135,6 +1135,14 @@ static void __attribute__((unused)) SWReloadNearby(void){
         if([v isKindOfClass:[UITableView class]]) [(UITableView*)v reloadData];
         [stack addObjectsFromArray:v.subviews]; }
 }
+// EXP162 loop-fix decls (orig NearbyAlbum: photos updated refreshes only
+// matching uid visible row, 0 if none; no 1s full refresh; fetch once/uid)
+static NSMutableSet *gAlbumReq162=nil; // uid ever fetch-triggered (incl. empty negative cache)
+static NSMutableArray *gAlbumQueue162=nil; // [uid,page] waiting for inflight slot
+static NSMutableSet *gAlbumQueueSet162=nil;
+static void SWAlbumEnqueue162(long long uid,int page);
+static void SWAlbumDrain162(void);
+static void SWRefreshUid162(long long uid);
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
@@ -1143,7 +1151,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if(gAlbumCache[@(uid)]||[gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return;
-    if(gAlbumInflight>=2) return; // EXP142: no dispatch_after retry storm; next setUser retriggers
+    if(gAlbumInflight>=2){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -1152,7 +1160,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx page=%d inflight=%ld",(uid&0xffff),page,(long)gAlbumInflight]);
     void (^ok)(id)=^(id resp){
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
+            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
             static int dn=0;
             if(dn++<3) SWLog([NSString stringWithFormat:@"album fetch ok cls=%@ descLen=%lu",
                 NSStringFromClass([resp class]),(unsigned long)[[resp description] length]]);
@@ -1176,14 +1184,14 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     };
     void (^fail)(id)=^(id err){
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumEmpty addObject:@(uid)];
+            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumEmpty addObject:@(uid)]; SWAlbumDrain162();
             static int fn=0; if(fn++<5) SWLog([NSString stringWithFormat:@"album fetch fail cls=%@",NSStringFromClass([err class])]);
         });
     };
     @try{
         ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,page,[NSString stringWithFormat:@"%lld",uid],ok,fail);
     }@catch(NSException *e){
-        gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
+        gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
         SWLog([NSString stringWithFormat:@"album fetch exception %@",e.name]);
     }
 }
@@ -1196,7 +1204,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
 // stays confirmed v5 in baseline; v7 unconfirmed, not added.
 static NSString * const SWTag160 = @"076ALBUMCITY160";
 static NSMutableDictionary *gRowUid160=nil;
-static void SWRefreshVisible160(void){
+static void __attribute__((unused)) SWRefreshVisible160(void){ // EXP162: superseded by SWRefreshUid162 (orig matching-row only), kept undeleted
     if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
     NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view]; int refreshed=0;
     while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
@@ -1214,10 +1222,11 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     NSMutableArray *uniq=[NSMutableArray array];
     for(id u in urls) if([u isKindOfClass:[NSString class]]&&[u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
     if(!uniq.count) return;
+    if([gAlbumCache[@(uid)] isEqualToArray:uniq]) return; // EXP162: same photos re-sniffed, no churn
     BOOL isNew=!gAlbumCache[@(uid)];
     gAlbumCache[@(uid)]=uniq;
     SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
-    if(isNew) dispatch_async(dispatch_get_main_queue(),^{ SWRefreshVisible160(); });
+    if(isNew) dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); // EXP162 orig: only matching uid row
 }
 static void SWSniffWalk160(id o,long long urlUid,int depth){
     if(!o||depth>8) return;
@@ -1320,7 +1329,9 @@ static void SWAlbumCell160(UIView *cell,long long uid){
             NSIndexPath *ip=[tv indexPathForCell:(UITableViewCell*)cell];
             if(ip&&uid){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary]; gRowUid160[@(ip.row)]=@(uid); }
         }
-        if(uid&&!gAlbumCache[@(uid)]) SWFetchAlbum(uid); // original silent fetch, throttled in baseline
+        if(uid&&!gAlbumCache[@(uid)]&&![gAlbumReq162 containsObject:@(uid)]){
+            if(!gAlbumReq162) gAlbumReq162=[NSMutableSet set];
+            [gAlbumReq162 addObject:@(uid)]; SWFetchAlbum(uid); } // EXP162: same uid triggers once (empty result stays negative-cached)
     }@catch(NSException *e){}
 }
 __attribute__((constructor)) static void SWAlbum160Init(void){
@@ -1332,14 +1343,14 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
         __block NSUInteger lastCount=0;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
             NSUInteger c=gAlbumCache.count;
-            if(c!=lastCount){ lastCount=c; SWRefreshVisible160(); }
+            if(c!=lastCount){ lastCount=c; } SWAlbumDrain162(); // EXP162: 1s tick no longer full-refreshes (orig has none)
         }];
     });
 }
 
 // ---------- nearby cell decoration ----------
 static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
-    for(UIView *v in [content.subviews copy]) if(v.tag==12901) [v removeFromSuperview];
+    UILabel *oldChip162=(UILabel*)[content viewWithTag:12901]; // EXP162: keep until anchor known, reuse if same
     UILabel *best=nil; CGRect bestR=CGRectZero;
     for(UILabel *l in labels){
         NSString *base=[[l.text componentsSeparatedByString:@" / "] firstObject];
@@ -1374,7 +1385,12 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         return;
     }
     CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
-    UILabel *chip=[[UILabel alloc] initWithFrame:CGRectMake(CGRectGetMaxX(bestR)+4,bestR.origin.y,cw,bestR.size.height)];
+    CGRect chipFrame162=CGRectMake(CGRectGetMaxX(bestR)+4,bestR.origin.y,cw,bestR.size.height);
+    if(oldChip162&&[oldChip162.text isEqualToString:attr]
+       &&fabs(oldChip162.frame.origin.x-chipFrame162.origin.x)<1&&fabs(oldChip162.frame.origin.y-chipFrame162.origin.y)<1)
+        return; // EXP162 chip idempotent: same attr+anchor, no remove/re-add on every layout
+    if(oldChip162) [oldChip162 removeFromSuperview];
+    UILabel *chip=[[UILabel alloc] initWithFrame:chipFrame162];
     chip.tag=12901; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
     chip.font=[UIFont systemFontOfSize:12]; chip.textColor=[UIColor secondaryLabelColor];
     chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
@@ -1473,7 +1489,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
     if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
     // EXP130 reuse cleanup first: chip/strip live in contentView, dynamic pill restored
     for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801||v.tag==12901) [v removeFromSuperview];
-    for(UIView *v in [content.subviews copy]) if(v.tag==12701||v.tag==12901) [v removeFromSuperview];
+    for(UIView *v in [content.subviews copy])
+        if((v.tag==12701&&!BHSwitchEnabled(BHKeyNearbyAlbum))||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
+            [v removeFromSuperview]; // EXP162: strip/chip preserved for idempotent reuse below
     objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [cell layoutIfNeeded]; // anchor only after host layout settles
     // EXP129 dynamic-count pill covers attr chip: hide it while attr on
@@ -1488,10 +1506,17 @@ static void SWDecorateCellInner(UIView *cell,id user){
     if(BHSwitchEnabled(BHKeyShowAttr)){
         NSString *attr=SWAttrOf(user);
         if(attr){
+            NSString *chipKey162=[NSString stringWithFormat:@"%lld|%@",uid,attr];
+            if([content viewWithTag:12901]&&[objc_getAssociatedObject(cell,@"swChipKey162") isEqualToString:chipKey162]){
+                objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP162 chip idempotent
+            }else{
             NSSet *body=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(cell,@"swChipKey162",chipKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             SWAnchorChip(cell,content,labels,attr,body);
-        }
+            }
+        }else{ UIView *staleChip162=[content viewWithTag:12901]; if(staleChip162) [staleChip162 removeFromSuperview];
+            objc_setAssociatedObject(cell,@"swChipKey162",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
@@ -1499,6 +1524,12 @@ static void SWDecorateCellInner(UIView *cell,id user){
         NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
             urls=SWAlbumURLs(user); } // EXP143 orig: model/sniff data only, no per-cell fetch
+        UIView *oldStrip162=[content viewWithTag:12701];
+        NSString *stripKey162=urls.count?[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject]:nil;
+        if(urls.count&&oldStrip162&&[objc_getAssociatedObject(oldStrip162,@"swStripKey162") isEqualToString:stripKey162]
+           &&(cell.bounds.size.height-60)>30){
+            oldStrip162.frame=CGRectMake(76,cell.bounds.size.height-60,cell.bounds.size.width-84,56); // EXP162 strip idempotent, no remove/re-add flicker
+        }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
         if(urls.count){
             CGFloat stripH=56, y=cell.bounds.size.height-stripH-4;
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
@@ -1518,10 +1549,12 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     [strip addSubview:iv]; x+=stripH+6;
                 }
                 strip.contentSize=CGSizeMake(x,stripH);
+                objc_setAssociatedObject(strip,@"swStripKey162",stripKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [content addSubview:strip];
                 static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"album strip n=%lu",(unsigned long)urls.count]);
             }
         }
+        } // EXP162 close strip-reuse else
     }
 }
 @implementation BHSpyPanel (Thumb)
@@ -1796,7 +1829,7 @@ static void SWSwitchWatch(void){ // attr/album toggle -> reload visible list now
     if(a==lastAttr&&b==lastAlbum) return;
     lastAttr=a; lastAlbum=b;
     SWLog([NSString stringWithFormat:@"switch changed attr=%d album=%d reload",a,b]);
-    if(b){ [gAlbumEmpty removeAllObjects]; } // EXP131 re-open retries fetch, no stale empty
+    if(b){ [gAlbumEmpty removeAllObjects]; [gAlbumReq162 removeAllObjects]; [gAlbumQueue162 removeAllObjects]; [gAlbumQueueSet162 removeAllObjects]; } // EXP131/162 re-open retries fetch, no stale empty/req
     UIViewController *top=gNearbyVC?:SWTopVC(); if(!top) return;
     NSMutableArray *stack=[NSMutableArray arrayWithObject:top.view];
     while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
@@ -1820,7 +1853,9 @@ static void sw_prepareReuse(id self,SEL _cmd){
     @try{
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        for(UIView *v in [content.subviews copy]) if(v.tag==12701||v.tag==12901) [v removeFromSuperview];
+        for(UIView *v in [content.subviews copy])
+            if((v.tag==12701&&!BHSwitchEnabled(BHKeyNearbyAlbum))||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
+                [v removeFromSuperview]; // EXP162: reuse keeps strip/chip, decorate key-check decides
         for(UIView *v in [cell.subviews copy]) if(v.tag==12901||v.tag==12701) [v removeFromSuperview];
         objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
@@ -2163,5 +2198,67 @@ __attribute__((constructor)) static void SW161Init(void){
             SWLog([NSString stringWithFormat:@"v161 hook chatAppear161 ok tag=%@",SWTag161]);
         }
         SWLog([NSString stringWithFormat:@"v161 install end tag=%@",SWTag161]);
+    });
+}
+
+// EXP162 additions only (baseline EXP161 albumcity161; minimal guard edits
+// above, no deletions): break album refresh self-excitation loop.
+// Log BHOverlay-8142a3d4 11:03:56-11:04:00: refreshVisible=14/15 x6,
+// setUser x86, fetch trigger x10, fetch161 x13, strip x9 in 4s -> crash.
+// Loop was: fetch back -> photos updated -> refresh ALL visible rows ->
+// setUser re-decorate -> no-photo rows re-trigger fetch -> refresh again.
+// Orig hooo NearbyAlbum (5 lines): return-to-list reconfigures 9 visible
+// rows; photos updated refreshes 0 visible rows (only matching uid row,
+// none visible = 0); row-height table update row -> +64 ask table recalc.
+// Fixes 1:1 orig: (1) photos updated refreshes matching uid row only,
+// 1s tick full-refresh removed; (2) fetch trigger once per uid incl.
+// empty negative cache, inflight-full queued+drained not retriggered;
+// (3) decorate strip/chip idempotent, cell reuse no remove/re-add flicker.
+// Screenshot line / chat card / dynamic pill untouched.
+static NSString * const SWTag162 = @"076ALBUMCITY162";
+static void SWAlbumEnqueue162(long long uid,int page){
+    if(!uid) return;
+    if(!gAlbumQueue162) gAlbumQueue162=[NSMutableArray array];
+    if(!gAlbumQueueSet162) gAlbumQueueSet162=[NSMutableSet set];
+    NSString *k=[NSString stringWithFormat:@"%lld:%d",uid,page];
+    if([gAlbumQueueSet162 containsObject:k]) return;
+    [gAlbumQueueSet162 addObject:k];
+    [gAlbumQueue162 addObject:@[@(uid),@(page)]];
+}
+static void SWAlbumDrain162(void){
+    while(gAlbumQueue162.count&&gAlbumInflight<2){
+        NSArray *it=gAlbumQueue162.firstObject;
+        [gAlbumQueue162 removeObjectAtIndex:0];
+        [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
+        SWFetchAlbumPage([it[0] longLongValue],[it[1] intValue]); // guards cache/pending/empty inside
+    }
+}
+static void SWRefreshUid162(long long uid){
+    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    static NSMutableSet *refreshing162=nil;
+    if(!refreshing162) refreshing162=[NSMutableSet set];
+    if([refreshing162 containsObject:@(uid)]) return; // reentry guard
+    [refreshing162 addObject:@(uid)];
+    int refreshed=0;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view];
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UITableView class]]){
+                UITableView *tv=(UITableView*)v;
+                NSMutableArray *match=[NSMutableArray array];
+                for(NSIndexPath *ip in [tv indexPathsForVisibleRows])
+                    if([gRowUid160[@(ip.row)] longLongValue]==uid) [match addObject:ip];
+                if(match.count){ [tv reloadRowsAtIndexPaths:match withRowAnimation:UITableViewRowAnimationNone];
+                    refreshed+=(int)match.count; }
+            }
+            [stack addObjectsFromArray:v.subviews]; }
+    }@catch(NSException *e){}
+    [refreshing162 removeObject:@(uid)];
+    SWLog([NSString stringWithFormat:@"NearbyAlbum uidHash=%04llx photos updated refreshVisible=%d tag=%@",
+        (uid&0xffff),refreshed,SWTag162]); // orig: uid photos updated, refresh visible N (0 if not visible)
+}
+__attribute__((constructor)) static void SW162Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v162 album loop-fix on tag=%@",SWTag162]);
     });
 }
