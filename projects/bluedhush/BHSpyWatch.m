@@ -6,6 +6,7 @@
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <ImageIO/ImageIO.h> // EXP172 thumbnail decode
 #import "BHSpyWatch.h"
 #import "BHSettings.h"
 #import "BHSettingsKeys.h"
@@ -28,11 +29,11 @@ static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_hei
 static BOOL SW167DualOn(void){ return BHSwitchEnabled(@"BHSwitch_167_album_dual"); } // EXP167 A/B: dual-source chain+badge, default ON
 static NSTimeInterval g164Win=0; static int g164Cnt=0;
 static BOOL SW164BudgetPeek(void){ NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
-    if(now-g164Win>60) return YES; return g164Cnt<30; }
+    if(now-g164Win>60) return YES; return g164Cnt<90; } // EXP172 budget90
 static BOOL SW163FetchBudgetOK(void){ // EXP163 cap; EXP164 shared state so drain can peek/defer not drop
     NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     if(now-g164Win>60){ g164Win=now; g164Cnt=0; }
-    if(g164Cnt>=30){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; }
+    if(g164Cnt>=90){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; }
     g164Cnt++; return YES;
 }
 static NSMutableSet *g164TrueEmpty=nil; // EXP164 only truly-empty both pages persisted as negative
@@ -311,13 +312,19 @@ static void SWToast(NSString *msg){
 // ---------- image load ----------
 static void SWLoadImage(UIImageView *iv,NSString *url){
     if(!url.length) return;
-    static NSCache *cache=nil; if(!cache) cache=[[NSCache alloc] init];
+    static NSCache *cache=nil; if(!cache){ cache=[[NSCache alloc] init]; cache.totalCostLimit=32*1024*1024; cache.countLimit=240; } // EXP172 cap
     UIImage *img=[cache objectForKey:url];
     if(img){ iv.image=img; return; }
     NSURL *u=[NSURL URLWithString:url]; if(!u) return;
     [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){
-        if(!data) return; UIImage *im=[UIImage imageWithData:data]; if(!im) return;
-        [cache setObject:im forKey:url];
+        if(!data) return; UIImage *im=nil; // EXP172 thumbnail decode: strip is 56pt, full-size decode = memory crash suspect
+        @try{ CGImageSourceRef src172=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+            if(src172){ NSDictionary *o172=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                (id)kCGImageSourceThumbnailMaxPixelSize:@168,(id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+                CGImageRef cg172=CGImageSourceCreateThumbnailAtIndex(src172,0,(__bridge CFDictionaryRef)o172);
+                if(cg172){ im=[UIImage imageWithCGImage:cg172]; CGImageRelease(cg172); } CFRelease(src172); } }@catch(NSException *e172){}
+        if(!im) im=[UIImage imageWithData:data]; if(!im) return;
+        [cache setObject:im forKey:url cost:(NSUInteger)(im.size.width*im.size.height*4)];
         dispatch_async(dispatch_get_main_queue(),^{ iv.image=im; });
     }] resume];
 }
@@ -1188,7 +1195,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return; // EXP166 cache hit still merges privacy source
-    if(gAlbumInflight>=2){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
+    if(gAlbumInflight>=4 /*EXP172*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -1197,7 +1204,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx page=%d inflight=%ld",(uid&0xffff),page,(long)gAlbumInflight]);
     void (^ok)(id)=^(id resp){
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
+            gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
             static int dn=0;
             if(dn++<3) SWLog([NSString stringWithFormat:@"album fetch ok cls=%@ descLen=%lu",
                 NSStringFromClass([resp class]),(unsigned long)[[resp description] length]]);
@@ -1221,14 +1228,14 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     };
     void (^fail)(id)=^(id err){
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; [gAlbumReq162 removeObject:@(uid)]; SWAlbumDrain162(); // EXP166 fail: source unknown, no negative
+            gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)]; [gAlbumReq162 removeObject:@(uid)]; SWAlbumDrain162(); // EXP166 fail: source unknown, no negative
             static int fn=0; if(fn++<5) SWLog([NSString stringWithFormat:@"album fetch fail cls=%@",NSStringFromClass([err class])]);
         });
     };
     @try{
         ((void(*)(id,SEL,int,id,id,id))objc_msgSend)(mgr,sel,page,[NSString stringWithFormat:@"%lld",uid],ok,fail);
     }@catch(NSException *e){
-        gAlbumInflight--; [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
+        gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
         SWLog([NSString stringWithFormat:@"album fetch exception %@",e.name]);
     }
 }
@@ -2355,13 +2362,18 @@ static void SWAlbumEnqueue162(long long uid,int page){
     [gAlbumQueueSet162 addObject:k];
     [gAlbumQueue162 addObject:@[@(uid),@(page)]];
 }
+static BOOL g172Draining=NO;
 static void SWAlbumDrain162(void){
-    while(gAlbumQueue162.count&&gAlbumInflight<2&&SW164BudgetPeek()){ // EXP164 leave queued till window resets (1s tick drains)
+    if(g172Draining) return; g172Draining=YES; int pops172=0; // EXP172 drain reentry/pop cap: fetch->enqueue->drain recursion + watchdog hang guard
+    while(gAlbumQueue162.count&&gAlbumInflight<4 /*EXP172*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
         NSArray *it=gAlbumQueue162.firstObject;
         [gAlbumQueue162 removeObjectAtIndex:0];
         [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
         SWFetchAlbumPage([it[0] longLongValue],[it[1] intValue]); // guards cache/pending/empty inside
     }
+    g172Draining=NO;
+    if(gAlbumQueue162.count&&gAlbumInflight<4&&SW164BudgetPeek())
+        dispatch_async(dispatch_get_main_queue(),^{ SWAlbumDrain162(); }); // EXP172 capped drain continues next runloop
 }
 static NSMutableSet *g167RefreshPending=nil;
 static void SWRefreshUid162(long long uid){
@@ -2585,7 +2597,7 @@ static BOOL SW165PhotowallFetch(long long uid){
         static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
             (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
-    if(!SW164BudgetPeek()||gAlbumInflight>=2){ SWAlbumEnqueue162(uid,1);
+    if(!SW164BudgetPeek()||gAlbumInflight>=4 /*EXP172*/){ SWAlbumEnqueue162(uid,1);
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
@@ -2609,7 +2621,7 @@ static BOOL SW165PhotowallFetch(long long uid){
         NSMutableArray *uniq=[NSMutableArray array];
         for(NSString *u in urls) if([u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
         dispatch_async(dispatch_get_main_queue(),^{
-            gAlbumInflight--; [gAlbumPending removeObject:@(uid)];
+            gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)];
             SWLog([NSString stringWithFormat:@"v165 photowall uidHash=%04llx urls=%lu tag=%@",
                 (uid&0xffff),(unsigned long)uniq.count,SWTag165]);
             if(uniq.count) SWAlbumStore160(uid,uniq,@"photowall165");
@@ -2967,7 +2979,13 @@ static void SW171ProactiveVisible(void){
                     if(!uid) continue; seen++;
                     BOOL hasCache=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
                     if([gAlbumEmpty containsObject:@(uid)]||[gAlbumPending containsObject:@(uid)]) continue;
-                    if([gAlbumQueueSet162 containsObject:[NSString stringWithFormat:@"%lld:1",uid]]) continue;
+                    if([gAlbumQueueSet162 containsObject:[NSString stringWithFormat:@"%lld:1",uid]]){
+                        // EXP172 visible-first: move queued visible uid to front, drain now
+                        for(NSUInteger qi=0;qi<gAlbumQueue162.count;qi++)
+                            if([gAlbumQueue162[qi][0] longLongValue]==uid){
+                                id it172=gAlbumQueue162[qi]; [gAlbumQueue162 removeObjectAtIndex:qi];
+                                [gAlbumQueue162 insertObject:it172 atIndex:0]; break; }
+                        SWAlbumDrain162(); continue; }
                     if(hasCache&&(SW166PvDone(uid)||[gAlbumReq162 containsObject:@(uid)])) continue;
                     if(!hasCache&&SW166PwDone(uid)&&SW166PvDone(uid)) continue; // both done: decide/negative owns it
                     // stale marks from silent-fail era must not block retry
@@ -3040,5 +3058,20 @@ static void SW171CollapseBlank(UIView *seg,UIView *content){
 __attribute__((constructor)) static void SW171Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v171 proactive-fetch+multilevel-collapse tag=%@",SWTag171]);
+    });
+}
+
+// EXP172: log BHOverlay-b22b6b2e 14:04:57-14:05:12 proactive works but slow
+// + crash. queue=23 inflight=0 fetch=0 repeated: 30/min budget shared by
+// photowall+privacy+page0-probe (3 req/user) exhausted in ~5s, visible rows
+// starved behind 111 merged-user backlog full 60s window; inflight cap 2
+// serial dual chain. Crash layer: log ends queue-stuck, no exception;
+// suspects drain recursion/pop-unbounded hang + full-size image decode
+// memory. Fixes: budget 90/min, inflight 4, visible-first queue pull,
+// drain reentry+pop cap, thumbnail decode+cache cap, inflight clamp.
+static NSString * const SWTag172 = @"076ALBUMCITY172";
+__attribute__((constructor)) static void SW172Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v172 budget90 inflight4 visible-first drain-guard thumb-decode tag=%@",SWTag172]);
     });
 }
