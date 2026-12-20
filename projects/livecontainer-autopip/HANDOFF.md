@@ -36,3 +36,9 @@
 - 全局词：必点按列表顺序、点后冷却；短词（≤3）只认完全相等
 - 重试填 0 = 无限，不跳备用
 - 连线小节点 = 上一节点点完后等几秒
+
+## A/B 第一步：preferred 只设一次（2026-12-20）
+- 背景：旧版 want=506x1099 四次 got=192x418，现版同 want got=167x363。审计头号嫌疑：现版开窗前同值 preferredContentSize 设 3 次（arm + refresh(arm,force) + refresh(start,force)），旧版只设 1 次。
+- 本轮只改这一变量：容器路 refresh 时 want 与当前 preferred 同值跳过设置（preferredSkippedSame 计数），方向/比例真变化时仍动态改报，跟随方向保留。开窗前 preferredSet 应为 1。
+- 不恢复 controlsStyle、背景截图、滑杆、KVC；不改后台不自动起/手动开/回前台不结束。
+- 真机同条件验收（单窗竖屏、手动开）：日志 didStart 看 preferredSet=1、preferredSkippedSame>=2、want=506x1099、got 是否回 192x418；若仍 167x363，下一步才单变量试 controlsStyle。

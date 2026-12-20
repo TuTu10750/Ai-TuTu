@@ -159,6 +159,8 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
 @property(nonatomic) CGRect autoContentRect;
 @property(nonatomic) CGFloat autoReportedAspect;
+@property(nonatomic) NSInteger autoPreferredSetCount;
+@property(nonatomic) NSInteger autoPreferredSkippedCount;
 @property(nonatomic) CFTimeInterval autoLastOrientationCheck;
 @end
 
@@ -393,13 +395,25 @@ static PiPManager* sharedInstance = nil;
     if (!force && !changed) { [self applyAutoContainerScale]; return; }
     self.autoReportedAspect = aspect;
     CGSize want = LCPiPPreferredSize(rect.size, LCLargeWindowEnabled());
-    self.pipVideoCallViewController.preferredContentSize = want;
+    // A/B 第一步（2026-12-20）：preferred 同值只设一次。旧版开窗前只设 1 次
+    // 得 192x418，现版 arm+refresh(arm)+refresh(start) 同值设 3 次得 167x363。
+    // 方向/比例真变化时 want 不同，仍动态改报（跟随方向保留）。
+    CGSize current = self.pipVideoCallViewController.preferredContentSize;
+    BOOL sameValue = fabs(current.width - want.width) < 1.0 &&
+                     fabs(current.height - want.height) < 1.0;
+    if (sameValue) {
+        self.autoPreferredSkippedCount++;
+    } else {
+        self.pipVideoCallViewController.preferredContentSize = want;
+        self.autoPreferredSetCount++;
+    }
     [self applyAutoContainerScale];
-    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d want=%.0fx%.0f got=%.0fx%.0f",
+    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
              reason, LCPiPOrientationName(rect.size), rect.size.width, rect.size.height, aspect,
              LCLargeWindowEnabled(), want.width, want.height,
              self.pipVideoCallViewController.view.bounds.size.width,
-             self.pipVideoCallViewController.view.bounds.size.height);
+             self.pipVideoCallViewController.view.bounds.size.height,
+             (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount);
 }
 
 - (BOOL)armAutoPiP {
@@ -444,6 +458,12 @@ static PiPManager* sharedInstance = nil;
     self.autoPiPWindow = window;
 
     AVPictureInPictureVideoCallViewController *videoCallVC = [AVPictureInPictureVideoCallViewController new];
+    // A/B 第一步：这是容器路开窗前唯一一次 preferred 设置，后续 refresh 同值跳过。
+    self.autoPreferredSetCount = 1;
+    self.autoPreferredSkippedCount = 0;
+    if (self.autoContentRect.size.height >= 2) {
+        self.autoReportedAspect = self.autoContentRect.size.width / self.autoContentRect.size.height;
+    }
     videoCallVC.preferredContentSize = LCPiPPreferredSize(self.autoContentRect.size, LCLargeWindowEnabled());
     videoCallVC.view.backgroundColor = UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
@@ -1152,11 +1172,12 @@ static PiPManager* sharedInstance = nil;
         CGSize containerSize = self.autoContentRect.size;
         CGFloat logScale = (containerSize.width >= 2 && containerSize.height >= 2)
             ? MIN(pipBounds.width / containerSize.width, pipBounds.height / containerSize.height) : 0;
-        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f screen=%.0fx%.0f",
+        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f preferredSet=%ld preferredSkippedSame=%ld screen=%.0fx%.0f",
                  (unsigned long)self.autoItems.count, LCLargeWindowEnabled(),
                  LCPiPOrientationName(containerSize),
                  want.width, want.height,
                  pipBounds.width, pipBounds.height, logScale,
+                 (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount,
                  UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
         [self notifyAutoPiPState];
         return;

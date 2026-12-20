@@ -65,3 +65,9 @@
 ## 7. 日志
 - 路径：`Documents/LC-AutoPiP.log`
 - 关键行：`orientation(reason): portrait/landscape rect= aspect= large= want= got=`、`PiP did start (auto), windows=N large= orient= want= got= scale=`、`armed: ... large=0/1`、`willStart/didStop (auto=0) appState=N`、`start(...) aborted: app not active`、`live views attached: N`、`foreground: keep PiP alive (manual stop mode)`
+
+## A/B 第一步：preferred 只设一次（2026-12-20）
+- 背景：旧版 want=506x1099 四次 got=192x418，现版同 want got=167x363。审计头号嫌疑：现版开窗前同值 preferredContentSize 设 3 次（arm + refresh(arm,force) + refresh(start,force)），旧版只设 1 次。
+- 本轮只改这一变量：容器路 refresh 时 want 与当前 preferred 同值跳过设置（preferredSkippedSame 计数），方向/比例真变化时仍动态改报，跟随方向保留。开窗前 preferredSet 应为 1。
+- 不恢复 controlsStyle、背景截图、滑杆、KVC；不改后台不自动起/手动开/回前台不结束。
+- 真机同条件验收（单窗竖屏、手动开）：日志 didStart 看 preferredSet=1、preferredSkippedSame>=2、want=506x1099、got 是否回 192x418；若仍 167x363，下一步才单变量试 controlsStyle。
