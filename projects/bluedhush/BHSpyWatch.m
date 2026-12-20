@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY159"
+#define SWTAG @"076ALBUMCITY181"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1309,6 +1309,59 @@ static void __attribute__((unused)) SWRefreshVisible160(void){ // EXP162: supers
         [stack addObjectsFromArray:v.subviews]; }
     SWLog([NSString stringWithFormat:@"NearbyAlbum photos updated refreshVisible=%d tag=%@",refreshed,SWTag160]);
 }
+// ===== EXP181: hush_album_pics_v2 持久化(证据: 原版 hush_album_pics_v2 {f,t,u}, 300 上限, u=[]负缓存) =====
+static NSMutableDictionary *gPicsV2=nil; // uid(str) -> {f,t,u:[urls]}
+static NSString *SWPicsV2Path(void){
+    NSString *dir=[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES) firstObject];
+    return [dir stringByAppendingPathComponent:@"hush_album_pics_v2.json"];
+}
+static void SWPicsV2Save(void){
+    if(!gPicsV2) return;
+    @try{ NSData *d=[NSJSONSerialization dataWithJSONObject:gPicsV2 options:0 error:nil];
+        if(d) [d writeToFile:SWPicsV2Path() atomically:YES]; }@catch(NSException*e){}
+}
+static void SWPicsV2Load(void){
+    @try{
+        NSData *d=[NSData dataWithContentsOfFile:SWPicsV2Path()];
+        if(!d) return;
+        id j=[NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if(![j isKindOfClass:[NSDictionary class]]) return;
+        gPicsV2=[j mutableCopy];
+        if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
+        if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
+        NSInteger pos=0,neg=0;
+        for(NSString *k in gPicsV2){
+            NSDictionary *r=gPicsV2[k];
+            NSArray *u=[r isKindOfClass:[NSDictionary class]]?r[@"u"]:nil;
+            long long uid=[k longLongValue];
+            if([u isKindOfClass:[NSArray class]]&&u.count){ gAlbumCache[@(uid)]=u; pos++; }
+            else if(uid){ [gAlbumEmpty addObject:@(uid)]; neg++; }
+        }
+        SWLog([NSString stringWithFormat:@"v181 pics_v2 load total=%lu pos=%ld neg=%ld tag=076ALBUMCITY181",(unsigned long)gPicsV2.count,(long)pos,(long)neg]);
+    }@catch(NSException*e){}
+}
+static void SWPicsV2Put(long long uid,NSArray *urls){
+    if(!uid) return;
+    if(!gPicsV2) gPicsV2=[NSMutableDictionary dictionary];
+    NSString *k=[NSString stringWithFormat:@"%lld",uid];
+    NSDictionary *old=[gPicsV2[k] isKindOfClass:[NSDictionary class]]?gPicsV2[k]:nil;
+    NSMutableDictionary *r=old?[old mutableCopy]:[NSMutableDictionary dictionary];
+    double now=[[NSDate date] timeIntervalSince1970];
+    if(!r[@"f"]) r[@"f"]=@(now);
+    r[@"t"]=@(now);
+    NSMutableArray *uu=[NSMutableArray array];
+    for(id u in urls) if([u isKindOfClass:[NSString class]]&&[u hasPrefix:@"http"]&&![uu containsObject:u]) [uu addObject:u];
+    r[@"u"]=uu; // 空数组=负缓存
+    gPicsV2[k]=r;
+    if(gPicsV2.count>300){ // 300 上限按 t 淘汰最旧
+        NSArray *ks=[gPicsV2.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString*a,NSString*b){
+            double ta=[gPicsV2[a][@"t"] doubleValue],tb=[gPicsV2[b][@"t"] doubleValue];
+            return ta<tb?NSOrderedAscending:NSOrderedDescending; }];
+        for(NSInteger i=0;i<(NSInteger)gPicsV2.count-300;i++) [gPicsV2 removeObjectForKey:ks[i]];
+    }
+    SWPicsV2Save();
+}
+
 static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     if(!uid||!urls.count) return;
     if(![NSThread isMainThread]){ // EXP163: sniff/fetch161 callbacks may be off-main; cache dict main-only
@@ -1324,7 +1377,7 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     if([gAlbumCache[@(uid)] isEqualToArray:merged]) return; // EXP162: same photos re-sniffed, no churn
     BOOL isNew=!gAlbumCache[@(uid)];
     uniq=merged;
-    gAlbumCache[@(uid)]=uniq; SW163MarkDirty(); // EXP163
+    gAlbumCache[@(uid)]=uniq; SWPicsV2Put(uid,uniq); SW163MarkDirty(); // EXP163/EXP181 persist
     [gAlbumEmpty removeObject:@(uid)]; if(g164TrueEmpty) [g164TrueEmpty removeObject:@(uid)]; // EXP166 pics exist: not empty
     SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
     (void)isNew; dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); // EXP166 refresh on merge change too
@@ -1347,6 +1400,29 @@ static void SWSniffWalk160(id o,long long urlUid,int depth){
             if(urls.count){ SWLog([NSString stringWithFormat:@"AlbumSniff hit key=pics n=%lu",(unsigned long)urls.count]);
                 SWAlbumStore160(urlUid,urls,@"pics"); }
         }
+        long long duid=0;
+        for(NSString *kk in @[@"uid",@"id",@"user_id",@"target_uid"]) if([d[kk] respondsToSelector:@selector(longLongValue)]){ duid=[d[kk] longLongValue]; if(duid) break; }
+        long long suid=duid?:urlUid;
+        id fp=d[@"feed_pics"]; // EXP181 原版 photowall/timeline 公开图 URL(str 数组)
+        if([fp isKindOfClass:[NSArray class]]){
+            NSMutableArray *urls=[NSMutableArray array];
+            for(id e in (NSArray*)fp) if([e isKindOfClass:[NSString class]]&&[e hasPrefix:@"http"]&&![urls containsObject:e]) [urls addObject:e];
+            if(urls.count){ SWLog([NSString stringWithFormat:@"AlbumSniff hit key=feed_pics n=%lu tag=076ALBUMCITY181",(unsigned long)urls.count]);
+                SWAlbumStore160(suid,urls,@"feed_pics"); }
+            else if(suid){ SWLog([NSString stringWithFormat:@"AlbumSniff feed_pics empty uidHash=%04llx -> neg tag=076ALBUMCITY181",(suid&0xffff)]);
+                SWPicsV2Put(suid,@[]); [gAlbumEmpty addObject:@(suid)]; }
+        }
+        id alb=d[@"album"]; // EXP181 原版 profile album(dict: pid,url,audit_status)
+        if([alb isKindOfClass:[NSArray class]]){
+            NSMutableArray *urls=[NSMutableArray array];
+            for(id e in (NSArray*)alb) if([e isKindOfClass:[NSDictionary class]]&&[e[@"url"] isKindOfClass:[NSString class]]) [urls addObject:e[@"url"]];
+            if(urls.count){ SWLog([NSString stringWithFormat:@"AlbumSniff hit key=album n=%lu tag=076ALBUMCITY181",(unsigned long)urls.count]);
+                SWAlbumStore160(suid,urls,@"album"); }
+        }
+        id fpw=d[@"feed_pics_width"];
+        if([fpw isKindOfClass:[NSArray class]]){
+            static int fwn=0; if(fwn++<8) SWLog([NSString stringWithFormat:@"AlbumSniff hit key=feed_pics_width n=%lu tag=076ALBUMCITY181",(unsigned long)[(NSArray*)fpw count]]);
+        }
         for(id k in d) SWSniffWalk160(d[k],urlUid,depth+1);
     } else if([o isKindOfClass:[NSArray class]]){
         for(id e in (NSArray*)o) SWSniffWalk160(e,urlUid,depth+1);
@@ -1354,11 +1430,19 @@ static void SWSniffWalk160(id o,long long urlUid,int depth){
 }
 static void SWSniffData160(NSData *data,NSURL *url){
     if(!data.length||data.length>8000000) return;
-    static NSData *k1=nil,*k2=nil;
+    static NSData *k1=nil,*k2=nil,*k3=nil,*k4=nil,*k5=nil;
     if(!k1){ k1=[@"personal_card_album" dataUsingEncoding:NSUTF8StringEncoding];
-             k2=[@"\"pics\"" dataUsingEncoding:NSUTF8StringEncoding]; }
-    if([data rangeOfData:k1 options:0 range:NSMakeRange(0,data.length)].location==NSNotFound &&
-       [data rangeOfData:k2 options:0 range:NSMakeRange(0,data.length)].location==NSNotFound) return;
+             k2=[@"\"pics\"" dataUsingEncoding:NSUTF8StringEncoding];
+             k3=[@"feed_pics" dataUsingEncoding:NSUTF8StringEncoding];
+             k4=[@"\"album\"" dataUsingEncoding:NSUTF8StringEncoding];
+             k5=[@"feed_pics_width" dataUsingEncoding:NSUTF8StringEncoding]; }
+    NSRange R=NSMakeRange(0,data.length);
+    BOOL hit=([data rangeOfData:k1 options:0 range:R].location!=NSNotFound)||
+             ([data rangeOfData:k2 options:0 range:R].location!=NSNotFound)||
+             ([data rangeOfData:k3 options:0 range:R].location!=NSNotFound)||
+             ([data rangeOfData:k4 options:0 range:R].location!=NSNotFound)||
+             ([data rangeOfData:k5 options:0 range:R].location!=NSNotFound);
+    if(!hit) return;
     long long urlUid=0;
     NSArray *parts=[url.path componentsSeparatedByString:@"/"];
     for(NSUInteger i=0;i+1<parts.count;i++)
@@ -2133,6 +2217,7 @@ static void sw_present(id self,SEL _cmd,id vc,BOOL animated,id completion){
 void BHSpyWatchInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     SWLog(@"entry BHSpyWatchInstall");
+    SWPicsV2Load(); // EXP181
     SWLog([NSString stringWithFormat:@"switch state attr=%d album=%d spy=%d stalk=%d",
         BHSwitchEnabled(BHKeyShowAttr),BHSwitchEnabled(BHKeyNearbyAlbum),
         BHSwitchEnabled(BHKeySpyDetect),BHSwitchEnabled(BHKeyStalk)]);
