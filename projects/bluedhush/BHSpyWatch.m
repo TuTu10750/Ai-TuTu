@@ -13,6 +13,7 @@
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
 #define SWTAG @"076ALBUMCITY159"
 static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); }
+static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label);
 
 // ---------- defaults helpers ----------
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
@@ -1187,6 +1188,155 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     }
 }
 
+
+// EXP160 additions only (baseline EXP159 albumcity159 233f16ec untouched):
+// list album original sniff + silent fetch trigger + row height.
+// Evidence: orig log hooo AlbumSniff pics photowall + NearbyAlbum
+// silent-fetch record/refresh visible/rowHeight +64. Chat small text
+// stays confirmed v5 in baseline; v7 unconfirmed, not added.
+static NSString * const SWTag160 = @"076ALBUMCITY160";
+static NSMutableDictionary *gRowUid160=nil;
+static void SWRefreshVisible160(void){
+    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view]; int refreshed=0;
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+        if([v isKindOfClass:[UITableView class]]){
+            UITableView *tv=(UITableView*)v;
+            NSArray *vis=[tv indexPathsForVisibleRows];
+            if(vis.count){ [tv reloadRowsAtIndexPaths:vis withRowAnimation:UITableViewRowAnimationNone]; refreshed+=(int)vis.count; }
+        }
+        [stack addObjectsFromArray:v.subviews]; }
+    SWLog([NSString stringWithFormat:@"NearbyAlbum photos updated refreshVisible=%d tag=%@",refreshed,SWTag160]);
+}
+static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
+    if(!uid||!urls.count) return;
+    if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
+    NSMutableArray *uniq=[NSMutableArray array];
+    for(id u in urls) if([u isKindOfClass:[NSString class]]&&[u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
+    if(!uniq.count) return;
+    BOOL isNew=!gAlbumCache[@(uid)];
+    gAlbumCache[@(uid)]=uniq;
+    SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
+    if(isNew) dispatch_async(dispatch_get_main_queue(),^{ SWRefreshVisible160(); });
+}
+static void SWSniffWalk160(id o,long long urlUid,int depth){
+    if(!o||depth>8) return;
+    if([o isKindOfClass:[NSDictionary class]]){
+        NSDictionary *d=o;
+        id pca=d[@"personal_card_album"];
+        if([pca isKindOfClass:[NSArray class]]&&[(NSArray*)pca count]){
+            long long uid=0;
+            for(NSString *k in @[@"uid",@"id",@"user_id"]) if([d[k] respondsToSelector:@selector(longLongValue)]){ uid=[d[k] longLongValue]; if(uid) break; }
+            SWLog([NSString stringWithFormat:@"AlbumSniff hit key=personal_card_album n=%lu",(unsigned long)[(NSArray*)pca count]]);
+            SWAlbumStore160(uid?:urlUid,pca,@"personal_card_album");
+        }
+        id pics=d[@"pics"];
+        if([pics isKindOfClass:[NSArray class]]&&[(NSArray*)pics count]){
+            NSMutableArray *urls=[NSMutableArray array];
+            for(id e in (NSArray*)pics) if([e isKindOfClass:[NSDictionary class]]&&[e[@"url"] isKindOfClass:[NSString class]]) [urls addObject:e[@"url"]];
+            if(urls.count){ SWLog([NSString stringWithFormat:@"AlbumSniff hit key=pics n=%lu",(unsigned long)urls.count]);
+                SWAlbumStore160(urlUid,urls,@"pics"); }
+        }
+        for(id k in d) SWSniffWalk160(d[k],urlUid,depth+1);
+    } else if([o isKindOfClass:[NSArray class]]){
+        for(id e in (NSArray*)o) SWSniffWalk160(e,urlUid,depth+1);
+    }
+}
+static void SWSniffData160(NSData *data,NSURL *url){
+    if(!data.length||data.length>8000000) return;
+    static NSData *k1=nil,*k2=nil;
+    if(!k1){ k1=[@"personal_card_album" dataUsingEncoding:NSUTF8StringEncoding];
+             k2=[@"\"pics\"" dataUsingEncoding:NSUTF8StringEncoding]; }
+    if([data rangeOfData:k1 options:0 range:NSMakeRange(0,data.length)].location==NSNotFound &&
+       [data rangeOfData:k2 options:0 range:NSMakeRange(0,data.length)].location==NSNotFound) return;
+    long long urlUid=0;
+    NSArray *parts=[url.path componentsSeparatedByString:@"/"];
+    for(NSUInteger i=0;i+1<parts.count;i++)
+        if([parts[i] isEqualToString:@"users"]) urlUid=[parts[i+1] longLongValue];
+    id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if(json) SWSniffWalk160(json,urlUid,0);
+}
+typedef void (^SWSniffCompletion160)(NSData*,NSURLResponse*,NSError*);
+static id (*gOrigDataTaskReq160)(id,SEL,id,id)=NULL;
+static id sw_dataTaskReq160(id self,SEL _cmd,id req,id completion){
+    static int n=0; if(n++<5) SWLog(@"entry NSURLSession.dataTaskWithRequest:completionHandler:");
+    SWSniffCompletion160 orig=completion;
+    SWSniffCompletion160 wrapped=^(NSData *d,NSURLResponse *r,NSError *e){
+        @try{ SWSniffData160(d,r.URL); }@catch(NSException *ex){}
+        if(orig) orig(d,r,e);
+    };
+    return gOrigDataTaskReq160(self,_cmd,req,completion?wrapped:nil);
+}
+static id (*gOrigDataTaskURL160)(id,SEL,id,id)=NULL;
+static id sw_dataTaskURL160(id self,SEL _cmd,id url,id completion){
+    static int n=0; if(n++<5) SWLog(@"entry NSURLSession.dataTaskWithURL:completionHandler:");
+    SWSniffCompletion160 orig=completion;
+    SWSniffCompletion160 wrapped=^(NSData *d,NSURLResponse *r,NSError *e){
+        @try{ SWSniffData160(d,r.URL); }@catch(NSException *ex){}
+        if(orig) orig(d,r,e);
+    };
+    return gOrigDataTaskURL160(self,_cmd,url,completion?wrapped:nil);
+}
+// Row height: EXP147 SWHookOwn skipped (not own method on nearby VC).
+// Evidence fix: class_addMethod override on the delegate class itself;
+// inherited IMP kept as orig, superclass untouched (EXP70 precedent).
+static NSMutableDictionary *gOrigRowHeight160=nil; // className -> NSValue IMP
+static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
+    NSValue *v=gOrigRowHeight160[NSStringFromClass([self class])];
+    double (*orig)(id,SEL,id,id)=v?(double(*)(id,SEL,id,id))[v pointerValue]:NULL;
+    double h=orig?orig(self,_cmd,tv,ip):80;
+    @try{
+        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&gRowUid160){
+            NSNumber *uid=gRowUid160[@(((NSIndexPath*)ip).row)];
+            if(uid&&gAlbumCache[uid]){ h+=64.0;
+                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +64",(long)((NSIndexPath*)ip).row]); }
+        }
+    }@catch(NSException *e){}
+    return h;
+}
+static void SWInstallRowHeight160(Class cls){
+    if(!cls) return;
+    if(!gOrigRowHeight160) gOrigRowHeight160=[NSMutableDictionary dictionary];
+    NSString *name=NSStringFromClass(cls);
+    if(gOrigRowHeight160[name]) return;
+    SEL sel=@selector(tableView:heightForRowAtIndexPath:);
+    Method m=class_getInstanceMethod(cls,sel);
+    if(!m){ SWLog([NSString stringWithFormat:@"hook nearby.heightForRow no-method cls=%@",name]); return; }
+    IMP orig=method_getImplementation(m);
+    const char *enc=method_getTypeEncoding(m);
+    gOrigRowHeight160[name]=[NSValue valueWithPointer:(void*)orig];
+    BOOL added=class_addMethod(cls,sel,(IMP)sw_rowHeight160,enc);
+    if(!added){ // own method exists: replace on this class only
+        method_setImplementation(m,(IMP)sw_rowHeight160);
+    }
+    SWLog([NSString stringWithFormat:@"hook nearby.heightForRow ok cls=%@ added=%d enc=%s",name,added,enc?:"?"]);
+}
+static void SWAlbumCell160(UIView *cell,long long uid){
+    @try{
+        UIView *sup=cell.superview; while(sup&&![sup isKindOfClass:[UITableView class]]) sup=sup.superview;
+        if(sup){
+            UITableView *tv=(UITableView*)sup;
+            if(tv.delegate) SWInstallRowHeight160([tv.delegate class]);
+            NSIndexPath *ip=[tv indexPathForCell:(UITableViewCell*)cell];
+            if(ip&&uid){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary]; gRowUid160[@(ip.row)]=@(uid); }
+        }
+        if(uid&&!gAlbumCache[@(uid)]) SWFetchAlbum(uid); // original silent fetch, throttled in baseline
+    }@catch(NSException *e){}
+}
+__attribute__((constructor)) static void SWAlbum160Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWHook([NSURLSession class],@"dataTaskWithRequest:completionHandler:",(IMP)sw_dataTaskReq160,(IMP*)&gOrigDataTaskReq160,@"urlsession.dataTaskReq160");
+        SWHook([NSURLSession class],@"dataTaskWithURL:completionHandler:",(IMP)sw_dataTaskURL160,(IMP*)&gOrigDataTaskURL160,@"urlsession.dataTaskURL160");
+        SWInstallRowHeight160(objc_getClass("BDNearbyBViewController"));
+        SWLog([NSString stringWithFormat:@"v160 album sniff+height on tag=%@",SWTag160]);
+        __block NSUInteger lastCount=0;
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
+            NSUInteger c=gAlbumCache.count;
+            if(c!=lastCount){ lastCount=c; SWRefreshVisible160(); }
+        }];
+    });
+}
+
 // ---------- nearby cell decoration ----------
 static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
     for(UIView *v in [content.subviews copy]) if(v.tag==12901) [v removeFromSuperview];
@@ -1345,6 +1495,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
+        SWAlbumCell160(cell,uid);
         NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
             urls=SWAlbumURLs(user); } // EXP143 orig: model/sniff data only, no per-cell fetch
