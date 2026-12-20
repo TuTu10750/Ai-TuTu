@@ -610,7 +610,10 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyHiQuality, @"short": @"画质" },
                @{ @"key": BHKeyChatScreenshotOff, @"short": @"聊截" },
                @{ @"key": BHKeyLocalCache, @"short": @"缓存" },   // 076ALBUMCITY12i
-               @{ @"key": BHKeyNearbyAlbum, @"short": @"列表相册" }   // EXP127
+               @{ @"key": BHKeyNearbyAlbum, @"short": @"列表相册" },   // EXP127
+               @{ @"key": @"BHSwitch_163_album_fetch", @"short": @"取图" },   // EXP163 A/B default on
+               @{ @"key": @"BHSwitch_163_album_strip", @"short": @"相册条" }, // EXP163 A/B default on
+               @{ @"key": @"BHSwitch_163_album_height", @"short": @"行高" }  // EXP163 A/B default on
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         // 076ALBUMCITY13：独立「定位」球（点「虚拟」= 开关并在开启时弹设点框）

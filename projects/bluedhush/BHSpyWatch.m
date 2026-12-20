@@ -19,6 +19,19 @@ static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *labe
 static id SWD(NSString *k){ id v=[[NSUserDefaults standardUserDefaults] objectForKey:k]; return v; }
 static void SWSD(NSString *k,id v){ [[NSUserDefaults standardUserDefaults] setObject:v forKey:k]; [[NSUserDefaults standardUserDefaults] synchronize]; }
 static NSInteger SWI(NSString *k,NSInteger d){ id v=SWD(k); return v?[[NSUserDefaults standardUserDefaults] integerForKey:k]:d; }
+// EXP163 A/B switches inside album feature (panel 相册 group, default ON:
+// BHSwitchEnabled nil->YES). fetch/strip/rowHeight separately killable.
+static BOOL SW163FetchOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_fetch"); }
+static BOOL SW163StripOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_strip"); }
+static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_height"); }
+static BOOL SW163FetchBudgetOK(void){ // EXP163: cap fetch flood (162 log: queue over 114 merged users, fetch to crash)
+    static NSTimeInterval win=0; static int cnt=0;
+    NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
+    if(now-win>60){ win=now; cnt=0; }
+    if(cnt>=30){ static int ln=0; if(ln++<3) SWLog(@"v163 album fetch budget cap 30/min hit tag=076ALBUMCITY163"); return NO; }
+    cnt++; return YES;
+}
+static void SW163PersistIfChanged(void); static void SW163LoadPersisted(void); static void SW163MarkDirty(void);
 static double SWUnitSec(NSInteger u){ return u==0?60.0:(u==1?3600.0:86400.0); }
 static NSArray *SWUnits(void){ return @[@"分",@"时",@"天"]; }
 static UIWindow *SWWindow(void){
@@ -1146,7 +1159,8 @@ static void SWRefreshUid162(long long uid);
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
-    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)) return;
+    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return; // EXP163 fetch switch
+    if(!SW163FetchBudgetOK()) return; // EXP163 flood cap
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
@@ -1218,13 +1232,16 @@ static void __attribute__((unused)) SWRefreshVisible160(void){ // EXP162: supers
 }
 static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     if(!uid||!urls.count) return;
+    if(![NSThread isMainThread]){ // EXP163: sniff/fetch161 callbacks may be off-main; cache dict main-only
+        NSArray *u=[urls copy]; NSString *sr=[src copy];
+        dispatch_async(dispatch_get_main_queue(),^{ SWAlbumStore160(uid,u,sr); }); return; }
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     NSMutableArray *uniq=[NSMutableArray array];
     for(id u in urls) if([u isKindOfClass:[NSString class]]&&[u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
     if(!uniq.count) return;
     if([gAlbumCache[@(uid)] isEqualToArray:uniq]) return; // EXP162: same photos re-sniffed, no churn
     BOOL isNew=!gAlbumCache[@(uid)];
-    gAlbumCache[@(uid)]=uniq;
+    gAlbumCache[@(uid)]=uniq; SW163MarkDirty(); // EXP163
     SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
     if(isNew) dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); // EXP162 orig: only matching uid row
 }
@@ -1295,7 +1312,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
     double (*orig)(id,SEL,id,id)=v?(double(*)(id,SEL,id,id))[v pointerValue]:NULL;
     double h=orig?orig(self,_cmd,tv,ip):80;
     @try{
-        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&gRowUid160){
+        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&SW163HeightOn()&&gRowUid160){ // EXP163 height switch
             NSNumber *uid=gRowUid160[@(((NSIndexPath*)ip).row)];
             if(uid&&gAlbumCache[uid]){ h+=64.0;
                 static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +64",(long)((NSIndexPath*)ip).row]); }
@@ -1322,6 +1339,14 @@ static void SWInstallRowHeight160(Class cls){
 }
 static void SWAlbumCell160(UIView *cell,long long uid){
     @try{
+        if(uid) objc_setAssociatedObject(cell,@"swUid163",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP163 visible-match fallback
+        __weak UIView *wc163=cell; long long u163=uid;
+        dispatch_async(dispatch_get_main_queue(),^{ // EXP163: at setUser cell may not be in table yet, rowUid was never recorded (162 refreshVisible=0)
+            UIView *c=wc163; if(!c||!u163) return;
+            UIView *sup=c.superview; while(sup&&![sup isKindOfClass:[UITableView class]]) sup=sup.superview;
+            if(sup){ NSIndexPath *ip=[(UITableView*)sup indexPathForCell:(UITableViewCell*)c];
+                if(ip){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary]; gRowUid160[@(ip.row)]=@(u163); } }
+        });
         UIView *sup=cell.superview; while(sup&&![sup isKindOfClass:[UITableView class]]) sup=sup.superview;
         if(sup){
             UITableView *tv=(UITableView*)sup;
@@ -1343,7 +1368,7 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
         __block NSUInteger lastCount=0;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
             NSUInteger c=gAlbumCache.count;
-            if(c!=lastCount){ lastCount=c; } SWAlbumDrain162(); // EXP162: 1s tick no longer full-refreshes (orig has none)
+            if(c!=lastCount){ lastCount=c; } SWAlbumDrain162(); SW163PersistIfChanged(); // EXP163 orig-format persist // EXP162: 1s tick no longer full-refreshes (orig has none)
         }];
     });
 }
@@ -1521,7 +1546,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
         SWAlbumCell160(cell,uid);
-        NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
+        NSArray *urls=(uid&&SW163StripOn()&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil; // EXP163 strip switch
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
             urls=SWAlbumURLs(user); } // EXP143 orig: model/sniff data only, no per-cell fetch
         UIView *oldStrip162=[content viewWithTag:12701];
@@ -2000,7 +2025,7 @@ static void SWSniffWalk161(id o,long long ctxUid,int depth){
 static id (*gOrigJSON161)(id,SEL,id,NSUInteger,NSError**)=NULL;
 static id sw_json161(id self,SEL _cmd,id data,NSUInteger opt,NSError **err){
     id r=gOrigJSON161(self,_cmd,data,opt,err);
-    if(r&&!gSniffBusy161&&BHSwitchEnabled(BHKeyNearbyAlbum)&&[data isKindOfClass:[NSData class]]&&[(NSData*)data length]<8000000){
+    if(r&&!gSniffBusy161&&SW163FetchOn()&&BHSwitchEnabled(BHKeyNearbyAlbum)&&[data isKindOfClass:[NSData class]]&&[(NSData*)data length]<8000000){
         gSniffBusy161=YES;
         @try{
             NSData *d=data;
@@ -2222,6 +2247,7 @@ static void SWAlbumEnqueue162(long long uid,int page){
     if(!gAlbumQueueSet162) gAlbumQueueSet162=[NSMutableSet set];
     NSString *k=[NSString stringWithFormat:@"%lld:%d",uid,page];
     if([gAlbumQueueSet162 containsObject:k]) return;
+    if(gAlbumQueue162.count>=16){ static int qn=0; if(qn++<3) SWLog(@"v163 album fetch queue cap 16 hit tag=076ALBUMCITY163"); return; } // EXP163
     [gAlbumQueueSet162 addObject:k];
     [gAlbumQueue162 addObject:@[@(uid),@(page)]];
 }
@@ -2246,8 +2272,12 @@ static void SWRefreshUid162(long long uid){
             if([v isKindOfClass:[UITableView class]]){
                 UITableView *tv=(UITableView*)v;
                 NSMutableArray *match=[NSMutableArray array];
-                for(NSIndexPath *ip in [tv indexPathsForVisibleRows])
-                    if([gRowUid160[@(ip.row)] longLongValue]==uid) [match addObject:ip];
+                for(NSIndexPath *ip in [tv indexPathsForVisibleRows]){
+                    UITableViewCell *c163=[tv cellForRowAtIndexPath:ip];
+                    if([gRowUid160[@(ip.row)] longLongValue]==uid
+                       ||[objc_getAssociatedObject(c163,@"swUid163") longLongValue]==uid){ // EXP163 fallback
+                        if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
+                        gRowUid160[@(ip.row)]=@(uid); [match addObject:ip]; } }
                 if(match.count){ [tv reloadRowsAtIndexPaths:match withRowAnimation:UITableViewRowAnimationNone];
                     refreshed+=(int)match.count; }
             }
@@ -2261,4 +2291,98 @@ __attribute__((constructor)) static void SW162Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v162 album loop-fix on tag=%@",SWTag162]);
     });
+}
+
+// EXP163: log BHOverlay-60580c94 11:30:45-49 crash in seconds, no images.
+// refreshVisible=0 x1 (162 full-refresh loop fixed), fetch161 x12 (9x urls=0,
+// 1x urls=2 photos=2 stored but refresh matched 0 rows), setUser x40,
+// heightForRow ok on BDNearbyMakeFriendsSubPageController, no strip/rowHeight
+// log, last line album fetch. Suspects: (a) unbounded fetch queue over 114
+// merged users draining 2-inflight continuously; (b) album cache mutated
+// off-main from JSON-sniff/fetch161 callbacks racing decorate reads;
+// (c) gRowUid160 never recorded (cell not in table at setUser) so stored
+// photos refresh 0 rows and +64 never applies. Fixes: fetch budget 30/min
+// + queue cap 16, store serialized to main, cell assoc uid + deferred row
+// record + visible-cell fallback match. A/B switches (panel 相册 group,
+// default ON): 取图 BHSwitch_163_album_fetch / 相册条 _strip / 行高 _height.
+// Kill one at a time on device to isolate crash layer. No deletions.
+static NSString * const SWTag163 = @"076ALBUMCITY163";
+__attribute__((constructor)) static void SW163Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SW163LoadPersisted(); // EXP163 orig hush_album_pics_v2 format
+        SWLog([NSString stringWithFormat:@"v163 album AB fetch=%d strip=%d height=%d tag=%@",
+            SW163FetchOn(),SW163StripOn(),SW163HeightOn(),SWTag163]);
+    });
+}
+
+// EXP163 orig persistence (dad-provided hush_album_pics_v2, desensitized
+// census): exactly 300 entries uidStr->{u:[url x0..6],t:ts,f:ts}, 256/300
+// u empty = persisted negative cache, 44 with pics. Badge file keys
+// hush_album_locked_<uid>/hush_album_actual_<uid>/.hintAt (not touched).
+// Ours was memory-only: every entry refetched everyone -> flood. Align:
+// same file name/format in Documents, load at init, save on change
+// (existing 1s tick), cap 300 newest by t, u capped 6.
+static NSMutableDictionary *g163Meta=nil; // uidStr -> {t,f}
+static BOOL g163Dirty=NO;
+static void SW163MarkDirty(void){ g163Dirty=YES; }
+static NSString *SW163Path(void){
+    NSString *docs=[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES) firstObject];
+    return [docs stringByAppendingPathComponent:@"hush_album_pics_v2.json"];
+}
+static void SW163LoadPersisted(void){
+    @try{
+        NSData *d=[NSData dataWithContentsOfFile:SW163Path()];
+        if(!d) { SWLog(@"v163 album persist none tag=076ALBUMCITY163"); return; }
+        NSDictionary *root=[NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if(![root isKindOfClass:[NSDictionary class]]) return;
+        if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
+        if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
+        if(!g163Meta) g163Meta=[NSMutableDictionary dictionary];
+        int withPics=0,empty=0;
+        for(NSString *k in root){
+            NSDictionary *e=root[k]; if(![e isKindOfClass:[NSDictionary class]]) continue;
+            long long uid=[k longLongValue]; if(!uid) continue;
+            NSMutableDictionary *m=[NSMutableDictionary dictionary];
+            if(e[@"t"]) m[@"t"]=e[@"t"]; if(e[@"f"]) m[@"f"]=e[@"f"];
+            g163Meta[k]=m;
+            NSArray *u=e[@"u"];
+            if([u isKindOfClass:[NSArray class]]&&u.count){ gAlbumCache[@(uid)]=u; withPics++; }
+            else { [gAlbumEmpty addObject:@(uid)]; empty++; }
+        }
+        SWLog([NSString stringWithFormat:@"v163 album persist loaded n=%lu pics=%d empty=%d tag=%@",
+            (unsigned long)root.count,withPics,empty,SWTag163]);
+    }@catch(NSException *e){}
+}
+static void SW163PersistIfChanged(void){
+    static NSUInteger lastSig=0;
+    NSUInteger sig=gAlbumCache.count*100000+gAlbumEmpty.count;
+    if(!g163Dirty&&sig==lastSig) return;
+    g163Dirty=NO; lastSig=sig;
+    @try{
+        if(!g163Meta) g163Meta=[NSMutableDictionary dictionary];
+        NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
+        NSMutableDictionary *root=[NSMutableDictionary dictionary];
+        for(NSNumber *uid in gAlbumCache){
+            NSString *k=[uid stringValue];
+            NSMutableDictionary *m=g163Meta[k]?:[NSMutableDictionary dictionary];
+            if(!m[@"f"]) m[@"f"]=@(now); m[@"t"]=@(now); g163Meta[k]=m;
+            NSArray *u=gAlbumCache[uid];
+            root[k]=@{@"u":[u subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,u.count))],
+                      @"t":m[@"t"],@"f":m[@"f"]};
+        }
+        for(NSNumber *uid in gAlbumEmpty){
+            NSString *k=[uid stringValue]; if(root[k]) continue;
+            NSMutableDictionary *m=g163Meta[k]?:[NSMutableDictionary dictionary];
+            if(!m[@"f"]) m[@"f"]=@(now); if(!m[@"t"]) m[@"t"]=@(now); g163Meta[k]=m;
+            root[k]=@{@"u":@[],@"t":m[@"t"],@"f":m[@"f"]};
+        }
+        if(root.count>300){ // orig cap 300, keep newest t
+            NSArray *keys=[root.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a,NSString *b){
+                return [root[b][@"t"] compare:root[a][@"t"]]; }];
+            for(NSUInteger i=300;i<keys.count;i++) [root removeObjectForKey:keys[i]];
+        }
+        NSData *d=[NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
+        if(d&&[d writeToFile:SW163Path() atomically:YES])
+            SWLog([NSString stringWithFormat:@"v163 album persist saved n=%lu tag=%@",(unsigned long)root.count,SWTag163]);
+    }@catch(NSException *e){}
 }
