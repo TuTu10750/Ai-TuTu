@@ -1494,11 +1494,14 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
         if(!isImg&&!isEmojiText) continue;
         // ascend to pill container (gray rounded bg), stop at tag-row container
         UIView *root=v;
-        while(root.superview&&root.superview!=content&&root.superview!=cell){
-            UIView *sup=root.superview;
+        // EXP169: log44324432 emoji pill hidden frame=19x15 img=1 yet blank
+        // gray pill remained + emoji pill still shown: ascend stopped at
+        // inner view, pill bg container is a higher ancestor. Walk all
+        // ancestors, keep highest that still fits pill geometry.
+        for(UIView *sup=v.superview; sup&&sup!=content&&sup!=cell; sup=sup.superview){
             CGRect sr=[sup convertRect:sup.bounds toView:content];
-            if(sr.size.width>96||sr.size.height>34||sr.origin.y<20||sr.origin.y>72) break;
-            root=sup;
+            if(sr.size.width>=16&&sr.size.width<=96&&sr.size.height>=12&&sr.size.height<=34
+               &&sr.origin.y>=20&&sr.origin.y<=72&&sr.origin.x>=70) root=sup;
         }
         CGRect r=[root convertRect:root.bounds toView:content];
         if(r.origin.y<22||r.origin.y>70||r.size.height<12||r.size.height>32) continue;
@@ -1518,6 +1521,29 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
         }
         root.hidden=YES;
         objc_setAssociatedObject(root,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // EXP169 blank pill: tag-row pill container with no meaningful text
+    // and no visible image (dynamic/emoji content already hidden/empty)
+    for(UIView *v in all){
+        if(v==cell||v==content||v.tag==12901||v.tag==12701||v.hidden) continue;
+        CGRect r=[v convertRect:v.bounds toView:content];
+        if(r.origin.y<22||r.origin.y>70||r.origin.x<70||CGRectGetMaxX(r)>cw-56) continue;
+        if(r.size.width<16||r.size.width>96||r.size.height<12||r.size.height>32) continue;
+        if(!v.backgroundColor&&v.layer.cornerRadius<4) continue;
+        BOOL hasContent=NO;
+        NSMutableArray *st3=[NSMutableArray arrayWithObject:v];
+        while(st3.count){ UIView *x=st3.lastObject; [st3 removeLastObject];
+            if(x!=v&&!x.hidden){
+                if([x isKindOfClass:[UILabel class]]&&SWTextMeaningful(((UILabel*)x).text)) hasContent=YES;
+                if([x isKindOfClass:[UIImageView class]]&&((UIImageView*)x).image) hasContent=YES;
+            }
+            [st3 addObjectsFromArray:x.subviews]; }
+        if(hasContent) continue;
+        v.hidden=YES;
+        objc_setAssociatedObject(v,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        static int bn169=0; if(bn169++<8) SWLog([NSString stringWithFormat:
+            @"v169 blank pill hidden frame=%.0f,%.0f,%.0f,%.0f tag=076ALBUMCITY169",
+            r.origin.x,r.origin.y,r.size.width,r.size.height]);
     }
     busy=NO;
 }
@@ -1594,6 +1620,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
         if(urls.count){
             CGFloat stripH=56, y=108; // EXP165 below signature, not cell bottom-60 (overlapped at +64)
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
+            if(cell.bounds.size.height<164&&uid) SWRefreshUid162(uid); // EXP169 cached pics: height never recalculated (row map recorded after height query) -> deferred refresh
             if(cell.bounds.size.height>=164){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
                 UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,y,cell.bounds.size.width-84,stripH)];
                 strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
@@ -2714,5 +2741,35 @@ static NSString * const SWTag168 = @"076ALBUMCITY168";
 __attribute__((constructor)) static void SW168Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v168 height-no-cellquery dual=%d tag=%@",SW167DualOn(),SWTag168]);
+    });
+}
+
+// EXP169: 168 device no crash but zero pics, emoji pill still shown,
+// blank pill appeared. Log BHOverlay-44324432: photowall base=0 (capture
+// hooks only saw completion-handler dataTasks; host photowall goes via
+// delegate-style dataTaskWithRequest:), persist pics=11 loaded yet zero
+// strip/rowHeight/refresh logs, fetch161 urls=0 x8 (privacy source),
+// dual done x0, emoji pill hidden frame=19x15 img=1 (inner only).
+// Fixes: capture base on delegate-style NSURLSession entry points too;
+// cached-pics decorate triggers deferred height recalc (above); pill
+// hide ascends to whole container + blank-pill pass (above).
+static NSString * const SWTag169 = @"076ALBUMCITY169";
+static id (*gOrigDataTaskReq169)(id,SEL,id)=NULL;
+static id sw_dataTaskReq169(id self,SEL _cmd,id req){
+    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); }@catch(NSException *e){}
+    return gOrigDataTaskReq169(self,_cmd,req);
+}
+static id (*gOrigDataTaskURL169)(id,SEL,id)=NULL;
+static id sw_dataTaskURL169(id self,SEL _cmd,id url){
+    @try{ SW165CaptureBase((NSURL*)url); }@catch(NSException *e){}
+    return gOrigDataTaskURL169(self,_cmd,url);
+}
+__attribute__((constructor)) static void SW169Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWHook([NSURLSession class],@"dataTaskWithRequest:",(IMP)sw_dataTaskReq169,(IMP*)&gOrigDataTaskReq169,@"urlsession.dataTaskReq169");
+        SWHook([NSURLSession class],@"dataTaskWithURL:",(IMP)sw_dataTaskURL169,(IMP*)&gOrigDataTaskURL169,@"urlsession.dataTaskURL169");
+        if(!g165Base) g165Base=[[NSUserDefaults standardUserDefaults] stringForKey:@"BH165PhotowallBase"];
+        SWLog([NSString stringWithFormat:@"v169 base-capture-delegate+pill-container+cache-height base=%d tag=%@",
+            g165Base?1:0,SWTag169]);
     });
 }
