@@ -15,6 +15,7 @@
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
 #define SWTAG @"076ALBUMCITY159"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
+static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label);
 
 // ---------- defaults helpers ----------
@@ -1527,6 +1528,25 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
     chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
     [content addSubview:chip];
     static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chip=%.0f,%.0f",attr,chip.frame.origin.x,chip.frame.origin.y]);
+    // EXP179 chip misplace: 178 log chip y=34 and y=42 same session =
+    // anchor read before host layout settled, chip stayed on row above.
+    // Re-anchor once next runloop; idempotent check above stops loops.
+    if(!objc_getAssociatedObject(cell,@"swChip179Deferred")){
+        objc_setAssociatedObject(cell,@"swChip179Deferred",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak UIView *wc179=cell;
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!wc179) return;
+            NSString *a179=objc_getAssociatedObject(wc179,@"swAttr"); if(!a179) return;
+            [wc179 layoutIfNeeded];
+            NSMutableArray *ls179=[NSMutableArray array]; NSMutableArray *st179=[NSMutableArray arrayWithObject:wc179];
+            while(st179.count){ UIView *v179=st179.lastObject; [st179 removeLastObject];
+                if([v179 isKindOfClass:[UILabel class]]&&v179.tag!=12901) [ls179 addObject:v179];
+                [st179 addObjectsFromArray:v179.subviews]; }
+            UIView *ct179=[wc179 respondsToSelector:@selector(contentView)]?[(UITableViewCell*)wc179 contentView]:wc179;
+            SWAnchorChip(wc179,ct179,ls179,a179,body); // flag still set: no re-defer loop
+            objc_setAssociatedObject(wc179,@"swChip179Deferred",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        });
+    }
 }
 
 // EXP133 emoji/dynamic pill in tag row: screenshot shows image-type pill
@@ -1612,6 +1632,22 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
         if(hasContent) continue;
         v.hidden=YES;
         objc_setAssociatedObject(v,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // EXP179 thin divider residue: orig info pill segments split by
+        // thin divider views (ref img); blank seg hidden but divider
+        // siblings stayed = "| | |" strips (178 screenshot, blank
+        // frames y64 w22-44 levels=0 x7/8). Hide only thin same-band
+        // divider siblings of the blank seg; restore via swEmojiHidden.
+        if(v.superview) for(UIView *dv in v.superview.subviews){
+            if(dv==v||dv.hidden||dv.tag==12901||dv.tag==12701) continue;
+            CGRect df=dv.frame;
+            BOOL thin=(df.size.width<=3&&df.size.height>=8&&df.size.height<=34)||
+                      ([dv isKindOfClass:[UILabel class]]&&((UILabel*)dv).text.length<=2&&!SWTextMeaningful(((UILabel*)dv).text));
+            if(thin&&fabs(df.origin.y-v.frame.origin.y)<10&&
+               fabs(CGRectGetMidX(df)-CGRectGetMidX(v.frame))<v.frame.size.width+16){
+                dv.hidden=YES;
+                objc_setAssociatedObject(dv,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                static int dn179=0; if(dn179++<8) SWLog179([NSString stringWithFormat:@"divider hidden w=%.0f h=%.0f",df.size.width,df.size.height]);
+            } }
         static int bn169=0; if(bn169++<8) SWLog([NSString stringWithFormat:
             @"v169 blank pill hidden frame=%.0f,%.0f,%.0f,%.0f tag=076ALBUMCITY169",
             r.origin.x,r.origin.y,r.size.width,r.size.height]);
@@ -2502,7 +2538,7 @@ static void SWRefreshUid167Now(long long uid){
             }
             [stack addObjectsFromArray:v.subviews]; }
     }@catch(NSException *e){}
-    SWLog([NSString stringWithFormat:@"NearbyAlbum photos updated refreshVisible=%d tag=%@",refreshed,SWTag162]);
+    SWLog179([NSString stringWithFormat:@"refreshVisible=%d batch=%lu",refreshed,(unsigned long)batch.count]);
 }
 __attribute__((constructor)) static void SW162Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
@@ -2711,8 +2747,9 @@ static BOOL SW165PhotowallFetch(long long uid){
         for(NSString *u in urls) if([u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
         dispatch_async(dispatch_get_main_queue(),^{
             gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)];
-            SWLog([NSString stringWithFormat:@"v165 photowall uidHash=%04llx urls=%lu tag=%@",
-                (uid&0xffff),(unsigned long)uniq.count,SWTag165]);
+            SWLog179([NSString stringWithFormat:@"photowall done uidHash=%04llx urls=%lu http=%ld err=%d queue=%lu inflight=%ld",
+                (uid&0xffff),(unsigned long)uniq.count,(long)[(NSHTTPURLResponse*)r statusCode],e?1:0,
+                (unsigned long)gAlbumQueue162.count,(long)gAlbumInflight]); // EXP179 urls=0 with http/err distinguishes true-empty vs fetch fail
             if(uniq.count) SWAlbumStore160(uid,uniq,@"photowall165");
             SW166MarkPw(uid,uniq.count==0); // EXP166 public empty alone is not negative
             SWAlbumDrain162();
@@ -2736,10 +2773,10 @@ static void SW165Strip(UIView *cell,long long uid){
         NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject];
         UIView *old=[content viewWithTag:12701];
         if(old&&[objc_getAssociatedObject(old,@"swStripKey162") isEqualToString:key]){
-            old.frame=CGRectMake(76,116,cell.bounds.size.width-84,48); return;
+            old.frame=CGRectMake(87,116,cell.bounds.size.width-95,48); return; // EXP179 align x87 FLEX info (177); refresh path still x76
         }
         if(old) [old removeFromSuperview];
-        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,116,cell.bounds.size.width-84,48)];
+        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,116,cell.bounds.size.width-95,48)]; // EXP179 x87
         strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
         CGFloat x=0;
         for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
@@ -2757,8 +2794,8 @@ static void SW165Strip(UIView *cell,long long uid){
         objc_setAssociatedObject(strip,@"swStripKey162",key,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [content addSubview:strip];
         SW166Badge(cell,uid); // EXP166
-        SWLog([NSString stringWithFormat:@"v165 album strip uidHash=%04llx n=%lu y=108 cellH=%.0f tag=%@",
-            (uid&0xffff),(unsigned long)urls.count,cell.bounds.size.height,SWTag165]);
+        SWLog179([NSString stringWithFormat:@"strip built uidHash=%04llx n=%lu x=87 y=116 cellH=%.0f",
+            (uid&0xffff),(unsigned long)urls.count,cell.bounds.size.height]);
     }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"v165 strip exception %@ tag=%@",e.name,SWTag165]); }
 }
 __attribute__((constructor)) static void SW165Init(void){
@@ -2788,11 +2825,11 @@ static void SW166Decide(long long uid){
     if(bothEmpty&&!gAlbumCache[@(uid)]&&!SW166Locked(uid)){
         if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
         [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); SW163MarkDirty();
-        SWLog([NSString stringWithFormat:@"v166 both sources empty uidHash=%04llx negative tag=%@",(uid&0xffff),SWTag166]);
+        SWLog179([NSString stringWithFormat:@"both sources empty uidHash=%04llx negative locked=%d",(uid&0xffff),SW166Locked(uid)]);
     }else{
         [gAlbumEmpty removeObject:@(uid)]; if(g164TrueEmpty) [g164TrueEmpty removeObject:@(uid)];
-        SWLog([NSString stringWithFormat:@"v166 dual done uidHash=%04llx pics=%lu locked=%d tag=%@",
-            (uid&0xffff),(unsigned long)[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count],SW166Locked(uid),SWTag166]);
+        SWLog179([NSString stringWithFormat:@"dual done uidHash=%04llx pics=%lu locked=%d",
+            (uid&0xffff),(unsigned long)[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count],SW166Locked(uid)]);
         dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); });
     }
 }
@@ -3010,9 +3047,13 @@ static void SW170CleanSignature(UIView *cell,UIView *content){
             if([v isKindOfClass:[UILabel class]]&&v.tag!=12901){
                 UILabel *l=(UILabel*)v;
                 CGRect r=[l convertRect:l.bounds toView:content];
-                if(r.origin.y>70&&r.origin.y<108&&l.text.length){
+                if(r.origin.y>22&&r.origin.y<116&&l.text.length&&!SWTextMeaningful(l.text)){
+                    l.hidden=YES; // EXP179 separator-only label ("| | |") any info/signature row
+                    objc_setAssociatedObject(l,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }else if(r.origin.y>70&&r.origin.y<108&&l.text.length){
                     NSMutableArray *keep=[NSMutableArray array];
-                    for(NSString *part in [l.text componentsSeparatedByString:@"|"]){
+                    NSString *norm179=[l.text stringByReplacingOccurrencesOfString:@"｜" withString:@"|"]; // EXP179 fullwidth sep
+                    for(NSString *part in [norm179 componentsSeparatedByString:@"|"]){
                         NSString *t=[part stringByTrimmingCharactersInSet:
                             [NSCharacterSet whitespaceAndNewlineCharacterSet]];
                         if(t.length) [keep addObject:t];
@@ -3119,6 +3160,7 @@ static void SW171CollapseBlank(UIView *seg,UIView *content){
         for(UIView *sup=seg.superview; sup&&sup!=content; sup=sup.superview){
             CGRect sr=[sup convertRect:sup.bounds toView:content];
             if(sr.size.height<12||sr.size.height>34||sr.origin.y<20||sr.origin.y>72) continue;
+            if(sup.frame.size.width>260) continue; // EXP179 log levels=2 pillW=275: row container collapsed+shifted normal tags; pill only
             if(sup.frame.size.width-segW<40) continue;
             NSMutableSet *doneSegs=objc_getAssociatedObject(sup,@"sw171CollapsedSegs");
             if(!doneSegs){ doneSegs=[NSMutableSet set];
@@ -3135,7 +3177,7 @@ static void SW171CollapseBlank(UIView *seg,UIView *content){
                 if(sub==seg) continue; CGRect bf=sub.frame;
                 if(bf.origin.x<=2&&bf.size.width>=pf.size.width+segW-2){
                     bf.size.width-=segW; sub.frame=bf; } }
-            if(sup.superview) for(UIView *sib in sup.superview.subviews){
+            if(sup.superview&&sup.superview!=content) for(UIView *sib in sup.superview.subviews){ // EXP179 never shift content-level normal tags
                 if(sib==sup) continue; CGRect sf=sib.frame;
                 if(sf.origin.x>=oldMaxX-2&&fabs(sf.origin.y-pf.origin.y)<8){
                     sf.origin.x-=segW; sib.frame=sf; } }
@@ -3238,5 +3280,27 @@ __attribute__((constructor)) static void SW178Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v178 photowall-only dual=%d badge=locked-key extract-guard tag=%@",
             SW167DualOn(),SWTag178]);
+    });
+}
+
+// EXP179: 178 device screenshot+log BHOverlay-293bb082 (970 lines).
+// Counts: fetch trigger x7, photowall fetch x4 (inflight1-4), queued x3,
+// completion visible x1 (queued uid urls=0, drain works), both-empty x1,
+// budget defer x0, persist loaded pics23 empty0, blank pill x8 collapse
+// levels=0 x7 / levels=2 pillW275 x1, chip y34+y42. SWLog sampling
+// (c>=120 every20th) hides most completions/refresh/strip. Orig census
+// pics300: 44-52 with pics, 248-256 empty (~85% no public album), cap6,
+// !Head. So most no-strip = true no public album, NOT budget60/queue/
+// negative misjudge; no param change without evidence. Fixes: unsampled
+// step logs (photowall http/err/queue, decide, refreshVisible, strip),
+// thin divider siblings of blank seg hidden + separator-only labels,
+// collapse pill-only (<=260, no content-level sibling shift), chip
+// deferred re-anchor after host layout, refresh strip x76->87.
+// Zero deletion; spacing 80/+88, budget60, inflight4, img gate4 kept.
+static NSString * const SWTag179 = @"076ALBUMCITY179";
+__attribute__((constructor)) static void SW179Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog179([NSString stringWithFormat:@"photowall-only dual=%d divider-clean chip-reanchor collapse-pill-only strip-x87 tag=%@",
+            SW167DualOn(),SWTag179]);
     });
 }
