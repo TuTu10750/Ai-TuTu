@@ -16,6 +16,13 @@ extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
 #define SWTAG @"076ALBUMCITY159"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
+static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
+static void SW180CaptureReq(NSURLRequest *req); // EXP180 host photowall template
+static NSMutableURLRequest *SW180CloneReq(long long uid); // EXP180
+static CGFloat SW180StripY(UIView *cell,long long uid); // EXP180 signature-aware strip Y
+static void SW180RecordSig(UIView *cell,long long uid); // EXP180
+static BOOL SW180SigKnown(long long uid); static BOOL SW180HasSig(long long uid); // EXP180
+static void SW180ScheduleRetry(long long uid); // EXP180 err retry cap
 static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label);
 
 // ---------- defaults helpers ----------
@@ -1363,7 +1370,7 @@ typedef void (^SWSniffCompletion160)(NSData*,NSURLResponse*,NSError*);
 static id (*gOrigDataTaskReq160)(id,SEL,id,id)=NULL;
 static id sw_dataTaskReq160(id self,SEL _cmd,id req,id completion){
     static int n=0; if(n++<5) SWLog(@"entry NSURLSession.dataTaskWithRequest:completionHandler:");
-    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); }@catch(NSException *e){} // EXP165
+    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); SW180CaptureReq((NSURLRequest*)req); }@catch(NSException *e){} // EXP165+180 template
     SWSniffCompletion160 orig=completion;
     SWSniffCompletion160 wrapped=^(NSData *d,NSURLResponse *r,NSError *e){
         @try{ SWSniffData160(d,r.URL); }@catch(NSException *ex){}
@@ -1407,7 +1414,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
             if(uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0||SW166Locked([uid longLongValue]))){
-                h+=88.0;
+                h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // EXP180 no-signature album row tighter (orig ref spacing), unknown=88
                 static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY175",(long)((NSIndexPath*)ip).row]); }
         }
     }@catch(NSException *e){}
@@ -1490,7 +1497,7 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         UIView *pill=l.superview?:l;
         CGRect pr=[pill convertRect:pill.bounds toView:content];
         // sanity: tag pill sits right of avatar on tag row; log had chipX=104 (nickname row) = bad anchor
-        if(pr.origin.x<70||CGRectGetMaxX(pr)<170||pr.origin.y<24||pr.origin.y>68||pr.size.height<12||pr.size.height>28){
+        if(pr.origin.x<70||CGRectGetMaxX(pr)<170||pr.origin.y<38||pr.origin.y>68||pr.size.height<12||pr.size.height>28){ // EXP180 y34=nickname row (179 screenshot pill above row), tag row y>=38 (log chip y42 ok)
             static int bn=0; if(bn++<10) SWLog([NSString stringWithFormat:@"attr anchor rejected pill=%.0f,%.0f,%.0f,%.0f",pr.origin.x,pr.origin.y,pr.size.width,pr.size.height]);
             continue;
         }
@@ -1724,14 +1731,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
         UIView *oldStrip162=[content viewWithTag:12701];
         NSString *stripKey162=urls.count?[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject]:nil;
         if(urls.count&&oldStrip162&&[objc_getAssociatedObject(oldStrip162,@"swStripKey162") isEqualToString:stripKey162]
-           &&cell.bounds.size.height>=164){ // EXP170 no thin clipped strip on 80pt row
-            oldStrip162.frame=CGRectMake(87,116,cell.bounds.size.width-95,48); // EXP177 align info x87 FLEX evidence // EXP165 anchored below signature (info bottom102.7)
+           &&cell.bounds.size.height>=140){ // EXP170 no thin clipped strip on 80pt row
+            oldStrip162.frame=CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48); // EXP180 sig-aware Y x87
         }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
         if(urls.count){
-            CGFloat stripH=48, y=116; // EXP173 below signature no overlap // EXP165 below signature, not cell bottom-60 (overlapped at +64)
+            SW180RecordSig(cell,uid); CGFloat stripH=48, y=SW180StripY(cell,uid); // EXP180 below signature (or tag row if none), orig ref spacing
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
             if(cell.bounds.size.height<164&&uid) SWRefreshUid162(uid); // EXP169 cached pics: height never recalculated (row map recorded after height query) -> deferred refresh
-            if(cell.bounds.size.height>=164){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
+            if(cell.bounds.size.height>=140){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
                 UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,y,cell.bounds.size.width-95,stripH)];
                 strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
                 CGFloat x=0;
@@ -2726,14 +2733,14 @@ static BOOL SW165PhotowallFetch(long long uid){
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
-    NSString *us=[g165Base stringByReplacingOccurrencesOfString:@"{uid}"
-        withString:[NSString stringWithFormat:@"%lld",uid]];
-    NSURL *url=[NSURL URLWithString:us]; if(!url) return NO;
-    NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url];
-    NSDictionary *hdrs=[BHCapturedHTTPHeaders() copy]; // EXP171 snapshot: host mutates captured dict on other threads, enumeration throw was swallowed upstream
-    for(NSString *k in hdrs){ id hv=hdrs[k];
-        if([k isKindOfClass:[NSString class]]&&[hv isKindOfClass:[NSString class]])
-            [req setValue:hv forHTTPHeaderField:k]; }
+    // EXP180: clone host-captured photowall template (method/headers/body)
+    // swapping only uid. 179 evidence: derived base + globally-accumulated
+    // headers (14/20/2 varying, incl. foreign Host/sign) -> 42/42 err http=0.
+    NSMutableURLRequest *req=SW180CloneReq(uid);
+    NSDictionary *hdrs=req.allHTTPHeaderFields?:@{}; // EXP180 template headers only
+    if(!req){ // no host template yet: wait for capture, never guess/negative
+        static int wn180=0; if(wn180++<8) SWLog180(@"photowall wait-template (no fetch, no negative)");
+        [gAlbumReq162 removeObject:@(uid)]; return YES; }
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
     SWLog([NSString stringWithFormat:@"v165 photowall fetch uidHash=%04llx inflight=%ld headers=%lu tag=%@",
         (uid&0xffff),(long)gAlbumInflight,(unsigned long)hdrs.count,SWTag165]);
@@ -2747,9 +2754,14 @@ static BOOL SW165PhotowallFetch(long long uid){
         for(NSString *u in urls) if([u hasPrefix:@"http"]&&![uniq containsObject:u]) [uniq addObject:u];
         dispatch_async(dispatch_get_main_queue(),^{
             gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)];
-            SWLog179([NSString stringWithFormat:@"photowall done uidHash=%04llx urls=%lu http=%ld err=%d queue=%lu inflight=%ld",
-                (uid&0xffff),(unsigned long)uniq.count,(long)[(NSHTTPURLResponse*)r statusCode],e?1:0,
-                (unsigned long)gAlbumQueue162.count,(long)gAlbumInflight]); // EXP179 urls=0 with http/err distinguishes true-empty vs fetch fail
+            long http180=[(NSHTTPURLResponse*)r statusCode];
+            SWLog180([NSString stringWithFormat:@"photowall done uidHash=%04llx urls=%lu http=%ld err=%d errDomain=%@ errCode=%ld queue=%lu inflight=%ld",
+                (uid&0xffff),(unsigned long)uniq.count,http180,e?1:0,e.domain?:@"-",e?(long)e.code:0,
+                (unsigned long)gAlbumQueue162.count,(long)gAlbumInflight]); // EXP180 err domain/code, no uid/url/values
+            if(e||http180==0||http180>=400){ // EXP180 transport/HTTP error != empty: NO negative, retryable
+                [gAlbumReq162 removeObject:@(uid)];
+                if(g166PwDone) [g166PwDone removeObject:@(uid)]; // EXP180 Mark* never called on err, Decide cannot negative
+                SW180ScheduleRetry(uid); SWAlbumDrain162(); return; }
             if(uniq.count) SWAlbumStore160(uid,uniq,@"photowall165");
             SW166MarkPw(uid,uniq.count==0); // EXP166 public empty alone is not negative
             SWAlbumDrain162();
@@ -2765,7 +2777,7 @@ static void SW165Strip(UIView *cell,long long uid){
         if(cell.bounds.size.height<164){ // height update not landed yet: one retry
             __weak UIView *wc=cell;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.08*NSEC_PER_SEC)),
-                dispatch_get_main_queue(),^{ if(wc&&wc.bounds.size.height>=164) SW165Strip(wc,uid); });
+                dispatch_get_main_queue(),^{ if(wc&&wc.bounds.size.height>=140) SW165Strip(wc,uid); });
             return;
         }
         NSArray *urls=gAlbumCache[@(uid)]; if(!urls.count){ SW166Badge(cell,uid); return; }
@@ -2773,10 +2785,10 @@ static void SW165Strip(UIView *cell,long long uid){
         NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject];
         UIView *old=[content viewWithTag:12701];
         if(old&&[objc_getAssociatedObject(old,@"swStripKey162") isEqualToString:key]){
-            old.frame=CGRectMake(87,116,cell.bounds.size.width-95,48); return; // EXP179 align x87 FLEX info (177); refresh path still x76
+            old.frame=CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48); return; // EXP180 sig-aware Y, x87 kept
         }
         if(old) [old removeFromSuperview];
-        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,116,cell.bounds.size.width-95,48)]; // EXP179 x87
+        SW180RecordSig(cell,uid); UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48)]; // EXP180 sig-aware Y x87
         strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
         CGFloat x=0;
         for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
@@ -2935,7 +2947,7 @@ __attribute__((constructor)) static void SW168Init(void){
 static NSString * const SWTag169 = @"076ALBUMCITY169";
 static id (*gOrigDataTaskReq169)(id,SEL,id)=NULL;
 static id sw_dataTaskReq169(id self,SEL _cmd,id req){
-    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); }@catch(NSException *e){}
+    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); SW180CaptureReq((NSURLRequest*)req); }@catch(NSException *e){} // EXP180 template
     return gOrigDataTaskReq169(self,_cmd,req);
 }
 static id (*gOrigDataTaskURL169)(id,SEL,id)=NULL;
@@ -3302,5 +3314,118 @@ __attribute__((constructor)) static void SW179Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog179([NSString stringWithFormat:@"photowall-only dual=%d divider-clean chip-reanchor collapse-pill-only strip-x87 tag=%@",
             SW167DualOn(),SWTag179]);
+    });
+}
+
+// EXP180: 179 log BHOverlay-3aa84efe counts: photowall done x42 ALL
+// err=1 http=0 urls=0, both-sources-empty x37 (err misjudged negative),
+// strip built n=1/3/4 only from profile-sniff cache. Orig hooo.1 census:
+// photowall feed_pics x29 + pics x21, URL ticktocks/users/<uid>/photowall
+// ?page=1&size=20, host success. Root: EXP170 derived base from ANY
+// /ticktocks/ host + persisted forever; headers = BHTarget global
+// accumulation from irisgw /users + every setValue (14/20/2 varying).
+// Fix: capture host photowall request template (method/headers/body
+// shape), clone swapping only uid path segment, strip Host/Content-Length
+// (recomputed), persist template device-local (values never logged/pushed),
+// err/http0/>=400 never negative + capped retry, capture clears err
+// negatives + retriggers. Chip: anchor y>=38 (y34 nickname row rejected).
+// Spacing: signature-aware strip Y + row +88 sig / +64 no-sig (orig ref:
+// no-album original spacing, album strip under signature). Kept: dual
+// default OFF, thumb-first, strip x87, avatar round, fullscreen paging,
+// budget60 inflight4. Zero deletion.
+static NSMutableURLRequest *g180Template=nil;
+static NSMutableDictionary *g180Retry=nil,*g180Sig=nil; // uid -> count / sigBottom(0=none)
+static void SW180PersistTemplate(void){
+    if(!g180Template) return;
+    NSDictionary *d=@{@"url":g180Template.URL.absoluteString?:@"",
+        @"method":g180Template.HTTPMethod?:@"GET",
+        @"headers":g180Template.allHTTPHeaderFields?:@{},
+        @"body":g180Template.HTTPBody?:[NSData data]};
+    [[NSUserDefaults standardUserDefaults] setObject:d forKey:@"BH180PwTemplate"];
+}
+static void SW180LoadTemplate(void){
+    if(g180Template) return;
+    NSDictionary *d=[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"BH180PwTemplate"];
+    if(![d isKindOfClass:[NSDictionary class]]||![d[@"url"] length]) return;
+    NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:d[@"url"]]];
+    if(!r.URL) return;
+    r.HTTPMethod=d[@"method"]?:@"GET";
+    for(NSString *k in d[@"headers"]) [r setValue:d[@"headers"][k] forHTTPHeaderField:k];
+    if([d[@"body"] length]) r.HTTPBody=d[@"body"];
+    g180Template=r;
+    SWLog180([NSString stringWithFormat:@"template loaded method=%@ headers=%lu body=%lu",
+        r.HTTPMethod,(unsigned long)r.allHTTPHeaderFields.count,(unsigned long)r.HTTPBody.length]);
+}
+static void SW180CaptureReq(NSURLRequest *req){
+    if(![req isKindOfClass:[NSURLRequest class]]) return;
+    NSString *path=req.URL.path?:@"";
+    if(![path containsString:@"/ticktocks/users/"]||![path hasSuffix:@"/photowall"]) return;
+    BOOL first=!g180Template;
+    g180Template=[req mutableCopy];
+    SW180PersistTemplate();
+    static int cn180=0; if(cn180++<8) SWLog180([NSString stringWithFormat:
+        @"template captured method=%@ headers=%lu body=%lu first=%d",
+        req.HTTPMethod?:@"GET",(unsigned long)req.allHTTPHeaderFields.count,
+        (unsigned long)req.HTTPBody.length,first]);
+    if(first) dispatch_async(dispatch_get_main_queue(),^{
+        // err-era negatives are not true empty: clear + retrigger visible
+        NSUInteger cleared=0;
+        for(NSNumber *u in [gAlbumEmpty copy]) if(!gAlbumCache[u]){ [gAlbumEmpty removeObject:u]; [gAlbumReq162 removeObject:u]; cleared++; }
+        if(g164TrueEmpty) [g164TrueEmpty removeAllObjects];
+        if(g180Retry) [g180Retry removeAllObjects];
+        SWLog180([NSString stringWithFormat:@"template first-capture clearedNeg=%lu retrigger", (unsigned long)cleared]);
+        SW170RetriggerVisible();
+    });
+}
+static NSMutableURLRequest *SW180CloneReq(long long uid){
+    SW180LoadTemplate();
+    if(!g180Template) return nil;
+    NSMutableURLRequest *r=[g180Template mutableCopy];
+    NSURLComponents *c=[NSURLComponents componentsWithURL:g180Template.URL resolvingAgainstBaseURL:NO];
+    NSMutableArray *parts=[[c.path componentsSeparatedByString:@"/"] mutableCopy];
+    for(NSUInteger i=0;i+1<parts.count;i++)
+        if([parts[i] isEqualToString:@"users"]&&[parts[i+1] longLongValue])
+            parts[i+1]=[NSString stringWithFormat:@"%lld",uid];
+    c.path=[parts componentsJoinedByString:@"/"];
+    if(!c.query.length) c.query=@"page=1&size=20"; // orig hooo template query
+    r.URL=c.URL;
+    [r setValue:nil forHTTPHeaderField:@"Host"]; // EXP180 recomputed by URLSession
+    [r setValue:nil forHTTPHeaderField:@"Content-Length"];
+    return r.URL?r:nil;
+}
+static void SW180ScheduleRetry(long long uid){
+    if(!g180Retry) g180Retry=[NSMutableDictionary dictionary];
+    NSInteger n=[g180Retry[@(uid)] integerValue]+1; g180Retry[@(uid)]=@(n);
+    if(n>2){ SWLog180([NSString stringWithFormat:@"photowall retry cap uidHash=%04llx n=%ld",(uid&0xffff),(long)n]); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3.0*n*NSEC_PER_SEC)),
+        dispatch_get_main_queue(),^{ SWFetchAlbum(uid); });
+    SWLog180([NSString stringWithFormat:@"photowall retry scheduled uidHash=%04llx n=%ld",(uid&0xffff),(long)n]);
+}
+static void SW180RecordSig(UIView *cell,long long uid){
+    if(!uid||!cell) return;
+    if(!g180Sig) g180Sig=[NSMutableDictionary dictionary];
+    UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+    CGFloat bottom=0; NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
+    while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+        if([v isKindOfClass:[UILabel class]]&&v.tag!=12901&&((UILabel*)v).text.length
+           &&SWTextMeaningful(((UILabel*)v).text)){
+            CGRect r=[v convertRect:v.bounds toView:content];
+            if(r.origin.y>=70&&r.origin.y<112&&r.origin.x>=70) bottom=MAX(bottom,CGRectGetMaxY(r)); }
+        [st addObjectsFromArray:v.subviews]; }
+    g180Sig[@(uid)]=@(bottom); // 0 = no signature line
+}
+static BOOL SW180SigKnown(long long uid){ return g180Sig[@(uid)]!=nil; }
+static BOOL SW180HasSig(long long uid){ return [g180Sig[@(uid)] doubleValue]>0; }
+static CGFloat SW180StripY(UIView *cell,long long uid){
+    SW180RecordSig(cell,uid);
+    CGFloat bottom=[g180Sig[@(uid)] doubleValue];
+    CGFloat y=bottom>0?bottom+8:92; // sig bottom+8; no-sig: under tag row (orig ref)
+    return MIN(116,MAX(88,y));
+}
+__attribute__((constructor)) static void SW180Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SW180LoadTemplate();
+        SWLog180([NSString stringWithFormat:@"template-clone err-no-negative chip-y38 sig-height dual=%d template=%d",
+            SW167DualOn(),g180Template?1:0]);
     });
 }
