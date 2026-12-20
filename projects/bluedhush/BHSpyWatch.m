@@ -313,23 +313,52 @@ static void SWToast(NSString *msg){
 static NSString *SWOrigURL173(NSString *u){ // EXP173 !Head.jpg is lowest thumb; orig server original
     if([u containsString:@"!Head"]) return [[u componentsSeparatedByString:@"!Head"] firstObject];
     return u; }
+// EXP174 crash guard (log BHOverlay-d3a6d8db: boot->4s, inflight=8
+// saturated, header flood, no exception, no viewer): 173 strip loads
+// full originals with NO concurrency cap (album inflight only counts
+// JSON fetches) -> dozens of original downloads+decodes at list load
+// = jetsam/watchdog. Cap image loads at 4, dedupe same url, never
+// full-decode a big original as thumbnail fallback.
+static id SW174Lock(void){ static id l=nil; static dispatch_once_t o; dispatch_once(&o,^{ l=[NSObject new]; }); return l; }
+static NSMutableArray *g174ImgQ=nil; static NSMutableDictionary *g174ImgWait=nil; static int g174ImgActive=0;
+static void SW174ImgPump(void);
 static void SWLoadImageQ(UIImageView *iv,NSString *url,NSInteger maxPx){
     if(!url.length) return;
     static NSCache *cache=nil; if(!cache){ cache=[[NSCache alloc] init]; cache.totalCostLimit=32*1024*1024; cache.countLimit=240; } // EXP172 cap
     NSString *ck=[NSString stringWithFormat:@"%@|%ld",url,(long)maxPx]; UIImage *img=[cache objectForKey:ck];
     if(img){ iv.image=img; return; }
     NSURL *u=[NSURL URLWithString:url]; if(!u) return;
-    [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){
-        if(!data) return; UIImage *im=nil; // EXP172 thumbnail decode: strip is 56pt, full-size decode = memory crash suspect
-        @try{ CGImageSourceRef src172=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
-            if(src172){ NSDictionary *o172=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-                (id)kCGImageSourceThumbnailMaxPixelSize:@(maxPx),(id)kCGImageSourceCreateThumbnailWithTransform:@YES};
-                CGImageRef cg172=CGImageSourceCreateThumbnailAtIndex(src172,0,(__bridge CFDictionaryRef)o172);
-                if(cg172){ im=[UIImage imageWithCGImage:cg172]; CGImageRelease(cg172); } CFRelease(src172); } }@catch(NSException *e172){}
-        if(!im) im=[UIImage imageWithData:data]; if(!im) return;
-        [cache setObject:im forKey:ck cost:(NSUInteger)(im.size.width*im.size.height*4)];
-        __weak UIImageView *wiv=iv; dispatch_async(dispatch_get_main_queue(),^{ if(wiv&&[objc_getAssociatedObject(wiv,@"swURL") isEqualToString:url]) wiv.image=im; }); // EXP173 reuse guard
-    }] resume];
+    __weak UIImageView *wiv=iv;
+    void (^setter)(UIImage*)=^(UIImage *im){ if(!im) return; dispatch_async(dispatch_get_main_queue(),^{
+        NSString *cur=objc_getAssociatedObject(wiv,@"swURL");
+        if(wiv&&(!cur||[cur isEqualToString:url])) wiv.image=im; }); }; // EXP173 reuse guard; EXP174 no swURL (avatar) still sets
+    @synchronized(SW174Lock()){
+        if(!g174ImgQ){ g174ImgQ=[NSMutableArray array]; g174ImgWait=[NSMutableDictionary dictionary]; }
+        NSMutableArray *waiters=g174ImgWait[ck];
+        if(waiters){ [waiters addObject:setter]; return; } // EXP174 dedupe in-flight
+        g174ImgWait[ck]=[NSMutableArray arrayWithObject:setter];
+        [g174ImgQ addObject:^{
+            [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){
+                UIImage *im=nil;
+                if(data){ @try{ CGImageSourceRef src172=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+                    if(src172){ NSDictionary *o172=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                        (id)kCGImageSourceThumbnailMaxPixelSize:@(maxPx),(id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+                        CGImageRef cg172=CGImageSourceCreateThumbnailAtIndex(src172,0,(__bridge CFDictionaryRef)o172);
+                        if(cg172){ im=[UIImage imageWithCGImage:cg172]; CGImageRelease(cg172); } CFRelease(src172); } }@catch(NSException *e172){}
+                    if(!im&&data.length<2*1024*1024) im=[UIImage imageWithData:data]; } // EXP174 big original: no full decode fallback
+                if(im) [cache setObject:im forKey:ck cost:(NSUInteger)(im.size.width*im.size.height*4)];
+                NSArray *ws=nil; @synchronized(SW174Lock()){ ws=g174ImgWait[ck]; [g174ImgWait removeObjectForKey:ck]; g174ImgActive--; }
+                for(void (^w)(UIImage*) in ws) w(im);
+                SW174ImgPump();
+            }] resume];
+        }];
+    }
+    SW174ImgPump();
+}
+static void SW174ImgPump(void){
+    @synchronized(SW174Lock()){
+        while(g174ImgActive<4&&g174ImgQ.count){ void (^job)(void)=g174ImgQ.firstObject; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; job(); }
+    }
 }
 
 static void SWLoadImage(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,url,168); }
@@ -1200,7 +1229,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return; // EXP166 cache hit still merges privacy source
-    if(gAlbumInflight>=8 /*EXP173*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
+    if(gAlbumInflight>=4 /*EXP174 crash guard, was EXP173 8*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -2389,14 +2418,14 @@ static void SWAlbumEnqueue162(long long uid,int page){
 static BOOL g172Draining=NO;
 static void SWAlbumDrain162(void){
     if(g172Draining) return; g172Draining=YES; int pops172=0; // EXP172 drain reentry/pop cap: fetch->enqueue->drain recursion + watchdog hang guard
-    while(gAlbumQueue162.count&&gAlbumInflight<8 /*EXP173*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
+    while(gAlbumQueue162.count&&gAlbumInflight<4 /*EXP174*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
         NSArray *it=gAlbumQueue162.firstObject;
         [gAlbumQueue162 removeObjectAtIndex:0];
         [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
         SWFetchAlbumPage([it[0] longLongValue],[it[1] intValue]); // guards cache/pending/empty inside
     }
     g172Draining=NO;
-    if(gAlbumQueue162.count&&gAlbumInflight<8&&SW164BudgetPeek())
+    if(gAlbumQueue162.count&&gAlbumInflight<4&&SW164BudgetPeek())
         dispatch_async(dispatch_get_main_queue(),^{ SWAlbumDrain162(); }); // EXP172 capped drain continues next runloop
 }
 static NSMutableSet *g167RefreshPending=nil;
@@ -2624,7 +2653,7 @@ static BOOL SW165PhotowallFetch(long long uid){
         static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
             (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
-    if(!SW164BudgetPeek()||gAlbumInflight>=8 /*EXP173*/){ SWAlbumEnqueue162(uid,1);
+    if(!SW164BudgetPeek()||gAlbumInflight>=4 /*EXP174*/){ SWAlbumEnqueue162(uid,1);
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
@@ -3113,5 +3142,16 @@ static NSString * const SWTag173 = @"076ALBUMCITY173";
 __attribute__((constructor)) static void SW173Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v173 uniform-height strip-y116 orig-quality paging budget180 tag=%@",SWTag173]);
+    });
+}
+
+// EXP174: crash 4s after boot at list load (log d3a6d8db). Image-load
+// concurrency cap 4 + dedupe + no big-original full-decode fallback +
+// album inflight 8->4; budget180/uniform height/strip y116/orig
+// quality/paging viewer all kept.
+static NSString * const SWTag174 = @"076ALBUMCITY174";
+__attribute__((constructor)) static void SW174Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v174 imgcap4 dedupe inflight4 crash-guard tag=%@",SWTag174]);
     });
 }

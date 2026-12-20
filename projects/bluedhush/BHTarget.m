@@ -1797,7 +1797,7 @@ static void TGSetHeader(id self,SEL _cmd,NSString *v,NSString *field){
         if([field isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]]){
             if(![gHTTPHeaders isKindOfClass:[NSMutableDictionary class]]) gHTTPHeaders=[gHTTPHeaders mutableCopy] ?: [NSMutableDictionary dictionary];
             [(NSMutableDictionary*)gHTTPHeaders setObject:v forKey:field];
-            if([field isEqualToString:@"Authorization"]||[field isEqualToString:@"__uid"]) BHLog(@"[BHTarget] v103 header %@ len=%lu",field,(unsigned long)v.length);
+            if([field isEqualToString:@"Authorization"]||[field isEqualToString:@"__uid"]){ static int hn174=0; if(hn174++<3) BHLog(@"[BHTarget] v103 header %@ len=%lu",field,(unsigned long)v.length); } // EXP174 throttle header log flood (104 lines/4s in crash log)
         }
     }@catch(NSException *e){}
     if(origSetHeader) ((void(*)(id,SEL,NSString*,NSString*))origSetHeader)(self,_cmd,v,field);
