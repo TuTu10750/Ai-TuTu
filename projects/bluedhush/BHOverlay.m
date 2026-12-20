@@ -614,6 +614,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": @"BHSwitch_182_delegate_sniff", @"short": @"嗅探" }, // EXP183 A/B
                @{ @"key": @"BHSwitch_184_tag_tight", @"short": @"紧标签" }, // EXP184
                @{ @"key": @"BHSwitch_185_row_uniform", @"short": @"行高统一" }, // EXP185
+               @{ @"key": @"BHSwitch_186_inline_attr", @"short": @"同行标签" }, // EXP186
                @{ @"key": @"BHSwitch_163_album_fetch", @"short": @"取图" },   // EXP163 A/B default on
                @{ @"key": @"BHSwitch_163_album_strip", @"short": @"相册条" }, // EXP163 A/B default on
                @{ @"key": @"BHSwitch_163_album_height", @"short": @"行高" },  // EXP163 A/B default on

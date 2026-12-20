@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY185"
+#define SWTAG @"076ALBUMCITY186"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -145,6 +145,7 @@ static NSString *SWAttrOf(id user){
     return nil;
 }
 static NSMutableDictionary *gAlbumCache=nil; // uid -> [url]
+static NSMutableSet *g186StripOk=nil; // EXP186: 条真上过的 uid（行高只认这个，防误判撑高）
 static BOOL SWIsURLStr(NSString *v);
 static void SWExtractURLs(id o,NSMutableArray *out,int depth);
 static void SWDumpOnce(id o,NSString *what);
@@ -1506,8 +1507,8 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            BOOL hasPics185=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
-            if(uid&&hasPics185){
+            BOOL hasStrip186=uid&&g186StripOk&&[g186StripOk containsObject:uid]; // EXP186 只认真上条
+            if(uid&&hasStrip186){
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
                 else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
@@ -1637,6 +1638,15 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
             objc_setAssociatedObject(wc,@"swChipRetry",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         });
         return;
+    }
+    if(BHSwitchEnabled(@"BHSwitch_186_inline_attr")){ // EXP186 抄原版: 属性并入信息行文本 /其他
+        __weak UILabel *wl=best; UILabel *lb=best;
+        NSString *orig=objc_getAssociatedObject(lb,@"sw186orig");
+        if(!orig){ orig=lb.text?:@""; objc_setAssociatedObject(lb,@"sw186orig",orig,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        if(![lb.text containsString:attr]){ lb.text=[NSString stringWithFormat:@"%@/%@",orig,attr];
+            static int in186=0; if(in186++<10) SWLog([NSString stringWithFormat:@"v186 inline-attr %@ tag=076ALBUMCITY186",attr]); }
+        if(oldChip162) [oldChip162 removeFromSuperview];
+        (void)wl; return;
     }
     CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
     CGRect chipFrame162;
@@ -2205,6 +2215,11 @@ static void sw_prepareReuse(id self,SEL _cmd){
     @try{
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        NSMutableArray *st186=[NSMutableArray arrayWithObject:cell]; // EXP186 还原内联文本，防复用串位
+        while(st186.count){ UIView *v186=st186.lastObject; [st186 removeLastObject];
+            if([v186 isKindOfClass:[UILabel class]]){ NSString *o186=objc_getAssociatedObject(v186,@"sw186orig");
+                if(o186){ ((UILabel*)v186).text=o186; objc_setAssociatedObject(v186,@"sw186orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
+            [st186 addObjectsFromArray:v186.subviews]; }
         for(UIView *v in [content.subviews copy])
             if((v.tag==12701&&!BHSwitchEnabled(BHKeyNearbyAlbum))||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
                 [v removeFromSuperview]; // EXP162: reuse keeps strip/chip, decorate key-check decides
@@ -2937,7 +2952,11 @@ static void SW165Strip(UIView *cell,long long uid){
             old.frame=CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48); return; // EXP180 sig-aware Y, x87 kept
         }
         if(old) [old removeFromSuperview];
-        SW180RecordSig(cell,uid); UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48)]; // EXP180 sig-aware Y x87
+        SW180RecordSig(cell,uid);
+        if(!g186StripOk) g186StripOk=[NSMutableSet set]; BOOL firstOk186=![g186StripOk containsObject:@(uid)];
+        [g186StripOk addObject:@(uid)];
+        if(firstOk186){ dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); SWLog([NSString stringWithFormat:@"v186 strip-ok uidHash=%04llx n=%lu tag=076ALBUMCITY186",(uid&0xffff),(unsigned long)g186StripOk.count]); }
+        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48)]; // EXP180 sig-aware Y x87
         strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
         CGFloat x=0;
         for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
