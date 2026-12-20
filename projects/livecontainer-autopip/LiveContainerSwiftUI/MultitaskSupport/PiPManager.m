@@ -51,6 +51,26 @@ static BOOL LCLargeWindowEnabled(void) {
     return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCPiPSquareExperiment"];
 }
 
+// 比例档位（2026-12-20 爸爸：窗口能不能再大一点）：系统只认比例不认绝对值，
+// 放宽竖屏申请比例窗口面积才变大。档位 0原比例0.46/1稍宽0.55(默认)/2宽0.65/3=3:4 0.75。
+// 横屏客窗仍跟随方向原比例，不强迫转向。黑框靠 PiP 自动缩放铺满（摇杆）解决。
+static NSInteger LCPiPAspectTier(void) {
+    id stored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPAspectTier"];
+    if (!stored) return 1;
+    NSInteger tier = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPAspectTier"];
+    return (tier >= 0 && tier <= 3) ? tier : 1;
+}
+static CGFloat LCPiPAspectTierValue(NSInteger tier) {
+    switch (tier) { case 0: return 0.46; case 2: return 0.65; case 3: return 0.75; default: return 0.55; }
+}
+// 摇杆（内容缩放）：0=自动铺满（默认，只在 PiP 期间生效）；>0 为相对 fit 的倍数。
+static double LCPiPZoomSetting(void) {
+    id stored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCPiPZoom"];
+    if (!stored) return 0;
+    double zoom = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCPiPZoom"];
+    return (zoom >= 0 && zoom <= 1.6) ? zoom : 0;
+}
+
 static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
     CGSize base = contentSize;
     if (base.width < 2 || base.height < 2) {
@@ -58,7 +78,11 @@ static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
         base = screen.width >= 2 ? screen : CGSizeMake(440, 956);
     }
     if (!largeWindow) return base;
-    // 甜点档：长边缩放到 1099（竖屏 440x956 -> 506x1099；横屏 956x440 -> 1099x506）。
+    // 甜点档：长边缩放到 1099。竖屏按比例档位放宽申请比例（窗口面积变大），
+    // 横屏保持跟随方向原比例（1099x506）。
+    if (base.height > base.width) {
+        return CGSizeMake(1099.0 * LCPiPAspectTierValue(LCPiPAspectTier()), 1099.0);
+    }
     CGFloat longest = MAX(base.width, base.height);
     CGFloat factor = 1099.0 / longest;
     return CGSizeMake(base.width * factor, base.height * factor);
@@ -408,12 +432,18 @@ static PiPManager* sharedInstance = nil;
         self.autoPreferredSetCount++;
     }
     [self applyAutoContainerScale];
-    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
+    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d tier=%ld zoom=%.2f want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
              reason, LCPiPOrientationName(rect.size), rect.size.width, rect.size.height, aspect,
-             LCLargeWindowEnabled(), want.width, want.height,
+             LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomSetting(), want.width, want.height,
              self.pipVideoCallViewController.view.bounds.size.width,
              self.pipVideoCallViewController.view.bounds.size.height,
              (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount);
+}
+
+- (void)handleAutoPiPTapToRestore:(UITapGestureRecognizer *)recognizer {
+    if (!self.autoPipMode || !self.pipController.isPictureInPictureActive) return;
+    LCPiPLog(@"tap on PiP content: restore + stop (user action)");
+    [self.pipController stopPictureInPicture];
 }
 
 - (BOOL)armAutoPiP {
@@ -482,14 +512,22 @@ static PiPManager* sharedInstance = nil;
     self.pipController = [[AVPictureInPictureController alloc] initWithContentSource:source];
     self.pipController.delegate = self;
     self.pipController.canStartPictureInPictureAutomaticallyFromInline = NO;   // 禁止系统在进后台时自动起画中画，只允许手动开启
-    // A/B 第二步②：按旧版 e4f16be arm 后时机恢复 controlsStyle=@1，验是否影响开窗档位。
-    // 风险：已知它管控件样式，可能藏/改 PiP 控件，真机须验左上 X / 右上返回还在不在。
+    // 无图标点返回（2026-12-20 爸爸喜欢旧版：无左上X/右上返回，点画面返回结束）。
+    // 证据：controlsStyle @1 只藏播放控件（快进/暂停/进度），@2 藏全部含关闭/返回
+    // （iOS16+，多源实证）。现版恢复 @1 后 X/返回仍在，与证据一致；改 @2。
     @try {
-        [self.pipController setValue:@1 forKey:@"controlsStyle"];
-        LCPiPLog(@"controlsStyle set ok: @1");
+        [self.pipController setValue:@2 forKey:@"controlsStyle"];
+        LCPiPLog(@"controlsStyle set ok: @2 (hide all)");
     } @catch (NSException *e) {
         LCPiPLog(@"controlsStyle set fail: %@", e.reason ?: e.name);
     }
+    // 点画面返回：手势挂在 PiP 内容 view 与容器上，用户主动结束并恢复 UI。
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAutoPiPTapToRestore:)];
+    tap.cancelsTouchesInView = NO;
+    [videoCallVC.view addGestureRecognizer:tap];
+    UITapGestureRecognizer *tap2 = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAutoPiPTapToRestore:)];
+    tap2.cancelsTouchesInView = NO;
+    [container addGestureRecognizer:tap2];
     [self.pipController addObserver:self forKeyPath:@"isPictureInPicturePossible" options:NSKeyValueObservingOptionNew context:&kAutoPiPPossibleContext];
     [self observePiPBoundsOnce];
     [self applyAutoContainerScale];
@@ -654,8 +692,13 @@ static PiPManager* sharedInstance = nil;
     if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
     container.clipsToBounds = YES;
-    // 定死等比完整不裁：宽高同一缩放，不拉伸变形；窗口捏合时靠 bounds KVO 重算。
-    CGFloat scale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
+    // 摇杆自动缩放铺满（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
+    // zoom=0 自动铺满窗口（等比放大、最小裁切，消黑框）；zoom>0 按 fit 倍数。
+    // 结束 PiP 容器销毁、live view 恢复原位，平时使用不受影响。
+    CGFloat fitScale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
+    CGFloat fillScale = MAX(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
+    double zoom = LCPiPZoomSetting();
+    CGFloat scale = (zoom <= 0.01) ? fillScale : fitScale * (CGFloat)zoom;
     CGFloat dx = (bounds.size.width - rect.size.width * scale) * 0.5;
     CGFloat dy = (bounds.size.height - rect.size.height * scale) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
@@ -1188,8 +1231,8 @@ static PiPManager* sharedInstance = nil;
         CGSize containerSize = self.autoContentRect.size;
         CGFloat logScale = (containerSize.width >= 2 && containerSize.height >= 2)
             ? MIN(pipBounds.width / containerSize.width, pipBounds.height / containerSize.height) : 0;
-        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f preferredSet=%ld preferredSkippedSame=%ld screen=%.0fx%.0f",
-                 (unsigned long)self.autoItems.count, LCLargeWindowEnabled(),
+        LCPiPLog(@"PiP did start (auto), windows=%lu large=%d tier=%ld zoom=%.2f orient=%@ want=%.0fx%.0f got=%.0fx%.0f scale=%.3f preferredSet=%ld preferredSkippedSame=%ld screen=%.0fx%.0f",
+                 (unsigned long)self.autoItems.count, LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomSetting(),
                  LCPiPOrientationName(containerSize),
                  want.width, want.height,
                  pipBounds.width, pipBounds.height, logScale,

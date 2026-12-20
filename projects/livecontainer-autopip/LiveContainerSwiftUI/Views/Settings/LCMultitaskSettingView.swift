@@ -16,6 +16,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLargeWindow = true
+    @AppStorage("LCPiPAspectTier", store: LCUtils.appGroupUserDefault) var pipAspectTier = 1
+    @AppStorage("LCPiPZoom", store: LCUtils.appGroupUserDefault) var pipZoom: Double = 0
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -61,6 +63,29 @@ struct LCMultitaskSettingView: View {
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }
+                    }
+                    Picker(selection: $pipAspectTier) {
+                        Text("原比例").tag(0)
+                        Text("稍宽").tag(1)
+                        Text("宽").tag(2)
+                        Text("3:4").tag(3)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("容器画中画比例档位")
+                            Text("竖屏时放宽申请比例让窗口更大，默认稍宽；横屏仍跟随方向。黑框由下面摇杆自动铺满。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("画中画摇杆（内容缩放）")
+                            Spacer()
+                            Text(pipZoom <= 0.01 ? "自动铺满" : String(format: "×%.2f", pipZoom))
+                                .foregroundColor(.secondary).font(.caption)
+                        }
+                        Slider(value: $pipZoom, in: 0...1.6, step: 0.05)
+                        Text("只在画中画时启用，平时容器内 App 不受影响。拉到最左自动铺满消黑框，×1.00 完整不裁。")
+                            .font(.footnote).foregroundColor(.gray)
                     }
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)

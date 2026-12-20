@@ -61,3 +61,9 @@
 
 ## A/B 第二步（2026-12-20）
 AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsStyle=@1（arm后，日志controlsStyle set ok/fail）+容器纯色占位层铺满440x956（live views之下，不截图无胶囊）。风险：controlsStyle可能影响PiP控件，须验X/返回。看got是否回192x418。
+
+## 2026-12-20 PiP 更大窗口+摇杆+无图标点返回
+- 比例档位开关 LCPiPAspectTier：0原比例0.46/1稍宽0.55(默认)/2宽0.65/3=3:4 0.75，竖屏preferred按档位报，横屏跟随方向。
+- 摇杆 LCPiPZoom：0自动铺满(默认，只PiP期间容器transform)，>0为fit倍数，结束恢复，容器内不受影响。
+- controlsStyle @2藏全部控件(含X/返回，iOS16+多源证据；@1只藏播放控件)，点PiP画面手势restore+stop。
+- 放大后系统记最大档下次默认最大（爸爸真机确认）；窗口再大靠比例档位，系统上限不变。
