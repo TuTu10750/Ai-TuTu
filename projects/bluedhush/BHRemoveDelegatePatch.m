@@ -486,11 +486,11 @@ static CGFloat r12_classVipCardHeight(id self, SEL _cmd) {
     if (!gR12MineVipOn()) {
         if (!o) { BHLog(@"[BHRemove] M-2 +vipCardHeight orig missing (switch off) -> 0.0"); return 0.0; }
         CGFloat r = ((CGFloat (*)(id, SEL))o)(self, _cmd);
-        BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f (switch off, restored)", r);
+        { static int mx176_1=0; int mc176_1=mx176_1++; if(mc176_1<5||(mc176_1%100)==0) BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f (switch off, restored)", r); } // EXP176 sampled
         return r;
     }
     CGFloat v = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
-    BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v);
+    { static int mx176_2=0; int mc176_2=mx176_2++; if(mc176_2<5||(mc176_2%100)==0) BHLog(@"[BHRemove] M-2 entry: +[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v); } // EXP176 sampled
     return 0.0;
     } @finally { gIn_r12ClassVip = NO; }
 }
@@ -503,11 +503,11 @@ static CGFloat r12_instVipCardHeight(id self, SEL _cmd) {
     if (!gR12MineVipOn()) {
         if (!o) { BHLog(@"[BHRemove] M-2 -vipCardHeight orig missing (switch off) -> 0.0"); return 0.0; }
         CGFloat r = ((CGFloat (*)(id, SEL))o)(self, _cmd);
-        BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f (switch off, restored)", r);
+        { static int mx176_3=0; int mc176_3=mx176_3++; if(mc176_3<5||(mc176_3%100)==0) BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f (switch off, restored)", r); } // EXP176 sampled
         return r;
     }
     CGFloat v = o ? ((CGFloat (*)(id, SEL))o)(self, _cmd) : 0.0;
-    BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v);
+    { static int mx176_4=0; int mc176_4=mx176_4++; if(mc176_4<5||(mc176_4%100)==0) BHLog(@"[BHRemove] M-2 entry: -[BDMineHeaderView3 vipCardHeight] orig=%.1f -> 0.0", v); } // EXP176 sampled
     return 0.0;
     } @finally { gIn_r12InstVip = NO; }
 }
@@ -518,7 +518,7 @@ static void r12_updateVipCardHidden(id self, SEL _cmd, BOOL hidden) {
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL arg = gR12MineVipOn() ? YES : hidden;
-    BHLog(@"[BHRemove] M-2 entry: -updateVipCardHidden: arg=%d -> %d", hidden, arg);
+    { static int mx176_5=0; int mc176_5=mx176_5++; if(mc176_5<5||(mc176_5%100)==0) BHLog(@"[BHRemove] M-2 entry: -updateVipCardHidden: arg=%d -> %d", hidden, arg); } // EXP176 sampled
     if (o) ((void (*)(id, SEL, BOOL))o)(self, _cmd, arg);
     } @finally { gIn_r12UpdHidden = NO; }
 }
@@ -534,7 +534,7 @@ static void r12_updateVipCard(id self, SEL _cmd) {
     UIView *vipHeaderView = nil;
     @try { vipHeaderView = [self valueForKey:@"vipHeaderView"]; } @catch (__unused NSException *e) {}
     if ([vipHeaderView isKindOfClass:[UIView class]]) {
-        BHLog(@"[BHRemove] M-2 entry: -updateVipCard hidden(before)=%d", vipHeaderView.hidden);
+        { static int mx176_6=0; int mc176_6=mx176_6++; if(mc176_6<5||(mc176_6%100)==0) BHLog(@"[BHRemove] M-2 entry: -updateVipCard hidden(before)=%d", vipHeaderView.hidden); } // EXP176 sampled
         vipHeaderView.hidden = YES;
     }
     } @finally { gIn_r12UpdCard = NO; }
@@ -552,7 +552,7 @@ static void r12_layoutSubviews(id self, SEL _cmd) {
     @try { vipHeaderView = [self valueForKey:@"vipHeaderView"]; } @catch (__unused NSException *e) {}
     if ([vipHeaderView isKindOfClass:[UIView class]] && !vipHeaderView.hidden) {
         vipHeaderView.hidden = YES;
-        BHLog(@"[BHRemove] M-2 entry: -layoutSubviews hid vipHeaderView");
+        { static int mx176_7=0; int mc176_7=mx176_7++; if(mc176_7<5||(mc176_7%100)==0) BHLog(@"[BHRemove] M-2 entry: -layoutSubviews hid vipHeaderView"); } // EXP176 sampled
     }
     } @finally { gIn_r12Layout = NO; }
 }
@@ -569,7 +569,7 @@ static BOOL r12_shouldDisplayCallModule(id self, SEL _cmd) {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
     BOOL hit = BHSwitchEnabled(BHKeyNoCallModule);   // REV13 §1.6：独立 key（原借 no_dating_banner）
-    BHLog(@"[BHRemove] M-4 entry: -p_shouldDisplayCallModule orig=%d -> %d (key=BHSwitch_no_call_module)", orig, hit ? 0 : orig);
+    { static int mx176_8=0; int mc176_8=mx176_8++; if(mc176_8<5||(mc176_8%100)==0) BHLog(@"[BHRemove] M-4 entry: -p_shouldDisplayCallModule orig=%d -> %d (key=BHSwitch_no_call_module)", orig, hit ? 0 : orig); } // EXP176 sampled
     return hit ? NO : orig;
     } @finally { gIn_r12CallDisplay = NO; }
 }
@@ -581,7 +581,7 @@ static BOOL r12_shouldShowCallModule(id self, SEL _cmd) {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL orig = o ? ((BOOL (*)(id, SEL))o)(self, _cmd) : NO;
     BOOL hit = BHSwitchEnabled(BHKeyNoCallModule);
-    BHLog(@"[BHRemove] M-4 entry: -p_shouldShowCallModule orig=%d -> %d (key=BHSwitch_no_call_module)", orig, hit ? 0 : orig);
+    { static int mx176_9=0; int mc176_9=mx176_9++; if(mc176_9<5||(mc176_9%100)==0) BHLog(@"[BHRemove] M-4 entry: -p_shouldShowCallModule orig=%d -> %d (key=BHSwitch_no_call_module)", orig, hit ? 0 : orig); } // EXP176 sampled
     return hit ? NO : orig;
     } @finally { gIn_r12CallShow = NO; }
 }
@@ -593,20 +593,20 @@ static void r12_showNsnofyView(id self, SEL _cmd) {
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL hit = BHSwitchEnabled(BHKeyNoSessionCallCard);   // REV13 §1.6：独立 key
-    BHLog(@"[BHRemove] M-6 entry: -[%@ showNsnofyView] swallowed=%d (key=BHSwitch_no_session_call_card)", NSStringFromClass([self class]), hit);
+    { static int mx176_10=0; int mc176_10=mx176_10++; if(mc176_10<5||(mc176_10%100)==0) BHLog(@"[BHRemove] M-6 entry: -[%@ showNsnofyView] swallowed=%d (key=BHSwitch_no_session_call_card)", NSStringFromClass([self class]), hit); } // EXP176 sampled
     if (!hit && o) ((void (*)(id, SEL))o)(self, _cmd);
     } @finally { gIn_r12Nsnofy = NO; }
 }
 // ---------- §1.8 M-5：p_sessionCallLiveHeaderIfNeeded 返 nil（最强杠杆）----------
 static BOOL gIn_r12SessHdr = NO;
 static id r12_sessionCallLiveHeaderIfNeeded(id self, SEL _cmd) {
-    if (gIn_r12SessHdr) { BHLog(@"[BHRemove] reentrancy blocked M-5 -p_sessionCallLiveHeaderIfNeeded"); return nil; }
+    if (gIn_r12SessHdr) { static int m5r176=0; if(m5r176++<5) BHLog(@"[BHRemove] reentrancy blocked M-5 -p_sessionCallLiveHeaderIfNeeded"); return nil; } // EXP176 sampled
     gIn_r12SessHdr = YES;
     @try {
     IMP o = BHOrigIMPForInstance(self, _cmd);
     BOOL hit = BHSwitchEnabled(BHKeyNoSessionCallCard);   // REV13 §1.6：独立 key
     id v = hit ? nil : (o ? ((id (*)(id, SEL))o)(self, _cmd) : nil);
-    BHLog(@"[BHRemove] M-5 entry: -p_sessionCallLiveHeaderIfNeeded hit=%d -> %@", hit, v ? @"view" : @"nil");
+    { static int m5n176=0; int m5c176=m5n176++; if(m5c176<5||(m5c176%100)==0) BHLog(@"[BHRemove] M-5 entry: -p_sessionCallLiveHeaderIfNeeded hit=%d -> %@ tag=076ALBUMCITY176", hit, v ? @"view" : @"nil"); } // EXP176 sampled
     return v;
     } @finally { gIn_r12SessHdr = NO; }
 }
@@ -808,8 +808,8 @@ static NSInteger r12_numberOfItems(id self, SEL _cmd, UICollectionView *cv, NSIn
                 NSInteger cnt = c ? c.integerValue : 0;
                 NSString *caller = @"(sampled-out)";
                 if (cnt < 3) { caller = BHR12CallerTag(); numSamples[@(section)] = @(cnt + 1); }
-                BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld orig=%ld -> 0 (hit cls=%@ caller=%@)",
-                      (long)section, (long)orig, cls, caller);
+                { static int mx176_11=0; int mc176_11=mx176_11++; if(mc176_11<5||(mc176_11%100)==0) BHLog(@"[BHRemove] M-3 entry: numberOfItemsInSection:%ld orig=%ld -> 0 (hit cls=%@ caller=%@)",
+                      (long)section, (long)orig, cls, caller); } // EXP176 sampled
                 gR12ScheduleOneShotReload(cv, section, cls);   // §1.3 触发器移到这里
                 return 0;
             }
@@ -855,10 +855,10 @@ static id r12_cellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *
         [set addObject:cls];
         if (gR12MineServiceOn() && gR12IsHiddenServiceClass(cls)) {
             [cell setHidden:YES];
-            BHLog(@"[BHRemove] M-3 entry: cellForItem hid %@ at %ld/%ld size=%.1fx%.1f",
+            { static int mx176_12=0; int mc176_12=mx176_12++; if(mc176_12<5||(mc176_12%100)==0) BHLog(@"[BHRemove] M-3 entry: cellForItem hid %@ at %ld/%ld size=%.1fx%.1f",
                   cls, (long)ip.section, (long)ip.item,
                   [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.width : -1.0,
-                  [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.height : -1.0);
+                  [cell isKindOfClass:[UIView class]] ? ((UIView *)cell).frame.size.height : -1.0); } // EXP176 sampled
             // REV14 §1.3：触发器只许一处（numberOfItems），cellForItem 不再调度。
         }
     }
@@ -878,7 +878,7 @@ static CGSize r12_sizeForItem(id self, SEL _cmd, UICollectionView *cv, UICollect
     if (ip && ip.section == 0 && gR12VipSavedHeight > 0.0 && BHSwitchEnabled(BHKeyNoMineVip)) {
         CGFloat nh = sz.height - gR12VipSavedHeight;
         if (nh < 1.0) nh = 1.0;
-        BHLog(@"[BHRemove] M-3 entry: sizeForItem sec0 %.1f -> %.1f", sz.height, nh);
+        { static int mx176_13=0; int mc176_13=mx176_13++; if(mc176_13<5||(mc176_13%100)==0) BHLog(@"[BHRemove] M-3 entry: sizeForItem sec0 %.1f -> %.1f", sz.height, nh); } // EXP176 sampled
         sz.height = nh;
     }
     return sz;

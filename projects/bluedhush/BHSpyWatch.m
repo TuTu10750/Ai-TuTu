@@ -14,7 +14,7 @@
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
 #define SWTAG @"076ALBUMCITY159"
-static void SWLog(NSString *w){ static int n=0; if(n++<400) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); }
+static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label);
 
 // ---------- defaults helpers ----------
@@ -29,11 +29,11 @@ static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_hei
 static BOOL SW167DualOn(void){ return BHSwitchEnabled(@"BHSwitch_167_album_dual"); } // EXP167 A/B: dual-source chain+badge, default ON
 static NSTimeInterval g164Win=0; static int g164Cnt=0;
 static BOOL SW164BudgetPeek(void){ NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
-    if(now-g164Win>60) return YES; return g164Cnt<180; } // EXP173 budget180
+    if(now-g164Win>60) return YES; return g164Cnt<60; } // EXP176 budget60 (was EXP173 180)
 static BOOL SW163FetchBudgetOK(void){ // EXP163 cap; EXP164 shared state so drain can peek/defer not drop
     NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     if(now-g164Win>60){ g164Win=now; g164Cnt=0; }
-    if(g164Cnt>=180){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; }
+    if(g164Cnt>=60){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; } // EXP176 budget60/min
     g164Cnt++; return YES;
 }
 static NSMutableSet *g164TrueEmpty=nil; // EXP164 only truly-empty both pages persisted as negative
@@ -358,13 +358,13 @@ static void SWLoadImageQ(UIImageView *iv,NSString *url,NSInteger maxPx){
 static void SW174ImgPump(void){
     NSMutableArray *jobs175=[NSMutableArray array]; // EXP175 run jobs outside lock
     @synchronized(SW174Lock()){
-        while(g174ImgActive<4&&g174ImgQ.count){ [jobs175 addObject:g174ImgQ.firstObject]; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; }
+        while(g174ImgActive<2 /*EXP176 img gate2, was 4*/&&g174ImgQ.count){ [jobs175 addObject:g174ImgQ.firstObject]; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; }
     }
     for(void (^job)(void) in jobs175) job();
 }
 
 static void SWLoadImage(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,url,168); }
-static void SWLoadStrip173(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,SWOrigURL173(url),336); } // EXP173 strip homepage quality
+static void SWLoadStrip173(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,SWOrigURL173(url),224); } // EXP176 strip decode224 (was EXP173 336)
 // ---------- open profile (route probe) ----------
 static void __attribute__((unused)) SWOpenProfile(NSString *uid,NSString *name){
     SWLog([NSString stringWithFormat:@"open profile uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]);
@@ -1231,13 +1231,13 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return; // EXP166 cache hit still merges privacy source
-    if(gAlbumInflight>=4 /*EXP174 crash guard, was EXP173 8*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
+    if(gAlbumInflight>=2 /*EXP176 inflight2, was EXP174 4*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
         static int n=0; if(n++<3) SWLog(@"album fetch no manager/selector"); return; }
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
-    SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx page=%d inflight=%ld",(uid&0xffff),page,(long)gAlbumInflight]);
+    { static int fn176=0; int fc176=fn176++; if(fc176<20||(fc176%20)==0) SWLog([NSString stringWithFormat:@"album fetch uidHash=%04llx page=%d inflight=%ld",(uid&0xffff),page,(long)gAlbumInflight]); } // EXP176 sampled
     void (^ok)(id)=^(id resp){
         dispatch_async(dispatch_get_main_queue(),^{
             gAlbumInflight=MAX(0,gAlbumInflight-1); /*EXP172 clamp*/ [gAlbumPending removeObject:@(uid)]; SWAlbumDrain162();
@@ -1749,7 +1749,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
 + (void)swBigTap:(UITapGestureRecognizer*)g{ [g.view removeFromSuperview]; }
 @end
 static void sw_setUser(id self,SEL _cmd,id user){
-    SWLog(@"entry BDNearbyListTableViewCell.setUser:");
+    { static int n176=0; if(n176++<5) SWLog(@"entry BDNearbyListTableViewCell.setUser:"); } // EXP176 sampled
     if(gOrigSetUser) gOrigSetUser(self,_cmd,user);
     @try{ if(user) SWDecorateCell((UIView*)self,user); }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"decorate exception %@",e.name]); }
 }
@@ -2433,14 +2433,14 @@ static void SWAlbumEnqueue162(long long uid,int page){
 static BOOL g172Draining=NO;
 static void SWAlbumDrain162(void){
     if(g172Draining) return; g172Draining=YES; int pops172=0; // EXP172 drain reentry/pop cap: fetch->enqueue->drain recursion + watchdog hang guard
-    while(gAlbumQueue162.count&&gAlbumInflight<4 /*EXP174*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
+    while(gAlbumQueue162.count&&gAlbumInflight<2 /*EXP176 inflight2*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
         NSArray *it=gAlbumQueue162.firstObject;
         [gAlbumQueue162 removeObjectAtIndex:0];
         [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
         SWFetchAlbumPage([it[0] longLongValue],[it[1] intValue]); // guards cache/pending/empty inside
     }
     g172Draining=NO;
-    if(gAlbumQueue162.count&&gAlbumInflight<4&&SW164BudgetPeek())
+    if(gAlbumQueue162.count&&gAlbumInflight<2 /*EXP176*/&&SW164BudgetPeek())
         dispatch_async(dispatch_get_main_queue(),^{ SWAlbumDrain162(); }); // EXP172 capped drain continues next runloop
 }
 static NSMutableSet *g167RefreshPending=nil;
@@ -2453,7 +2453,7 @@ static void SWRefreshUid162(long long uid){
     if(!g167RefreshPending) g167RefreshPending=[NSMutableSet set];
     [g167RefreshPending addObject:@(uid)];
     if(g175RefreshScheduled) return; g175RefreshScheduled=YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.5*NSEC_PER_SEC)), // EXP176 merge window >=0.5s
         dispatch_get_main_queue(),^{ g175RefreshScheduled=NO; SWRefreshUid167Now(uid); });
 }
 static void SWRefreshUid167Now(long long uid){
@@ -2463,7 +2463,7 @@ static void SWRefreshUid167Now(long long uid){
     if(!batch.count&&uid) batch=[NSSet setWithObject:@(uid)];
     if(!batch.count) return;
     int refreshed=0;
-    SWLog([NSString stringWithFormat:@"v175 refresh batch n=%lu tag=076ALBUMCITY175",(unsigned long)batch.count]);
+    SWLog([NSString stringWithFormat:@"v176 refresh batch n=%lu tag=076ALBUMCITY176",(unsigned long)batch.count]);
     @try{
         NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view];
         while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
@@ -2477,6 +2477,12 @@ static void SWRefreshUid167Now(long long uid){
                     NSNumber *hit=(ru&&[batch containsObject:ru])?ru:((cu&&[batch containsObject:cu])?cu:nil);
                     if(hit){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
                         gRowUid160[@(ip.row)]=hit; [match addObject:ip]; [matchUid addObject:hit]; } }
+                // EXP176 validate before begin/endUpdates: table on-screen,
+                // sections/rows still in range (stale batch after reload
+                // = NSInternalInconsistency crash suspect); skip if stale.
+                BOOL tvOK176=(tv.window!=nil&&tv.numberOfSections>0);
+                if(tvOK176) for(NSIndexPath *vip in match){ if(vip.section>=tv.numberOfSections||vip.row>=[tv numberOfRowsInSection:vip.section]){ tvOK176=NO; break; } }
+                if(match.count&&!tvOK176){ static int vn176=0; if(vn176++<5) SWLog(@"v176 refresh skip stale-table tag=076ALBUMCITY176"); match=[NSMutableArray array]; matchUid=[NSMutableArray array]; }
                 if(match.count){ [UIView performWithoutAnimation:^{ [tv beginUpdates]; [tv endUpdates]; }];
                     for(NSUInteger i=0;i<match.count;i++){ UITableViewCell *mc=[tv cellForRowAtIndexPath:match[i]];
                         long long mu=[matchUid[i] longLongValue];
@@ -2670,7 +2676,7 @@ static BOOL SW165PhotowallFetch(long long uid){
         static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
             (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
-    if(!SW164BudgetPeek()||gAlbumInflight>=4 /*EXP174*/){ SWAlbumEnqueue162(uid,1);
+    if(!SW164BudgetPeek()||gAlbumInflight>=2 /*EXP176 inflight2*/){ SWAlbumEnqueue162(uid,1);
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
@@ -3181,5 +3187,17 @@ static NSString * const SWTag175 = @"076ALBUMCITY175";
 __attribute__((constructor)) static void SW175Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v175 album-height-only extract-lock refresh-batch tag=%@",SWTag175]);
+    });
+}
+
+// EXP176: throttle only, zero feature deletion, spacing rule kept
+// (no-album original height 80, album rows +88). Budget 180->60/min,
+// album inflight 4->2, image gate 4->2, refresh merge window
+// 0.25->0.5s + validate table/sections/rows before begin/endUpdates,
+// strip decode 336->224, log sampling (SWLog/setUser/fetch/M-5 flood).
+static NSString * const SWTag176 = @"076ALBUMCITY176";
+__attribute__((constructor)) static void SW176Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v176 budget60 inflight2 imggate2 refresh0.5-validated strip224 logs sampled tag=%@",SWTag176]);
     });
 }
