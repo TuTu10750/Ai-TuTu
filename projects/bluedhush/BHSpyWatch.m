@@ -1345,11 +1345,11 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // 12:09:41): orig height 80, add height ONLY on cache-cell
             //判定 hit. Verify the visible cell at this row really is
             // that uid (stale row->uid map after reuse = wrong-row +88).
-            if(uid&&[tv isKindOfClass:[UITableView class]]){
-                UITableViewCell *vc167=[(UITableView*)tv cellForRowAtIndexPath:(NSIndexPath*)ip];
-                NSNumber *cellUid=vc167?objc_getAssociatedObject(vc167,@"swUid163"):nil;
-                if(cellUid&&[cellUid longLongValue]!=[uid longLongValue]) uid=nil;
-            }
+            // EXP168: log22a963fd died right after dual done, no refresh
+            // log. 167 heightForRow called cellForRowAtIndexPath during
+            // begin/endUpdates height recalc -> host cellForRow/setUser
+            // reentry. Never query cells from heightForRow; row->uid map
+            // only (refresh revalidates visible cell uid before strip).
             if(uid&&(gAlbumCache[uid]||SW166Locked([uid longLongValue]))){ h+=88.0+(SW166Locked([uid longLongValue])&&gAlbumCache[uid]?16.0:0); // EXP166 badge row under strip
                 static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY165",(long)((NSIndexPath*)ip).row]); }
         }
@@ -2332,6 +2332,7 @@ static void SWRefreshUid167Now(long long uid){
     if([refreshing162 containsObject:@(uid)]) return; // reentry guard
     [refreshing162 addObject:@(uid)];
     int refreshed=0;
+    SWLog([NSString stringWithFormat:@"v168 refresh begin uidHash=%04llx tag=076ALBUMCITY168",(uid&0xffff)]);
     @try{
         NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view];
         while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
@@ -2345,7 +2346,9 @@ static void SWRefreshUid167Now(long long uid){
                         if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
                         gRowUid160[@(ip.row)]=@(uid); [match addObject:ip]; } }
                 if(match.count){ [UIView performWithoutAnimation:^{ [tv beginUpdates]; [tv endUpdates]; }]; // EXP165 height recalc only; reloadRows->host setUser was log164 crash point (last line entry setUser after record)
-                    for(NSIndexPath *ip2 in match){ UITableViewCell *mc=[tv cellForRowAtIndexPath:ip2]; if(mc) SW165Strip(mc,uid); }
+                    for(NSIndexPath *ip2 in match){ UITableViewCell *mc=[tv cellForRowAtIndexPath:ip2];
+                        NSNumber *cu=mc?objc_getAssociatedObject(mc,@"swUid163"):nil;
+                        if(mc&&(!cu||[cu longLongValue]==uid)) SW165Strip(mc,uid); } // EXP168 stale-row guard here, not in height
                     refreshed+=(int)match.count; }
             }
             [stack addObjectsFromArray:v.subviews]; }
@@ -2698,5 +2701,18 @@ __attribute__((constructor)) static void SW167Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v167 album extract-guard+refresh-coalesce dual=%d tag=%@",
             SW167DualOn(),SWTag167]);
+    });
+}
+
+// EXP168: 167 nearby entry crash (log BHOverlay-22a963fd 12:17:57):
+// dual done x2 then log ends, zero refreshVisible/strip logs. Layer =
+// refresh height recalc: 167 sw_rowHeight160 called
+// cellForRowAtIndexPath inside begin/endUpdates. Removed that query
+// (zero feature deletion; dual/badge/strip/height all stay default on),
+// stale-row uid guard moved to refresh strip step, v168 step logs added.
+static NSString * const SWTag168 = @"076ALBUMCITY168";
+__attribute__((constructor)) static void SW168Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v168 height-no-cellquery dual=%d tag=%@",SW167DualOn(),SWTag168]);
     });
 }
