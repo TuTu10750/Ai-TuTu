@@ -1,0 +1,7 @@
+# EXP171 manifest (076ALBUMCITY171)
+Base: EXP170 albumcity170 7a52d2d4. Zero feature deletion (+145/-8 call-site/log edits in BHSpyWatch.m only).
+Log BHOverlay-3b0da50f (170): base=1 at boot (persisted), retrigger=0, photowall/album fetch=0, setUser x30, album model urls=0, AB fetch/strip/height=1/1/1, persist n=16 pics=16 empty=0; only profile-visit sniff (album urls=3) filled strip. Blank segment collapsed x8 but pillW still 107-286.
+Diagnosis: (1) 170 retrigger hangs off base capture/derive only; base persisted => capture never fires => retrigger dead in later sessions. (2) decorate fetch silent-fail: Req162 marked before dispatch, throws swallowed by SWAlbumCell160 @try (captured-headers dict mutated by host while enumerated prime suspect), uid never retried, no log line. (3) 170 collapse shrank only highest ancestor (whole info row), inner pill/following segments kept frames.
+Fixes: proactive visible-row scan on nearby willAppear + 1s tick (2s throttle, window-gated) clearing stale Req/Pw marks; fetch trigger/skip/exception logs; headers snapshot + type guard; multi-level blank collapse + sibling shift at each level + background shrink.
+Trio: deb 911212 5f782a40, dylib 1326040 ba6440df, plist 76 8c97ffce. delivery_check 171 pass.
+Device criteria: enter nearby, albums load without profile visit (log v171 proactive fetch>0, v165 photowall fetch>0); blank placeholder gone (v171 blank collapse levels>=2, pillW small); no crash/regression.

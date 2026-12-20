@@ -40,6 +40,9 @@ static void SW164MarkTrueEmpty(long long uid){ if(!g164TrueEmpty) g164TrueEmpty=
 static void SW163PersistIfChanged(void); static void SW163LoadPersisted(void); static void SW163MarkDirty(void);
 static BOOL SW165PhotowallFetch(long long uid); static void SW165CaptureBase(NSURL *url);
 static void SW165Strip(UIView *cell,long long uid); // EXP165
+static void SW171ProactiveVisible(void); // EXP171
+static NSString *g165Base; // EXP171 fwd (defined EXP165 section below)
+static void SW171CollapseBlank(UIView *seg,UIView *content); // EXP171
 // EXP166 dual-source album: public photowall + privacy (opened) merge
 static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src);
 static BOOL SW166PwDone(long long uid); static BOOL SW166PvDone(long long uid);
@@ -1393,7 +1396,19 @@ static void SWAlbumCell160(UIView *cell,long long uid){
         }
         if(uid&&![gAlbumReq162 containsObject:@(uid)]&&(!gAlbumCache[@(uid)]||!SW166PvDone(uid))){
             if(!gAlbumReq162) gAlbumReq162=[NSMutableSet set];
-            [gAlbumReq162 addObject:@(uid)]; SWFetchAlbum(uid); } // EXP166 cached public still fetches privacy once
+            [gAlbumReq162 addObject:@(uid)];
+            { static int tn171=0; if(tn171++<12) SWLog([NSString stringWithFormat:
+                @"v171 fetch trigger uidHash=%04llx cache=%lu pw=%d pv=%d base=%d inflight=%ld tag=076ALBUMCITY171",
+                (uid&0xffff),(unsigned long)[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count],
+                SW166PwDone(uid),SW166PvDone(uid),g165Base?1:0,(long)gAlbumInflight]); }
+            // EXP171 log3b0da50f: fetch=0 with no log line at all. Req162 was
+            // marked before dispatch and any throw (e.g. captured-headers
+            // dict mutated by host while enumerated) was swallowed by this
+            // function's @try, so the uid was never retried. Log + unmark.
+            @try{ SWFetchAlbum(uid); }@catch(NSException *e171){
+                [gAlbumReq162 removeObject:@(uid)];
+                SWLog([NSString stringWithFormat:@"v171 fetch trigger exception %@ uidHash=%04llx tag=076ALBUMCITY171",e171.name,(uid&0xffff)]); }
+        } // EXP166 cached public still fetches privacy once
     }@catch(NSException *e){}
 }
 __attribute__((constructor)) static void SWAlbum160Init(void){
@@ -1405,7 +1420,7 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
         __block NSUInteger lastCount=0;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
             NSUInteger c=gAlbumCache.count;
-            if(c!=lastCount){ lastCount=c; } SWAlbumDrain162(); SW163PersistIfChanged(); // EXP163 orig-format persist // EXP162: 1s tick no longer full-refreshes (orig has none)
+            if(c!=lastCount){ lastCount=c; } SWAlbumDrain162(); SW163PersistIfChanged(); SW171ProactiveVisible(); // EXP171 proactive visible fetch // EXP163 orig-format persist // EXP162: 1s tick no longer full-refreshes (orig has none)
         }];
     });
 }
@@ -1547,7 +1562,7 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
         static int bn169=0; if(bn169++<8) SWLog([NSString stringWithFormat:
             @"v169 blank pill hidden frame=%.0f,%.0f,%.0f,%.0f tag=076ALBUMCITY169",
             r.origin.x,r.origin.y,r.size.width,r.size.height]);
-        SW170CollapseBlank(v,content); // EXP170 hidden segment must not leave placeholder
+        SW171CollapseBlank(v,content); // EXP171 multi-level collapse (170 highest-ancestor only left placeholder)
     }
     SW170CleanSignature(cell,content); // EXP170 empty signature segments/separators
     busy=NO;
@@ -1903,6 +1918,8 @@ static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
     if(gOrigNearbyWillAppear) gOrigNearbyWillAppear(self,_cmd,animated);
     SWEnsureEntryIn((UIViewController*)self,@"willAppear");
     dispatch_async(dispatch_get_main_queue(),^{ SWEnsureEntryIn((UIViewController*)self,@"willAppear-async"); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),
+        dispatch_get_main_queue(),^{ SW171ProactiveVisible(); }); // EXP171 fetch on entry, no profile visit needed
     if(gPanelWanted && !gPanel){ BHSpyWatchPanelShow(); } // 回到身边页才恢复面板
 }
 static void (*gOrigNearbyWillDisappear)(id,SEL,BOOL)=NULL;
@@ -2564,15 +2581,22 @@ static BOOL SW165PhotowallFetch(long long uid){
     if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary];
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
-    if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return YES; // EXP166 cache hit still merges
-    if(!SW164BudgetPeek()||gAlbumInflight>=2){ SWAlbumEnqueue162(uid,1); return YES; }
+    if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]){
+        static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
+            @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
+            (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
+    if(!SW164BudgetPeek()||gAlbumInflight>=2){ SWAlbumEnqueue162(uid,1);
+        static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
+            @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
     NSString *us=[g165Base stringByReplacingOccurrencesOfString:@"{uid}"
         withString:[NSString stringWithFormat:@"%lld",uid]];
     NSURL *url=[NSURL URLWithString:us]; if(!url) return NO;
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url];
-    NSDictionary *hdrs=BHCapturedHTTPHeaders();
-    for(NSString *k in hdrs) [req setValue:hdrs[k] forHTTPHeaderField:k];
+    NSDictionary *hdrs=[BHCapturedHTTPHeaders() copy]; // EXP171 snapshot: host mutates captured dict on other threads, enumeration throw was swallowed upstream
+    for(NSString *k in hdrs){ id hv=hdrs[k];
+        if([k isKindOfClass:[NSString class]]&&[hv isKindOfClass:[NSString class]])
+            [req setValue:hv forHTTPHeaderField:k]; }
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
     SWLog([NSString stringWithFormat:@"v165 photowall fetch uidHash=%04llx inflight=%ld headers=%lu tag=%@",
         (uid&0xffff),(long)gAlbumInflight,(unsigned long)hdrs.count,SWTag165]);
@@ -2851,7 +2875,7 @@ static void SW170InstallCellForRow(Class cls){
         method_setImplementation(m,(IMP)sw_cellForRow170);
     SWLog([NSString stringWithFormat:@"v170 hook cellForRow ok cls=%@ tag=%@",name,SWTag170]);
 }
-static void SW170CollapseBlank(UIView *seg,UIView *content){
+static void __attribute__((unused)) SW170CollapseBlank(UIView *seg,UIView *content){ // EXP171 superseded by SW171CollapseBlank, kept undeleted
     @try{
         CGRect r=[seg convertRect:seg.bounds toView:content];
         UIView *pill=nil;
@@ -2903,5 +2927,118 @@ static void SW170CleanSignature(UIView *cell,UIView *content){
 __attribute__((constructor)) static void SW170Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v170 base-retrigger+firstframe-height+blank-collapse tag=%@",SWTag170]);
+    });
+}
+
+
+// EXP171: log BHOverlay-3b0da50f (170). Evidence: base=1 at boot
+// (persisted), retrigger=0, photowall fetch=0, album fetch=0,
+// setUser x30, album model urls=0 x5, AB fetch/strip/height=1/1/1,
+// persist loaded n=16 pics=16 empty=0; only profile-visit sniff
+// (AlbumSniff161 key=album urls=3) filled a strip, then refresh.
+// Why 170 did not take: (1) retrigger only hangs off base
+// capture/derive; with base persisted capture never fires again, so
+// retrigger is dead code in every later session. (2) decorate fetch
+// failed silently: Req162 marked before dispatch, throws swallowed
+// by SWAlbumCell160 @try (captured-headers dict mutated by host
+// while enumerated is the prime suspect; Authorization header was
+// being re-captured the same second), uid never retried.
+// Fix: proactive visible-row scan on nearby willAppear + 1s tick
+// (throttled 2s, window-gated) that clears stale Req marks and
+// fetches; exception/skip/trigger logs; headers snapshot.
+// Pill: 170 collapsed only the highest ancestor (pillW 107-286
+// after segW 22-33 shrink = whole info row), inner pill and its
+// following segments kept frames = placeholder remained. Fix:
+// collapse every ancestor level + shift following siblings at
+// each level + shrink full-width background subviews.
+static NSString * const SWTag171 = @"076ALBUMCITY171";
+static NSMutableSet *g171PwCleared=nil;
+static void SW171ProactiveVisible(void){
+    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()||!gNearbyVC||!gNearbyVC.view.window) return;
+    static NSTimeInterval last171=0; NSTimeInterval now171=[[NSDate date] timeIntervalSince1970];
+    if(now171-last171<2.0) return; last171=now171;
+    @try{
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view]; int n=0,seen=0;
+        while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UITableView class]]){
+                for(NSIndexPath *ip in [(UITableView*)v indexPathsForVisibleRows]){
+                    UITableViewCell *c=[(UITableView*)v cellForRowAtIndexPath:ip];
+                    long long uid=[objc_getAssociatedObject(c,@"swUid163") longLongValue];
+                    if(!uid) continue; seen++;
+                    BOOL hasCache=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
+                    if([gAlbumEmpty containsObject:@(uid)]||[gAlbumPending containsObject:@(uid)]) continue;
+                    if([gAlbumQueueSet162 containsObject:[NSString stringWithFormat:@"%lld:1",uid]]) continue;
+                    if(hasCache&&(SW166PvDone(uid)||[gAlbumReq162 containsObject:@(uid)])) continue;
+                    if(!hasCache&&SW166PwDone(uid)&&SW166PvDone(uid)) continue; // both done: decide/negative owns it
+                    // stale marks from silent-fail era must not block retry
+                    [gAlbumReq162 removeObject:@(uid)];
+                    if(!hasCache&&SW166PwDone(uid)&&!SW166PvDone(uid)&&g165Base){
+                        if(!g171PwCleared) g171PwCleared=[NSMutableSet set];
+                        if(![g171PwCleared containsObject:@(uid)]){
+                            [g171PwCleared addObject:@(uid)];
+                            [g166PwDone removeObject:@(uid)]; } // pw marked pre-base once: allow real photowall
+                    }
+                    if(!gAlbumReq162) gAlbumReq162=[NSMutableSet set];
+                    [gAlbumReq162 addObject:@(uid)];
+                    @try{ SWFetchAlbum(uid); n++; }@catch(NSException *e){
+                        [gAlbumReq162 removeObject:@(uid)];
+                        SWLog([NSString stringWithFormat:@"v171 proactive exception %@ uidHash=%04llx tag=%@",
+                            e.name,(uid&0xffff),SWTag171]); }
+                }
+            }
+            [stack addObjectsFromArray:v.subviews]; }
+        static int ln171=0;
+        if(n||ln171<6){ ln171++; SWLog([NSString stringWithFormat:
+            @"v171 proactive visible fetch=%d seen=%d base=%d inflight=%ld queue=%lu tag=%@",
+            n,seen,g165Base?1:0,(long)gAlbumInflight,(unsigned long)gAlbumQueue162.count,SWTag171]); }
+    }@catch(NSException *e){
+        SWLog([NSString stringWithFormat:@"v171 proactive scan exception %@ tag=%@",e.name,SWTag171]); }
+}
+static void SW171CollapseBlank(UIView *seg,UIView *content){
+    @try{
+        CGRect r=[seg convertRect:seg.bounds toView:content];
+        CGFloat segW=r.size.width; if(segW<8||!seg.superview) return;
+        // shift following siblings inside the pill, once per seg/layout
+        NSNumber *shifted=objc_getAssociatedObject(seg,@"sw171Shifted");
+        if(!shifted||fabs([shifted doubleValue]-seg.superview.frame.size.width)>1){
+            objc_setAssociatedObject(seg,@"sw171Shifted",@(seg.superview.frame.size.width),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            for(UIView *sib in seg.superview.subviews){
+                if(sib==seg) continue; CGRect sf=sib.frame;
+                if(sf.origin.x>=CGRectGetMaxX(seg.frame)-2&&fabs(sf.origin.y-seg.frame.origin.y)<8){
+                    sf.origin.x-=segW; sib.frame=sf; } }
+        }
+        int levels=0; CGFloat lastW=0;
+        for(UIView *sup=seg.superview; sup&&sup!=content; sup=sup.superview){
+            CGRect sr=[sup convertRect:sup.bounds toView:content];
+            if(sr.size.height<12||sr.size.height>34||sr.origin.y<20||sr.origin.y>72) continue;
+            if(sup.frame.size.width-segW<40) continue;
+            NSMutableSet *doneSegs=objc_getAssociatedObject(sup,@"sw171CollapsedSegs");
+            if(!doneSegs){ doneSegs=[NSMutableSet set];
+                objc_setAssociatedObject(sup,@"sw171CollapsedSegs",doneSegs,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            NSValue *segPtr=[NSValue valueWithPointer:(const void*)seg];
+            NSNumber *doneW=objc_getAssociatedObject(sup,@"sw171CollapsedW");
+            if([doneSegs containsObject:segPtr]&&doneW&&
+               fabs([doneW doubleValue]-sup.frame.size.width)<1) continue; // already collapsed this layout
+            [doneSegs addObject:segPtr];
+            CGFloat oldMaxX=CGRectGetMaxX(sup.frame);
+            CGRect pf=sup.frame; pf.size.width-=segW; sup.frame=pf;
+            objc_setAssociatedObject(sup,@"sw171CollapsedW",@(pf.size.width),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            for(UIView *sub in sup.subviews){ // full-width background follows pill
+                if(sub==seg) continue; CGRect bf=sub.frame;
+                if(bf.origin.x<=2&&bf.size.width>=pf.size.width+segW-2){
+                    bf.size.width-=segW; sub.frame=bf; } }
+            if(sup.superview) for(UIView *sib in sup.superview.subviews){
+                if(sib==sup) continue; CGRect sf=sib.frame;
+                if(sf.origin.x>=oldMaxX-2&&fabs(sf.origin.y-pf.origin.y)<8){
+                    sf.origin.x-=segW; sib.frame=sf; } }
+            levels++; lastW=pf.size.width;
+        }
+        static int cn171=0; if(cn171++<8) SWLog([NSString stringWithFormat:
+            @"v171 blank collapse segW=%.0f levels=%d pillW=%.0f tag=%@",segW,levels,lastW,SWTag171]);
+    }@catch(NSException *e){} }
+__attribute__((constructor)) static void SW171Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v171 proactive-fetch+multilevel-collapse tag=%@",SWTag171]);
     });
 }
