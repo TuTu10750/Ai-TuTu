@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY181"
+#define SWTAG @"076ALBUMCITY182"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1448,7 +1448,16 @@ static void SWSniffData160(NSData *data,NSURL *url){
     for(NSUInteger i=0;i+1<parts.count;i++)
         if([parts[i] isEqualToString:@"users"]) urlUid=[parts[i+1] longLongValue];
     id json=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if(json) SWSniffWalk160(json,urlUid,0);
+    if(json){
+        static int cen=0; if(cen++<12){ @try{ if([json isKindOfClass:[NSDictionary class]]){
+            NSMutableArray *parts=[NSMutableArray array]; NSDictionary *dd=(NSDictionary*)json;
+            for(NSString *k in dd){ id v=dd[k]; NSString *ty=[v isKindOfClass:[NSArray class]]?[NSString stringWithFormat:@"arr%lu",(unsigned long)[(NSArray*)v count]]:([v isKindOfClass:[NSDictionary class]]?[NSString stringWithFormat:@"dict%lu",(unsigned long)[(NSDictionary*)v count]]:([v isKindOfClass:[NSString class]]?[NSString stringWithFormat:@"str%lu",(unsigned long)[(NSString*)v length]]:[v isKindOfClass:[NSNumber class]]?@"num":NSStringFromClass([v class])));
+                if([k rangeOfString:@"album" options:NSCaseInsensitiveSearch].location!=NSNotFound||[k rangeOfString:@"pic" options:NSCaseInsensitiveSearch].location!=NSNotFound||[k rangeOfString:@"feed" options:NSCaseInsensitiveSearch].location!=NSNotFound)
+                    [parts addObject:[NSString stringWithFormat:@"%@=%@",k,ty]]; }
+            if(parts.count){ NSString *pl=url.path?:@""; SWLog([NSString stringWithFormat:@"AlbumCensus62 path=%@ fields=%@ tag=076ALBUMCITY182",pl,[parts componentsJoinedByString:@","]]); }
+        } }@catch(NSException *e){} }
+        SWSniffWalk160(json,urlUid,0);
+    }
 }
 typedef void (^SWSniffCompletion160)(NSData*,NSURLResponse*,NSError*);
 static id (*gOrigDataTaskReq160)(id,SEL,id,id)=NULL;
@@ -2804,6 +2813,22 @@ static void SW165CaptureBase(NSURL *url){
         });
     }
 }
+static NSMutableDictionary *g181Hdrs=nil;
+static NSMutableURLRequest *SW182BuildPhotowall(long long uid){
+    if(!g165Base) return nil;
+    NSString *t=g165Base;
+    if([t rangeOfString:@"{uid}"].location==NSNotFound) return nil;
+    NSString *u=[t stringByReplacingOccurrencesOfString:@"{uid}" withString:[NSString stringWithFormat:@"%lld",uid]];
+    NSURL *url=[NSURL URLWithString:u]; if(!url) return nil;
+    NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:url];
+    if(g181Hdrs.count){
+        for(NSString *k in g181Hdrs){
+            if([k caseInsensitiveCompare:@"Host"]==NSOrderedSame||[k caseInsensitiveCompare:@"Content-Length"]==NSOrderedSame) continue;
+            @try{ [r setValue:g181Hdrs[k] forHTTPHeaderField:k]; }@catch(NSException *e){}
+        }
+    }
+    return r;
+}
 static BOOL SW165PhotowallFetch(long long uid){
     if(!g165Base) g165Base=[[NSUserDefaults standardUserDefaults] stringForKey:@"BH165PhotowallBase"];
     if(!g165Base) return NO; // not captured yet: fallback privacy fetch
@@ -2823,7 +2848,9 @@ static BOOL SW165PhotowallFetch(long long uid){
     // headers (14/20/2 varying, incl. foreign Host/sign) -> 42/42 err http=0.
     NSMutableURLRequest *req=SW180CloneReq(uid);
     NSDictionary *hdrs=req.allHTTPHeaderFields?:@{}; // EXP180 template headers only
-    if(!req){ // no host template yet: wait for capture, never guess/negative
+    if(!req){ req=SW182BuildPhotowall(uid); // EXP182: no template -> build from captured base+Authorization
+        if(req){ static int bn182=0; if(bn182++<8) SWLog([NSString stringWithFormat:@"v182 photowall active(no template) uidHash=%04llx hdrs=%lu tag=076ALBUMCITY182",(uid&0xffff),(unsigned long)(req.allHTTPHeaderFields.count)]); } }
+    if(!req){ // no base/headers yet: wait, never guess/negative
         static int wn180=0; if(wn180++<8) SWLog180(@"photowall wait-template (no fetch, no negative)");
         [gAlbumReq162 removeObject:@(uid)]; return YES; }
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
@@ -3032,7 +3059,10 @@ __attribute__((constructor)) static void SW168Init(void){
 static NSString * const SWTag169 = @"076ALBUMCITY169";
 static id (*gOrigDataTaskReq169)(id,SEL,id)=NULL;
 static id sw_dataTaskReq169(id self,SEL _cmd,id req){
-    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); SW180CaptureReq((NSURLRequest*)req); }@catch(NSException *e){} // EXP180 template
+    @try{ SW165CaptureBase([(NSURLRequest*)req URL]); SW180CaptureReq((NSURLRequest*)req);
+        NSDictionary *hh=[(NSURLRequest*)req allHTTPHeaderFields];
+        if(hh.count){ if(!g181Hdrs) g181Hdrs=[NSMutableDictionary dictionary]; [g181Hdrs addEntriesFromDictionary:hh]; } // EXP182 header capture(any host req)
+    }@catch(NSException *e){} // EXP180 template
     return gOrigDataTaskReq169(self,_cmd,req);
 }
 static id (*gOrigDataTaskURL169)(id,SEL,id)=NULL;
@@ -3040,10 +3070,56 @@ static id sw_dataTaskURL169(id self,SEL _cmd,id url){
     @try{ SW165CaptureBase((NSURL*)url); }@catch(NSException *e){}
     return gOrigDataTaskURL169(self,_cmd,url);
 }
+// ===== EXP182: delegate 层 body 嗅探（宿主回包走 delegate 版，completion 钩子拿不到 body）=====
+static NSMutableDictionary *g182DidRecvOrig=nil;
+static NSMutableDictionary *g182CompleteOrig=nil;
+static NSMutableData *SW182Buf(NSURLSessionTask *t){
+    id b=objc_getAssociatedObject(t,@"sw182buf");
+    if(!b){ b=[NSMutableData data]; objc_setAssociatedObject(t,@"sw182buf",b,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    return b;
+}
+static void sw182_didRecv(id self,SEL _cmd,NSURLSession *sess,NSURLSessionDataTask *task,NSData *data){
+    @try{ if(task&&data.length) [SW182Buf(task) appendData:data]; }@catch(NSException *e){}
+    NSValue *v=g182DidRecvOrig[[NSString stringWithFormat:@"%@|d",NSStringFromClass([self class])]];
+    void (*o)(id,SEL,id,id,id)=v?(void(*)(id,SEL,id,id,id))[v pointerValue]:NULL;
+    if(o) o(self,_cmd,sess,task,data);
+}
+static void sw182_complete(id self,SEL _cmd,NSURLSession *sess,NSURLSessionTask *task,NSError *err){
+    @try{ id b=objc_getAssociatedObject(task,@"sw182buf"); if([b length]){ NSURL *u=task.originalRequest.URL; SWSniffData160(b,u); }
+        objc_setAssociatedObject(task,@"sw182buf",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }@catch(NSException *e){}
+    NSValue *v=g182CompleteOrig[[NSString stringWithFormat:@"%@|c",NSStringFromClass([self class])]];
+    void (*o)(id,SEL,id,id,id)=v?(void(*)(id,SEL,id,id,id))[v pointerValue]:NULL;
+    if(o) o(self,_cmd,sess,task,err);
+}
+static BOOL SW182ClassHasOwn(Class c,NSString *sel){
+    Method m=class_getInstanceMethod(c,NSSelectorFromString(sel)); if(!m) return NO;
+    unsigned int n=0; Method *ms=class_copyMethodList(c,&n); BOOL own=NO;
+    for(unsigned int i=0;i<n;i++) if(method_getName(ms[i])==NSSelectorFromString(sel)){ own=YES; break; }
+    if(ms) free(ms); return own;
+}
+static void SW182InstallDelegateSniff(void){
+    g182DidRecvOrig=[NSMutableDictionary dictionary]; g182CompleteOrig=[NSMutableDictionary dictionary];
+    int cnt=objc_getClassList(NULL,0); if(cnt<=0) return; Class *cls=(Class*)malloc(sizeof(Class)*cnt);
+    cnt=objc_getClassList(cls,cnt); int hookedD=0,hookedC=0;
+    for(int i=0;i<cnt;i++){ Class c=cls[i];
+        NSString *dn=NSStringFromClass(c);
+        if(SW182ClassHasOwn(c,@"URLSession:dataTask:didReceiveData:")){
+            Method m=class_getInstanceMethod(c,NSSelectorFromString(@"URLSession:dataTask:didReceiveData:"));
+            IMP o=method_setImplementation(m,(IMP)sw182_didRecv); g182DidRecvOrig[[dn stringByAppendingString:@"|d"]]=[NSValue valueWithPointer:(void*)o]; hookedD++;
+        }
+        if(SW182ClassHasOwn(c,@"URLSession:task:didCompleteWithError:")){
+            Method m=class_getInstanceMethod(c,NSSelectorFromString(@"URLSession:task:didCompleteWithError:"));
+            IMP o=method_setImplementation(m,(IMP)sw182_complete); g182CompleteOrig[[dn stringByAppendingString:@"|c"]]=[NSValue valueWithPointer:(void*)o]; hookedC++;
+        }
+    }
+    free(cls);
+    SWLog([NSString stringWithFormat:@"v182 delegate-sniff hooked didRecv=%d didComplete=%d tag=076ALBUMCITY182",hookedD,hookedC]);
+}
 __attribute__((constructor)) static void SW169Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWHook([NSURLSession class],@"dataTaskWithRequest:",(IMP)sw_dataTaskReq169,(IMP*)&gOrigDataTaskReq169,@"urlsession.dataTaskReq169");
         SWHook([NSURLSession class],@"dataTaskWithURL:",(IMP)sw_dataTaskURL169,(IMP*)&gOrigDataTaskURL169,@"urlsession.dataTaskURL169");
+        SW182InstallDelegateSniff();
         if(!g165Base) g165Base=[[NSUserDefaults standardUserDefaults] stringForKey:@"BH165PhotowallBase"];
         SWLog([NSString stringWithFormat:@"v169 base-capture-delegate+pill-container+cache-height base=%d tag=%@",
             g165Base?1:0,SWTag169]);
