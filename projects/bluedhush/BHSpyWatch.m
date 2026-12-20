@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY190"
+#define SWTAG @"076ALBUMCITY191"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1517,9 +1517,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            BOOL hasPics187=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
-            BOOL reclaimed190=uid&&g190Reclaimed&&[g190Reclaimed containsObject:uid];
-            if(uid&&hasPics187&&!reclaimed190){ // EXP190: 只认缓存真有图, 且超时无条即回收(治空白)
+            if(0){ // EXP191: 行高一律不干预(原高), 彻底消除误预留空白/空白行
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
                 else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
@@ -1650,7 +1648,7 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         });
         return;
     }
-    if(BHSwitchEnabled(@"BHSwitch_186_inline_attr")){ // EXP189: 把宿主同行小标签(身材/角色/数字)并入信息行文本并隐藏它们
+    if(0){ // EXP191: 停用内联合并(曾隐藏宿主小标签导致空白/串位), 保留宿主原生标签
         if(oldChip162) [oldChip162 removeFromSuperview];
         NSString *orig189=objc_getAssociatedObject(best,@"sw189orig");
         if(!orig189){ orig189=best.text?:@""; objc_setAssociatedObject(best,@"sw189orig",orig189,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -1910,6 +1908,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
         }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
         if(urls.count){
             SW180RecordSig(cell,uid); CGFloat stripH=48, y=SW180StripY(cell,uid); // EXP180 below signature (or tag row if none), orig ref spacing
+            if(cell.bounds.size.height-y<stripH+4){ static int sk=0; if(sk++<6) SWLog([NSString stringWithFormat:@"v191 skip-strip no-room cellH=%.0f y=%.0f tag=076ALBUMCITY191",cell.bounds.size.height,y]); return; }
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
             if(cell.bounds.size.height<164&&uid) SWRefreshUid162(uid); // EXP169 cached pics: height never recalculated (row map recorded after height query) -> deferred refresh
             if(cell.bounds.size.height>=140){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
