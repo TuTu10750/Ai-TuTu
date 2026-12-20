@@ -21,6 +21,41 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPZoomX", store: LCUtils.appGroupUserDefault) var pipZoomX: Double = 1.0
     @AppStorage("LCPiPZoomY", store: LCUtils.appGroupUserDefault) var pipZoomY: Double = 1.0
     @AppStorage("LCPiPZoomAuto", store: LCUtils.appGroupUserDefault) var pipZoomAuto = true
+    @AppStorage("LCPiPWindowW", store: LCUtils.appGroupUserDefault) var pipWindowW: Double = 0.86
+    @AppStorage("LCPiPWindowH", store: LCUtils.appGroupUserDefault) var pipWindowH: Double = 1.0
+
+    // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
+    private func pipTierAspect(_ tier: Int) -> Double {
+        switch tier {
+        case 0: return 0.46
+        case 2: return 0.65
+        case 3: return 3.0 / 4.0
+        case 4: return 5.0 / 6.0
+        case 5: return 1.0
+        case 6: return 4.0 / 5.0
+        case 7: return 6.0 / 7.0
+        case 8: return 2.0 / 3.0
+        case 9: return 7.0 / 6.0
+        case 10: return 6.0 / 5.0
+        case 11: return 5.0 / 4.0
+        case 12: return 4.0 / 3.0
+        case 13: return 3.0 / 2.0
+        case 14: return 16.0 / 9.0
+        default: return 0.55
+        }
+    }
+    // 当前宽/高比约分显示（如 6:7），分母上限 20 取最接近的整数比。
+    private var pipWindowRatioText: String {
+        let ratio = pipWindowW / max(pipWindowH, 0.01)
+        var best = (1, 1)
+        var bestErr = Double.greatestFiniteMagnitude
+        for den in 1...20 {
+            let num = max(1, Int((ratio * Double(den)).rounded()))
+            let err = abs(Double(num) / Double(den) - ratio)
+            if err < bestErr { bestErr = err; best = (num, den) }
+        }
+        return "\(best.0):\(best.1)"
+    }
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -90,6 +125,35 @@ struct LCMultitaskSettingView: View {
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
+                    .onChange(of: pipAspectTier) { newTier in
+                        // 选档位同步窗口宽/高滑杆；之后手动拖滑杆以滑杆为准。
+                        pipWindowW = min(max(pipTierAspect(newTier), 0.40), 1.80)
+                        pipWindowH = 1.0
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("画中画窗口宽（调窗口比例）")
+                            Spacer()
+                            Text(String(format: "%.2f", min(max(pipWindowW, 0.40), 1.80)))
+                                .foregroundColor(.secondary).font(.caption)
+                        }
+                        Slider(value: Binding(
+                            get: { min(max(pipWindowW, 0.40), 1.80) },
+                            set: { pipWindowW = min(max($0, 0.40), 1.80) }
+                        ), in: 0.40...1.80, step: 0.01)
+                        HStack {
+                            Text("画中画窗口高（调窗口比例）")
+                            Spacer()
+                            Text(String(format: "%.2f", min(max(pipWindowH, 0.40), 1.80)))
+                                .foregroundColor(.secondary).font(.caption)
+                        }
+                        Slider(value: Binding(
+                            get: { min(max(pipWindowH, 0.40), 1.80) },
+                            set: { pipWindowH = min(max($0, 0.40), 1.80) }
+                        ), in: 0.40...1.80, step: 0.01)
+                        Text("当前窗口比例约 \(pipWindowRatioText)。宽/高滑杆改的是系统窗口形状，画中画开着时拖动实时改报比例，试窗口跟不跟变；高度不够就把高拉大或宽拉小。下面的横向/纵向拉伸改的是窗口里面的内容，别混。")
+                            .font(.footnote).foregroundColor(.gray)
+                    }
                     Toggle(isOn: $pipZoomAuto) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画摇杆自动铺满")
@@ -101,26 +165,26 @@ struct LCMultitaskSettingView: View {
                         HStack {
                             Text("画中画摇杆横向拉伸")
                             Spacer()
-                            Text(pipZoomAuto ? "自动铺满" : String(format: "×%.2f", min(max(pipZoomX, 1.0), 1.8)))
+                            Text(pipZoomAuto ? "自动铺满" : String(format: "×%.2f", min(max(pipZoomX, 1.0), 2.5)))
                                 .foregroundColor(.secondary).font(.caption)
                         }
                         Slider(value: Binding(
-                            get: { min(max(pipZoomX, 1.0), 1.8) },
-                            set: { pipZoomX = min(max($0, 1.0), 1.8) }
-                        ), in: 1.0...1.8, step: 0.05)
+                            get: { min(max(pipZoomX, 1.0), 2.5) },
+                            set: { pipZoomX = min(max($0, 1.0), 2.5) }
+                        ), in: 1.0...2.5, step: 0.05)
                         .disabled(pipZoomAuto)
                         HStack {
                             Text("画中画摇杆纵向拉伸")
                             Spacer()
-                            Text(pipZoomAuto ? "×1.00" : String(format: "×%.2f", min(max(pipZoomY, 1.0), 1.4)))
+                            Text(pipZoomAuto ? "×1.00" : String(format: "×%.2f", min(max(pipZoomY, 1.0), 2.0)))
                                 .foregroundColor(.secondary).font(.caption)
                         }
                         Slider(value: Binding(
-                            get: { min(max(pipZoomY, 1.0), 1.4) },
-                            set: { pipZoomY = min(max($0, 1.0), 1.4) }
-                        ), in: 1.0...1.4, step: 0.05)
+                            get: { min(max(pipZoomY, 1.0), 2.0) },
+                            set: { pipZoomY = min(max($0, 1.0), 2.0) }
+                        ), in: 1.0...2.0, step: 0.05)
                         .disabled(pipZoomAuto)
-                        Text("关掉自动后宽高分开调：横向 ×1.00–×1.80、纵向 ×1.00–×1.40，×1.00 完整不裁；只在画中画时生效，不会把内容缩到比完整显示更小。")
+                        Text("关掉自动后内容宽高分开拉伸：横向 ×1.00–×2.50、纵向 ×1.00–×2.00，×1.00 完整不裁；只在画中画时生效，不会把内容缩到比完整显示更小。这是拉内容，不是改窗口比例。")
                             .font(.footnote).foregroundColor(.gray)
                     }
                     Toggle(isOn: $autoEndPiP) {
@@ -195,14 +259,21 @@ struct LCMultitaskSettingView: View {
             if defaults.object(forKey: "LCPiPZoomX") == nil { pipZoomX = pipZoom }
             if defaults.object(forKey: "LCPiPZoomY") == nil { pipZoomY = pipZoom }
             if pipZoomX < 1.0 { pipZoomX = 1.0 }
-            if pipZoomX > 1.8 { pipZoomX = 1.8 }
+            if pipZoomX > 2.5 { pipZoomX = 2.5 }
             if pipZoomY < 1.0 { pipZoomY = 1.0 }
-            if pipZoomY > 1.4 { pipZoomY = 1.4 }
+            if pipZoomY > 2.0 { pipZoomY = 2.0 }
             if defaults.object(forKey: "LCPiPTier67Migrated") == nil {
                 pipAspectTier = 7
                 defaults.set(true, forKey: "LCPiPTier67Migrated")
                 defaults.set(true, forKey: "LCPiPTier56Migrated")
             }
+            // 窗口宽/高滑杆：无存值时按当前档位初始化，之后以滑杆存值为准。
+            if defaults.object(forKey: "LCPiPWindowW") == nil {
+                pipWindowW = min(max(pipTierAspect(pipAspectTier), 0.40), 1.80)
+            }
+            if defaults.object(forKey: "LCPiPWindowH") == nil { pipWindowH = 1.0 }
+            pipWindowW = min(max(pipWindowW, 0.40), 1.80)
+            pipWindowH = min(max(pipWindowH, 0.40), 1.80)
         }
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)

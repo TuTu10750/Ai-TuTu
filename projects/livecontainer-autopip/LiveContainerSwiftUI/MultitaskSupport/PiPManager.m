@@ -79,10 +79,31 @@ static CGFloat LCPiPAspectTierValue(NSInteger tier) {
         case 13: return 3.0/2.0; case 14: return 16.0/9.0; default: return 0.55;
     }
 }
+// 窗口宽/高滑杆实时调比例（2026-12-20 21:06 爸爸：宽度合适但窗口高度不够）：
+// LCPiPWindowW/LCPiPWindowH 各 0.40-1.80，preferred 按宽/高比报、长边 1099。
+// 与内容拉伸摇杆（LCPiPZoomX/Y）是两回事：这个改系统窗口形状，那个改内容缩放。
+// 档位 Picker 选中时同步宽高值；滑杆手动调后以滑杆为准（存值即事实源）。
+// 无存值时按当前档位比例初始化（宽=比例、高=1.00，宽版宽>1）。
+static double LCPiPWindowAxisSetting(NSString *key, double fallback) {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    double value = [defaults objectForKey:key] ? [defaults doubleForKey:key] : fallback;
+    if (!(value >= 0.40)) value = 0.40;
+    return MIN(value, 1.80);
+}
+static double LCPiPWindowWSetting(void) {
+    return LCPiPWindowAxisSetting(@"LCPiPWindowW", LCPiPAspectTierValue(LCPiPAspectTier()));
+}
+static double LCPiPWindowHSetting(void) {
+    return LCPiPWindowAxisSetting(@"LCPiPWindowH", 1.0);
+}
+static CGFloat LCPiPWindowAspect(void) {
+    double h = LCPiPWindowHSetting();
+    return (CGFloat)(LCPiPWindowWSetting() / (h > 0.01 ? h : 1.0));
+}
 // 摇杆宽高分开调整（内容缩放，只在 PiP 期间生效，容器内不受影响）：
 // 自动铺满开关 LCPiPZoomAuto（默认开）：开时横向自动拉到铺满窗口宽、纵向 x1
-// （非等比横向拉伸消两侧黑框，不裁切）；关时横向 LCPiPZoomX x1.00-x1.80、
-// 纵向 LCPiPZoomY x1.00-x1.40 两滑杆独立调。任何位置都不许把内容缩到比
+// （非等比横向拉伸消两侧黑框，不裁切）；关时横向 LCPiPZoomX x1.00-x2.50、
+// 纵向 LCPiPZoomY x1.00-x2.00 两滑杆独立调（2026-12-20 爸爸：拉伸数据加大）。任何位置都不许把内容缩到比
 // 完整 fit 更小。旧单滑杆 LCPiPZoom 存值迁移到横纵同值（钳 x1.00-x1.40，
 // 旧 zoom<1 含 0/0.05/0.30 按 x1.00 且自动开关未存过时按自动，防全黑小条）。
 static BOOL LCPiPZoomAutoEnabled(void) {
@@ -102,8 +123,8 @@ static double LCPiPZoomAxisSetting(NSString *key, double maxZoom) {
     if (!(zoom >= 1.0)) return 1.0;
     return MIN(zoom, maxZoom);
 }
-static double LCPiPZoomXSetting(void) { return LCPiPZoomAxisSetting(@"LCPiPZoomX", 1.8); }
-static double LCPiPZoomYSetting(void) { return LCPiPZoomAxisSetting(@"LCPiPZoomY", 1.4); }
+static double LCPiPZoomXSetting(void) { return LCPiPZoomAxisSetting(@"LCPiPZoomX", 2.5); }
+static double LCPiPZoomYSetting(void) { return LCPiPZoomAxisSetting(@"LCPiPZoomY", 2.0); }
 
 static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
     CGSize base = contentSize;
@@ -115,7 +136,7 @@ static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
     // 甜点档：长边缩放到 1099。竖屏按比例档位放宽申请比例（窗口面积变大），
     // 横屏保持跟随方向原比例（1099x506）。
     if (base.height > base.width) {
-        CGFloat aspect = LCPiPAspectTierValue(LCPiPAspectTier());
+        CGFloat aspect = LCPiPWindowAspect();
         // 宽版档位比例>1：长边仍锁 1099，宽=1099、高=1099/比例；高版宽=1099*比例。
         if (aspect >= 1.0) return CGSizeMake(1099.0, 1099.0 / aspect);
         return CGSizeMake(1099.0 * aspect, 1099.0);
@@ -453,9 +474,14 @@ static PiPManager* sharedInstance = nil;
     BOOL changed = self.autoReportedAspect < 0.01 ||
         fabs(aspect - self.autoReportedAspect) / self.autoReportedAspect > 0.08;
     self.autoContentRect = rect;
-    if (!force && !changed) { [self applyAutoContainerScale]; return; }
-    self.autoReportedAspect = aspect;
     CGSize want = LCPiPPreferredSize(rect.size, LCLargeWindowEnabled());
+    // 实时调比例：tick 轮询宽/高滑杆存值，want 变了就动态改报，
+    // 试系统窗口跟不跟变（设置页与 PiP 同时可见时拖滑杆）。
+    CGSize currentPreferred = self.pipVideoCallViewController.preferredContentSize;
+    BOOL wantChanged = fabs(currentPreferred.width - want.width) > 2.0 ||
+                       fabs(currentPreferred.height - want.height) > 2.0;
+    if (!force && !changed && !wantChanged) { [self applyAutoContainerScale]; return; }
+    self.autoReportedAspect = aspect;
     // A/B 第一步（2026-12-20）：preferred 同值只设一次。旧版开窗前只设 1 次
     // 得 192x418，现版 arm+refresh(arm)+refresh(start) 同值设 3 次得 167x363。
     // 方向/比例真变化时 want 不同，仍动态改报（跟随方向保留）。
@@ -469,9 +495,9 @@ static PiPManager* sharedInstance = nil;
         self.autoPreferredSetCount++;
     }
     [self applyAutoContainerScale];
-    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d tier=%ld zoomX=%.2f zoomY=%.2f auto=%d want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
+    LCPiPLog(@"orientation(%@): %@ rect=%.0fx%.0f aspect=%.3f large=%d tier=%ld wh=%.2fx%.2f ratio=%.3f zoomX=%.2f zoomY=%.2f auto=%d want=%.0fx%.0f got=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld",
              reason, LCPiPOrientationName(rect.size), rect.size.width, rect.size.height, aspect,
-             LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPZoomXSetting(), LCPiPZoomYSetting(), LCPiPZoomAutoEnabled(), want.width, want.height,
+             LCLargeWindowEnabled(), (long)LCPiPAspectTier(), LCPiPWindowWSetting(), LCPiPWindowHSetting(), (double)LCPiPWindowAspect(), LCPiPZoomXSetting(), LCPiPZoomYSetting(), LCPiPZoomAutoEnabled(), want.width, want.height,
              self.pipVideoCallViewController.view.bounds.size.width,
              self.pipVideoCallViewController.view.bounds.size.height,
              (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount);
