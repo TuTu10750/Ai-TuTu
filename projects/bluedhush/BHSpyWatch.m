@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY186"
+#define SWTAG @"076ALBUMCITY187"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1507,8 +1507,8 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            BOOL hasStrip186=uid&&g186StripOk&&[g186StripOk containsObject:uid]; // EXP186 只认真上条
-            if(uid&&hasStrip186){
+            BOOL hasPics187=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0); // EXP187: 有图即预留(修复186 strip-ok 自锁致不出图/不预留)
+            if(uid&&hasPics187){
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
                 else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
@@ -1610,7 +1610,7 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
     for(UILabel *l in labels){
         NSString *base=[[l.text componentsSeparatedByString:@" / "] firstObject];
         if(!base||![body containsObject:base]) continue;
-        if(![l.text isEqualToString:base]) l.text=base;
+        if(!BHSwitchEnabled(@"BHSwitch_186_inline_attr") && ![l.text isEqualToString:base]) l.text=base; // EXP187: inline 模式绝不截断(截断吞掉身材/属性段)
         UIView *pill=l.superview?:l;
         CGRect pr=[pill convertRect:pill.bounds toView:content];
         // sanity: tag pill sits right of avatar on tag row; log had chipX=104 (nickname row) = bad anchor
@@ -1639,14 +1639,10 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         });
         return;
     }
-    if(BHSwitchEnabled(@"BHSwitch_186_inline_attr")){ // EXP186 抄原版: 属性并入信息行文本 /其他
-        __weak UILabel *wl=best; UILabel *lb=best;
-        NSString *orig=objc_getAssociatedObject(lb,@"sw186orig");
-        if(!orig){ orig=lb.text?:@""; objc_setAssociatedObject(lb,@"sw186orig",orig,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-        if(![lb.text containsString:attr]){ lb.text=[NSString stringWithFormat:@"%@/%@",orig,attr];
-            static int in186=0; if(in186++<10) SWLog([NSString stringWithFormat:@"v186 inline-attr %@ tag=076ALBUMCITY186",attr]); }
+    if(BHSwitchEnabled(@"BHSwitch_186_inline_attr")){ // EXP187: 保留宿主原生信息行(含身材/属性/数字)，不加 chip、不截断
         if(oldChip162) [oldChip162 removeFromSuperview];
-        (void)wl; return;
+        static int in187=0; if(in187++<8) SWLog([NSString stringWithFormat:@"v187 inline-keep host-text=%@ tag=076ALBUMCITY187",best.text?:@""]);
+        return;
     }
     CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
     CGRect chipFrame162;
