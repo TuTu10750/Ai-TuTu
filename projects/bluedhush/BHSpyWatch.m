@@ -331,7 +331,7 @@ static void SWLoadImageQ(UIImageView *iv,NSString *url,NSInteger maxPx){
     __weak UIImageView *wiv=iv;
     void (^setter)(UIImage*)=^(UIImage *im){ if(!im) return; dispatch_async(dispatch_get_main_queue(),^{
         NSString *cur=objc_getAssociatedObject(wiv,@"swURL");
-        if(wiv&&(!cur||[cur isEqualToString:url])) wiv.image=im; }); }; // EXP173 reuse guard; EXP174 no swURL (avatar) still sets
+        if(wiv&&(!cur||[cur isEqualToString:url]||[SWOrigURL173(cur) isEqualToString:SWOrigURL173(url)])) wiv.image=im; }); }; // EXP177 thumb+orig same photo // EXP173 reuse guard; EXP174 no swURL (avatar) still sets
     @synchronized(SW174Lock()){
         if(!g174ImgQ){ g174ImgQ=[NSMutableArray array]; g174ImgWait=[NSMutableDictionary dictionary]; }
         NSMutableArray *waiters=g174ImgWait[ck];
@@ -358,13 +358,13 @@ static void SWLoadImageQ(UIImageView *iv,NSString *url,NSInteger maxPx){
 static void SW174ImgPump(void){
     NSMutableArray *jobs175=[NSMutableArray array]; // EXP175 run jobs outside lock
     @synchronized(SW174Lock()){
-        while(g174ImgActive<2 /*EXP176 img gate2, was 4*/&&g174ImgQ.count){ [jobs175 addObject:g174ImgQ.firstObject]; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; }
+        while(g174ImgActive<4 /*EXP177 img gate4 restored, 176 gate2 starved*/&&g174ImgQ.count){ [jobs175 addObject:g174ImgQ.firstObject]; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; }
     }
     for(void (^job)(void) in jobs175) job();
 }
 
 static void SWLoadImage(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,url,168); }
-static void SWLoadStrip173(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,SWOrigURL173(url),224); } // EXP176 strip decode224 (was EXP173 336)
+static void SWLoadStrip173(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,url,224); SWLoadImageQ(iv,SWOrigURL173(url),224); } // EXP177 thumb-first (orig pics !Head form) + orig upgrade; 176 orig-only grey placeholders
 // ---------- open profile (route probe) ----------
 static void __attribute__((unused)) SWOpenProfile(NSString *uid,NSString *name){
     SWLog([NSString stringWithFormat:@"open profile uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]);
@@ -1231,7 +1231,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return; // EXP166 cache hit still merges privacy source
-    if(gAlbumInflight>=2 /*EXP176 inflight2, was EXP174 4*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
+    if(gAlbumInflight>=4 /*EXP177 inflight4 restored*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -1641,7 +1641,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
     UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
     if(uid) SWAttachLongPressZone(content,uidStr,SWNameOf(user),SWAvatarOf(user),
                                   CGRectMake(0,0,96,MAX(80,cell.bounds.size.height)),@"cell");
-    if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
+    if(avatar){ avatar.layer.cornerRadius=avatar.bounds.size.width/2; avatar.clipsToBounds=YES; } // EXP177 avatar round restore, original ref
+        if(avatar&&uid) SWAttachLongPress(avatar,uidStr,SWNameOf(user),SWAvatarOf(user));
     // EXP130 reuse cleanup first: chip/strip live in contentView, dynamic pill restored
     for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801||v.tag==12901) [v removeFromSuperview];
     for(UIView *v in [content.subviews copy])
@@ -1683,14 +1684,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
         NSString *stripKey162=urls.count?[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject]:nil;
         if(urls.count&&oldStrip162&&[objc_getAssociatedObject(oldStrip162,@"swStripKey162") isEqualToString:stripKey162]
            &&cell.bounds.size.height>=164){ // EXP170 no thin clipped strip on 80pt row
-            oldStrip162.frame=CGRectMake(76,116,cell.bounds.size.width-84,48); // EXP165 anchored below signature (info bottom102.7)
+            oldStrip162.frame=CGRectMake(87,116,cell.bounds.size.width-95,48); // EXP177 align info x87 FLEX evidence // EXP165 anchored below signature (info bottom102.7)
         }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
         if(urls.count){
             CGFloat stripH=48, y=116; // EXP173 below signature no overlap // EXP165 below signature, not cell bottom-60 (overlapped at +64)
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
             if(cell.bounds.size.height<164&&uid) SWRefreshUid162(uid); // EXP169 cached pics: height never recalculated (row map recorded after height query) -> deferred refresh
             if(cell.bounds.size.height>=164){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
-                UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,y,cell.bounds.size.width-84,stripH)];
+                UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,y,cell.bounds.size.width-95,stripH)];
                 strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
                 CGFloat x=0;
                 for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
@@ -2433,7 +2434,7 @@ static void SWAlbumEnqueue162(long long uid,int page){
 static BOOL g172Draining=NO;
 static void SWAlbumDrain162(void){
     if(g172Draining) return; g172Draining=YES; int pops172=0; // EXP172 drain reentry/pop cap: fetch->enqueue->drain recursion + watchdog hang guard
-    while(gAlbumQueue162.count&&gAlbumInflight<2 /*EXP176 inflight2*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
+    while(gAlbumQueue162.count&&gAlbumInflight<4 /*EXP177 inflight4*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
         NSArray *it=gAlbumQueue162.firstObject;
         [gAlbumQueue162 removeObjectAtIndex:0];
         [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
@@ -2676,7 +2677,7 @@ static BOOL SW165PhotowallFetch(long long uid){
         static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
             (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
-    if(!SW164BudgetPeek()||gAlbumInflight>=2 /*EXP176 inflight2*/){ SWAlbumEnqueue162(uid,1);
+    if(!SW164BudgetPeek()||gAlbumInflight>=4 /*EXP177 inflight4*/){ SWAlbumEnqueue162(uid,1);
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
@@ -3199,5 +3200,16 @@ static NSString * const SWTag176 = @"076ALBUMCITY176";
 __attribute__((constructor)) static void SW176Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v176 budget60 inflight2 imggate2 refresh0.5-validated strip224 logs sampled tag=%@",SWTag176]);
+    });
+}
+// EXP177 evidence: 176 log photowall inflight2 queue starved, screenshot
+// grey strip placeholders (orig-only loads behind gate2); original pics
+// data stored !Head thumb form; FLEX info view x=87; original ref round
+// avatars + strip aligned under nickname. Fixes: thumb-first+orig
+// upgrade, img gate4, album inflight4, strip x87, avatar round restore.
+static NSString * const SWTag177 = @"076ALBUMCITY177";
+__attribute__((constructor)) static void SW177Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v177 thumb-first orig-upgrade imggate4 inflight4 strip-x87 avatar-round tag=%@",SWTag177]);
     });
 }
