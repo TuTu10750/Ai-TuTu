@@ -52,24 +52,32 @@ static BOOL LCLargeWindowEnabled(void) {
 }
 
 // 比例档位（2026-12-20 爸爸：窗口能不能再大一点）：系统只认比例不认绝对值，
-// 放宽竖屏申请比例窗口面积才变大。档位 0原比例0.46/1稍宽0.55/2宽0.65/3=3:4 0.75/4=5:6 0.833(默认)/5=1:1方窗1.0。
-// 3:4 档真机 got=272x363；爸爸宽高分开调整横向x1.55铺满无黑框后问窗口再大一点，
-// 加 5:6 与 1:1 两档，默认改 5:6 一次性迁移（迁移后用户再改档位不再覆盖，可切回3:4等）。
+// 放宽竖屏申请比例窗口面积才变大。档位扩全：高版 0原比例0.46/8=2:3/3=3:4/6=4:5/
+// 4=5:6/7=6:7(默认)/5=1:1方窗，宽版 9=7:6/10=6:5/11=5:4/12=4:3/13=3:2/14=16:9，
+// 旧 1稍宽0.55/2宽0.65 保留兼容。3:4 真机 got=272x363，5:6 窗口确实大了点，
+// 爸爸要再长一点试 6:7 并扩全宽高两版，默认改 6:7 一次性迁移（迁移后不再覆盖）。
 // 横屏客窗仍跟随方向原比例，不强迫转向。黑框靠 PiP 自动缩放铺满（摇杆）解决。
 static NSInteger LCPiPAspectTier(void) {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
-    if (![defaults objectForKey:@"LCPiPTier56Migrated"]) {
-        [defaults setInteger:4 forKey:@"LCPiPAspectTier"];
+    if (![defaults objectForKey:@"LCPiPTier67Migrated"]) {
+        [defaults setInteger:7 forKey:@"LCPiPAspectTier"];
+        [defaults setBool:YES forKey:@"LCPiPTier67Migrated"];
         [defaults setBool:YES forKey:@"LCPiPTier56Migrated"];
-        return 4;
+        return 7;
     }
     id stored = [defaults objectForKey:@"LCPiPAspectTier"];
-    if (!stored) return 4;
+    if (!stored) return 7;
     NSInteger tier = [defaults integerForKey:@"LCPiPAspectTier"];
-    return (tier >= 0 && tier <= 5) ? tier : 4;
+    return (tier >= 0 && tier <= 14) ? tier : 7;
 }
 static CGFloat LCPiPAspectTierValue(NSInteger tier) {
-    switch (tier) { case 0: return 0.46; case 2: return 0.65; case 3: return 0.75; case 4: return 5.0/6.0; case 5: return 1.0; default: return 0.55; }
+    switch (tier) {
+        case 0: return 0.46; case 2: return 0.65; case 3: return 3.0/4.0;
+        case 4: return 5.0/6.0; case 5: return 1.0; case 6: return 4.0/5.0;
+        case 7: return 6.0/7.0; case 8: return 2.0/3.0; case 9: return 7.0/6.0;
+        case 10: return 6.0/5.0; case 11: return 5.0/4.0; case 12: return 4.0/3.0;
+        case 13: return 3.0/2.0; case 14: return 16.0/9.0; default: return 0.55;
+    }
 }
 // 摇杆宽高分开调整（内容缩放，只在 PiP 期间生效，容器内不受影响）：
 // 自动铺满开关 LCPiPZoomAuto（默认开）：开时横向自动拉到铺满窗口宽、纵向 x1
@@ -107,7 +115,10 @@ static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
     // 甜点档：长边缩放到 1099。竖屏按比例档位放宽申请比例（窗口面积变大），
     // 横屏保持跟随方向原比例（1099x506）。
     if (base.height > base.width) {
-        return CGSizeMake(1099.0 * LCPiPAspectTierValue(LCPiPAspectTier()), 1099.0);
+        CGFloat aspect = LCPiPAspectTierValue(LCPiPAspectTier());
+        // 宽版档位比例>1：长边仍锁 1099，宽=1099、高=1099/比例；高版宽=1099*比例。
+        if (aspect >= 1.0) return CGSizeMake(1099.0, 1099.0 / aspect);
+        return CGSizeMake(1099.0 * aspect, 1099.0);
     }
     CGFloat longest = MAX(base.width, base.height);
     CGFloat factor = 1099.0 / longest;

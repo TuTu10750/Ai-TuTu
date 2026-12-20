@@ -16,7 +16,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCPiPSquareExperiment", store: LCUtils.appGroupUserDefault) var pipLargeWindow = true
-    @AppStorage("LCPiPAspectTier", store: LCUtils.appGroupUserDefault) var pipAspectTier = 4
+    @AppStorage("LCPiPAspectTier", store: LCUtils.appGroupUserDefault) var pipAspectTier = 7
     @AppStorage("LCPiPZoom", store: LCUtils.appGroupUserDefault) var pipZoom: Double = 1.0
     @AppStorage("LCPiPZoomX", store: LCUtils.appGroupUserDefault) var pipZoomX: Double = 1.0
     @AppStorage("LCPiPZoomY", store: LCUtils.appGroupUserDefault) var pipZoomY: Double = 1.0
@@ -68,16 +68,25 @@ struct LCMultitaskSettingView: View {
                         }
                     }
                     Picker(selection: $pipAspectTier) {
-                        Text("原比例").tag(0)
-                        Text("稍宽").tag(1)
-                        Text("宽").tag(2)
-                        Text("3:4").tag(3)
-                        Text("5:6").tag(4)
+                        Text("高版 原比例").tag(0)
+                        Text("高版 2:3").tag(8)
+                        Text("高版 3:4").tag(3)
+                        Text("高版 4:5").tag(6)
+                        Text("高版 5:6").tag(4)
+                        Text("高版 6:7").tag(7)
                         Text("1:1 方窗").tag(5)
+                        Text("宽版 7:6").tag(9)
+                        Text("宽版 6:5").tag(10)
+                        Text("宽版 5:4").tag(11)
+                        Text("宽版 4:3").tag(12)
+                        Text("宽版 3:2").tag(13)
+                        Text("宽版 16:9").tag(14)
+                        Text("稍宽（旧）").tag(1)
+                        Text("宽（旧）").tag(2)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("容器画中画比例档位")
-                            Text("竖屏时放宽申请比例让窗口更大，默认 5:6，可切回 3:4 等；横屏仍跟随方向。黑框由下面摇杆自动铺满。")
+                            Text("竖屏时放宽申请比例让窗口更大，默认 6:7；高版原比例到 1:1、宽版 7:6 到 16:9 全档可选。横屏仍跟随方向。黑框由下面摇杆自动铺满。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
@@ -175,7 +184,7 @@ struct LCMultitaskSettingView: View {
         .onAppear {
             // 旧存值迁移（2026-12-20 摇杆语义修复）：旧 zoom<1（0/0.05/0.30）会被当字面
             // 倍数把内容缩没，迁为自动铺满；滑杆位置钳回 x1.00-x1.40。
-            // 比例档位默认改 5:6，旧存值一次性迁移，之后用户改档不再覆盖。
+            // 比例档位扩全高版/宽版，默认改 6:7，旧存值一次性迁移，之后用户改档不再覆盖。
             let defaults = LCUtils.appGroupUserDefault
             if defaults.object(forKey: "LCPiPZoomAuto") == nil {
                 pipZoomAuto = pipZoom < 1.0
@@ -189,8 +198,9 @@ struct LCMultitaskSettingView: View {
             if pipZoomX > 1.8 { pipZoomX = 1.8 }
             if pipZoomY < 1.0 { pipZoomY = 1.0 }
             if pipZoomY > 1.4 { pipZoomY = 1.4 }
-            if defaults.object(forKey: "LCPiPTier56Migrated") == nil {
-                pipAspectTier = 4
+            if defaults.object(forKey: "LCPiPTier67Migrated") == nil {
+                pipAspectTier = 7
+                defaults.set(true, forKey: "LCPiPTier67Migrated")
                 defaults.set(true, forKey: "LCPiPTier56Migrated")
             }
         }
