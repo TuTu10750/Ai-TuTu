@@ -29,11 +29,11 @@ static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_hei
 static BOOL SW167DualOn(void){ return BHSwitchEnabled(@"BHSwitch_167_album_dual"); } // EXP167 A/B: dual-source chain+badge, default ON
 static NSTimeInterval g164Win=0; static int g164Cnt=0;
 static BOOL SW164BudgetPeek(void){ NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
-    if(now-g164Win>60) return YES; return g164Cnt<90; } // EXP172 budget90
+    if(now-g164Win>60) return YES; return g164Cnt<180; } // EXP173 budget180
 static BOOL SW163FetchBudgetOK(void){ // EXP163 cap; EXP164 shared state so drain can peek/defer not drop
     NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     if(now-g164Win>60){ g164Win=now; g164Cnt=0; }
-    if(g164Cnt>=90){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; }
+    if(g164Cnt>=180){ static int ln=0; if(ln++<3) SWLog(@"v164 album fetch budget defer queue tag=076ALBUMCITY164"); return NO; }
     g164Cnt++; return YES;
 }
 static NSMutableSet *g164TrueEmpty=nil; // EXP164 only truly-empty both pages persisted as negative
@@ -310,25 +310,30 @@ static void SWToast(NSString *msg){
 }
 
 // ---------- image load ----------
-static void SWLoadImage(UIImageView *iv,NSString *url){
+static NSString *SWOrigURL173(NSString *u){ // EXP173 !Head.jpg is lowest thumb; orig server original
+    if([u containsString:@"!Head"]) return [[u componentsSeparatedByString:@"!Head"] firstObject];
+    return u; }
+static void SWLoadImageQ(UIImageView *iv,NSString *url,NSInteger maxPx){
     if(!url.length) return;
     static NSCache *cache=nil; if(!cache){ cache=[[NSCache alloc] init]; cache.totalCostLimit=32*1024*1024; cache.countLimit=240; } // EXP172 cap
-    UIImage *img=[cache objectForKey:url];
+    NSString *ck=[NSString stringWithFormat:@"%@|%ld",url,(long)maxPx]; UIImage *img=[cache objectForKey:ck];
     if(img){ iv.image=img; return; }
     NSURL *u=[NSURL URLWithString:url]; if(!u) return;
     [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){
         if(!data) return; UIImage *im=nil; // EXP172 thumbnail decode: strip is 56pt, full-size decode = memory crash suspect
         @try{ CGImageSourceRef src172=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
             if(src172){ NSDictionary *o172=@{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
-                (id)kCGImageSourceThumbnailMaxPixelSize:@168,(id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+                (id)kCGImageSourceThumbnailMaxPixelSize:@(maxPx),(id)kCGImageSourceCreateThumbnailWithTransform:@YES};
                 CGImageRef cg172=CGImageSourceCreateThumbnailAtIndex(src172,0,(__bridge CFDictionaryRef)o172);
                 if(cg172){ im=[UIImage imageWithCGImage:cg172]; CGImageRelease(cg172); } CFRelease(src172); } }@catch(NSException *e172){}
         if(!im) im=[UIImage imageWithData:data]; if(!im) return;
-        [cache setObject:im forKey:url cost:(NSUInteger)(im.size.width*im.size.height*4)];
-        dispatch_async(dispatch_get_main_queue(),^{ iv.image=im; });
+        [cache setObject:im forKey:ck cost:(NSUInteger)(im.size.width*im.size.height*4)];
+        __weak UIImageView *wiv=iv; dispatch_async(dispatch_get_main_queue(),^{ if(wiv&&[objc_getAssociatedObject(wiv,@"swURL") isEqualToString:url]) wiv.image=im; }); // EXP173 reuse guard
     }] resume];
 }
 
+static void SWLoadImage(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,url,168); }
+static void SWLoadStrip173(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,SWOrigURL173(url),336); } // EXP173 strip homepage quality
 // ---------- open profile (route probe) ----------
 static void __attribute__((unused)) SWOpenProfile(NSString *uid,NSString *name){
     SWLog([NSString stringWithFormat:@"open profile uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]);
@@ -1195,7 +1200,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!gAlbumPending) gAlbumPending=[NSMutableSet set];
     if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
     if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]) return; // EXP166 cache hit still merges privacy source
-    if(gAlbumInflight>=4 /*EXP172*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
+    if(gAlbumInflight>=8 /*EXP173*/){ SWAlbumEnqueue162(uid,page); return; } // EXP162: queue once, drain on completion (no setUser retrigger loop)
     Class mgr=objc_getClass("BDHomeAlbumManager");
     SEL sel=NSSelectorFromString(@"fecthAllPhotosWithPage:userId:success:failure:");
     if(!mgr||![mgr respondsToSelector:sel]){
@@ -1360,8 +1365,9 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // begin/endUpdates height recalc -> host cellForRow/setUser
             // reentry. Never query cells from heightForRow; row->uid map
             // only (refresh revalidates visible cell uid before strip).
-            if(uid&&(gAlbumCache[uid]||SW166Locked([uid longLongValue]))){ h+=88.0+(SW166Locked([uid longLongValue])&&gAlbumCache[uid]?16.0:0); // EXP166 badge row under strip
-                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY165",(long)((NSIndexPath*)ip).row]); }
+            { h+=88.0; // EXP173 uniform row height all rows (dad: spacing uneven)
+                if(uid&&(gAlbumCache[uid]||SW166Locked([uid longLongValue]))){
+                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY165",(long)((NSIndexPath*)ip).row]); } }
         }
     }@catch(NSException *e){}
     return h;
@@ -1642,10 +1648,10 @@ static void SWDecorateCellInner(UIView *cell,id user){
         NSString *stripKey162=urls.count?[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject]:nil;
         if(urls.count&&oldStrip162&&[objc_getAssociatedObject(oldStrip162,@"swStripKey162") isEqualToString:stripKey162]
            &&cell.bounds.size.height>=164){ // EXP170 no thin clipped strip on 80pt row
-            oldStrip162.frame=CGRectMake(76,108,cell.bounds.size.width-84,56); // EXP165 anchored below signature (info bottom102.7)
+            oldStrip162.frame=CGRectMake(76,116,cell.bounds.size.width-84,48); // EXP165 anchored below signature (info bottom102.7)
         }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
         if(urls.count){
-            CGFloat stripH=56, y=108; // EXP165 below signature, not cell bottom-60 (overlapped at +64)
+            CGFloat stripH=48, y=116; // EXP173 below signature no overlap // EXP165 below signature, not cell bottom-60 (overlapped at +64)
             { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
             if(cell.bounds.size.height<164&&uid) SWRefreshUid162(uid); // EXP169 cached pics: height never recalculated (row map recorded after height query) -> deferred refresh
             if(cell.bounds.size.height>=164){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
@@ -1657,10 +1663,10 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     iv.layer.cornerRadius=8; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
                     iv.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.1];
                     iv.userInteractionEnabled=YES;
-                    objc_setAssociatedObject(iv,@"swURL",u,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    objc_setAssociatedObject(iv,@"swURL",SWOrigURL173(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(iv,@"swURLs173",urls,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class]
                                                                                      action:@selector(swThumbTap:)]];
-                    SWLoadImage(iv,u);
+                    SWLoadStrip173(iv,u);
                     [strip addSubview:iv]; x+=stripH+6;
                 }
                 strip.contentSize=CGSizeMake(x,stripH);
@@ -1674,18 +1680,36 @@ static void SWDecorateCellInner(UIView *cell,id user){
     }
 }
 @implementation BHSpyPanel (Thumb)
-+ (void)swThumbTap:(UITapGestureRecognizer*)g{
++ (void)swThumbTap:(UITapGestureRecognizer*)g{ // EXP173 fullscreen original + swipe paging
+    NSArray *urls=objc_getAssociatedObject(g.view,@"swURLs173");
     NSString *url=objc_getAssociatedObject(g.view,@"swURL");
-    UIWindow *kw=SWWindow(); if(!kw||!url) return;
+    UIWindow *kw=SWWindow(); if(!kw) return;
+    if(!urls.count) urls=url?@[url]:@[]; if(!urls.count) return;
+    NSInteger idx=[urls indexOfObject:url]; if(idx==NSNotFound) idx=0;
+    // urls stored raw (!Head); match by orig form
+    if(idx==0&&url){ for(NSUInteger i=0;i<urls.count;i++) if([SWOrigURL173(urls[i]) isEqualToString:url]){ idx=i; break; } }
     UIView *bg=[[UIView alloc] initWithFrame:kw.bounds];
-    bg.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.92]; bg.tag=12702;
-    UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectInset(kw.bounds,12,90)];
-    iv.contentMode=UIViewContentModeScaleAspectFit;
-    SWLoadImage(iv,url); [bg addSubview:iv];
+    bg.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.96]; bg.tag=12702;
+    UIScrollView *sv=[[UIScrollView alloc] initWithFrame:kw.bounds];
+    sv.pagingEnabled=YES; sv.showsHorizontalScrollIndicator=NO; sv.tag=12703;
+    CGFloat W=kw.bounds.size.width,H=kw.bounds.size.height;
+    for(NSUInteger i=0;i<urls.count;i++){
+        UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(i*W+8,70,W-16,H-150)];
+        iv.contentMode=UIViewContentModeScaleAspectFit;
+        NSString *ou=SWOrigURL173(urls[i]);
+        objc_setAssociatedObject(iv,@"swURL",ou,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SWLoadImageQ(iv,ou,1600); [sv addSubview:iv];
+    }
+    sv.contentSize=CGSizeMake(W*urls.count,H); sv.contentOffset=CGPointMake(idx*W,0);
+    [bg addSubview:sv];
+    UILabel *pg=[[UILabel alloc] initWithFrame:CGRectMake(0,H-60,W,24)];
+    pg.textAlignment=NSTextAlignmentCenter; pg.textColor=[UIColor whiteColor]; pg.tag=12704;
+    pg.text=[NSString stringWithFormat:@"%ld / %lu",(long)idx+1,(unsigned long)urls.count];
+    [bg addSubview:pg];
     [bg addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class]
                                                                      action:@selector(swBigTap:)]];
     [kw addSubview:bg];
-    SWLog(@"album big view");
+    SWLog(@"v173 album big original paging tag=076ALBUMCITY173");
 }
 + (void)swBigTap:(UITapGestureRecognizer*)g{ [g.view removeFromSuperview]; }
 @end
@@ -2365,14 +2389,14 @@ static void SWAlbumEnqueue162(long long uid,int page){
 static BOOL g172Draining=NO;
 static void SWAlbumDrain162(void){
     if(g172Draining) return; g172Draining=YES; int pops172=0; // EXP172 drain reentry/pop cap: fetch->enqueue->drain recursion + watchdog hang guard
-    while(gAlbumQueue162.count&&gAlbumInflight<4 /*EXP172*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
+    while(gAlbumQueue162.count&&gAlbumInflight<8 /*EXP173*/&&SW164BudgetPeek()&&pops172++<64){ // EXP164 leave queued till window resets (1s tick drains)
         NSArray *it=gAlbumQueue162.firstObject;
         [gAlbumQueue162 removeObjectAtIndex:0];
         [gAlbumQueueSet162 removeObject:[NSString stringWithFormat:@"%lld:%d",[it[0] longLongValue],[it[1] intValue]]];
         SWFetchAlbumPage([it[0] longLongValue],[it[1] intValue]); // guards cache/pending/empty inside
     }
     g172Draining=NO;
-    if(gAlbumQueue162.count&&gAlbumInflight<4&&SW164BudgetPeek())
+    if(gAlbumQueue162.count&&gAlbumInflight<8&&SW164BudgetPeek())
         dispatch_async(dispatch_get_main_queue(),^{ SWAlbumDrain162(); }); // EXP172 capped drain continues next runloop
 }
 static NSMutableSet *g167RefreshPending=nil;
@@ -2490,6 +2514,9 @@ static void SW163PersistIfChanged(void){
     static NSUInteger lastSig=0;
     NSUInteger sig=gAlbumCache.count*100000+gAlbumEmpty.count;
     if(!g163Dirty&&sig==lastSig) return;
+    static NSTimeInterval lastSave173=0; NSTimeInterval now173=[[NSDate date] timeIntervalSince1970];
+    if(now173-lastSave173<3) return; // EXP173 debounce full persist IO (crash/slow)
+    lastSave173=now173;
     g163Dirty=NO; lastSig=sig;
     @try{
         if(!g163Meta) g163Meta=[NSMutableDictionary dictionary];
@@ -2597,7 +2624,7 @@ static BOOL SW165PhotowallFetch(long long uid){
         static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
             (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
-    if(!SW164BudgetPeek()||gAlbumInflight>=4 /*EXP172*/){ SWAlbumEnqueue162(uid,1);
+    if(!SW164BudgetPeek()||gAlbumInflight>=8 /*EXP173*/){ SWAlbumEnqueue162(uid,1);
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
     if(!SW163FetchBudgetOK()){ SWAlbumEnqueue162(uid,1); return YES; }
@@ -2647,24 +2674,24 @@ static void SW165Strip(UIView *cell,long long uid){
         NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject];
         UIView *old=[content viewWithTag:12701];
         if(old&&[objc_getAssociatedObject(old,@"swStripKey162") isEqualToString:key]){
-            old.frame=CGRectMake(76,108,cell.bounds.size.width-84,56); return;
+            old.frame=CGRectMake(76,116,cell.bounds.size.width-84,48); return;
         }
         if(old) [old removeFromSuperview];
-        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,108,cell.bounds.size.width-84,56)];
+        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(76,116,cell.bounds.size.width-84,48)];
         strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
         CGFloat x=0;
         for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
-            UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,0,56,56)];
+            UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,0,48,48)];
             iv.layer.cornerRadius=8; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
             iv.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.1];
             iv.userInteractionEnabled=YES;
-            objc_setAssociatedObject(iv,@"swURL",u,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(iv,@"swURL",SWOrigURL173(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(iv,@"swURLs173",urls,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class]
                                                                              action:@selector(swThumbTap:)]];
-            SWLoadImage(iv,u);
-            [strip addSubview:iv]; x+=62;
+            SWLoadStrip173(iv,u);
+            [strip addSubview:iv]; x+=54;
         }
-        strip.contentSize=CGSizeMake(x,56);
+        strip.contentSize=CGSizeMake(x,48);
         objc_setAssociatedObject(strip,@"swStripKey162",key,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [content addSubview:strip];
         SW166Badge(cell,uid); // EXP166
@@ -3073,5 +3100,18 @@ static NSString * const SWTag172 = @"076ALBUMCITY172";
 __attribute__((constructor)) static void SW172Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v172 budget90 inflight4 visible-first drain-guard thumb-decode tag=%@",SWTag172]);
+    });
+}
+
+// EXP173: dad 6 items log BHOverlay-5e1769b2: uneven spacing (only
+// cache rows +88), slow, strip/signature slight overlap (y108),
+// !Head lowest thumb quality, tap no swipe, crash. Fixes: flat +88
+// all rows, strip y116 h48, strip orig-url 336 decode, fullscreen
+// original paging viewer, budget180 inflight8, persist debounce,
+// image reuse guard.
+static NSString * const SWTag173 = @"076ALBUMCITY173";
+__attribute__((constructor)) static void SW173Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v173 uniform-height strip-y116 orig-quality paging budget180 tag=%@",SWTag173]);
     });
 }
