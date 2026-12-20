@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY187"
+#define SWTAG @"076ALBUMCITY188"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -145,7 +145,8 @@ static NSString *SWAttrOf(id user){
     return nil;
 }
 static NSMutableDictionary *gAlbumCache=nil; // uid -> [url]
-static NSMutableSet *g186StripOk=nil; // EXP186: 条真上过的 uid（行高只认这个，防误判撑高）
+static NSMutableSet *g186StripOk=nil;
+static NSMutableSet *g188Declared=nil; // EXP188: 模型已声明有相册(预判信号, 提前预留) // EXP186: 条真上过的 uid（行高只认这个，防误判撑高）
 static BOOL SWIsURLStr(NSString *v);
 static void SWExtractURLs(id o,NSMutableArray *out,int depth);
 static void SWDumpOnce(id o,NSString *what);
@@ -158,6 +159,7 @@ static NSArray *SWAlbumURLs(id user){
     for(NSString *k in @[@"personal_card_album",@"_personal_card_album",@"super_call_album",@"_super_call_album",@"listSuper_call_album",@"_listSuper_call_album",@"pics"]){
         @try{ id v=[user valueForKey:k];
             if([v isKindOfClass:[NSArray class]]&&[(NSArray*)v count]){
+                if(uid){ if(!g188Declared) g188Declared=[NSMutableSet set]; [g188Declared addObject:@(uid)]; } // EXP188 声明信号
                 id e0=[(NSArray*)v firstObject];
                 if(e0&&![e0 isKindOfClass:[NSString class]]&&![e0 isKindOfClass:[NSDictionary class]]&&![e0 isKindOfClass:[NSNumber class]])
                     SWDumpOnce(e0,@"albumElem");
@@ -1507,8 +1509,9 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            BOOL hasPics187=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0); // EXP187: 有图即预留(修复186 strip-ok 自锁致不出图/不预留)
-            if(uid&&hasPics187){
+            BOOL hasPics187=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
+            BOOL declared188=uid&&g188Declared&&[g188Declared containsObject:uid]; // EXP188 提前预留
+            if(uid&&(hasPics187||declared188)){
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
                 else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
@@ -1721,6 +1724,11 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
                    &&v.bounds.size.width<=36&&v.bounds.size.height<=36;
         BOOL isEmojiText=[v isKindOfClass:[UILabel class]]&&((UILabel*)v).text.length
                    &&((UILabel*)v).text.length<=4&&!SWTextMeaningful(((UILabel*)v).text);
+        if(isEmojiText){ // EXP188: 含中文(身材/角色如 肉壮/偏胖/匀称/其他)绝不当作 emoji 隐藏
+            NSString *tt=((UILabel*)v).text; BOOL cjk=NO;
+            for(NSUInteger ci=0;ci<tt.length;ci++){ unichar ch=[tt characterAtIndex:ci]; if(ch>=0x4E00&&ch<=0x9FFF){ cjk=YES; break; } }
+            if(cjk) isEmojiText=NO;
+        }
         if(!isImg&&!isEmojiText) continue;
         // ascend to pill container (gray rounded bg), stop at tag-row container
         UIView *root=v;
