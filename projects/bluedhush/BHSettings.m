@@ -38,7 +38,15 @@ static void BHRegisterSwitchDefaults(void) {
         BHKeyFindTarget: @NO,
         BHKeyTrackPanel: @NO,   // 076ALBUMCITY116
         BHKeySpyDetect: @NO, BHKeyStalk: @NO, BHKeyShowAttr: @NO, BHKeyNearbyAlbum: @NO,   // EXP127 原版默认全关
+        @"BHSwitch_167_album_dual": @NO,   // EXP178 双源默认关（原版列表相册=photowall+上锁徽章），面板可开 A/B
     }];
+
+    // EXP178 一次性迁移：旧版双源默认开且面板可能已落盘 YES，registerDefaults 压不过落盘值；
+    // 首次启动置关一次，之后面板手动开/关照常持久化，不再干预。
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"BH178DualDefaultOffApplied"]) {
+        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"BHSwitch_167_album_dual"];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"BH178DualDefaultOffApplied"];
+    }
 
     // REV22 §1④：启动时强制关掉 FLEX 的网络监听（防止历史设置把它打开）
     [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"flex_networkObserverEnabled"];

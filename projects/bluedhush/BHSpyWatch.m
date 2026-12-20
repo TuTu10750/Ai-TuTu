@@ -26,7 +26,7 @@ static NSInteger SWI(NSString *k,NSInteger d){ id v=SWD(k); return v?[[NSUserDef
 static BOOL SW163FetchOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_fetch"); }
 static BOOL SW163StripOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_strip"); }
 static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_height"); }
-static BOOL SW167DualOn(void){ return BHSwitchEnabled(@"BHSwitch_167_album_dual"); } // EXP167 A/B: dual-source chain+badge, default ON
+static BOOL SW167DualOn(void){ return BHSwitchEnabled(@"BHSwitch_167_album_dual"); } // EXP178: dual default OFF (BHSettings register+migrate), panel A/B; orig list=photowall+badge only
 static NSTimeInterval g164Win=0; static int g164Cnt=0;
 static BOOL SW164BudgetPeek(void){ NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
     if(now-g164Win>60) return YES; return g164Cnt<60; } // EXP176 budget60 (was EXP173 180)
@@ -1179,8 +1179,8 @@ static void SWExtractURLs(id o,NSMutableArray *out,int depth){
     // precedent). Only URL-shaped ivar names via KVC, depth capped.
     if(!o||depth>4||out.count>=12) return;
     if([o isKindOfClass:[NSString class]]){ if(SWIsURLStr(o)) [out addObject:[o hasPrefix:@"//"]?[@"https:" stringByAppendingString:o]:o]; return; }
-    if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtractURLs(e,out,depth+1); return; }
-    if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtractURLs(o[k],out,depth+1); return; }
+    if([o isKindOfClass:[NSArray class]]){ @try{ for(id e in [(NSArray*)o copy]) SWExtractURLs(e,out,depth+1); }@catch(NSException *e178){} return; } // EXP178 guard+copy
+    if([o isKindOfClass:[NSDictionary class]]){ @try{ for(id k in [(NSDictionary*)o copy]) SWExtractURLs(o[k],out,depth+1); }@catch(NSException *e178){} return; } // EXP178 guard+copy
     if([o isKindOfClass:[NSNumber class]]||[o isKindOfClass:[NSDate class]]) return;
     for(NSString *k in @[@"url",@"thumb",@"thumbnail",@"image_url",@"photo_url",@"src",@"pic",@"image",@"cover",@"_url",@"_thumb",@"_photo_url",@"_image_url"]){
         @try{ id v=[o valueForKey:k]; if(v&&v!=o) SWExtractURLs(v,out,depth+1); }@catch(NSException *e){}
@@ -1220,6 +1220,11 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return; // EXP163 fetch switch
+    if(!SW167DualOn()){ // EXP178 orig 1:1: list album = photowall public source only, no BDHomeAlbumManager privacy chain
+        if(page!=1||SW166PwDone(uid)) return;
+        if(SW165PhotowallFetch(uid)) return;
+        return; // base not captured yet: capture-retrigger retries, never privacy fallback
+    }
     if(page==1&&SW167DualOn()&&!SW166PwDone(uid)){
         if(SW165PhotowallFetch(uid)) return; // EXP167 dual A/B
         SW166MarkPw(uid,NO); // EXP167 base not captured (log930a3efe base=0): public unknown, not empty; Decide must still complete
@@ -2155,7 +2160,10 @@ static void SWExtract161Inner(id o,NSMutableArray *out,int depth){
 static void SWExtract161(id o,NSMutableArray *out,int depth){
     static id lk175=nil; static dispatch_once_t o175;
     dispatch_once(&o175,^{ lk175=[NSObject new]; });
-    @synchronized(lk175){ SWExtract161Inner(o,out,depth); }
+    // EXP178 entry guard: log 18:44:34 ends at albumElem161 BDOpenedPrivacyAlbum dump in this walk;
+    // visited+node400+depth6 already inside, exception must never escape into host callback.
+    @try{ @synchronized(lk175){ SWExtract161Inner(o,out,depth); } }
+    @catch(NSException *e178){ static int n178=0; if(n178++<5) SWLog([NSString stringWithFormat:@"v178 extract161 guard %@ tag=076ALBUMCITY178",e178.name]); }
 }
 static void __attribute__((unused)) SWStore161(long long uid,id payload,NSString *src){
     NSMutableArray *urls=[NSMutableArray array];
@@ -2167,6 +2175,7 @@ static void (*gOrigFetch161)(id,SEL,int,id,id,id)=NULL;
 static void sw_fetch161(id self,SEL _cmd,int page,id uidArg,id ok,id fail){
     long long uid=[uidArg respondsToSelector:@selector(longLongValue)]?[uidArg longLongValue]:0;
     void (^wrapped)(id)=^(id resp){
+        if(!SW167DualOn()){ if(ok) ((void(^)(id))ok)(resp); return; } // EXP178 dual off: host privacy resp untouched, no extract/store (orig list photowall only)
         @try{
             NSMutableArray *urls=[NSMutableArray array];
             // EXP167: extraction guard state is shared; serialize on main
@@ -2707,8 +2716,8 @@ static BOOL SW165PhotowallFetch(long long uid){
             if(uniq.count) SWAlbumStore160(uid,uniq,@"photowall165");
             SW166MarkPw(uid,uniq.count==0); // EXP166 public empty alone is not negative
             SWAlbumDrain162();
-            if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]<6) SWFetchAlbumPage(uid,1); // EXP166 chain privacy source
-            else SW166MarkPv(uid,NO); // strip full at cap6
+            if(SW167DualOn()&&[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]<6) SWFetchAlbumPage(uid,1); // EXP166 chain privacy source (EXP178 dual-on only)
+            else SW166MarkPv(uid,!SW167DualOn()&&uniq.count==0); // EXP178 dual off: photowall empty = no public album (orig); dual on strip-full NO
         });
     }] resume];
     return YES;
@@ -2811,7 +2820,7 @@ static void SW166RecordOpened(long long uid,NSUInteger n){
           forKey:[NSString stringWithFormat:@"hush_album_locked_%lld.hintAt",uid]];
 }
 static void SW166Badge(UIView *cell,long long uid){
-    if(!SW167DualOn()) return; // EXP167 dual A/B off: no badge
+    // EXP178: badge is orig locked-key only, not dual-gated (photowall+badge 1:1 orig)
     @try{
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         UILabel *badge=(UILabel*)[content viewWithTag:12703];
@@ -3211,5 +3220,23 @@ static NSString * const SWTag177 = @"076ALBUMCITY177";
 __attribute__((constructor)) static void SW177Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v177 thumb-first orig-upgrade imggate4 inflight4 strip-x87 avatar-round tag=%@",SWTag177]);
+    });
+}
+
+// EXP178: log BHOverlay-3a1bdfa9 18:44:34 ends probe dump albumElem161
+// cls=BDOpenedPrivacyAlbum ivars=_dynamic=Dynamic, then setLock/setAccess:
+// crash in privacy-source extraction chain. Orig evidence: pics !Head
+// form, badge locked key, orig log AlbumSniff photowall feed_pics; orig
+// list album = photowall public + locked badge, no BDHomeAlbumManager
+// privacy extraction evidence. Fix zero-deletion: dual switch default
+// OFF (code kept, panel A/B), list photowall+badge only, extraction
+// entry exception guards (visited/nodes400/depth6 verified present).
+// EXP177 kept: thumb-first, strip x87, avatar round, spacing 80/+88,
+// budget60, inflight4, img gate4.
+static NSString * const SWTag178 = @"076ALBUMCITY178";
+__attribute__((constructor)) static void SW178Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v178 photowall-only dual=%d badge=locked-key extract-guard tag=%@",
+            SW167DualOn(),SWTag178]);
     });
 }
