@@ -356,9 +356,11 @@ static void SWLoadImageQ(UIImageView *iv,NSString *url,NSInteger maxPx){
     SW174ImgPump();
 }
 static void SW174ImgPump(void){
+    NSMutableArray *jobs175=[NSMutableArray array]; // EXP175 run jobs outside lock
     @synchronized(SW174Lock()){
-        while(g174ImgActive<4&&g174ImgQ.count){ void (^job)(void)=g174ImgQ.firstObject; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; job(); }
+        while(g174ImgActive<4&&g174ImgQ.count){ [jobs175 addObject:g174ImgQ.firstObject]; [g174ImgQ removeObjectAtIndex:0]; g174ImgActive++; }
     }
+    for(void (^job)(void) in jobs175) job();
 }
 
 static void SWLoadImage(UIImageView *iv,NSString *url){ SWLoadImageQ(iv,url,168); }
@@ -1394,9 +1396,13 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // begin/endUpdates height recalc -> host cellForRow/setUser
             // reentry. Never query cells from heightForRow; row->uid map
             // only (refresh revalidates visible cell uid before strip).
-            { h+=88.0; // EXP173 uniform row height all rows (dad: spacing uneven)
-                if(uid&&(gAlbumCache[uid]||SW166Locked([uid longLongValue]))){
-                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY165",(long)((NSIndexPath*)ip).row]); } }
+            // EXP175 dad correction + orig ref img: no-album rows keep
+            // original compact height; ONLY cache-hit (pics) or locked
+            // rows reserve +88 for the strip under the signature.
+            // (EXP173 uniform +88 superseded, code kept in history.)
+            if(uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0||SW166Locked([uid longLongValue]))){
+                h+=88.0;
+                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +88 tag=076ALBUMCITY175",(long)((NSIndexPath*)ip).row]); }
         }
     }@catch(NSException *e){}
     return h;
@@ -2111,7 +2117,7 @@ void BHSpyWatchInstall(void){
 // setUser (dad explicit removal). Screenshot line untouched.
 static NSString * const SWTag161 = @"076ALBUMCITY161";
 static NSMutableSet *g167Seen=nil; static int g167Nodes=0; // EXP167 extraction guard state (main-serialized below)
-static void SWExtract161(id o,NSMutableArray *out,int depth){
+static void SWExtract161Inner(id o,NSMutableArray *out,int depth){
     if(!o||depth>6||out.count>=12) return; // EXP166 opened-album nesting depth (log: _dynamic->_feed_pics arr1, urls missed at cap4)
     // EXP167 crash fix: log930a3efe died seconds after fetch161 urls=4, no
     // record/dual/badge log. EXP166 depth4->6 made this walk ALL object
@@ -2125,8 +2131,8 @@ static void SWExtract161(id o,NSMutableArray *out,int depth){
         if([g167Seen containsObject:ptr]) return; [g167Seen addObject:ptr];
     }
     if([o isKindOfClass:[NSString class]]){ if(SWIsURLStr(o)) [out addObject:[o hasPrefix:@"//"]?[@"https:" stringByAppendingString:o]:o]; return; }
-    if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtract161(e,out,depth+1); return; }
-    if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtract161(o[k],out,depth+1); return; }
+    if([o isKindOfClass:[NSArray class]]){ for(id e in (NSArray*)o) SWExtract161Inner(e,out,depth+1); return; }
+    if([o isKindOfClass:[NSDictionary class]]){ for(id k in (NSDictionary*)o) SWExtract161Inner(o[k],out,depth+1); return; }
     if([o isKindOfClass:[NSNumber class]]||[o isKindOfClass:[NSDate class]]) return;
     SWDumpOnce(o,@"albumElem161");
     NSDictionary *iv=SWIvars(o);
@@ -2137,9 +2143,18 @@ static void SWExtract161(id o,NSMutableArray *out,int depth){
         if(!([lk containsString:@"pic"]||[lk containsString:@"photo"]||[lk containsString:@"album"]||
              [lk containsString:@"feed"]||[lk containsString:@"dynamic"]||[lk containsString:@"url"]||
              [lk containsString:@"thumb"]||[lk containsString:@"image"]||[lk containsString:@"cover"])) continue;
-        SWExtract161(iv[k],out,depth+1);
+        SWExtract161Inner(iv[k],out,depth+1);
         if(out.count>=12) return;
     }
+}
+// EXP175: extraction state (g167Seen/g167Nodes) is shared; sw_json161
+// sniff runs on network threads while fetch161 extraction runs on main.
+// Concurrent NSMutableSet mutation = crash layer (log b8132bc8 ends at
+// fetch161 AlbumPics record, no refresh/exception). Serialize whole walk.
+static void SWExtract161(id o,NSMutableArray *out,int depth){
+    static id lk175=nil; static dispatch_once_t o175;
+    dispatch_once(&o175,^{ lk175=[NSObject new]; });
+    @synchronized(lk175){ SWExtract161Inner(o,out,depth); }
 }
 static void __attribute__((unused)) SWStore161(long long uid,id payload,NSString *src){
     NSMutableArray *urls=[NSMutableArray array];
@@ -2429,47 +2444,49 @@ static void SWAlbumDrain162(void){
         dispatch_async(dispatch_get_main_queue(),^{ SWAlbumDrain162(); }); // EXP172 capped drain continues next runloop
 }
 static NSMutableSet *g167RefreshPending=nil;
+static BOOL g175RefreshScheduled=NO;
 static void SWRefreshUid162(long long uid){
     if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
-    // EXP167: coalesce+defer refresh out of host layout/setUser reentry
-    // (begin/endUpdates inside a fetch callback burst = crash suspect).
+    // EXP167 defer out of host layout/setUser reentry; EXP175 coalesce
+    // ALL pending uids into ONE begin/endUpdates (per-uid refresh burst
+    // at list load = repeated table height recalc crash suspect).
     if(!g167RefreshPending) g167RefreshPending=[NSMutableSet set];
-    if([g167RefreshPending containsObject:@(uid)]) return;
     [g167RefreshPending addObject:@(uid)];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.15*NSEC_PER_SEC)),
-        dispatch_get_main_queue(),^{ [g167RefreshPending removeObject:@(uid)]; SWRefreshUid167Now(uid); });
+    if(g175RefreshScheduled) return; g175RefreshScheduled=YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),
+        dispatch_get_main_queue(),^{ g175RefreshScheduled=NO; SWRefreshUid167Now(uid); });
 }
 static void SWRefreshUid167Now(long long uid){
-    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
-    static NSMutableSet *refreshing162=nil;
-    if(!refreshing162) refreshing162=[NSMutableSet set];
-    if([refreshing162 containsObject:@(uid)]) return; // reentry guard
-    [refreshing162 addObject:@(uid)];
+    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    NSSet *batch=g167RefreshPending?[g167RefreshPending copy]:[NSSet set];
+    [g167RefreshPending removeAllObjects];
+    if(!batch.count&&uid) batch=[NSSet setWithObject:@(uid)];
+    if(!batch.count) return;
     int refreshed=0;
-    SWLog([NSString stringWithFormat:@"v168 refresh begin uidHash=%04llx tag=076ALBUMCITY168",(uid&0xffff)]);
+    SWLog([NSString stringWithFormat:@"v175 refresh batch n=%lu tag=076ALBUMCITY175",(unsigned long)batch.count]);
     @try{
         NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view];
         while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
             if([v isKindOfClass:[UITableView class]]){
                 UITableView *tv=(UITableView*)v;
-                NSMutableArray *match=[NSMutableArray array];
+                NSMutableArray *match=[NSMutableArray array]; NSMutableArray *matchUid=[NSMutableArray array];
                 for(NSIndexPath *ip in [tv indexPathsForVisibleRows]){
                     UITableViewCell *c163=[tv cellForRowAtIndexPath:ip];
-                    if([gRowUid160[@(ip.row)] longLongValue]==uid
-                       ||[objc_getAssociatedObject(c163,@"swUid163") longLongValue]==uid){ // EXP163 fallback
-                        if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
-                        gRowUid160[@(ip.row)]=@(uid); [match addObject:ip]; } }
-                if(match.count){ [UIView performWithoutAnimation:^{ [tv beginUpdates]; [tv endUpdates]; }]; // EXP165 height recalc only; reloadRows->host setUser was log164 crash point (last line entry setUser after record)
-                    for(NSIndexPath *ip2 in match){ UITableViewCell *mc=[tv cellForRowAtIndexPath:ip2];
-                        NSNumber *cu=mc?objc_getAssociatedObject(mc,@"swUid163"):nil;
-                        if(mc&&(!cu||[cu longLongValue]==uid)) SW165Strip(mc,uid); } // EXP168 stale-row guard here, not in height
+                    NSNumber *ru=gRowUid160[@(ip.row)];
+                    NSNumber *cu=c163?objc_getAssociatedObject(c163,@"swUid163"):nil;
+                    NSNumber *hit=(ru&&[batch containsObject:ru])?ru:((cu&&[batch containsObject:cu])?cu:nil);
+                    if(hit){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
+                        gRowUid160[@(ip.row)]=hit; [match addObject:ip]; [matchUid addObject:hit]; } }
+                if(match.count){ [UIView performWithoutAnimation:^{ [tv beginUpdates]; [tv endUpdates]; }];
+                    for(NSUInteger i=0;i<match.count;i++){ UITableViewCell *mc=[tv cellForRowAtIndexPath:match[i]];
+                        long long mu=[matchUid[i] longLongValue];
+                        NSNumber *cu2=mc?objc_getAssociatedObject(mc,@"swUid163"):nil;
+                        if(mc&&(!cu2||[cu2 longLongValue]==mu)) SW165Strip(mc,mu); }
                     refreshed+=(int)match.count; }
             }
             [stack addObjectsFromArray:v.subviews]; }
     }@catch(NSException *e){}
-    [refreshing162 removeObject:@(uid)];
-    SWLog([NSString stringWithFormat:@"NearbyAlbum uidHash=%04llx photos updated refreshVisible=%d tag=%@",
-        (uid&0xffff),refreshed,SWTag162]); // orig: uid photos updated, refresh visible N (0 if not visible)
+    SWLog([NSString stringWithFormat:@"NearbyAlbum photos updated refreshVisible=%d tag=%@",refreshed,SWTag162]);
 }
 __attribute__((constructor)) static void SW162Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
@@ -3153,5 +3170,16 @@ static NSString * const SWTag174 = @"076ALBUMCITY174";
 __attribute__((constructor)) static void SW174Init(void){
     dispatch_async(dispatch_get_main_queue(),^{
         SWLog([NSString stringWithFormat:@"v174 imgcap4 dedupe inflight4 crash-guard tag=%@",SWTag174]);
+    });
+}
+
+// EXP175: dad spacing correction (no-album original height, album rows
+// +88 only, orig ref img) + crash guards: extraction serialized across
+// JSON-sniff/fetch threads, refresh coalesced one begin/end per batch,
+// image jobs run outside lock. 173/174 features kept.
+static NSString * const SWTag175 = @"076ALBUMCITY175";
+__attribute__((constructor)) static void SW175Init(void){
+    dispatch_async(dispatch_get_main_queue(),^{
+        SWLog([NSString stringWithFormat:@"v175 album-height-only extract-lock refresh-batch tag=%@",SWTag175]);
     });
 }
