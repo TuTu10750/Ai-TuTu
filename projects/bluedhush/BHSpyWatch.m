@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY202"
+#define SWTAG @"076ALBUMCITY203"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2000,14 +2000,26 @@ static void SWDecorateCellInner(UIView *cell,id user){
             NSSet *body=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(cell,@"swChipKey162",chipKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            // EXP202: 原版"属性显示"=把属性(1/0/0.5)填到身材标签那个位置; 直接把信息行身材 pill 的文本替换为 attr
-            { UILabel *bodyPill=nil;
-              for(UILabel *l in labels){ if(l.hidden) continue; NSString *t=l.text; if(!t.length||t.length>4) continue;
-                BOOL isBody=NO; for(NSString *b in body){ if([t isEqualToString:b]){isBody=YES;break;} }
-                if(!isBody) continue; CGRect r=[l convertRect:l.bounds toView:content]; if(r.origin.y<28||r.origin.y>48) continue; bodyPill=l; break; }
-              if(bodyPill){ NSString *o202=objc_getAssociatedObject(bodyPill,@"sw202orig"); if(!o202){ o202=bodyPill.text?:@""; objc_setAssociatedObject(bodyPill,@"sw202orig",o202,OBJC_ASSOCIATION_RETAIN_NONATOMIC);} bodyPill.text=attr;
-                static int s202=0; if(s202++<6) SWLog([NSString stringWithFormat:@"v202 attr-in-slot %@ (was %@) tag=076ALBUMCITY202",attr,o202]); } }
-            SWAnchorChip(cell,content,labels,attr,body);
+            // EXP203: 原版是 身材 + 属性 同时存在(不是替换)! 在身材 pill 右侧再画一颗 attr, 不替换文本。
+            { UILabel *bodyPill=nil; CGRect bodyR=CGRectZero; UILabel *infoLast=nil; CGRect infoR=CGRectZero;
+              for(UILabel *l in labels){ if(l.hidden) continue; NSString *t=l.text; if(!t.length) continue;
+                CGRect r=[l convertRect:l.bounds toView:content];
+                if(r.origin.y<30||r.origin.y>46) continue;
+                if(!infoLast||CGRectGetMaxX(r)>CGRectGetMaxX(infoR)){ infoLast=l; infoR=r; }
+                if(t.length<=4){ for(NSString *b in body){ if([t isEqualToString:b]){ bodyPill=l; bodyR=r; break; } } } }
+              UILabel *oldChip203=(UILabel*)[content viewWithTag:12901]; if(oldChip203) [oldChip203 removeFromSuperview];
+              NSString *ck=[NSString stringWithFormat:@"%lld|%@",uid,attr]; if([objc_getAssociatedObject(cell,@"sw203key") isEqualToString:ck]&&[content viewWithTag:12901]) { }
+              else { objc_setAssociatedObject(cell,@"sw203key",ck,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                CGFloat cw=MAX(24,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+14);
+                CGFloat cx,cy,chh;
+                if(bodyPill){ cx=CGRectGetMaxX(bodyR)+4; cy=bodyR.origin.y; chh=bodyR.size.height; }
+                else if(infoLast){ cx=CGRectGetMaxX(infoR)+6; cy=infoR.origin.y; chh=infoR.size.height; }
+                else { cx=0; cy=0; chh=0; }
+                if(chh>0){ UILabel *chip=[[UILabel alloc] initWithFrame:CGRectMake(cx,cy,cw,MAX(14,chh))];
+                  chip.tag=12901; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter; chip.font=[UIFont systemFontOfSize:12];
+                  chip.textColor=[UIColor secondaryLabelColor]; chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+                  chip.layer.cornerRadius=6; chip.clipsToBounds=YES; [content addSubview:chip];
+                  static int s203=0; if(s203++<8) SWLog([NSString stringWithFormat:@"v203 attr-coexist %@ body=%d chip=%.0f,%.0f tag=076ALBUMCITY203",attr,bodyPill?1:0,cx,cy]); } } }
             }
         }else{ UIView *staleChip162=[content viewWithTag:12901]; if(staleChip162) [staleChip162 removeFromSuperview];
             objc_setAssociatedObject(cell,@"swChipKey162",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
