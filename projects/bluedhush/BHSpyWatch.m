@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY195"
+#define SWTAG @"076ALBUMCITY196"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1624,6 +1624,7 @@ static void SWInstallRowHeight160(Class cls){
 }
 static void SW170InstallCellForRow(Class cls); // EXP170
 static void SWAlbumCell160(UIView *cell,long long uid){
+    { static int d196=0; if(d196++<10) SWLog([NSString stringWithFormat:@"v196 decorate uid=%lld cls=%@ cellH=%.0f tag=076ALBUMCITY196",uid,NSStringFromClass([cell class]),((UIView*)cell).bounds.size.height]); }
     @try{
         if(uid) objc_setAssociatedObject(cell,@"swUid163",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP163 visible-match fallback
         if(uid && ![(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]){ @try{ SW194FetchAlbum(uid); }@catch(NSException*e){} } // EXP195 每行无图即取(宿主详情接口)
@@ -1983,6 +1984,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
+        { static int e196=0; if(e196++<6) SWLog([NSString stringWithFormat:@"v196 cell uid=%lld userCls=%@ albumOn=%d tag=076ALBUMCITY196",uid,user?NSStringFromClass([user class]):@"nil",BHSwitchEnabled(BHKeyNearbyAlbum)]); }
         SWAlbumCell160(cell,uid);
         NSArray *urls=(uid&&SW163StripOn()&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil; // EXP163 strip switch
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
