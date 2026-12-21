@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY192"
+#define SWTAG @"076ALBUMCITY193"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -490,6 +490,45 @@ static void SWFetchProfile(NSString *uid,void(^cb)(id)){
     id no=^(id err){ SWLog([NSString stringWithFormat:@"stalk profile fail uidHash=%04lx",(unsigned long)(uid.hash&0xffff)]); dispatch_async(dispatch_get_main_queue(),^{ cb(nil); }); };
     @try{ ((void(*)(id,SEL,id,id,id))objc_msgSend)(p,s,uid,ok,no); }
     @catch(NSException*e){ SWLog([NSString stringWithFormat:@"stalk profile exc %@",e.name]); cb(nil); }
+}
+// ===== EXP193: 后台逐个"访问用户"取相册(走宿主签名接口, 修 -1005) =====
+// 证据: 原版 AlbumSniff 第三类 = profile 回包 key=album(dict: pid,url,audit_status)。
+// 我们自建 photowall 请求因缺签名 -> 84/84 http=0 (-1005/-999)。改用 EXP134 已验证的
+// HomeDataProvider -getUserInformationWithUID:success:failure: (宿主签名) 取 profile album。
+static int g193Inflight=0;
+static NSMutableSet *g193Probing=nil;
+static void SW193WalkAlbum(id o,int depth,NSMutableArray *out){
+    if(!o||depth>6) return;
+    if([o isKindOfClass:[NSDictionary class]]){
+        NSDictionary *d=o; id a=d[@"album"];
+        if([a isKindOfClass:[NSArray class]]){
+            for(id e in (NSArray*)a){ if([e isKindOfClass:[NSDictionary class]]&&[e[@"url"] isKindOfClass:[NSString class]]&&[((NSString*)e[@"url"]) hasPrefix:@"http"]) [out addObject:e[@"url"]]; }
+        }
+        for(id k in d) SW193WalkAlbum(d[k],depth+1,out);
+    } else if([o isKindOfClass:[NSArray class]]){
+        for(id e in (NSArray*)o) SW193WalkAlbum(e,depth+1,out);
+    }
+}
+static void SW193FetchProfileAlbum(long long uid){
+    if(!uid) return;
+    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return;
+    if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0) return;
+    if(!g193Probing) g193Probing=[NSMutableSet set];
+    if([g193Probing containsObject:@(uid)]) return;
+    if(g193Inflight>=2) return;
+    g193Inflight++; [g193Probing addObject:@(uid)];
+    SWFetchProfile([NSString stringWithFormat:@"%lld",uid], ^(id obj){
+        @try{
+            NSMutableArray *u=[NSMutableArray array];
+            if(obj) SW193WalkAlbum(obj,0,u);
+            NSMutableArray *uniq=[NSMutableArray array];
+            for(NSString *x in u) if(![uniq containsObject:x]) [uniq addObject:x];
+            if(uniq.count){ SWAlbumStore160(uid,uniq,@"profile193");
+                SWLog([NSString stringWithFormat:@"v193 profile-album uidHash=%04llx urls=%lu tag=076ALBUMCITY193",(uid&0xffff),(unsigned long)uniq.count]); }
+            else { static int ne=0; if(ne++<8) SWLog([NSString stringWithFormat:@"v193 profile-album empty uidHash=%04llx obj=%d tag=076ALBUMCITY193",(uid&0xffff),obj?1:0]); }
+        }@catch(NSException *e){}
+        g193Inflight=MAX(0,g193Inflight-1); [g193Probing removeObject:@(uid)];
+    });
 }
 static NSDictionary *SWSnapFromLive(NSString *uid,NSString *fallbackName){
     NSDictionary *live=gWatchLive[uid]; if(!live) return nil;
@@ -3405,6 +3444,7 @@ static void SW171ProactiveVisible(void){
                     if(!uid) continue; seen++;
                     BOOL hasCache=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
                     if([gAlbumEmpty containsObject:@(uid)]||[gAlbumPending containsObject:@(uid)]) continue;
+                    if(!hasCache){ @try{ SW193FetchProfileAlbum(uid); }@catch(NSException*e){} } // EXP193 host-signed profile album
                     if([gAlbumQueueSet162 containsObject:[NSString stringWithFormat:@"%lld:1",uid]]){
                         // EXP172 visible-first: move queued visible uid to front, drain now
                         for(NSUInteger qi=0;qi<gAlbumQueue162.count;qi++)
