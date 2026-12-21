@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY223"
+#define SWTAG @"076ALBUMCITY224"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2050,32 +2050,31 @@ static void SWDecorateCellInner(UIView *cell,id user){
         if(attr){
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             { static int b223=0; if(b223++<10) SWLog([NSString stringWithFormat:@"v223 attr-branch uid=%lld attr=%@ tag=076ALBUMCITY223",uid,attr]); }
-            // 在 KG 单位 Label 的同一父容器里并排加属性 label(不改宿主文本)
-            UILabel *unit=nil; UILabel *rmost=nil; CGFloat rmx=-1;
+            // EXP224: 取信息行最右侧真实 Label(排除 y<20 的测量/隐藏标签), font 固定 12 / 高 20
+            UILabel *anchorLab=nil; CGFloat rmx=-1;
             NSMutableArray *s3=[NSMutableArray arrayWithObject:content];
             while(s3.count){
                 UIView *v=s3.lastObject; [s3 removeLastObject];
                 if([v isKindOfClass:[UILabel class]]){
                     UILabel *lb=(UILabel*)v; NSString *t=lb.text;
-                    if(t.length&&t.length<=10){
+                    if(t.length&&t.length<=10&&!lb.hidden&&lb.alpha>0.01){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
-                        if(r.origin.y>=26&&r.origin.y<=56){
-                            if([[t uppercaseString] isEqualToString:@"KG"]) unit=lb;
-                            if(r.origin.x>rmx){ rmx=r.origin.x; rmost=lb; }
+                        if(r.origin.y>=26&&r.origin.y<=56&&r.size.width>8&&r.size.height<=30){
+                            if(r.origin.x>rmx){ rmx=r.origin.x; anchorLab=lb; }
                         }
                     }
                 }
                 [s3 addObjectsFromArray:v.subviews];
             }
-            UILabel *anchorLab=unit?:rmost;
             if(anchorLab){
                 UIView *host=anchorLab.superview?:content;
                 UILabel *chip=(UILabel*)[host viewWithTag:12902];
-                UIFont *fnt=anchorLab.font?:[UIFont systemFontOfSize:12];
+                UIFont *fnt=[UIFont systemFontOfSize:12];
                 CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
                 CGRect ar=[anchorLab convertRect:anchorLab.bounds toView:host];
-                CGFloat w=tw+12, h=MAX(18,ar.size.height+4);
-                CGRect fr=CGRectMake(CGRectGetMaxX(ar)+4, ar.origin.y-2, w, h);
+                CGFloat w=tw+12, h=20;
+                CGFloat cy=ar.origin.y+ar.size.height/2.0;
+                CGRect fr=CGRectMake(CGRectGetMaxX(ar)+5, cy-h/2.0, w, h);
                 if(!chip){
                     chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
                     chip.textColor=[UIColor secondaryLabelColor];
@@ -2083,8 +2082,16 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     chip.layer.cornerRadius=h/2.0; chip.clipsToBounds=YES; [host addSubview:chip];
                 }
                 chip.text=attr; chip.frame=fr; chip.font=fnt;
-                static int n223=0; if(n223++<10) SWLog([NSString stringWithFormat:@"v223 chip-in-container '%@' x=%.0f y=%.0f w=%.0f h=%.0f font=%.1f tag=076ALBUMCITY223",attr,fr.origin.x,fr.origin.y,w,h,fnt.pointSize]);
-            } else { static int na=0; if(na++<5) SWLog([NSString stringWithFormat:@"v223 no-anchor attr=%@ tag=076ALBUMCITY223",attr]); }
+                // 与 "N条动态" 避让
+                for(UILabel *l in labels){
+                    NSString *tt=l.text; if(!tt.length||![tt containsString:@"条动态"]) continue;
+                    UIView *dp=l.superview?:l; CGRect dr=[dp convertRect:dp.bounds toView:content];
+                    CGFloat needX=CGRectGetMaxX(fr)+6;
+                    if(dr.origin.x<needX){ dp.frame=CGRectMake(dp.frame.origin.x+(needX-dr.origin.x),dp.frame.origin.y,dp.frame.size.width,dp.frame.size.height); }
+                    break;
+                }
+                static int n224=0; if(n224++<10) SWLog([NSString stringWithFormat:@"v224 chip '%@' x=%.0f y=%.0f w=%.0f h=%.0f font=12 ref='%@' tag=076ALBUMCITY224",attr,fr.origin.x,fr.origin.y,w,h,anchorLab.text]);
+            } else { static int na=0; if(na++<5) SWLog([NSString stringWithFormat:@"v224 no-anchor attr=%@ tag=076ALBUMCITY224",attr]); }
         } else { UILabel *stale=(UILabel*)[content viewWithTag:12902]; if(stale) [stale removeFromSuperview]; }
     }
     // album strip under signature (overlay bottom of cell)
