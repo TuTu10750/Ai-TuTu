@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY222"
+#define SWTAG @"076ALBUMCITY223"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2048,44 +2048,44 @@ static void SWDecorateCellInner(UIView *cell,id user){
     if(BHSwitchEnabled(BHKeyShowAttr)){
         NSString *attr=SWAttrOf(user);
         if(attr){
-            NSString *chipKey162=[NSString stringWithFormat:@"%lld|%@",uid,attr];
-            if([content viewWithTag:12901]&&[objc_getAssociatedObject(cell,@"swChipKey162") isEqualToString:chipKey162]){
-                objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP162 chip idempotent
-            }else{
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            objc_setAssociatedObject(cell,@"swChipKey162",chipKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if(1){ // EXP208: attr unhide enabled
-            // EXP206: 找到信息行内 hidden 且文本属于 attr 集合的 UILabel, 打开 hidden 让宿主渲染
-            { for(UIView *sv in [content.subviews copy]){ (void)sv; }
-              NSMutableArray *st=[NSMutableArray arrayWithObject:content];
-              while(st.count){ UIView *w=st.lastObject; [st removeLastObject];
-                if([w isKindOfClass:[UILabel class]]&&w.hidden){ NSString *tx=((UILabel*)w).text;
-                  if(tx.length&&([tx isEqualToString:@"1"]||[tx isEqualToString:@"0"]||[tx isEqualToString:@"0.5"]||[tx isEqualToString:@"0.75"]||[tx isEqualToString:@"其他"])){
-                    CGRect r=[w convertRect:w.bounds toView:content]; if(r.origin.y>=20&&r.origin.y<=70){ w.hidden=NO; static int u206=0; if(u206++<6) SWLog([NSString stringWithFormat:@"v206 attr-unhide %@ at %.0f,%.0f tag=076ALBUMCITY206",tx,r.origin.x,r.origin.y]); } } }
-                [st addObjectsFromArray:w.subviews]; } }
+            { static int b223=0; if(b223++<10) SWLog([NSString stringWithFormat:@"v223 attr-branch uid=%lld attr=%@ tag=076ALBUMCITY223",uid,attr]); }
+            // 在 KG 单位 Label 的同一父容器里并排加属性 label(不改宿主文本)
+            UILabel *unit=nil; UILabel *rmost=nil; CGFloat rmx=-1;
+            NSMutableArray *s3=[NSMutableArray arrayWithObject:content];
+            while(s3.count){
+                UIView *v=s3.lastObject; [s3 removeLastObject];
+                if([v isKindOfClass:[UILabel class]]){
+                    UILabel *lb=(UILabel*)v; NSString *t=lb.text;
+                    if(t.length&&t.length<=10){
+                        CGRect r=[lb convertRect:lb.bounds toView:content];
+                        if(r.origin.y>=26&&r.origin.y<=56){
+                            if([[t uppercaseString] isEqualToString:@"KG"]) unit=lb;
+                            if(r.origin.x>rmx){ rmx=r.origin.x; rmost=lb; }
+                        }
+                    }
+                }
+                [s3 addObjectsFromArray:v.subviews];
             }
-            { static int b219=0; if(b219++<10) SWLog([NSString stringWithFormat:@"v220 attr-branch uid=%lld attr=%@ labels=%lu tag=076ALBUMCITY220",uid,attr,(unsigned long)labels.count]); }
-            // EXP219: 宿主信息行是多个小 Label(43 | 180 | CM | 86 | KG); 取 KG 那颗(没有则取行内最右)追加属性
-            { UILabel *infoLab=nil; UILabel *rightMost=nil; CGRect rmR=CGRectZero;
-              for(UILabel *l in labels){
-                  NSString *t=l.text; if(!t.length||t.length>10) continue;
-                  CGRect r=[l convertRect:l.bounds toView:content];
-                  if(r.origin.y<26||r.origin.y>56) continue;
-                  if([[t uppercaseString] containsString:@"KG"]){ infoLab=l; break; }
-                  if(!rightMost||r.origin.x>CGRectGetMinX(rmR)){ rightMost=l; rmR=r; }
-              }
-              if(!infoLab){ infoLab=rightMost; { static int nn=0; if(nn++<5) SWLog([NSString stringWithFormat:@"v220 attr-no-anchor uid=%lld tag=076ALBUMCITY220",uid]); } }
-              if(infoLab){
-                  NSString *o218=objc_getAssociatedObject(infoLab,@"sw218orig");
-                  if(!o218){ o218=infoLab.text?:@""; objc_setAssociatedObject(infoLab,@"sw218orig",o218,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-                  if(![o218 hasSuffix:[NSString stringWithFormat:@" %@",attr]]){
-                      infoLab.text=[NSString stringWithFormat:@"%@ %@",o218,attr];
-                      static int n218=0; if(n218++<10) SWLog([NSString stringWithFormat:@"v220 inline-attr '%@' -> '%@' tag=076ALBUMCITY220",o218,infoLab.text]);
-                  }
-              } }
-            }
-        }else{ UIView *staleChip162=[content viewWithTag:12901]; if(staleChip162) [staleChip162 removeFromSuperview];
-            objc_setAssociatedObject(cell,@"swChipKey162",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            UILabel *anchorLab=unit?:rmost;
+            if(anchorLab){
+                UIView *host=anchorLab.superview?:content;
+                UILabel *chip=(UILabel*)[host viewWithTag:12902];
+                UIFont *fnt=anchorLab.font?:[UIFont systemFontOfSize:12];
+                CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
+                CGRect ar=[anchorLab convertRect:anchorLab.bounds toView:host];
+                CGFloat w=tw+12, h=MAX(18,ar.size.height+4);
+                CGRect fr=CGRectMake(CGRectGetMaxX(ar)+4, ar.origin.y-2, w, h);
+                if(!chip){
+                    chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
+                    chip.textColor=[UIColor secondaryLabelColor];
+                    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+                    chip.layer.cornerRadius=h/2.0; chip.clipsToBounds=YES; [host addSubview:chip];
+                }
+                chip.text=attr; chip.frame=fr; chip.font=fnt;
+                static int n223=0; if(n223++<10) SWLog([NSString stringWithFormat:@"v223 chip-in-container '%@' x=%.0f y=%.0f w=%.0f h=%.0f font=%.1f tag=076ALBUMCITY223",attr,fr.origin.x,fr.origin.y,w,h,fnt.pointSize]);
+            } else { static int na=0; if(na++<5) SWLog([NSString stringWithFormat:@"v223 no-anchor attr=%@ tag=076ALBUMCITY223",attr]); }
+        } else { UILabel *stale=(UILabel*)[content viewWithTag:12902]; if(stale) [stale removeFromSuperview]; }
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
