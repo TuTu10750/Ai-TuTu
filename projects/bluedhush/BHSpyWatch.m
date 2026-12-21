@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY226"
+#define SWTAG @"076ALBUMCITY227"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2061,9 +2061,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 [st addObjectsFromArray:v.subviews]; }
             if(kg){
                 CGRect kr=[kg convertRect:kg.bounds toView:content];
-                UIFont *fnt=[UIFont systemFontOfSize:12];
+                UIFont *fnt=[UIFont systemFontOfSize:11]; // EXP227 OriginalHush fmov d0,11.0
                 CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
-                CGFloat w=tw+14, h=22;
+                CGFloat w=tw+12, h=18;
                 CGRect fr=CGRectMake(CGRectGetMaxX(kr)+4, kr.origin.y+kr.size.height/2.0-h/2.0, w, h);
                 UILabel *chip=(UILabel*)[content viewWithTag:12902];
                 if(!chip){ chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
