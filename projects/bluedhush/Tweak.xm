@@ -198,7 +198,43 @@ static NSDictionary *BHSnapMergeExtra(id original, BOOL isVideo) {
 //     · 路径里出现 /video/ 或 _video 或 video_
 //     · 查询串里出现 video_url= / play_url=
 //   "cover"/"thumbnail"/"preview" 一律不算（那是封面图）。
-static BOOL BHSnapExtraLooksVideo(id extra) {
+// EXP213: 按宿主 || 结构逐段解密(保段数/序位), 仅供闪视频原地修复用
+static NSString *BH213FixSegs(NSString *content){
+    if(![content isKindOfClass:[NSString class]]||content.length==0) return content;
+    NSArray *segs=[content componentsSeparatedByString:@"||"];
+    NSMutableArray *out=[NSMutableArray array];
+    for(NSString *seg in segs){
+        NSString *v=seg;
+        if(![seg hasPrefix:@"http"]){
+            NSString *d=nil; @try{ d=[objc_getClass("BDEncrypt") decryptVideoUrl:seg]; }@catch(__unused NSException*e){}
+            if([d isKindOfClass:[NSString class]]&&d.length&&[d hasPrefix:@"http"]) v=d;
+        }
+        [out addObject:v?:@""];
+    }
+    return [out componentsJoinedByString:@"||"];
+}
+// EXP213: 原地修一条消息(不换 type): content 分段解密, cover 解成 http; 返回是否有改动
+static BOOL BH213FixMessage(id msg, const char *where){
+    if(!msg) return NO;
+    BOOL changed=NO;
+    @try{
+        NSString *c=[msg valueForKey:@"content"];
+        NSString *nc=BH213FixSegs(c);
+        if(nc && ![nc isEqualToString:c]){ [msg setValue:nc forKey:@"content"]; changed=YES; }
+        id extra=[msg valueForKey:@"msgExtra"];
+        if([extra isKindOfClass:[NSDictionary class]]){
+            id cov=[extra objectForKey:@"videoCoverUrl"];
+            if([cov isKindOfClass:[NSString class]] && [cov length] && ![cov hasPrefix:@"http"]){
+                NSString *fx=BHSnapDecryptCover(cov);
+                if(fx && [fx hasPrefix:@"http"]){ NSMutableDictionary *d=[extra mutableCopy]; d[@"videoCoverUrl"]=fx; [msg setValue:d forKey:@"msgExtra"]; changed=YES; }
+            }
+        }
+        unsigned long segs=[[(nc?:c?:@"") componentsSeparatedByString:@"||"] count];
+        BHLog(@"[BLUEDHOOK] v213 fix(%s) changed=%d segs=%lu content=%.160@", where, (int)changed, segs, nc?:c?:@"");
+    }@catch(__unused NSException*e){}
+    return changed;
+}
+static BOOL BHSnapExtraLooksVideo(id extra){
     if (![extra isKindOfClass:[NSDictionary class]]) return NO;
     if (extra[@"video_width"] || extra[@"video_height"] || extra[@"videoCoverUrl"]) return YES;
     return NO;
@@ -426,7 +462,7 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
             pkg.messageType = looksVideo ? 5 : 2;
             pkg.contents    = plain;
             pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
-            BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, looksVideo);
+            if(!looksVideo) BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, NO); // EXP213 视频不落 file://
             break;
         }
 
@@ -447,6 +483,11 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
                 if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = c;
 
                 BOOL looksVideo = BHSnapLooksVideo(plain) || videoExtra;
+                if (looksVideo) { // EXP213 照 OriginalHush: 保留宿主 PrivateOther 视频 cell, 只原地解密 content/cover
+                    @try{ BH213FixMessage(pkg, "push"); }@catch(__unused NSException*e){}
+                    BHLog(@"[BLUEDHOOK] v213 video keep-type=%llu (no cell swap)", pkg.messageType);
+                    break;
+                }
                 BHLog(@"[BLUEDHOOK] snap-probe(default) inType=%llu marker=%d videoExtra=%d plain=%@ -> %@",
                       pkg.messageType, (int)snapMarker, (int)videoExtra, plain,
                       looksVideo ? @"Video(5)" : @"Image(2)");
@@ -454,7 +495,7 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
                 pkg.messageType = looksVideo ? 5 : 2;
                 pkg.contents    = plain;
                 pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
-                BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, looksVideo);
+                if(!looksVideo) BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, NO); // EXP213 视频不落 file://
             }
             break;
         }
@@ -519,8 +560,10 @@ static void (*gBHVideoOrigSetupData)(id, SEL) = NULL;
 static unsigned long gBHVideoFixN = 0;
 
 static void bh_videoSetupData(id self, SEL _cmd) {
+    BHLog(@"[BLUEDHOOK] v213 video-cell HIT cls=%s", class_getName(object_getClass(self)));
     @try {
         id msg = [self valueForKey:@"message"];
+        if (msg) BH213FixMessage(msg, "videoCell");
         id extra = msg ? [msg valueForKey:@"msgExtra"] : nil;
         if ([extra isKindOfClass:[NSDictionary class]]) {
             id cover = extra[@"videoCoverUrl"];
@@ -546,7 +589,8 @@ static void bh_videoSetupData(id self, SEL _cmd) {
 }
 
 static void BHInstallVideoCoverFix(void) {
-    Class c = NSClassFromString(@"BDChatVideoCell");
+    for (NSString *cn in @[@"BDChatVideoCell", @"BDChatVideoCellPrivateOther"]) {
+    Class c = NSClassFromString(cn);
     if (!c) { BHLog(@"[BLUEDHOOK] video-cover install=0 class absent"); return; }
     SEL sel = NSSelectorFromString(@"setupData");
     Method m = class_getInstanceMethod(c, sel);
@@ -556,7 +600,8 @@ static void BHInstallVideoCoverFix(void) {
         gBHVideoOrigSetupData = (void (*)(id, SEL))method_getImplementation(m);
     }
     method_setImplementation(m, (IMP)bh_videoSetupData);
-    BHLog(@"[BLUEDHOOK] video-cover installed=1 enc=%s orig=%p", enc ? enc : "?", (void *)gBHVideoOrigSetupData);
+    BHLog(@"[BLUEDHOOK] video-cover installed=1 cls=%@ enc=%s", cn, enc ? enc : "?");
+    }
 }
 
 // ============================================================
@@ -593,7 +638,14 @@ static void BHInstallVideoCoverFix(void) {
         if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = msg.content;
 
         BOOL looksVideo = BHSnapLooksVideo(plain) || BHSnapExtraLooksVideo(msg.msgExtra);
-
+        if (looksVideo) { // EXP213 视频: 不换 type, 原地修; 仅首次回写
+            if(![[msg.msgExtra objectForKey:@"BLUEDHOOK_VIDEO_FIXED"] boolValue]){
+                if(BH213FixMessage(msg,"render")){
+                    NSMutableDictionary *d=[(msg.msgExtra?:@{}) mutableCopy]; d[@"BLUEDHOOK_VIDEO_FIXED"]=@1; msg.msgExtra=d;
+                    [[objc_getClass("GJIMSessionService") sharedInstance] updateMessage:msg]; }
+            }
+            return cv;
+        }
         BHLog(@"[BLUEDHOOK] snap-probe(render) inType=%llu plain=%@ -> %@",
               msg.type, plain, looksVideo ? @"Video(5)" : @"Image(2)");
 
