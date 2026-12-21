@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY219"
+#define SWTAG @"076ALBUMCITY220"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1917,8 +1917,14 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
             for(NSUInteger ci=0;ci<tt.length;ci++){ unichar ch=[tt characterAtIndex:ci]; if(ch>=0x4E00&&ch<=0x9FFF){ cjk=YES; break; } }
             if(cjk) isEmojiText=NO;
         }
-        if(isImg) continue; // EXP206: 绝不隐藏图片视图(闪视频首帧封面/头像等) — 之前误藏导致封面丢失
-        if(!isEmojiText) continue;
+        // EXP220: 只对"信息行小 pill 内的图片"隐藏(纯表情); 大头像/封面(大尺寸)不动
+        if(isImg){
+            UIView *pv=v.superview;
+            CGSize ps=pv?pv.bounds.size:CGSizeZero;
+            if(ps.width<40 && ps.height<40 && pv.superview && pv.superview!=cell){ /* 小 pill 内图片=表情 */ }
+            else continue;
+        }
+        if(!isImg && !isEmojiText) continue;
         // ascend to pill container (gray rounded bg), stop at tag-row container
         UIView *root=v;
         // EXP169: log44324432 emoji pill hidden frame=19x15 img=1 yet blank
@@ -2058,6 +2064,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     CGRect r=[w convertRect:w.bounds toView:content]; if(r.origin.y>=20&&r.origin.y<=70){ w.hidden=NO; static int u206=0; if(u206++<6) SWLog([NSString stringWithFormat:@"v206 attr-unhide %@ at %.0f,%.0f tag=076ALBUMCITY206",tx,r.origin.x,r.origin.y]); } } }
                 [st addObjectsFromArray:w.subviews]; } }
             }
+            { static int b219=0; if(b219++<10) SWLog([NSString stringWithFormat:@"v220 attr-branch uid=%lld attr=%@ labels=%lu tag=076ALBUMCITY220",uid,attr,(unsigned long)labels.count]); }
             // EXP219: 宿主信息行是多个小 Label(43 | 180 | CM | 86 | KG); 取 KG 那颗(没有则取行内最右)追加属性
             { UILabel *infoLab=nil; UILabel *rightMost=nil; CGRect rmR=CGRectZero;
               for(UILabel *l in labels){
@@ -2067,13 +2074,13 @@ static void SWDecorateCellInner(UIView *cell,id user){
                   if([[t uppercaseString] containsString:@"KG"]){ infoLab=l; break; }
                   if(!rightMost||r.origin.x>CGRectGetMinX(rmR)){ rightMost=l; rmR=r; }
               }
-              if(!infoLab) infoLab=rightMost;
+              if(!infoLab){ infoLab=rightMost; { static int nn=0; if(nn++<5) SWLog([NSString stringWithFormat:@"v220 attr-no-anchor uid=%lld tag=076ALBUMCITY220",uid]); } }
               if(infoLab){
                   NSString *o218=objc_getAssociatedObject(infoLab,@"sw218orig");
                   if(!o218){ o218=infoLab.text?:@""; objc_setAssociatedObject(infoLab,@"sw218orig",o218,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-                  if([o218 rangeOfString:attr].location==NSNotFound){
+                  if(![o218 hasSuffix:[NSString stringWithFormat:@" %@",attr]]){
                       infoLab.text=[NSString stringWithFormat:@"%@ %@",o218,attr];
-                      static int n218=0; if(n218++<10) SWLog([NSString stringWithFormat:@"v218 inline-attr '%@' + %@ tag=076ALBUMCITY218",o218,attr]);
+                      static int n218=0; if(n218++<10) SWLog([NSString stringWithFormat:@"v220 inline-attr '%@' -> '%@' tag=076ALBUMCITY220",o218,infoLab.text]);
                   }
               } }
             }
