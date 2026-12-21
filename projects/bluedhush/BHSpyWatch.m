@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY218"
+#define SWTAG @"076ALBUMCITY219"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1890,8 +1890,7 @@ static BOOL SW200HasCJK(UIView *root){
     return NO;
 }
 static void SWHideEmojiPills(UIView *cell,UIView *content){
-    return; // EXP207 baseline: fully disabled
-    static BOOL busy=NO; if(busy) return; busy=YES;
+    static BOOL busy=NO; if(busy) return; busy=YES; // EXP219: 恢复(含CJK/数字不藏)
     // restore first: reused pill may now hold real text
     NSMutableArray *all=[NSMutableArray array];
     NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
@@ -2059,13 +2058,16 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     CGRect r=[w convertRect:w.bounds toView:content]; if(r.origin.y>=20&&r.origin.y<=70){ w.hidden=NO; static int u206=0; if(u206++<6) SWLog([NSString stringWithFormat:@"v206 attr-unhide %@ at %.0f,%.0f tag=076ALBUMCITY206",tx,r.origin.x,r.origin.y]); } } }
                 [st addObjectsFromArray:w.subviews]; } }
             }
-            // EXP218: 同图层内联 —— 把属性直接追加到宿主信息行(含 CM/KG 的那个 Label)的文本末尾
-            { UILabel *infoLab=nil;
+            // EXP219: 宿主信息行是多个小 Label(43 | 180 | CM | 86 | KG); 取 KG 那颗(没有则取行内最右)追加属性
+            { UILabel *infoLab=nil; UILabel *rightMost=nil; CGRect rmR=CGRectZero;
               for(UILabel *l in labels){
-                  NSString *t=l.text; if(!t.length||t.length>40) continue;
-                  NSString *u=[t uppercaseString];
-                  if([u containsString:@"CM"] && [u containsString:@"KG"]){ infoLab=l; break; }
+                  NSString *t=l.text; if(!t.length||t.length>10) continue;
+                  CGRect r=[l convertRect:l.bounds toView:content];
+                  if(r.origin.y<26||r.origin.y>56) continue;
+                  if([[t uppercaseString] containsString:@"KG"]){ infoLab=l; break; }
+                  if(!rightMost||r.origin.x>CGRectGetMinX(rmR)){ rightMost=l; rmR=r; }
               }
+              if(!infoLab) infoLab=rightMost;
               if(infoLab){
                   NSString *o218=objc_getAssociatedObject(infoLab,@"sw218orig");
                   if(!o218){ o218=infoLab.text?:@""; objc_setAssociatedObject(infoLab,@"sw218orig",o218,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
