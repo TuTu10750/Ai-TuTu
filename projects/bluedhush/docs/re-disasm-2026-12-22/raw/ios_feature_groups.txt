@@ -1,0 +1,15 @@
+[相册/私密照片] classes=20 symbols~=122
+  HushBackupPickBridge, HushGalCell, HushGalController, HushGalHeaderView, HushGalPreviewPageVC, HushGalPreviewSource, HushGalPreviewVC, HushGalSection, HushGalTap, HushGalZipPickBridge, HushIconPicker, HushLocationPickerController, HushNAStripView, HushNAViewer, HushNMCardView, HushNMDeckController, HushNMDeckPage, HushNMPhotoViewer, HushNMWeakTableBox, HushaPhotoViewer
+[属性/角色/标签] classes=1 symbols~=33
+  HushPillButton
+[追踪/探访/Stalk] classes=13 symbols~=59
+  HushSpyCell, HushSpyListController, HushStalkAvatarView, HushStalkDetailController, HushStalkListController, HushStalkMaintCell, HushStalkTargetCell, HushTrackMapCardVC, HushTrackMarkerView, HushVanCell, HushVanTap, HushVanishedController, HushVisitClearLP
+[虚拟定位/地图] classes=7 symbols~=55
+  HushGlassBandView, HushGlassFaceView, HushGlassSwitch, HushGlassView, HushLocGestureTarget, HushLocationHistoryController, HushVLocPlainLocation
+[授权/激活/VIP] classes=2 symbols~=18
+  HushLicense, HushLicenseSessionDelegate
+[面板/设置/UI] classes=21 symbols~=72
+  HushAUTCapsule, HushActionItem, HushEntryButtonTarget, HushFloatBall, HushHostStyle, HushIconChoice, HushMenuCarrierButton, HushMenuLPDelegate, HushModuleDetailController, HushModuleEntry, HushModuleSection, HushNTEntryTap, HushNTFanPaiController, HushRiskCell, HushRiskSectionHeadView, HushSettingsPanel, HushSwitchCell, HushSwitchItem, HushTabLPContextMenu, HushTabLongPressSettings, HushWindowHelper
+[宿主交互/基础] classes=3 symbols~=20
+  HushConfig, HushLogger, HushPatch
+[其他] HushAuthorFooterView, HushCardHostVC, HushNTCheckTap, HushNTFindTargetController, HushNTFormController, HushNTSkipListController, HushPrivacyNavController, HushQPBarView, HushQuickPhraseUI, HushRecallTapDelegate, HushRecallTapTarget, HushRiskListController, HushRiskReportController, HushTabLPTap, HushaState
