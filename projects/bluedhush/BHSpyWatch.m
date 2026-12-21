@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY199"
+#define SWTAG @"076ALBUMCITY200"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1832,6 +1832,14 @@ static BOOL SWTextMeaningful(NSString *t){
 }
 static void SW170CollapseBlank(UIView *seg,UIView *content); // EXP170
 static void SW170CleanSignature(UIView *cell,UIView *content); // EXP170
+static BOOL SW200HasCJK(UIView *root){
+    NSMutableArray *st=[NSMutableArray arrayWithObject:root];
+    while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+        if([v isKindOfClass:[UILabel class]]){ NSString *t=((UILabel*)v).text;
+            for(NSUInteger i=0;i<t.length;i++){ unichar c=[t characterAtIndex:i]; if(c>=0x4E00&&c<=0x9FFF) return YES; } }
+        [st addObjectsFromArray:v.subviews]; }
+    return NO;
+}
 static void SWHideEmojiPills(UIView *cell,UIView *content){
     // EXP194: 恢复隐藏(纯表情), 但含中文/数字的标签绝不隐藏
     static BOOL busy=NO; if(busy) return; busy=YES;
@@ -1884,6 +1892,7 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
             if([x isKindOfClass:[UILabel class]]&&SWTextMeaningful(((UILabel*)x).text)){ meaningful=YES; break; }
             [st2 addObjectsFromArray:x.subviews]; }
         if(meaningful) continue;
+        if(SW200HasCJK(root)) continue; // EXP200: 含中文(身材/角色/标签)绝不隐藏
         if(!root.hidden){
             static int en=0; if(en++<8) SWLog([NSString stringWithFormat:
                 @"emoji pill hidden cls=%@ frame=%.0f,%.0f,%.0f,%.0f img=%d",
@@ -1923,6 +1932,7 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
                       ([dv isKindOfClass:[UILabel class]]&&((UILabel*)dv).text.length<=2&&!SWTextMeaningful(((UILabel*)dv).text));
             if(thin&&fabs(df.origin.y-v.frame.origin.y)<10&&
                fabs(CGRectGetMidX(df)-CGRectGetMidX(v.frame))<v.frame.size.width+16){
+                if(SW200HasCJK(dv)) continue; // EXP200 含中文不隐藏
                 dv.hidden=YES;
                 objc_setAssociatedObject(dv,@"swEmojiHidden",@1,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 static int dn179=0; if(dn179++<8) SWLog179([NSString stringWithFormat:@"divider hidden w=%.0f h=%.0f",df.size.width,df.size.height]);
