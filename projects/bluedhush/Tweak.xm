@@ -335,6 +335,9 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
 // Hook 1 — 拦截撤回消息 / 闪照推送
 // ============================================================
 
+// EXP208: 闪视频转换总开关(默认关) -> 默认不转换, 保留宿主原生闪视频(封面+可播放)
+static BOOL BHSnapConvertOn(void){ return [[NSUserDefaults standardUserDefaults] boolForKey:@"BHSwitch_snap_convert"]; }
+
 %hook GJIMSessionService
 
 - (id)p_handlePushPackage:(PushPackage *)pkg {
@@ -441,7 +444,7 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
             BOOL snapMarker = (c && [c containsString:@"burn_chatfiles"]);
             BOOL videoExtra = BHSnapExtraLooksVideo(pkg.msgExtra);
 
-            if (snapMarker || videoExtra) {
+            if ((snapMarker || videoExtra) && BHSnapConvertOn()) { // EXP208 gate
                 NSString *plain = nil;
                 @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:c]; } @catch (__unused NSException *e) {}
                 if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = c;
@@ -587,7 +590,7 @@ static void BHInstallVideoCoverFix(void) {
           [msg.msgExtra objectForKey:@"BLUED_HOOK_IS_RECALLED"]);
 
     // 历史消息里未被处理的闪照 / 闪视频（type 24 或 10）→ 实时转换（与推送段同一套分流）
-    if (msg.type == 24 || msg.type == 25 || msg.type == 10) {
+    if (BHSnapConvertOn() && (msg.type == 24 || msg.type == 25 || msg.type == 10)) { // EXP208 gate
         NSString *plain = nil;
         @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:msg.content]; } @catch (__unused NSException *e) {}
         if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = msg.content;

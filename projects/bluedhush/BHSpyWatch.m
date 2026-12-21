@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY207"
+#define SWTAG @"076ALBUMCITY208"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2009,7 +2009,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
             }else{
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(cell,@"swChipKey162",chipKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if(0){ // EXP207 baseline: attr unhide disabled
+            if(1){ // EXP208: attr unhide enabled
             // EXP206: 找到信息行内 hidden 且文本属于 attr 集合的 UILabel, 打开 hidden 让宿主渲染
             { for(UIView *sv in [content.subviews copy]){ (void)sv; }
               NSMutableArray *st=[NSMutableArray arrayWithObject:content];
