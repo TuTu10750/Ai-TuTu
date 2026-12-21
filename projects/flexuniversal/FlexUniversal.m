@@ -234,6 +234,11 @@ static BOOL FUExplorerIsFullscreen(UIWindow *ew) {
 }
 
 static void FUShow(void) {
+    if (!gFTLoaded && objc_getClass("FLEXManager")) {
+        // 单文件版：FLEX 已静态编入本 dylib，类在进程里，无需 dlopen 第二个文件
+        gFTLoaded = YES;
+        FULog(@"[FlexUniversal] FLEXManager already in-process (single-file build), skip dlopen");
+    }
     if (!gFTLoaded) {
         NSString *pA = FUNeighborPath();
         if (pA) { if (FUTryDlopen(pA)) gFTLoaded = YES; }
