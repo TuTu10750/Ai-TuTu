@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY224"
+#define SWTAG @"076ALBUMCITY225"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2057,6 +2057,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 UIView *v=s3.lastObject; [s3 removeLastObject];
                 if([v isKindOfClass:[UILabel class]]){
                     UILabel *lb=(UILabel*)v; NSString *t=lb.text;
+                    if([t containsString:@"条动态"]||[t containsString:@"新资料"]||[t containsString:@"有照片"]||[t containsString:@"新动态"]) { [s3 addObjectsFromArray:v.subviews]; continue; }
+                    if([t containsString:@"条动态"]||[t containsString:@"新资料"]||[t containsString:@"有照片"]||[t containsString:@"新动态"]){ [s3 addObjectsFromArray:v.subviews]; continue; }
                     if(t.length&&t.length<=10&&!lb.hidden&&lb.alpha>0.01){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
                         if(r.origin.y>=26&&r.origin.y<=56&&r.size.width>8&&r.size.height<=30){
