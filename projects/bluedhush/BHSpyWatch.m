@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY230"
+#define SWTAG @"076ALBUMCITY231"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2050,18 +2050,28 @@ static void SWDecorateCellInner(UIView *cell,id user){
         NSString *attr=SWAttrOf(user);
         if(attr){
             // EXP230: 照 OriginalHush 的做法 —— 在信息行容器里建 roleLab, 用 AutoLayout 约束贴 KG 右侧
-            UILabel *kg=nil;
+            // EXP231: 原版把属性放"表情 pill 那个槽位"(表情被隐藏, 属性抢占它的约束位置)
+            UILabel *kg=nil; UIView *emojiPill=nil; UIView *bodyPill=nil;
+            NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
             NSMutableArray *st=[NSMutableArray arrayWithObject:content];
             while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
                 if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=lb.text;
                     if(t.length&&[[t uppercaseString] isEqualToString:@"KG"]){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
-                        if(r.origin.y>=28&&r.origin.y<=52&&r.size.width>4){ kg=lb; break; } } }
+                        if(r.origin.y>=28&&r.origin.y<=52&&r.size.width>4) kg=lb; }
+                    if(t.length&&[bodySet containsObject:t]){
+                        CGRect r=[lb convertRect:lb.bounds toView:content];
+                        if(r.origin.y>=28&&r.origin.y<=56) bodyPill=(lb.superview?:lb); } }
+                else if([v isKindOfClass:[UIImageView class]]&&v!=content){
+                    CGRect r=[v convertRect:v.bounds toView:content];
+                    if(r.origin.y>=26&&r.origin.y<=56 && r.size.width<40 && r.size.height<40 && r.size.width>6)
+                        emojiPill=(v.superview?:v); }
                 [st addObjectsFromArray:v.subviews]; }
+            UIView *anchorView=emojiPill?:bodyPill?:kg;
             UILabel *old=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
             if(old){ [old removeFromSuperview]; objc_setAssociatedObject(cell,@"roleLab",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-            if(kg){
-                UIView *host=kg.superview?:content;
+            if(anchorView){
+                UIView *host=anchorView.superview?:content;
                 UILabel *role=[[UILabel alloc] init];
                 role.translatesAutoresizingMaskIntoConstraints=NO;
                 role.font=[UIFont systemFontOfSize:11];
@@ -2073,14 +2083,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 // 约束: 贴 KG 右侧 4pt, 与 KG 垂直居中, 高度=KG 高度
                 CGFloat sp=4;
-                NSLayoutConstraint *lead=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeLeading relatedBy:NSLayoutRelationEqual toItem:kg attribute:NSLayoutAttributeTrailing multiplier:1 constant:sp];
-                NSLayoutConstraint *cy=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeCenterY relatedBy:NSLayoutRelationEqual toItem:kg attribute:NSLayoutAttributeCenterY multiplier:1 constant:0];
-                NSLayoutConstraint *hh=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeHeight relatedBy:NSLayoutRelationEqual toItem:kg attribute:NSLayoutAttributeHeight multiplier:1 constant:0];
+                NSLayoutConstraint *lead=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeLeading relatedBy:NSLayoutRelationEqual toItem:anchorView attribute:NSLayoutAttributeTrailing multiplier:1 constant:sp];
+                NSLayoutConstraint *cy=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeCenterY relatedBy:NSLayoutRelationEqual toItem:anchorView attribute:NSLayoutAttributeCenterY multiplier:1 constant:0];
+                NSLayoutConstraint *hh=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeHeight relatedBy:NSLayoutRelationEqual toItem:anchorView attribute:NSLayoutAttributeHeight multiplier:1 constant:0];
                 NSLayoutConstraint *mw=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeWidth relatedBy:NSLayoutRelationGreaterThanOrEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+10];
                 [host addConstraints:@[lead,cy,hh,mw]];
                 objc_setAssociatedObject(cell,@"roleSpacingConstraintWidth",lead,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [host setNeedsLayout];
-                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ kg=%.0f,%.0f tag=076ALBUMCITY230",attr,NSStringFromClass([host class]),kg.frame.origin.x,kg.frame.origin.y]);
+                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ anchor=%@ %.0f,%.0f tag=076ALBUMCITY231",attr,NSStringFromClass([host class]),NSStringFromClass([anchorView class]),anchorView.frame.origin.x,anchorView.frame.origin.y]);
             }
         }
       }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
