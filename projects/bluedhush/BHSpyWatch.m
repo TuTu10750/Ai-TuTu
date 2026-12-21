@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY227"
+#define SWTAG @"076ALBUMCITY228"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2064,7 +2064,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 UIFont *fnt=[UIFont systemFontOfSize:11]; // EXP227 OriginalHush fmov d0,11.0
                 CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
                 CGFloat w=tw+12, h=18;
-                CGRect fr=CGRectMake(CGRectGetMaxX(kr)+4, kr.origin.y+kr.size.height/2.0-h/2.0, w, h);
+                CGRect fr=CGRectMake(CGRectGetMaxX(kr)+4, kr.origin.y+(kr.size.height-h)/2.0, w, h); // EXP228 与 KG 垂直居中
                 UILabel *chip=(UILabel*)[content viewWithTag:12902];
                 if(!chip){ chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
                     chip.textColor=[UIColor secondaryLabelColor];
@@ -2076,7 +2076,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     if(!tt.length||![tt containsString:@"条动态"]) continue;
                     UIView *dp=l.superview?:l; CGRect dr=[dp convertRect:dp.bounds toView:content];
                     CGFloat need=CGRectGetMaxX(fr)+6;
-                    if(dr.origin.x<need && dr.origin.x>kr.origin.x){ dp.frame=CGRectMake(dp.frame.origin.x+(need-dr.origin.x),dp.frame.origin.y,dp.frame.size.width,dp.frame.size.height); }
+                    if(dr.origin.x<need){ dp.frame=CGRectMake(dp.frame.origin.x+(need-dr.origin.x),dp.frame.origin.y,dp.frame.size.width,dp.frame.size.height); } // EXP228 一律避让
                     break; }
                 static int n226=0; if(n226++<10) SWLog([NSString stringWithFormat:@"v226 chip '%@' x=%.0f y=%.0f w=%.0f h=%.0f kgX=%.0f tag=076ALBUMCITY226",attr,fr.origin.x,fr.origin.y,w,h,kr.origin.x]);
             } else { UILabel *old=(UILabel*)[content viewWithTag:12902]; if(old) [old removeFromSuperview]; }
