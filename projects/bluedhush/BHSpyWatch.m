@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY193"
+#define SWTAG @"076ALBUMCITY194"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -491,6 +491,42 @@ static void SWFetchProfile(NSString *uid,void(^cb)(id)){
     @try{ ((void(*)(id,SEL,id,id,id))objc_msgSend)(p,s,uid,ok,no); }
     @catch(NSException*e){ SWLog([NSString stringWithFormat:@"stalk profile exc %@",e.name]); cb(nil); }
 }
+static void SW193WalkAlbum(id o,int depth,NSMutableArray *out);
+// ===== EXP194: 走宿主「用户详情」接口取 album（原版"相册接口"同源）=====
+// 证据(hooo 原版日志): [AlbumSniff] URL=https://.../users/<uid>?is_living=false&from=online&is_call=0&is_live_flow=1... key=album(dict pid,url,audit_status)
+// 对应宿主方法: UserHTTPRequest -getUserInfoWithUserid:fromSourse:isLiving:isVip:success:failure: (v56@0:8@16@24B32i36@?40@?48)
+// 而 HomeDataProvider getUserInformationWithUID 返回 UserInformation(_album=arr0) 不含相册 -> 不可用(193 实测 empty)。
+static int g194Inflight=0;
+static NSMutableSet *g194Probing=nil;
+static void SW194FetchAlbum(long long uid){
+    if(!uid) return;
+    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return;
+    if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0) return;
+    if(!g194Probing) g194Probing=[NSMutableSet set];
+    if([g194Probing containsObject:@(uid)]) return;
+    if(g194Inflight>=2) return;
+    Class c=objc_getClass("UserHTTPRequest");
+    id req=c?((id(*)(id,SEL))objc_msgSend)(c,NSSelectorFromString(@"sharedInstance")):nil;
+    SEL sel=NSSelectorFromString(@"getUserInfoWithUserid:fromSourse:isLiving:isVip:success:failure:");
+    if(!req||![req respondsToSelector:sel]){ static int nn=0; if(nn++<3) SWLog(@"v194 album-api no selector"); return; }
+    g194Inflight++; [g194Probing addObject:@(uid)];
+    id ok=^(id obj){
+        @try{
+            NSMutableArray *u=[NSMutableArray array]; if(obj) SW193WalkAlbum(obj,0,u);
+            NSMutableArray *uniq=[NSMutableArray array];
+            for(NSString *x in u) if(![uniq containsObject:x]) [uniq addObject:x];
+            if(uniq.count){ SWAlbumStore160(uid,uniq,@"album194");
+                SWLog([NSString stringWithFormat:@"v194 album-api uidHash=%04llx urls=%lu cls=%@ tag=076ALBUMCITY194",(uid&0xffff),(unsigned long)uniq.count,NSStringFromClass([obj class])]); }
+            else { static int ne=0; if(ne++<8) SWLog([NSString stringWithFormat:@"v194 album-api empty uidHash=%04llx cls=%@ tag=076ALBUMCITY194",(uid&0xffff),obj?NSStringFromClass([obj class]):@"nil"]); }
+        }@catch(NSException *e){}
+        g194Inflight=MAX(0,g194Inflight-1); [g194Probing removeObject:@(uid)];
+    };
+    id no=^(id err){ g194Inflight=MAX(0,g194Inflight-1); [g194Probing removeObject:@(uid)];
+        static int nf=0; if(nf++<5) SWLog([NSString stringWithFormat:@"v194 album-api fail cls=%@ tag=076ALBUMCITY194",err?NSStringFromClass([err class]):@"nil"]); };
+    @try{ ((void(*)(id,SEL,id,id,BOOL,int,id,id))objc_msgSend)(req,sel,[NSString stringWithFormat:@"%lld",uid],@"online",NO,0,ok,no); }
+    @catch(NSException *e){ g194Inflight=MAX(0,g194Inflight-1); [g194Probing removeObject:@(uid)]; SWLog([NSString stringWithFormat:@"v194 album-api exc %@",e.name]); }
+}
+
 // ===== EXP193: 后台逐个"访问用户"取相册(走宿主签名接口, 修 -1005) =====
 // 证据: 原版 AlbumSniff 第三类 = profile 回包 key=album(dict: pid,url,audit_status)。
 // 我们自建 photowall 请求因缺签名 -> 84/84 http=0 (-1005/-999)。改用 EXP134 已验证的
@@ -509,7 +545,7 @@ static void SW193WalkAlbum(id o,int depth,NSMutableArray *out){
         for(id e in (NSArray*)o) SW193WalkAlbum(e,depth+1,out);
     }
 }
-static void SW193FetchProfileAlbum(long long uid){
+static void __attribute__((unused)) SW193FetchProfileAlbum(long long uid){
     if(!uid) return;
     if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return;
     if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0) return;
@@ -1779,7 +1815,7 @@ static BOOL SWTextMeaningful(NSString *t){
 static void SW170CollapseBlank(UIView *seg,UIView *content); // EXP170
 static void SW170CleanSignature(UIView *cell,UIView *content); // EXP170
 static void SWHideEmojiPills(UIView *cell,UIView *content){
-    return; // EXP192: stop (hid body/attr short pills as emoji)
+    // EXP194: 恢复隐藏(纯表情), 但含中文/数字的标签绝不隐藏
     static BOOL busy=NO; if(busy) return; busy=YES;
     // restore first: reused pill may now hold real text
     NSMutableArray *all=[NSMutableArray array];
@@ -1797,6 +1833,11 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
                    &&v.bounds.size.width<=36&&v.bounds.size.height<=36;
         BOOL isEmojiText=[v isKindOfClass:[UILabel class]]&&((UILabel*)v).text.length
                    &&((UILabel*)v).text.length<=4&&!SWTextMeaningful(((UILabel*)v).text);
+        if(isEmojiText){ // EXP194: 含中文或数字 -> 不是表情
+            NSString *t2=((UILabel*)v).text; BOOL keepT=NO;
+            for(NSUInteger ci=0;ci<t2.length;ci++){ unichar ch=[t2 characterAtIndex:ci]; if((ch>=0x4E00&&ch<=0x9FFF)||(ch>='0'&&ch<='9')){ keepT=YES; break; } }
+            if(keepT) isEmojiText=NO;
+        }
         if(isEmojiText){ // EXP188: 含中文(身材/角色如 肉壮/偏胖/匀称/其他)绝不当作 emoji 隐藏
             NSString *tt=((UILabel*)v).text; BOOL cjk=NO;
             for(NSUInteger ci=0;ci<tt.length;ci++){ unichar ch=[tt characterAtIndex:ci]; if(ch>=0x4E00&&ch<=0x9FFF){ cjk=YES; break; } }
@@ -2977,7 +3018,8 @@ static BOOL SW165PhotowallFetch(long long uid){
     // headers (14/20/2 varying, incl. foreign Host/sign) -> 42/42 err http=0.
     NSMutableURLRequest *req=SW180CloneReq(uid);
     NSDictionary *hdrs=req.allHTTPHeaderFields?:@{}; // EXP180 template headers only
-    if(!req){ req=SW182BuildPhotowall(uid); // EXP182: no template -> build from captured base+Authorization
+    if(!req){ static int off194=0; if(off194++<3) SWLog(@"v194 photowall-off (all -1005, use album-api) tag=076ALBUMCITY194"); [gAlbumReq162 removeObject:@(uid)]; return YES; }
+    if(0){ req=SW182BuildPhotowall(uid); // EXP182 disabled by EXP194
         if(req){ static int bn182=0; if(bn182++<8) SWLog([NSString stringWithFormat:@"v182 photowall active(no template) uidHash=%04llx hdrs=%lu tag=076ALBUMCITY182",(uid&0xffff),(unsigned long)(req.allHTTPHeaderFields.count)]); } }
     if(!req){ // no base/headers yet: wait, never guess/negative
         static int wn180=0; if(wn180++<8) SWLog180(@"photowall wait-template (no fetch, no negative)");
@@ -3444,7 +3486,7 @@ static void SW171ProactiveVisible(void){
                     if(!uid) continue; seen++;
                     BOOL hasCache=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
                     if([gAlbumEmpty containsObject:@(uid)]||[gAlbumPending containsObject:@(uid)]) continue;
-                    if(!hasCache){ @try{ SW193FetchProfileAlbum(uid); }@catch(NSException*e){} } // EXP193 host-signed profile album
+                    if(!hasCache){ @try{ SW194FetchAlbum(uid); }@catch(NSException*e){} } // EXP194 host user-detail album
                     if([gAlbumQueueSet162 containsObject:[NSString stringWithFormat:@"%lld:1",uid]]){
                         // EXP172 visible-first: move queued visible uid to front, drain now
                         for(NSUInteger qi=0;qi<gAlbumQueue162.count;qi++)
