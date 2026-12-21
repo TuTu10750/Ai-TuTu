@@ -1,0 +1,9 @@
+Package: com.tutu10750.flexuniversal
+Name: FlexUniversal
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Universal FLEX ball for any app, with Chinese localization
+Maintainer: TuTu10750
+Author: TuTu10750
+Section: Tweaks
+Depends: mobilesubstrate
