@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY225"
+#define SWTAG @"076ALBUMCITY226"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2046,55 +2046,42 @@ static void SWDecorateCellInner(UIView *cell,id user){
     }
     SWHideEmojiPills(cell,content); // EXP133 image/text emoji pill
     if(BHSwitchEnabled(BHKeyShowAttr)){
+      @try{
         NSString *attr=SWAttrOf(user);
         if(attr){
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            { static int b223=0; if(b223++<10) SWLog([NSString stringWithFormat:@"v223 attr-branch uid=%lld attr=%@ tag=076ALBUMCITY223",uid,attr]); }
-            // EXP224: 取信息行最右侧真实 Label(排除 y<20 的测量/隐藏标签), font 固定 12 / 高 20
-            UILabel *anchorLab=nil; CGFloat rmx=-1;
-            NSMutableArray *s3=[NSMutableArray arrayWithObject:content];
-            while(s3.count){
-                UIView *v=s3.lastObject; [s3 removeLastObject];
-                if([v isKindOfClass:[UILabel class]]){
-                    UILabel *lb=(UILabel*)v; NSString *t=lb.text;
-                    if([t containsString:@"条动态"]||[t containsString:@"新资料"]||[t containsString:@"有照片"]||[t containsString:@"新动态"]) { [s3 addObjectsFromArray:v.subviews]; continue; }
-                    if([t containsString:@"条动态"]||[t containsString:@"新资料"]||[t containsString:@"有照片"]||[t containsString:@"新动态"]){ [s3 addObjectsFromArray:v.subviews]; continue; }
-                    if(t.length&&t.length<=10&&!lb.hidden&&lb.alpha>0.01){
+            // EXP226: 只在 contentView 顶层画一颗 chip(不进宿主容器, 防闪退); 位置由 KG 标签换算
+            UILabel *kg=nil;
+            NSMutableArray *st=[NSMutableArray arrayWithObject:content];
+            while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+                if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=lb.text;
+                    if(t.length&&[[t uppercaseString] isEqualToString:@"KG"]){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
-                        if(r.origin.y>=26&&r.origin.y<=56&&r.size.width>8&&r.size.height<=30){
-                            if(r.origin.x>rmx){ rmx=r.origin.x; anchorLab=lb; }
-                        }
-                    }
-                }
-                [s3 addObjectsFromArray:v.subviews];
-            }
-            if(anchorLab){
-                UIView *host=anchorLab.superview?:content;
-                UILabel *chip=(UILabel*)[host viewWithTag:12902];
+                        if(r.origin.y>=28&&r.origin.y<=52&&r.size.width>4){ kg=lb; break; } } }
+                [st addObjectsFromArray:v.subviews]; }
+            if(kg){
+                CGRect kr=[kg convertRect:kg.bounds toView:content];
                 UIFont *fnt=[UIFont systemFontOfSize:12];
                 CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
-                CGRect ar=[anchorLab convertRect:anchorLab.bounds toView:host];
-                CGFloat w=tw+12, h=20;
-                CGFloat cy=ar.origin.y+ar.size.height/2.0;
-                CGRect fr=CGRectMake(CGRectGetMaxX(ar)+5, cy-h/2.0, w, h);
-                if(!chip){
-                    chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
+                CGFloat w=tw+14, h=22;
+                CGRect fr=CGRectMake(CGRectGetMaxX(kr)+4, kr.origin.y+kr.size.height/2.0-h/2.0, w, h);
+                UILabel *chip=(UILabel*)[content viewWithTag:12902];
+                if(!chip){ chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
                     chip.textColor=[UIColor secondaryLabelColor];
                     chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-                    chip.layer.cornerRadius=h/2.0; chip.clipsToBounds=YES; [host addSubview:chip];
-                }
+                    chip.layer.cornerRadius=h/2.0; chip.clipsToBounds=YES; [content addSubview:chip]; }
                 chip.text=attr; chip.frame=fr; chip.font=fnt;
-                // 与 "N条动态" 避让
-                for(UILabel *l in labels){
-                    NSString *tt=l.text; if(!tt.length||![tt containsString:@"条动态"]) continue;
+                // 与 N条动态 避让
+                for(UILabel *l in labels){ NSString *tt=l.text;
+                    if(!tt.length||![tt containsString:@"条动态"]) continue;
                     UIView *dp=l.superview?:l; CGRect dr=[dp convertRect:dp.bounds toView:content];
-                    CGFloat needX=CGRectGetMaxX(fr)+6;
-                    if(dr.origin.x<needX){ dp.frame=CGRectMake(dp.frame.origin.x+(needX-dr.origin.x),dp.frame.origin.y,dp.frame.size.width,dp.frame.size.height); }
-                    break;
-                }
-                static int n224=0; if(n224++<10) SWLog([NSString stringWithFormat:@"v224 chip '%@' x=%.0f y=%.0f w=%.0f h=%.0f font=12 ref='%@' tag=076ALBUMCITY224",attr,fr.origin.x,fr.origin.y,w,h,anchorLab.text]);
-            } else { static int na=0; if(na++<5) SWLog([NSString stringWithFormat:@"v224 no-anchor attr=%@ tag=076ALBUMCITY224",attr]); }
-        } else { UILabel *stale=(UILabel*)[content viewWithTag:12902]; if(stale) [stale removeFromSuperview]; }
+                    CGFloat need=CGRectGetMaxX(fr)+6;
+                    if(dr.origin.x<need && dr.origin.x>kr.origin.x){ dp.frame=CGRectMake(dp.frame.origin.x+(need-dr.origin.x),dp.frame.origin.y,dp.frame.size.width,dp.frame.size.height); }
+                    break; }
+                static int n226=0; if(n226++<10) SWLog([NSString stringWithFormat:@"v226 chip '%@' x=%.0f y=%.0f w=%.0f h=%.0f kgX=%.0f tag=076ALBUMCITY226",attr,fr.origin.x,fr.origin.y,w,h,kr.origin.x]);
+            } else { UILabel *old=(UILabel*)[content viewWithTag:12902]; if(old) [old removeFromSuperview]; }
+        } else { UILabel *old=(UILabel*)[content viewWithTag:12902]; if(old) [old removeFromSuperview]; }
+      }@catch(NSException *e){ BHLog(@"[BHSpy] v226 attr exc %@", e.reason); }
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
