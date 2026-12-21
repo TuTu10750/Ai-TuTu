@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY194"
+#define SWTAG @"076ALBUMCITY195"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1592,7 +1592,11 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            if(0){ // EXP191: 行高一律不干预(原高), 彻底消除误预留空白/空白行
+            BOOL hasPics195=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
+            if(uid&&hasPics195){ // EXP195: 有图才预留(条需要 72pt 空间), 无图行 80 紧凑
+                h+=72.0;
+                static int n195=0; if(n195++<6) SWLog([NSString stringWithFormat:@"v195 rowHeight +72 row=%ld tag=076ALBUMCITY195",(long)((NSIndexPath*)ip).row]); }
+            if(0){
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
                 else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
@@ -1622,6 +1626,7 @@ static void SW170InstallCellForRow(Class cls); // EXP170
 static void SWAlbumCell160(UIView *cell,long long uid){
     @try{
         if(uid) objc_setAssociatedObject(cell,@"swUid163",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP163 visible-match fallback
+        if(uid && ![(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]){ @try{ SW194FetchAlbum(uid); }@catch(NSException*e){} } // EXP195 每行无图即取(宿主详情接口)
         __weak UIView *wc163=cell; long long u163=uid;
         dispatch_async(dispatch_get_main_queue(),^{ // EXP163: at setUser cell may not be in table yet, rowUid was never recorded (162 refreshVisible=0)
             UIView *c=wc163; if(!c||!u163) return;
@@ -3473,6 +3478,7 @@ __attribute__((constructor)) static void SW170Init(void){
 static NSString * const SWTag171 = @"076ALBUMCITY171";
 static NSMutableSet *g171PwCleared=nil;
 static void SW171ProactiveVisible(void){
+    static int pe195=0; if(pe195++<3) SWLog([NSString stringWithFormat:@"v195 proactive enter vc=%d win=%d tag=076ALBUMCITY195",gNearbyVC?1:0,(gNearbyVC&&gNearbyVC.view.window)?1:0]);
     if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()||!gNearbyVC||!gNearbyVC.view.window) return;
     static NSTimeInterval last171=0; NSTimeInterval now171=[[NSDate date] timeIntervalSince1970];
     if(now171-last171<2.0) return; last171=now171;
