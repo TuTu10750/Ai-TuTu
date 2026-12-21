@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY198"
+#define SWTAG @"076ALBUMCITY199"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1622,6 +1622,16 @@ static void SWInstallRowHeight160(Class cls){
 static void SW170InstallCellForRow(Class cls); // EXP170
 static void SWAlbumCell160(UIView *cell,long long uid){
     { static int d196=0; if(d196++<10) SWLog([NSString stringWithFormat:@"v196 decorate uid=%lld cls=%@ cellH=%.0f tag=076ALBUMCITY196",uid,NSStringFromClass([cell class]),((UIView*)cell).bounds.size.height]); }
+    { static int d199=0; if(d199++<6){ // EXP199: dump tag-row labels + live window presence
+        NSMutableArray *st=[NSMutableArray arrayWithObject:cell]; NSMutableArray *labs=[NSMutableArray array];
+        BOOL live=NO; NSString *liveCls=nil;
+        while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+            NSString *cn=NSStringFromClass([v class]);
+            if([cn rangeOfString:@"Live" options:NSCaseInsensitiveSearch].location!=NSNotFound){ live=YES; liveCls=cn; }
+            if([v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v; if(l.text.length){ CGRect r=[l convertRect:l.bounds toView:cell]; if(r.origin.y>=14&&r.origin.y<=90) [labs addObject:[NSString stringWithFormat:@"%@%@(%.0f,%.0f)",l.hidden?@"[H]":@"",l.text,r.origin.x,r.origin.y]]; } }
+            [st addObjectsFromArray:v.subviews]; }
+        SWLog([NSString stringWithFormat:@"v199 cell uid=%lld h=%.0f live=%d liveCls=%@ labels=%@ tag=076ALBUMCITY199",uid,((UIView*)cell).bounds.size.height,live?1:0,liveCls?:@"-",[labs componentsJoinedByString:@"|"]]);
+    } }
     @try{
         if(uid) objc_setAssociatedObject(cell,@"swUid163",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC); // EXP163 visible-match fallback
         if(uid && ![(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]){ @try{ SW194FetchAlbum(uid); }@catch(NSException*e){} } // EXP195 每行无图即取(宿主详情接口)
