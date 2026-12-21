@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY204"
+#define SWTAG @"076ALBUMCITY205"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1621,6 +1621,15 @@ static void SWInstallRowHeight160(Class cls){
 }
 static void SW170InstallCellForRow(Class cls); // EXP170
 static void SWAlbumCell160(UIView *cell,long long uid){
+    { static int h205=0; if(h205++<8){ NSMutableArray *hid=[NSMutableArray array];
+        NSMutableArray *st=[NSMutableArray arrayWithObject:(UIView*)cell];
+        while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+            if(v.hidden&&v!=cell){ CGRect r=[v convertRect:v.bounds toView:(UIView*)cell];
+                if(r.origin.y>20&&r.origin.y<70&&r.size.height<40){
+                    NSString *tx=[v isKindOfClass:[UILabel class]]?((UILabel*)v).text:@"";
+                    [hid addObject:[NSString stringWithFormat:@"%@/%@/%.0f,%.0f/%.0fx%.0f",NSStringFromClass([v class]),tx?:@"-",r.origin.x,r.origin.y,r.size.width,r.size.height]]; } }
+            [st addObjectsFromArray:v.subviews]; }
+        SWLog([NSString stringWithFormat:@"v205 hidden-row uid=%lld n=%lu %@ tag=076ALBUMCITY205",uid,(unsigned long)hid.count,[hid componentsJoinedByString:@" ; "]]); } }
     { static int d196=0; if(d196++<10) SWLog([NSString stringWithFormat:@"v196 decorate uid=%lld cls=%@ cellH=%.0f tag=076ALBUMCITY196",uid,NSStringFromClass([cell class]),((UIView*)cell).bounds.size.height]); }
     { static int d199=0; if(d199++<6){ // EXP199: dump tag-row labels + live window presence
         NSMutableArray *st=[NSMutableArray arrayWithObject:cell]; NSMutableArray *labs=[NSMutableArray array];
