@@ -338,6 +338,21 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
 // ============================================================
 
 // EXP208: 闪视频转换总开关(默认关) -> 默认不转换, 保留宿主原生闪视频(封面+可播放)
+static NSString *BHSnapDecryptContentSegs(NSString *content){
+    if(![content isKindOfClass:[NSString class]]||content.length==0) return content;
+    if([content rangeOfString:@"||"].location==NSNotFound) return content;
+    NSArray *segs=[content componentsSeparatedByString:@"||"];
+    NSMutableArray *out=[NSMutableArray array];
+    for(NSString *seg in segs){
+        NSString *v=seg;
+        if(![seg hasPrefix:@"http"]){
+            NSString *d=nil; @try{ d=[objc_getClass("BDEncrypt") decryptVideoUrl:seg]; }@catch(__unused NSException*e){}
+            if([d isKindOfClass:[NSString class]]&&d.length) v=d;
+        }
+        [out addObject:v?:@""];
+    }
+    return [out componentsJoinedByString:@"||"];
+}
 static BOOL BHSnapConvertOn(void){ return ![[NSUserDefaults standardUserDefaults] boolForKey:@"BHSwitch_snap_convert_off"]; } // EXP209 默认开(闪照转普通是一等功能)
 
 %hook GJIMSessionService
@@ -465,12 +480,18 @@ static BOOL BHSnapConvertOn(void){ return ![[NSUserDefaults standardUserDefaults
                       pkg.messageType, (int)snapMarker, (int)videoExtra, plain,
                       looksVideo ? @"Video(5)" : @"Image(2)");
 
+                if (looksVideo) { // EXP211: 视频按 || 分段解密, 保留宿主期望结构
+                    NSString *raw = [c isKindOfClass:[NSString class]] ? c : @"";
+                    NSString *segs = BHSnapDecryptContentSegs(raw);
+                    if (segs.length) plain = segs;
+                }
                 pkg.messageType = looksVideo ? 5 : 2;
                 pkg.contents    = plain;
                 pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
                 if (looksVideo) { id cov=pkg.msgExtra[@"videoCoverUrl"];
-                    BHLog(@"[BLUEDHOOK] v210 video convert inType=%llu content=%@ cover=%@ w=%@ h=%@",
-                          pkg.messageType, plain, cov, pkg.msgExtra[@"video_width"], pkg.msgExtra[@"video_height"]); }
+                    BHLog(@"[BLUEDHOOK] v211 video convert type=%llu content=%.200@ cover=%.200@ w=%@ h=%@ segs=%lu",
+                          pkg.messageType, plain, cov, pkg.msgExtra[@"video_width"], pkg.msgExtra[@"video_height"],
+                          (unsigned long)[[plain componentsSeparatedByString:@"||"] count]); }
                 BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, looksVideo);
             }
             break;
