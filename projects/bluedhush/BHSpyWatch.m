@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY196"
+#define SWTAG @"076ALBUMCITY197"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1592,10 +1592,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            BOOL hasPics195=uid&&([(NSArray*)(gAlbumCache[uid]?:@[]) count]>0);
-            if(uid&&hasPics195){ // EXP195: 有图才预留(条需要 72pt 空间), 无图行 80 紧凑
-                h+=72.0;
-                static int n195=0; if(n195++<6) SWLog([NSString stringWithFormat:@"v195 rowHeight +72 row=%ld tag=076ALBUMCITY195",(long)((NSIndexPath*)ip).row]); }
+            // EXP197: 行高一律不干预(原高) —— 有图但条未画出时预留会顶位致排序错乱/空白
             if(0){
                 // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
                 if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
