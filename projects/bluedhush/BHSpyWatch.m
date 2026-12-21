@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY229"
+#define SWTAG @"076ALBUMCITY230"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2049,8 +2049,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
       @try{
         NSString *attr=SWAttrOf(user);
         if(attr){
-            objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            // EXP226: 只在 contentView 顶层画一颗 chip(不进宿主容器, 防闪退); 位置由 KG 标签换算
+            // EXP230: 照 OriginalHush 的做法 —— 在信息行容器里建 roleLab, 用 AutoLayout 约束贴 KG 右侧
             UILabel *kg=nil;
             NSMutableArray *st=[NSMutableArray arrayWithObject:content];
             while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
@@ -2059,29 +2058,32 @@ static void SWDecorateCellInner(UIView *cell,id user){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
                         if(r.origin.y>=28&&r.origin.y<=52&&r.size.width>4){ kg=lb; break; } } }
                 [st addObjectsFromArray:v.subviews]; }
+            UILabel *old=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
+            if(old){ [old removeFromSuperview]; objc_setAssociatedObject(cell,@"roleLab",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             if(kg){
-                CGRect kr=[kg convertRect:kg.bounds toView:content];
-                UIFont *fnt=[UIFont systemFontOfSize:11]; // EXP227 OriginalHush fmov d0,11.0
-                CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
-                CGFloat w=tw+10, h=15; // EXP229 按原版量测: 属性 pill 高约 15pt(45px), 与信息行同高
-                CGRect fr=CGRectMake(CGRectGetMaxX(kr)+4, kr.origin.y+(kr.size.height-h)/2.0, w, h); // EXP228 与 KG 垂直居中
-                UILabel *chip=(UILabel*)[content viewWithTag:12902];
-                if(!chip){ chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
-                    chip.textColor=[UIColor secondaryLabelColor];
-                    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-                    chip.layer.cornerRadius=h/2.0; chip.clipsToBounds=YES; [content addSubview:chip]; }
-                chip.text=attr; chip.frame=fr; chip.font=fnt;
-                // 与 N条动态 避让
-                for(UILabel *l in labels){ NSString *tt=l.text;
-                    if(!tt.length||![tt containsString:@"条动态"]) continue;
-                    UIView *dp=l.superview?:l; CGRect dr=[dp convertRect:dp.bounds toView:content];
-                    CGFloat need=CGRectGetMaxX(fr)+6;
-                    if(dr.origin.x<need){ dp.frame=CGRectMake(dp.frame.origin.x+(need-dr.origin.x),dp.frame.origin.y,dp.frame.size.width,dp.frame.size.height); } // EXP228 一律避让
-                    break; }
-                static int n226=0; if(n226++<10) SWLog([NSString stringWithFormat:@"v226 chip '%@' x=%.0f y=%.0f w=%.0f h=%.0f kgX=%.0f tag=076ALBUMCITY226",attr,fr.origin.x,fr.origin.y,w,h,kr.origin.x]);
-            } else { UILabel *old=(UILabel*)[content viewWithTag:12902]; if(old) [old removeFromSuperview]; }
-        } else { UILabel *old=(UILabel*)[content viewWithTag:12902]; if(old) [old removeFromSuperview]; }
-      }@catch(NSException *e){ BHLog(@"[BHSpy] v226 attr exc %@", e.reason); }
+                UIView *host=kg.superview?:content;
+                UILabel *role=[[UILabel alloc] init];
+                role.translatesAutoresizingMaskIntoConstraints=NO;
+                role.font=[UIFont systemFontOfSize:11];
+                role.textColor=[UIColor secondaryLabelColor];
+                role.text=attr; role.textAlignment=NSTextAlignmentCenter;
+                role.layer.cornerRadius=4; role.clipsToBounds=YES;
+                role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+                [host addSubview:role];
+                objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                // 约束: 贴 KG 右侧 4pt, 与 KG 垂直居中, 高度=KG 高度
+                CGFloat sp=4;
+                NSLayoutConstraint *lead=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeLeading relatedBy:NSLayoutRelationEqual toItem:kg attribute:NSLayoutAttributeTrailing multiplier:1 constant:sp];
+                NSLayoutConstraint *cy=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeCenterY relatedBy:NSLayoutRelationEqual toItem:kg attribute:NSLayoutAttributeCenterY multiplier:1 constant:0];
+                NSLayoutConstraint *hh=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeHeight relatedBy:NSLayoutRelationEqual toItem:kg attribute:NSLayoutAttributeHeight multiplier:1 constant:0];
+                NSLayoutConstraint *mw=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeWidth relatedBy:NSLayoutRelationGreaterThanOrEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+10];
+                [host addConstraints:@[lead,cy,hh,mw]];
+                objc_setAssociatedObject(cell,@"roleSpacingConstraintWidth",lead,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [host setNeedsLayout];
+                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ kg=%.0f,%.0f tag=076ALBUMCITY230",attr,NSStringFromClass([host class]),kg.frame.origin.x,kg.frame.origin.y]);
+            }
+        }
+      }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
