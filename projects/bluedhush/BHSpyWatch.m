@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY220"
+#define SWTAG @"076ALBUMCITY221"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2480,6 +2480,31 @@ static void sw_cellLayout(id self,SEL _cmd){
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         SWHideEmojiPills(cell,content); // EXP133 host layout may revive pill
         NSString *attr=objc_getAssociatedObject(cell,@"swAttr");
+        // EXP221: 宿主排版之后再做内联追加(host 排版会把文本改回原样 -> decorate 里写会被覆盖)
+        if(attr.length && BHSwitchEnabled(BHKeyShowAttr)){
+            UILabel *kg=nil; UILabel *rmost=nil; CGFloat rmx=-1;
+            NSMutableArray *st2=[NSMutableArray arrayWithObject:content];
+            while(st2.count){ UIView *w=st2.lastObject; [st2 removeLastObject];
+                if([w isKindOfClass:[UILabel class]]){
+                    UILabel *lb=(UILabel*)w; NSString *t=lb.text;
+                    if(t.length&&t.length<=10){
+                        CGRect r=[lb convertRect:lb.bounds toView:content];
+                        if(r.origin.y>=26&&r.origin.y<=56){
+                            if([[t uppercaseString] containsString:@"KG"]) kg=lb;
+                            if(r.origin.x>rmx){ rmx=r.origin.x; rmost=lb; }
+                        }
+                    }
+                }
+                [st2 addObjectsFromArray:w.subviews]; }
+            UILabel *tgt=kg?:rmost;
+            if(tgt){
+                NSString *o=objc_getAssociatedObject(tgt,@"sw218orig");
+                if(!o){ o=tgt.text?:@""; objc_setAssociatedObject(tgt,@"sw218orig",o,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+                NSString *want=[NSString stringWithFormat:@"%@ %@",o,attr];
+                if(![tgt.text isEqualToString:want]){ tgt.text=want;
+                    static int n221=0; if(n221++<10) SWLog([NSString stringWithFormat:@"v221 layout-inline '%@' -> '%@' tag=076ALBUMCITY221",o,want]); }
+            } else { static int na=0; if(na++<5) SWLog([NSString stringWithFormat:@"v221 layout-no-anchor attr=%@ tag=076ALBUMCITY221",attr]); }
+        }
         if(!attr||!BHSwitchEnabled(BHKeyShowAttr)) return;
         NSMutableArray *ls=[NSMutableArray array]; NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
         while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
