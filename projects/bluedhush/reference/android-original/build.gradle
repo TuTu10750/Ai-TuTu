@@ -1,0 +1,6 @@
+// 版本证据：APK 内 kotlin-tooling-metadata.json（Gradle 8.4 / Kotlin 1.9.22）
+// 与 app-metadata（AGP 8.1.4）。原构建脚本不可还原，此为照证据重建。
+plugins {
+    id 'com.android.application' version '8.1.4' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+}

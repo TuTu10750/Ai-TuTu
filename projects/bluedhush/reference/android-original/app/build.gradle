@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.bood.hook'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.bood.hook'
+        minSdk 28
+        targetSdk 34
+        versionCode 4
+        versionName '4.0.1'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    // 版本证据：APK 内 META-INF/*.version
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.google.android.material:material:1.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4'
+    // 以下版本 APK 内无版本文件，为推断占位，重新编译前须核对
+    implementation 'com.github.bumptech.glide:glide:4.16.0' // 推断
+    implementation 'com.github.kyuubiran:EzXHelper:2.1.0' // 推断，坐标亦为推断
+    compileOnly 'de.robv.android.xposed:api:82' // 推断
+}

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- apktool 解码后手工清理：去掉 compileSdk 属性与 AndroidX 自动生成的
+     Startup/ProfileInstaller 组件，其余与原包一致。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.bood.hook">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <queries>
+        <package android:name="com.soft.blued" />
+        <package android:name="com.danlan.xiaolan" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:extractNativeLibs="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="蓝"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="仅在普通版7.37.8，极速版7.39.0（该版本号以上的不兼容）上通过测试" />
+        <meta-data android:name="xposedminversion" android:value="93" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposedscope" />
+
+        <provider
+            android:name="com.bood.hook.SettingsProvider"
+            android:authorities="com.bood.hook.settings"
+            android:exported="true"
+            android:process=":settings" />
+
+        <activity
+            android:name="com.bood.hook.MainActivity"
+            android:enabled="false"
+            android:exported="false" />
+    </application>
+</manifest>
