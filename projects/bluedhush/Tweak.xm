@@ -183,9 +183,7 @@ static NSDictionary *BHSnapMergeExtra(id original, BOOL isVideo) {
     //   上一版只解了 content、没解 cover → 视频 cell 拿到的封面 URL 不是 http 开头，
     //   BDChatVideoCell -setupData (imp 0x1008b9f30) 里那道 `hasPrefix:@"http"` 判断不通过 → 无首帧。
     //   这里对 videoCoverUrl 做同样一次解密（已经以 http 开头的不动）。
-    { id cov = BHSnapDecryptCover(d[@"videoCoverUrl"]);
-      if ([cov isKindOfClass:[NSString class]] && [cov hasPrefix:@"http"]) d[@"videoCoverUrl"] = cov;
-      else if (![[d[@"videoCoverUrl"] description] hasPrefix:@"http"]) { /* 解不出就保留原样, 交宿主兜底 */ } }
+    d[@"videoCoverUrl"] = BHSnapDecryptCover(d[@"videoCoverUrl"]);
 
     d[@"BLUEDHOOK_IS_SNAPIMG"] = @1;
     d[@"BLUEDHOOK_SNAP_IS_VIDEO"] = @(isVideo ? 1 : 0);
@@ -337,24 +335,6 @@ static void BHMediaCacheFetch(NSString *urlStr, long long sid, long long msgId, 
 // Hook 1 — 拦截撤回消息 / 闪照推送
 // ============================================================
 
-// EXP208: 闪视频转换总开关(默认关) -> 默认不转换, 保留宿主原生闪视频(封面+可播放)
-static NSString *BHSnapDecryptContentSegs(NSString *content){
-    if(![content isKindOfClass:[NSString class]]||content.length==0) return content;
-    if([content rangeOfString:@"||"].location==NSNotFound) return content;
-    NSArray *segs=[content componentsSeparatedByString:@"||"];
-    NSMutableArray *out=[NSMutableArray array];
-    for(NSString *seg in segs){
-        NSString *v=seg;
-        if(![seg hasPrefix:@"http"]){
-            NSString *d=nil; @try{ d=[objc_getClass("BDEncrypt") decryptVideoUrl:seg]; }@catch(__unused NSException*e){}
-            if([d isKindOfClass:[NSString class]]&&d.length) v=d;
-        }
-        [out addObject:v?:@""];
-    }
-    return [out componentsJoinedByString:@"||"];
-}
-static BOOL BHSnapConvertOn(void){ return ![[NSUserDefaults standardUserDefaults] boolForKey:@"BHSwitch_snap_convert_off"]; } // EXP209 默认开(闪照转普通是一等功能)
-
 %hook GJIMSessionService
 
 - (id)p_handlePushPackage:(PushPackage *)pkg {
@@ -461,37 +441,19 @@ static BOOL BHSnapConvertOn(void){ return ![[NSUserDefaults standardUserDefaults
             BOOL snapMarker = (c && [c containsString:@"burn_chatfiles"]);
             BOOL videoExtra = BHSnapExtraLooksVideo(pkg.msgExtra);
 
-            if (pkg.messageType == 24 && BHSnapConvertOn()) { // EXP210: 照片24 = 原工程已知可用写法
-                NSString *pl=@""; @try{ pl=[objc_getClass("BDEncrypt") decryptVideoUrl:pkg.contents]; }@catch(__unused NSException*e){}
-                if([pl isKindOfClass:[NSString class]] && [pl hasPrefix:@"http"]){ pkg.messageType=2; pkg.contents=pl; pkg.msgExtra=@{@"BLUEDHOOK_IS_SNAPIMG":@1}; }
-                break;
-            }
-            if ((snapMarker || videoExtra) && BHSnapConvertOn()) { // EXP208/209 gate
+            if (snapMarker || videoExtra) {
                 NSString *plain = nil;
                 @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:c]; } @catch (__unused NSException *e) {}
                 if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = c;
 
                 BOOL looksVideo = BHSnapLooksVideo(plain) || videoExtra;
-                if (![plain isKindOfClass:[NSString class]] || ![plain hasPrefix:@"http"]) {
-                    BHLog(@"[BLUEDHOOK] snap-skip: 解不出合法URL, 保留原生闪视频 plain=%@", plain);
-                    break; // EXP209 安全兜底: 不转换
-                }
                 BHLog(@"[BLUEDHOOK] snap-probe(default) inType=%llu marker=%d videoExtra=%d plain=%@ -> %@",
                       pkg.messageType, (int)snapMarker, (int)videoExtra, plain,
                       looksVideo ? @"Video(5)" : @"Image(2)");
 
-                if (looksVideo) { // EXP211: 视频按 || 分段解密, 保留宿主期望结构
-                    NSString *raw = [c isKindOfClass:[NSString class]] ? c : @"";
-                    NSString *segs = BHSnapDecryptContentSegs(raw);
-                    if (segs.length) plain = segs;
-                }
                 pkg.messageType = looksVideo ? 5 : 2;
                 pkg.contents    = plain;
                 pkg.msgExtra    = BHSnapMergeExtra(pkg.msgExtra, looksVideo);
-                if (looksVideo) { id cov=pkg.msgExtra[@"videoCoverUrl"];
-                    BHLog(@"[BLUEDHOOK] v211 video convert type=%llu content=%.200@ cover=%.200@ w=%@ h=%@ segs=%lu",
-                          pkg.messageType, plain, cov, pkg.msgExtra[@"video_width"], pkg.msgExtra[@"video_height"],
-                          (unsigned long)[[plain componentsSeparatedByString:@"||"] count]); }
                 BHMediaCacheFetch(plain, (long long)pkg.sessionId, (long long)pkg.messageId, looksVideo);
             }
             break;
@@ -625,21 +587,13 @@ static void BHInstallVideoCoverFix(void) {
           [msg.msgExtra objectForKey:@"BLUED_HOOK_IS_RECALLED"]);
 
     // 历史消息里未被处理的闪照 / 闪视频（type 24 或 10）→ 实时转换（与推送段同一套分流）
-    if (BHSnapConvertOn() && msg.type == 24) { // EXP210 照片同原工程
-        NSString *pl=nil; @try{ pl=[objc_getClass("BDEncrypt") decryptVideoUrl:msg.content]; }@catch(__unused NSException*e){}
-        if([pl isKindOfClass:[NSString class]] && [pl hasPrefix:@"http"]){ msg.type=2; msg.content=pl; msg.msgExtra=@{@"BLUEDHOOK_IS_SNAPIMG":@1};
-            [[objc_getClass("GJIMSessionService") sharedInstance] updateMessage:msg]; }
-        return cv;
-    }
-    if (BHSnapConvertOn() && (msg.type == 25 || msg.type == 10)) { // EXP210 video only
+    if (msg.type == 24 || msg.type == 25 || msg.type == 10) {
         NSString *plain = nil;
         @try { plain = [objc_getClass("BDEncrypt") decryptVideoUrl:msg.content]; } @catch (__unused NSException *e) {}
         if (![plain isKindOfClass:[NSString class]] || plain.length == 0) plain = msg.content;
 
         BOOL looksVideo = BHSnapLooksVideo(plain) || BHSnapExtraLooksVideo(msg.msgExtra);
-        if (![plain isKindOfClass:[NSString class]] || ![plain hasPrefix:@"http"]) {
-            return cv; // EXP209 安全兜底: 解不出合法URL就不动, 保留原生闪视频
-        }
+
         BHLog(@"[BLUEDHOOK] snap-probe(render) inType=%llu plain=%@ -> %@",
               msg.type, plain, looksVideo ? @"Video(5)" : @"Image(2)");
 
