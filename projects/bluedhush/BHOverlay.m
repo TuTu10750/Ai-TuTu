@@ -631,6 +631,7 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
            @"items": @[
                @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" },
                @{ @"key": BHKeyShowAttr, @"short": @"属性" },   // EXP127 显示对方属性
+               @{ @"key": @"BHSwitch_attr_right", @"short": @"属性右" }, // EXP232 属性位置切换
                @{ @"key": BHKeyFlexDebug, @"short": @"调试" }   // REV22：FLEX 调试球开关（默认关）
            ] },
         @{ @"name": @"筛选", @"full": @"筛选", @"icon": @"slider.horizontal.3",

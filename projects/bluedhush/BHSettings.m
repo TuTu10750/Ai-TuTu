@@ -38,7 +38,9 @@ static void BHRegisterSwitchDefaults(void) {
         BHKeyFindTarget: @NO,
         BHKeyTrackPanel: @NO,   // 076ALBUMCITY116
         BHKeySpyDetect: @NO, BHKeyStalk: @NO, BHKeyShowAttr: @NO, BHKeyNearbyAlbum: @NO,   // EXP127 原版默认全关
-        @"BHSwitch_167_album_dual": @NO,   // EXP178 双源默认关（原版列表相册=photowall+上锁徽章），面板可开 A/B
+        @"BHSwitch_167_album_dual": @NO,
+        @"BHSwitch_attr_right": @NO,   // EXP232 属性位置: 关=左上(保留), 开=右侧约束(试验)
+        @"BHSwitch_attr_left": @NO,    // EXP232 显式左上(默认)   // EXP178 双源默认关（原版列表相册=photowall+上锁徽章），面板可开 A/B
     }];
 
     // EXP178 一次性迁移：旧版双源默认开且面板可能已落盘 YES，registerDefaults 压不过落盘值；

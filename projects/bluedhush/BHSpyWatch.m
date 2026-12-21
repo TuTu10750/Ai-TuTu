@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY231"
+#define SWTAG @"076ALBUMCITY232"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2068,6 +2068,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
                         emojiPill=(v.superview?:v); }
                 [st addObjectsFromArray:v.subviews]; }
             UIView *anchorView=emojiPill?:bodyPill?:kg;
+            int attrMode232 = BHSwitchEnabled(@"BHSwitch_attr_right")?1:0; // EXP232 0=左上/槽位, 1=右侧(KG)
+            if(attrMode232 && kg) anchorView=kg;
             UILabel *old=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
             if(old){ [old removeFromSuperview]; objc_setAssociatedObject(cell,@"roleLab",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             if(anchorView){
@@ -2090,7 +2092,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 [host addConstraints:@[lead,cy,hh,mw]];
                 objc_setAssociatedObject(cell,@"roleSpacingConstraintWidth",lead,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [host setNeedsLayout];
-                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ anchor=%@ %.0f,%.0f tag=076ALBUMCITY231",attr,NSStringFromClass([host class]),NSStringFromClass([anchorView class]),anchorView.frame.origin.x,anchorView.frame.origin.y]);
+                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ mode=%d anchor=%@ %.0f,%.0f tag=076ALBUMCITY232",attr,NSStringFromClass([host class]),attrMode232,NSStringFromClass([anchorView class]),anchorView.frame.origin.x,anchorView.frame.origin.y]);
             }
         }
       }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
