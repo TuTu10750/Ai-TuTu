@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY191"
+#define SWTAG @"076ALBUMCITY192"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1597,6 +1597,7 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
 // 目标: 收掉 age/height/weight 条右侧"空灰尾巴(分隔细线 | | |)"，后颗标签与信息条同行紧贴。
 // 证据缺口: 原版数值未挖出；此为实现层最小实验(仅隐藏末尾分隔细线,不硬改宿主 frame)。
 static NSInteger SW184TightenTrailing(UIView *content, CGRect pillR){
+    return 0; // EXP192: stop (could hide sibling small tags)
     if(!BHSwitchEnabled(@"BHSwitch_184_tag_tight")) return 0;
     NSInteger hid=0;
     NSMutableArray *stack=[NSMutableArray arrayWithObject:content];
@@ -1739,6 +1740,7 @@ static BOOL SWTextMeaningful(NSString *t){
 static void SW170CollapseBlank(UIView *seg,UIView *content); // EXP170
 static void SW170CleanSignature(UIView *cell,UIView *content); // EXP170
 static void SWHideEmojiPills(UIView *cell,UIView *content){
+    return; // EXP192: stop (hid body/attr short pills as emoji)
     static BOOL busy=NO; if(busy) return; busy=YES;
     // restore first: reused pill may now hold real text
     NSMutableArray *all=[NSMutableArray array];
