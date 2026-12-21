@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY197"
+#define SWTAG @"076ALBUMCITY198"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1693,6 +1693,11 @@ static NSInteger SW184TightenTrailing(UIView *content, CGRect pillR){
     return hid;
 }
 static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
+    // EXP198: 原版实测(OCR 量测): 身材/角色 与 年龄条同一行(dy≈0, dx 23~114)由宿主自绘。
+    // 我们再画 chip = 多出一颗 && 位置自己算 -> 永远对不齐。直接不画, 完全用宿主原生排版。
+    { static int c198=0; if(c198++<5) SWLog([NSString stringWithFormat:@"v198 chip-skip attr=%@ tag=076ALBUMCITY198",attr?:@""]); }
+    if([content viewWithTag:12901]) [[content viewWithTag:12901] removeFromSuperview];
+    return;
     UILabel *oldChip162=(UILabel*)[content viewWithTag:12901]; // EXP162: keep until anchor known, reuse if same
     UILabel *best=nil; CGRect bestR=CGRectZero;
     for(UILabel *l in labels){
