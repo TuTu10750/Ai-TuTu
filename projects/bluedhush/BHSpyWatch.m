@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY215"
+#define SWTAG @"076ALBUMCITY216"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1787,14 +1787,40 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
         static int in189=0; if(in189++<10) SWLog([NSString stringWithFormat:@"v189 inline-merge text=%@ hid=%lu tag=076ALBUMCITY189",best.text?:@"",(unsigned long)hide189.count]);
         return;
     }
-    CGFloat cw=MAX(30,[attr sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width+16);
+    // EXP216: 样式/几何全部克隆宿主信息 pill(KG 那颗), 做到"像原生"
+    UILabel *refLab=nil;
+    for(UILabel *l in labels){
+        NSString *t=l.text; if(!t.length||t.length>8) continue;
+        if([t rangeOfString:@"KG" options:NSCaseInsensitiveSearch].location==NSNotFound) continue;
+        CGRect r=[l convertRect:l.bounds toView:content];
+        if(r.origin.y<26||r.origin.y>52) continue;
+        refLab=l; break;
+    }
+    UIFont *chipFont=refLab.font?:[UIFont systemFontOfSize:12];
+    UIView *refPill=refLab.superview;
+    CGRect refPillR=refPill?[refPill convertRect:refPill.bounds toView:content]:CGRectZero;
+    CGFloat pillH=(refPillR.size.height>10&&refPillR.size.height<34)?refPillR.size.height:20;
+    UIColor *pillBg=(refPill&&refPill.backgroundColor)?refPill.backgroundColor:[[UIColor labelColor] colorWithAlphaComponent:.07];
+    CGFloat pillCorner=(refPill&&refPill.layer.cornerRadius>0)?refPill.layer.cornerRadius:pillH/2.0;
+    CGFloat cw=MAX(24,[attr sizeWithAttributes:@{NSFontAttributeName:chipFont}].width+14);
     CGRect chipFrame162;
-    if(BHSwitchEnabled(@"BHSwitch_184_tag_tight")){ // EXP185: 原版参考图 174cM/ 75KG/其他 —— 紧贴文本末尾同一行
+    if(BHSwitchEnabled(@"BHSwitch_184_tag_tight")){ // EXP216: 贴 KG 那次体重 pill 的右缘, 与宿主同高
         CGRect lr=[best convertRect:best.bounds toView:content];
-        UIFont *lf=best.font?:[UIFont systemFontOfSize:12];
+        UIFont *lf=best.font?:chipFont;
         CGFloat tw=[best.text sizeWithAttributes:@{NSFontAttributeName:lf}].width;
-        chipFrame162=CGRectMake(lr.origin.x+tw+4,lr.origin.y,cw,MAX(12,lr.size.height));
-        static int tn185=0; if(tn185++<10) SWLog([NSString stringWithFormat:@"v214 attr-chip lx=%.0f tw=%.0f cx=%.0f cy=%.0f tag=076ALBUMCITY214",lr.origin.x,tw,chipFrame162.origin.x,chipFrame162.origin.y]);
+        CGFloat x0=lr.origin.x+tw+6; CGFloat y0=(refPillR.size.height>10)?refPillR.origin.y:lr.origin.y;
+        chipFrame162=CGRectMake(x0,y0,cw,pillH);
+        // 与右侧 "N条动态" pill 避让: 若重叠, 把它整体右移 chip 宽度(原版: 角色/徽章随布局重摆)
+        for(UILabel *l in labels){
+            NSString *t=l.text; if(!t.length||![t containsString:@"条动态"]) continue;
+            UIView *dp=l.superview?:l; CGRect dr=[dp convertRect:dp.bounds toView:content];
+            if(dr.origin.x < CGRectGetMaxX(chipFrame162)+4 && CGRectGetMaxX(dr) > x0){
+                dp.frame=CGRectMake(dp.frame.origin.x+cw+6, dp.frame.origin.y, dp.frame.size.width, dp.frame.size.height);
+                static int mv=0; if(mv++<5) SWLog([NSString stringWithFormat:@"v216 dyn-pill shift by %.0f tag=076ALBUMCITY216",cw+6]);
+            }
+            break;
+        }
+        static int tn216=0; if(tn216++<10) SWLog([NSString stringWithFormat:@"v216 attr-chip x=%.0f y=%.0f w=%.0f h=%.0f font=%.0f pillH=%.0f tag=076ALBUMCITY216",chipFrame162.origin.x,chipFrame162.origin.y,cw,pillH,chipFont.pointSize,pillH]);
     } else {
         chipFrame162=CGRectMake(CGRectGetMaxX(bestR)+4,bestR.origin.y,cw,bestR.size.height);
     }
@@ -1804,8 +1830,8 @@ static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *
     if(oldChip162) [oldChip162 removeFromSuperview];
     UILabel *chip=[[UILabel alloc] initWithFrame:chipFrame162];
     chip.tag=12901; chip.text=attr; chip.textAlignment=NSTextAlignmentCenter;
-    chip.font=[UIFont systemFontOfSize:12]; chip.textColor=[UIColor secondaryLabelColor];
-    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+    chip.font=chipFont; chip.textColor=[UIColor secondaryLabelColor];
+    chip.backgroundColor=pillBg; chip.layer.cornerRadius=pillCorner; chip.clipsToBounds=YES;
     chip.layer.cornerRadius=6; chip.clipsToBounds=YES;
     [content addSubview:chip];
     static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"attr shown %@ chip=%.0f,%.0f",attr,chip.frame.origin.x,chip.frame.origin.y]);
