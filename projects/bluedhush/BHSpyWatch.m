@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY205"
+#define SWTAG @"076ALBUMCITY206"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1878,7 +1878,8 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
             for(NSUInteger ci=0;ci<tt.length;ci++){ unichar ch=[tt characterAtIndex:ci]; if(ch>=0x4E00&&ch<=0x9FFF){ cjk=YES; break; } }
             if(cjk) isEmojiText=NO;
         }
-        if(!isImg&&!isEmojiText) continue;
+        if(isImg) continue; // EXP206: 绝不隐藏图片视图(闪视频首帧封面/头像等) — 之前误藏导致封面丢失
+        if(!isEmojiText) continue;
         // ascend to pill container (gray rounded bg), stop at tag-row container
         UIView *root=v;
         // EXP169: log44324432 emoji pill hidden frame=19x15 img=1 yet blank
@@ -2008,6 +2009,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
             }else{
             objc_setAssociatedObject(cell,@"swAttr",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(cell,@"swChipKey162",chipKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // EXP206: 属性是宿主隐藏的视图; 找到信息行内 hidden 且文本属于 attr 集合的 UILabel, 打开 hidden 让宿主渲染
+            { for(UIView *sv in [content.subviews copy]){ (void)sv; }
+              NSMutableArray *st=[NSMutableArray arrayWithObject:content];
+              while(st.count){ UIView *w=st.lastObject; [st removeLastObject];
+                if([w isKindOfClass:[UILabel class]]&&w.hidden){ NSString *tx=((UILabel*)w).text;
+                  if(tx.length&&([tx isEqualToString:@"1"]||[tx isEqualToString:@"0"]||[tx isEqualToString:@"0.5"]||[tx isEqualToString:@"0.75"]||[tx isEqualToString:@"其他"])){
+                    CGRect r=[w convertRect:w.bounds toView:content]; if(r.origin.y>=20&&r.origin.y<=70){ w.hidden=NO; static int u206=0; if(u206++<6) SWLog([NSString stringWithFormat:@"v206 attr-unhide %@ at %.0f,%.0f tag=076ALBUMCITY206",tx,r.origin.x,r.origin.y]); } } }
+                [st addObjectsFromArray:w.subviews]; } }
             // EXP204: 宿主原生信息行已同时渲染 身材 和 属性(v199 实证 其他(221,34) 与 肉壮(193,34) 并存)。
             // 不再自绘 chip(重复且自算坐标), 仅清理历史残留。
             { UILabel *oldChip204=(UILabel*)[content viewWithTag:12901]; if(oldChip204) [oldChip204 removeFromSuperview]; }
