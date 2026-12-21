@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY217"
+#define SWTAG @"076ALBUMCITY218"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -1712,7 +1712,10 @@ static NSInteger SW184TightenTrailing(UIView *content, CGRect pillR){
     return hid;
 }
 static void SWAnchorChip(UIView *cell,UIView *content,NSArray *labels,NSString *attr,NSSet *body){
-    // EXP214: 恢复自绘属性 chip(EXP130 已验证可用的做法); 宿主本身把属性隐藏, 只能我们自己贴。
+    // EXP218: 改走"同一图层"内联(把属性并进宿主信息行的文本), 不再画浮动 chip, 从根本上消除错位/重叠。
+    if([content viewWithTag:12901]) [[content viewWithTag:12901] removeFromSuperview];
+    return;
+
     UIFont *chipFontOverride=nil; CGFloat chipHOverride=0, chipCornerOverride=0; (void)chipHOverride; // EXP217
     UILabel *oldChip162=(UILabel*)[content viewWithTag:12901]; // EXP162: keep until anchor known, reuse if same
     UILabel *best=nil; CGRect bestR=CGRectZero;
@@ -2056,9 +2059,21 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     CGRect r=[w convertRect:w.bounds toView:content]; if(r.origin.y>=20&&r.origin.y<=70){ w.hidden=NO; static int u206=0; if(u206++<6) SWLog([NSString stringWithFormat:@"v206 attr-unhide %@ at %.0f,%.0f tag=076ALBUMCITY206",tx,r.origin.x,r.origin.y]); } } }
                 [st addObjectsFromArray:w.subviews]; } }
             }
-            // EXP215: 立刻按 EXP130 方式自绘属性 chip(宿主属性是隐藏的, 只能我们自己贴), 并交给 layout 再锚定
-            { NSSet *body215=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
-              SWAnchorChip(cell,content,labels,attr,body215); }
+            // EXP218: 同图层内联 —— 把属性直接追加到宿主信息行(含 CM/KG 的那个 Label)的文本末尾
+            { UILabel *infoLab=nil;
+              for(UILabel *l in labels){
+                  NSString *t=l.text; if(!t.length||t.length>40) continue;
+                  NSString *u=[t uppercaseString];
+                  if([u containsString:@"CM"] && [u containsString:@"KG"]){ infoLab=l; break; }
+              }
+              if(infoLab){
+                  NSString *o218=objc_getAssociatedObject(infoLab,@"sw218orig");
+                  if(!o218){ o218=infoLab.text?:@""; objc_setAssociatedObject(infoLab,@"sw218orig",o218,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+                  if([o218 rangeOfString:attr].location==NSNotFound){
+                      infoLab.text=[NSString stringWithFormat:@"%@ %@",o218,attr];
+                      static int n218=0; if(n218++<10) SWLog([NSString stringWithFormat:@"v218 inline-attr '%@' + %@ tag=076ALBUMCITY218",o218,attr]);
+                  }
+              } }
             }
         }else{ UIView *staleChip162=[content viewWithTag:12901]; if(staleChip162) [staleChip162 removeFromSuperview];
             objc_setAssociatedObject(cell,@"swChipKey162",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -2433,6 +2448,11 @@ static void sw_prepareReuse(id self,SEL _cmd){
                 [v removeFromSuperview]; // EXP162: reuse keeps strip/chip, decorate key-check decides
         for(UIView *v in [cell.subviews copy]) if(v.tag==12901||v.tag==12701) [v removeFromSuperview];
         objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        { NSMutableArray *st0=[NSMutableArray arrayWithObject:cell];
+          while(st0.count){ UIView *v=st0.lastObject; [st0 removeLastObject];
+              NSString *o218=objc_getAssociatedObject(v,@"sw218orig");
+              if(o218&&[v isKindOfClass:[UILabel class]]){ ((UILabel*)v).text=o218; objc_setAssociatedObject(v,@"sw218orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+              [st0 addObjectsFromArray:v.subviews]; } } // EXP218 restore inline
         NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
         while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
             if([v isKindOfClass:[UILabel class]]&&((UILabel*)v).text&&[((UILabel*)v).text containsString:@"条动态"])
