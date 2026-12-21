@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY214"
+#define SWTAG @"076ALBUMCITY215"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2024,9 +2024,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     CGRect r=[w convertRect:w.bounds toView:content]; if(r.origin.y>=20&&r.origin.y<=70){ w.hidden=NO; static int u206=0; if(u206++<6) SWLog([NSString stringWithFormat:@"v206 attr-unhide %@ at %.0f,%.0f tag=076ALBUMCITY206",tx,r.origin.x,r.origin.y]); } } }
                 [st addObjectsFromArray:w.subviews]; } }
             }
-            // EXP204: 宿主原生信息行已同时渲染 身材 和 属性(v199 实证 其他(221,34) 与 肉壮(193,34) 并存)。
-            // 不再自绘 chip(重复且自算坐标), 仅清理历史残留。
-            { UILabel *oldChip204=(UILabel*)[content viewWithTag:12901]; if(oldChip204) [oldChip204 removeFromSuperview]; }
+            // EXP215: 立刻按 EXP130 方式自绘属性 chip(宿主属性是隐藏的, 只能我们自己贴), 并交给 layout 再锚定
+            { NSSet *body215=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+              SWAnchorChip(cell,content,labels,attr,body215); }
             }
         }else{ UIView *staleChip162=[content viewWithTag:12901]; if(staleChip162) [staleChip162 removeFromSuperview];
             objc_setAssociatedObject(cell,@"swChipKey162",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
