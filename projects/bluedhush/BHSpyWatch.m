@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY262"
+#define SWTAG @"076ALBUMCITY263"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2534,13 +2534,13 @@ static void SWHomeRoleDraw(UIView *hdr){
         }
         role.font = nick.font ?: [UIFont systemFontOfSize:11];
         role.textColor = [UIColor secondaryLabelColor];
-        role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+        role.backgroundColor=[UIColor clearColor]; // EXP263: 纯文本
+        role.layer.cornerRadius=0;
         CGRect nr=[nick convertRect:nick.bounds toView:host];
         static int nb=0; if(nb++<6) SWLog([NSString stringWithFormat:@"v260 home nickRect x=%.0f y=%.0f w=%.0f h=%.0f hdrH=%.0f",nr.origin.x,nr.origin.y,nr.size.width,nr.size.height,((UIView*)hdr).bounds.size.height]);
         CGFloat h=MAX(14,MIN(22,nr.size.height));
         CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
-        role.layer.cornerRadius=h/2.0;
-        role.text=attr; role.hidden=NO;
+        role.layer.cornerRadius=0; role.text=attr; role.hidden=NO;
         role.layer.zPosition = 1000;
         CGFloat rx=CGRectGetMaxX(nr)+6, ry=nr.origin.y+(nr.size.height-h)/2.0;
         if(rx+ w > ((UIView*)hdr).bounds.size.width) rx=MAX(0,((UIView*)hdr).bounds.size.width-w-4);
@@ -2604,9 +2604,8 @@ static void sw_cellWindow(id self,SEL _cmd){
             if(!role){ role=[[UILabel alloc] init]; role.clipsToBounds=YES; role.layer.mask=nil; role.textAlignment=NSTextAlignmentCenter; [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             role.font = bodyPill? bodyPill.font : [UIFont systemFontOfSize:11]; if(!role.font) role.font=[UIFont systemFontOfSize:11];
             role.textColor = bodyPill? bodyPill.textColor : [UIColor secondaryLabelColor]; if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
-            UIColor *pbg = bodyPill? bodyPill.superview.backgroundColor : nil;
-            if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[[UIColor labelColor] colorWithAlphaComponent:.07];
-            role.backgroundColor=pbg;
+            role.backgroundColor=[UIColor clearColor]; // EXP263: 原版是纯文本(无气泡底)
+            role.layer.cornerRadius=0; role.layer.mask=nil; role.clipsToBounds=NO;
             objc_setAssociatedObject(cell,@"swAnchorView253",anc,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             static int n254=0; if(n254++<6) SWLog([NSString stringWithFormat:@"v254 window-scan anchor=%@",NSStringFromClass([anc class])]);
         }
@@ -2614,7 +2613,7 @@ static void sw_cellWindow(id self,SEL _cmd){
             CGRect ar=[anc convertRect:anc.bounds toView:content];
             CGFloat h=MAX(14,MIN(26,ar.size.height));
             CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
-            role.layer.cornerRadius=h/2.0; role.text=attr; role.hidden=NO;
+            role.layer.cornerRadius=0; role.backgroundColor=[UIColor clearColor]; role.text=attr; role.hidden=NO;
             role.frame=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h);
         }
     }@catch(NSException *e){}
