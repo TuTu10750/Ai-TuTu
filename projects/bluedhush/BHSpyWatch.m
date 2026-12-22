@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY236"
+#define SWTAG @"076ALBUMCITY237"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2065,10 +2065,10 @@ static void SWDecorateCellInner(UIView *cell,id user){
                         if(r.origin.y>=28&&r.origin.y<=44) bodyPill=lb; } }
                 else if([v isKindOfClass:[UIImageView class]]&&v!=content){
                     CGRect r=[v convertRect:v.bounds toView:content];
-                    if(r.origin.y>=28&&r.origin.y<=44 && r.size.width<40 && r.size.height<40 && r.size.width>6)
-                        emojiPill=v; } // EXP236 收紧到信息行带, 防止抓到签名区图片
+                    if(r.origin.y>=28&&r.origin.y<=44 && r.size.width<40 && r.size.height<40 && r.size.width>6 && r.origin.x>=150)
+                        emojiPill=v; } // EXP237 收紧到信息行带, 防止抓到签名区图片
                 [st addObjectsFromArray:v.subviews]; }
-            UIView *anchorView=emojiPill?:bodyPill?:kg;
+            UIView *anchorView=bodyPill?:kg?:emojiPill;
             if(anchorView==content) anchorView=kg; // EXP234: contentView 不作锚(mode1用); mode0 显式左上角
             int attrLeft235 = BHSwitchEnabled(@"BHSwitch_attr_right")?1:0; // EXP235: 1=左上flavor, 0=原版右侧(默认)
             { UIView *_o1=[cell viewWithTag:12901]; if(_o1)[_o1 removeFromSuperview];
@@ -2076,33 +2076,22 @@ static void SWDecorateCellInner(UIView *cell,id user){
             UILabel *old=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
             if(old){ [old removeFromSuperview]; objc_setAssociatedObject(cell,@"roleLab",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             if(attrLeft235 ? YES : (anchorView!=nil)){
-                UIView *host = attrLeft235 ? content : (anchorView.superview?:content);
+                UIView *host=content; // EXP237 固定 contentView 顶层, 防深容器裁切
                 UILabel *role=[[UILabel alloc] init];
-                role.translatesAutoresizingMaskIntoConstraints=NO;
-                role.font=[UIFont systemFontOfSize:11]; // EXP235 原版 11pt
+                role.font=[UIFont systemFontOfSize:11];
                 role.textColor=[UIColor secondaryLabelColor];
                 role.text=attr; role.textAlignment=NSTextAlignmentCenter;
                 role.layer.cornerRadius=4; role.clipsToBounds=YES;
                 role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-                [host addSubview:role];
+                CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
+                CGFloat w=MAX(24,tw+12), h=16; CGRect fr;
+                if(!attrLeft235 && anchorView){
+                    CGRect ar=[anchorView convertRect:anchorView.bounds toView:content];
+                    fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h);
+                }else{ fr=CGRectMake(8,2,w,h); }
+                role.frame=fr; [host addSubview:role];
                 objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                // 约束: 贴 KG 右侧 4pt, 与 KG 垂直居中, 高度=KG 高度
-                CGFloat textW=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-                NSLayoutConstraint *lead=nil,*cy=nil,*hh=nil;
-                if(!attrLeft235 && anchorView){ // 原版: 贴体型/表情槽位 trailing + 6, centerY, 高16
-                    lead=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeLeading relatedBy:NSLayoutRelationEqual toItem:anchorView attribute:NSLayoutAttributeTrailing multiplier:1 constant:6];
-                    cy=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeCenterY relatedBy:NSLayoutRelationEqual toItem:anchorView attribute:NSLayoutAttributeCenterY multiplier:1 constant:0];
-                    hh=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeHeight relatedBy:NSLayoutRelationEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:16];
-                }else{ // flavor: 左上角
-                    lead=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeLeading relatedBy:NSLayoutRelationEqual toItem:host attribute:NSLayoutAttributeLeading multiplier:1 constant:8];
-                    cy=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeTop relatedBy:NSLayoutRelationEqual toItem:host attribute:NSLayoutAttributeTop multiplier:1 constant:2];
-                    hh=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeHeight relatedBy:NSLayoutRelationEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:16];
-                }
-                NSLayoutConstraint *mw=[NSLayoutConstraint constraintWithItem:role attribute:NSLayoutAttributeWidth relatedBy:NSLayoutRelationGreaterThanOrEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:textW+10];
-                [host addConstraints:@[lead,cy,hh,mw]];
-                objc_setAssociatedObject(cell,@"roleSpacingConstraintWidth",lead,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [host setNeedsLayout];
-                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ mode=%d anchor=%@ %.0f,%.0f tag=076ALBUMCITY236",attr,NSStringFromClass([host class]),attrLeft235,NSStringFromClass([anchorView class]),anchorView.frame.origin.x,anchorView.frame.origin.y]);
+                static int n237=0; if(n237++<10) SWLog([NSString stringWithFormat:@"v237 roleLab '%@' x=%.0f y=%.0f w=%.0f h=16 mode=%d anchor=%@",attr,fr.origin.x,fr.origin.y,w,attrLeft235,anchorView?NSStringFromClass([anchorView class]):@"nil"]);
             }
         }
       }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
