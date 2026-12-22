@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY259"
+#define SWTAG @"076ALBUMCITY260"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2510,7 +2510,8 @@ static void SWHomeRoleDraw(UIView *hdr){
             [st addObjectsFromArray:v.subviews]; }
           static int hu=0; if(hu++<6) SWLog([NSString stringWithFormat:@"v258 home host-role unhidden=%d",un]); }
         if(!nick) return;
-        UIView *host = nick.superview ?: hdr;   // EXP258: 与昵称同容器
+        UIView *host = hdr;            // EXP260: 挂 header 顶层, 防子容器裁剪
+        hdr.clipsToBounds = NO;
         UILabel *role=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
         if(role && role.superview!=host){ [role removeFromSuperview]; role=nil; }
         if(!role){
@@ -2526,11 +2527,16 @@ static void SWHomeRoleDraw(UIView *hdr){
         role.textColor = [UIColor secondaryLabelColor];
         role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
         CGRect nr=[nick convertRect:nick.bounds toView:host];
+        static int nb=0; if(nb++<6) SWLog([NSString stringWithFormat:@"v260 home nickRect x=%.0f y=%.0f w=%.0f h=%.0f hdrH=%.0f",nr.origin.x,nr.origin.y,nr.size.width,nr.size.height,((UIView*)hdr).bounds.size.height]);
         CGFloat h=MAX(14,MIN(22,nr.size.height));
         CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
         role.layer.cornerRadius=h/2.0;
         role.text=attr; role.hidden=NO;
-        role.frame=CGRectMake(CGRectGetMaxX(nr)+6, nr.origin.y+(nr.size.height-h)/2.0, w, h);
+        role.layer.zPosition = 1000;
+        CGFloat rx=CGRectGetMaxX(nr)+6, ry=nr.origin.y+(nr.size.height-h)/2.0;
+        if(rx+ w > ((UIView*)hdr).bounds.size.width) rx=MAX(0,((UIView*)hdr).bounds.size.width-w-4);
+        if(ry<0) ry=0;
+        role.frame=CGRectMake(rx, ry, w, h);
         static int hf=0; if(hf++<8) SWLog([NSString stringWithFormat:@"v258 home frame x=%.0f y=%.0f w=%.0f h=%.0f sup=%@ hidden=%d",role.frame.origin.x,role.frame.origin.y,w,h,NSStringFromClass([host class]),(int)role.hidden]);
     }@catch(NSException *e){}
 }
