@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY238"
+#define SWTAG @"076ALBUMCITY239"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2068,12 +2068,12 @@ static void SWDecorateCellInner(UIView *cell,id user){
             if(attrLeft ? YES : (anchorView!=nil)){
               if(!role || role.superview!=content){ [role removeFromSuperview];
                 role=[[UILabel alloc] init]; role.font=[UIFont systemFontOfSize:11]; role.textColor=[UIColor secondaryLabelColor];
-                role.textAlignment=NSTextAlignmentCenter; role.layer.cornerRadius=4; role.clipsToBounds=YES;
+                role.textAlignment=NSTextAlignmentCenter; role.layer.cornerRadius=8; role.clipsToBounds=YES; role.layer.maskedCorners=kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner; // EXP239 left flat join
                 role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
                 [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(24,tw+12),h=16; CGRect fr;
-              if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content]; fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h); }
+              if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content]; fr=CGRectMake(CGRectGetMaxX(ar), ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP239 seamless
               else { fr=CGRectMake(8,2,w,h); }
               role.hidden=NO; role.text=attr; role.frame=fr;
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
