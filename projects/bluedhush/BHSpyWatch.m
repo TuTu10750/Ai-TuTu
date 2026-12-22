@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY260"
+#define SWTAG @"076ALBUMCITY261"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2479,6 +2479,7 @@ static IMP gOrigHomeUpdate=NULL;      // -updateWithUserInfo:isCacheData:
 static IMP gOrigHomeLayout=NULL;      // -layoutSubviews
 static void SWHomeRoleDraw(UIView *hdr){
     @try{
+        { static int he0=0; if(he0++<10) SWLog([NSString stringWithFormat:@"v261 draw enter hdr=%@ showAttr=%d",hdr?NSStringFromClass([hdr class]):@"nil",(int)BHSwitchEnabled(BHKeyShowAttr)]); }
         if(!hdr || !BHSwitchEnabled(BHKeyShowAttr)) return;
         NSString *attr=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeAttr255");
         { static int he=0; if(he++<8) SWLog([NSString stringWithFormat:@"v259 home enter attr=%@ cls=%@",attr.length?attr:@"(nil)",NSStringFromClass([hdr class])]); }
@@ -2548,6 +2549,7 @@ static long sw_allowRole(id self,SEL _cmd){
 }
 static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
     if(gOrigHomeUpdate) ((void(*)(id,SEL,id,BOOL))gOrigHomeUpdate)(self,_cmd,userInfo,cache);
+    { static int hu0=0; if(hu0++<10) SWLog([NSString stringWithFormat:@"v261 home update hit cls=%@ userInfo=%@",NSStringFromClass([self class]),userInfo?NSStringFromClass([userInfo class]):@"nil"]); }
     @try{ NSString *at=nil;
         if(userInfo){
             at=SWAttrOf(userInfo);
@@ -2565,6 +2567,7 @@ static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
 }
 static void sw_homeLayout(id self,SEL _cmd){
     if(gOrigHomeLayout) ((void(*)(id,SEL))gOrigHomeLayout)(self,_cmd);
+    { static int hl=0; if(hl++<10) SWLog([NSString stringWithFormat:@"v261 home layout hit cls=%@",NSStringFromClass([self class])]); }
     SWHomeRoleDraw((UIView*)self); // 仅重定位, 不建视图(已存在才动)
 }
 static void (*gOrigCellLayout)(id,SEL)=NULL;
