@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY256"
+#define SWTAG @"076ALBUMCITY257"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2084,7 +2084,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 CGFloat h=MAX(14,MIN(26,ar.size.height)); role.layer.cornerRadius=h/2.0;
                 fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP250 右移6pt 不压体型
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
-              role.hidden=YES; role.text=attr; role.frame=fr; // EXP256: 先藏, 上屏时再显
+              role.hidden=NO; role.text=attr; role.frame=fr; // EXP257: 直接显示(256 的隐藏导致不出)
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2496,6 +2496,7 @@ static void SWHomeRoleDraw(UIView *hdr){
                     if(t.length){ CGRect r=[l convertRect:l.bounds toView:hdr]; if(r.origin.y<bestY){ bestY=r.origin.y; nick=l; } } }
                 [st addObjectsFromArray:v.subviews]; }
         }
+        static int hd=0; if(hd++<8) SWLog([NSString stringWithFormat:@"v257 home draw attr=%@ hdr=%@ nick=%@",attr,NSStringFromClass([hdr class]),nick?NSStringFromClass([nick class]):@"nil"]);
         if(!nick) return;
         UILabel *role=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
         if(!role){
@@ -2517,6 +2518,12 @@ static void SWHomeRoleDraw(UIView *hdr){
         role.text=attr; role.hidden=NO;
         role.frame=CGRectMake(CGRectGetMaxX(nr)+6, nr.origin.y+(nr.size.height-h)/2.0, w, h);
     }@catch(NSException *e){}
+}
+static IMP gOrigAllowRole=NULL;
+static long sw_allowRole(id self,SEL _cmd){
+    long v = gOrigAllowRole? ((long(*)(id,SEL))gOrigAllowRole)(self,_cmd) : -1;
+    static int n=0; if(n++<6) SWLog([NSString stringWithFormat:@"v257 allow_view_role=%ld",v]);
+    return v;
 }
 static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
     if(gOrigHomeUpdate) ((void(*)(id,SEL,id,BOOL))gOrigHomeUpdate)(self,_cmd,userInfo,cache);
@@ -2665,6 +2672,7 @@ void BHSpyWatchInstall(void){
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"didMoveToWindow",(IMP)sw_cellWindow,(IMP*)&gOrigCellWindow,@"nearbyCell.didMoveToWindow");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"updateWithUserInfo:isCacheData:",(IMP)sw_homeUpdate,(IMP*)&gOrigHomeUpdate,@"homeHeader.updateUserInfo");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_homeLayout,(IMP*)&gOrigHomeLayout,@"homeHeader.layout");
+    SWHook(objc_getClass("UserSetting"),@"is_allow_view_role",(IMP)sw_allowRole,(IMP*)&gOrigAllowRole,@"userSetting.allowViewRole");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
