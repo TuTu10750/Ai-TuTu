@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY246"
+#define SWTAG @"076ALBUMCITY247"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2067,25 +2067,43 @@ static void SWDecorateCellInner(UIView *cell,id user){
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0; (void)attrLeft;
             if(attr.length){
               UILabel *bp=bodyPill?(UILabel*)bodyPill:nil;
-              UIView *host=bp?(bp.superview?:content):content;
-              host.clipsToBounds=NO;
+              UIView *pillContainer=bp?(bp.superview?:nil):nil;
+              BOOL pillLike=NO;
+              if(pillContainer && pillContainer!=content){
+                UIColor *c=pillContainer.backgroundColor;
+                CGFloat a=c?CGColorGetAlpha(c.CGColor):0;
+                if(a>0.01) pillLike=YES;
+              }
               UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
-              if(!role || role.superview!=host){ [role removeFromSuperview];
-                role=[[UILabel alloc] init];
-                [host addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-              role.font = bp? bp.font : [UIFont systemFontOfSize:11];
-              role.textColor = bp? bp.textColor : [UIColor secondaryLabelColor];
-              UIColor *hbg=host.backgroundColor;
-              if(!hbg || CGColorGetAlpha(hbg.CGColor)<0.01) hbg = bp.backgroundColor;
-              if(!hbg || CGColorGetAlpha(hbg.CGColor)<0.01) hbg=[[UIColor labelColor] colorWithAlphaComponent:.07];
-              role.backgroundColor=hbg; role.layer.cornerRadius=0; role.layer.mask=nil;
-              role.textAlignment=NSTextAlignmentCenter; role.text=attr; role.hidden=NO;
-              CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-              if(bp){ CGRect br=[bp convertRect:bp.bounds toView:host]; role.frame=CGRectMake(CGRectGetMaxX(br)+6, br.origin.y, tw+14, br.size.height); }
-              else if(kg){ CGRect kr=[kg convertRect:kg.bounds toView:host]; role.frame=CGRectMake(CGRectGetMaxX(kr)+6, kr.origin.y, tw+14, kr.size.height); }
-              else { role.frame=CGRectMake(8,2,tw+14,16); }
-              static int n246=0; if(n246++<8) SWLog([NSString stringWithFormat:@"v246 attr '%@' host=%@ x=%.0f y=%.0f w=%.0f bgA=%.2f",attr,NSStringFromClass([host class]),role.frame.origin.x,role.frame.origin.y,role.frame.size.width,CGColorGetAlpha(hbg.CGColor)]);
-              objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              if(attr.length>0){
+                if(pillLike){
+                  pillContainer.clipsToBounds=NO;
+                  if(!role||role.superview!=pillContainer){ [role removeFromSuperview]; role=[[UILabel alloc] init]; role.backgroundColor=[UIColor clearColor]; role.layer.mask=nil; role.layer.cornerRadius=0; [pillContainer addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+                  role.font=bp.font?:[UIFont systemFontOfSize:11]; role.textColor=bp.textColor?:[UIColor secondaryLabelColor];
+                  role.textAlignment=NSTextAlignmentCenter; role.text=attr; role.hidden=NO;
+                  CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
+                  role.frame=CGRectMake(CGRectGetMaxX(bp.frame)+6, bp.frame.origin.y, tw+6, bp.frame.size.height);
+                  CGFloat grow=(CGRectGetMaxX(role.frame)+8)-pillContainer.bounds.size.width;
+                  if(grow>0){ CGRect hf=pillContainer.frame; hf.size.width+=grow; pillContainer.frame=hf; }
+                  static int n247=0; if(n247++<8) SWLog([NSString stringWithFormat:@"v247 growpill '%@' host=%@ grow=%.0f w=%.0f",attr,NSStringFromClass([pillContainer class]),grow,role.frame.size.width]);
+                } else {
+                  UIView *host=content; host.clipsToBounds=NO;
+                  if(!role||role.superview!=host){ [role removeFromSuperview]; role=[[UILabel alloc] init]; role.layer.mask=nil; [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+                  role.font = bp? bp.font : [UIFont systemFontOfSize:11];
+                  if(!role.font) role.font=[UIFont systemFontOfSize:11];
+                  role.textColor = bp? bp.textColor : [UIColor secondaryLabelColor];
+                  if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
+                  role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07]; role.layer.cornerRadius=4;
+                  role.textAlignment=NSTextAlignmentCenter; role.text=attr; role.hidden=NO;
+                  CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
+                  CGRect ref=CGRectZero; BOOL has=NO;
+                  if(bp){ ref=[bp convertRect:bp.bounds toView:content]; has=YES; } else if(kg){ ref=[kg convertRect:kg.bounds toView:content]; has=YES; }
+                  if(has) role.frame=CGRectMake(CGRectGetMaxX(ref)+4, ref.origin.y, tw+12, ref.size.height);
+                  else role.frame=CGRectMake(90,30,tw+12,16);
+                  static int n247b=0; if(n247b++<8) SWLog([NSString stringWithFormat:@"v247 fallback '%@' x=%.0f y=%.0f",attr,role.frame.origin.x,role.frame.origin.y]);
+                }
+                objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              }
             } else { UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES; }
           } else if(role){ role.hidden=NO; }
         } else {
