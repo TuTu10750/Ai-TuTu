@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY242"
+#define SWTAG @"076ALBUMCITY243"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2072,13 +2072,20 @@ static void SWDecorateCellInner(UIView *cell,id user){
               role.textColor = bodyPill? ((UILabel*)bodyPill).textColor : [UIColor secondaryLabelColor];
               role.textAlignment=NSTextAlignmentCenter; role.text=attr; role.hidden=NO;
               if(!attrLeft && bodyPill){
-                role.backgroundColor=[UIColor clearColor]; role.layer.cornerRadius=0;
+                role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07]; role.layer.cornerRadius=0; // EXP243 恢复气泡底
                 CGRect br=[bodyPill convertRect:bodyPill.bounds toView:content];
                 CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-                role.frame=CGRectMake(CGRectGetMaxX(br)+2, br.origin.y, tw+4, br.size.height);
+                role.frame=CGRectMake(CGRectGetMaxX(br)+2, br.origin.y, tw+10, br.size.height); // EXP243 留出左斜切空间
+                { CAShapeLayer *m=(CAShapeLayer*)objc_getAssociatedObject(role,@"swMask243");
+                  if(!m){ m=[CAShapeLayer layer]; objc_setAssociatedObject(role,@"swMask243",m,OBJC_ASSOCIATION_RETAIN_NONATOMIC); role.layer.mask=m; }
+                  CGFloat sl=5.0, ww=role.bounds.size.width, hh=role.bounds.size.height;
+                  UIBezierPath *bp=[UIBezierPath bezierPath];
+                  [bp moveToPoint:CGPointMake(sl,0)]; [bp addLineToPoint:CGPointMake(ww,0)];
+                  [bp addLineToPoint:CGPointMake(ww,hh)]; [bp addLineToPoint:CGPointMake(0,hh)]; [bp closePath];
+                  m.frame=role.bounds; m.path=bp.CGPath; }
                 for(UILabel *dl in labels){ if(dl!=role && [dl.text containsString:@"条动态"]){ CGRect dr=[dl convertRect:dl.bounds toView:content]; if(CGRectGetMinX(dr)<CGRectGetMaxX(role.frame)+4){ CGRect df=dl.frame; df.origin.x += (CGRectGetMaxX(role.frame)+4-CGRectGetMinX(dr)); dl.frame=df; } } }
               } else if(attrLeft || anchorView){
-                role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07]; role.layer.cornerRadius=4;
+                role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07]; role.layer.cornerRadius=4; role.layer.mask=nil;
                 CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
                 CGFloat w=MAX(24,tw+12),h=16; CGRect fr;
                 if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content]; fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0,w,h); }
