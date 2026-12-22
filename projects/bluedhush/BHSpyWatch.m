@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY253"
+#define SWTAG @"076ALBUMCITY254"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2472,6 +2472,46 @@ static void sw_prepareReuse(id self,SEL _cmd){
     { UILabel *r=(UILabel*)objc_getAssociatedObject(self,@"roleLab"); if(r) r.hidden=YES; }
 }
 static void (*gOrigCellLayout)(id,SEL)=NULL;
+static IMP gOrigCellWindow=NULL;
+static void sw_cellWindow(id self,SEL _cmd){
+    if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
+    @try{
+        UIView *cell=(UIView*)self;
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        NSString *attr=objc_getAssociatedObject(cell,@"swAttr253");
+        if(!attr.length || !BHSwitchEnabled(BHKeyShowAttr)) return;
+        UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
+        UIView *anc=objc_getAssociatedObject(cell,@"swAnchorView253");
+        if(anc==nil || role==nil){
+            UILabel *kg=nil; UILabel *bodyPill=nil; UIView *emojiPill=nil;
+            NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+            NSMutableArray *st=[NSMutableArray arrayWithObject:content];
+            while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
+              if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=lb.text;
+                if(t.length&&[[t uppercaseString] isEqualToString:@"KG"]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width>4) kg=lb; }
+                if(t.length&&[bodySet containsObject:t]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) bodyPill=lb; } }
+              else if([v isKindOfClass:[UIImageView class]]&&v!=content){ CGRect r=[v convertRect:v.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width<40&&r.size.height<40&&r.size.width>6&&r.origin.x>=150) emojiPill=v; }
+              [st addObjectsFromArray:v.subviews]; }
+            anc=(UIView*)bodyPill?:kg?:emojiPill;
+            if(!anc) return;
+            if(!role){ role=[[UILabel alloc] init]; role.clipsToBounds=YES; role.layer.mask=nil; role.textAlignment=NSTextAlignmentCenter; [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            role.font = bodyPill? bodyPill.font : [UIFont systemFontOfSize:11]; if(!role.font) role.font=[UIFont systemFontOfSize:11];
+            role.textColor = bodyPill? bodyPill.textColor : [UIColor secondaryLabelColor]; if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
+            UIColor *pbg = bodyPill? bodyPill.superview.backgroundColor : nil;
+            if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[[UIColor labelColor] colorWithAlphaComponent:.07];
+            role.backgroundColor=pbg;
+            objc_setAssociatedObject(cell,@"swAnchorView253",anc,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            static int n254=0; if(n254++<6) SWLog([NSString stringWithFormat:@"v254 window-scan anchor=%@",NSStringFromClass([anc class])]);
+        }
+        if(role && anc){
+            CGRect ar=[anc convertRect:anc.bounds toView:content];
+            CGFloat h=MAX(14,MIN(26,ar.size.height));
+            CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
+            role.layer.cornerRadius=h/2.0; role.text=attr; role.hidden=NO;
+            role.frame=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h);
+        }
+    }@catch(NSException *e){}
+}
 static void sw_cellLayout(id self,SEL _cmd){
     static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.layoutSubviews");
     if(gOrigCellLayout) gOrigCellLayout(self,_cmd);
@@ -2556,6 +2596,7 @@ void BHSpyWatchInstall(void){
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"setUser:",(IMP)sw_setUser,(IMP*)&gOrigSetUser,@"nearbyCell.setUser:");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"prepareForReuse",(IMP)sw_prepareReuse,(IMP*)&gOrigPrepareReuse,@"nearbyCell.prepareForReuse");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"layoutSubviews",(IMP)sw_cellLayout,(IMP*)&gOrigCellLayout,@"nearbyCell.layoutSubviews");
+    SWHook(objc_getClass("BDNearbyListTableViewCell"),@"didMoveToWindow",(IMP)sw_cellWindow,(IMP*)&gOrigCellWindow,@"nearbyCell.didMoveToWindow");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
