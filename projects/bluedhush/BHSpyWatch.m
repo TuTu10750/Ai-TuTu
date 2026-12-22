@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY255"
+#define SWTAG @"076ALBUMCITY256"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2084,7 +2084,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 CGFloat h=MAX(14,MIN(26,ar.size.height)); role.layer.cornerRadius=h/2.0;
                 fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP250 右移6pt 不压体型
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
-              role.hidden=NO; role.text=attr; role.frame=fr;
+              role.hidden=YES; role.text=attr; role.frame=fr; // EXP256: 先藏, 上屏时再显
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2505,7 +2505,7 @@ static void SWHomeRoleDraw(UIView *hdr){
             role.tag=13003;
             [hdr addSubview:role];
             objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            static int n=0; if(n++<6) SWLog([NSString stringWithFormat:@"v255 home-role created cls=%@",NSStringFromClass([hdr class])]);
+            static int n=0; if(n++<6) SWLog([NSString stringWithFormat:@"v256 home-role created cls=%@ nick=%@",NSStringFromClass([hdr class]),NSStringFromClass([nick class])]);
         }
         role.font = nick.font ?: [UIFont systemFontOfSize:11];
         role.textColor = [UIColor secondaryLabelColor];
@@ -2520,7 +2520,16 @@ static void SWHomeRoleDraw(UIView *hdr){
 }
 static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
     if(gOrigHomeUpdate) ((void(*)(id,SEL,id,BOOL))gOrigHomeUpdate)(self,_cmd,userInfo,cache);
-    @try{ NSString *at=userInfo?SWAttrOf(userInfo):nil;
+    @try{ NSString *at=nil;
+        if(userInfo){
+            at=SWAttrOf(userInfo);
+            if(!at.length){ // 主页模型常把角色放在嵌套 extra/userInfo 里
+                for(NSString *kp in @[@"extra",@"_extra",@"userInfo",@"_userInfo",@"baseInfo",@"_baseInfo"]){
+                    @try{ id sub=[userInfo valueForKey:kp]; if(sub&&sub!=[NSNull null]){ NSString *t=SWAttrOf(sub); if(t.length){ at=t; break; } } }@catch(NSException *e){}
+                }
+            }
+        }
+        static int hn=0; if(hn++<8) SWLog([NSString stringWithFormat:@"v256 home attr=%@ cls=%@",at.length?at:@"(nil)",userInfo?NSStringFromClass([userInfo class]):@"nil"]);
         if(at.length) objc_setAssociatedObject(self,(__bridge const void*)@"swHomeAttr255",at,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }@catch(NSException *e){}
     SWHomeRoleDraw((UIView*)self);
 }
