@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY248"
+#define SWTAG @"076ALBUMCITY249"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2082,7 +2082,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
               CGFloat w=MAX(24,tw+12); CGRect fr;
               if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content];
                 CGFloat h=MAX(14,MIN(26,ar.size.height)); role.layer.cornerRadius=h/2.0;
-                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0, w, h); }
+                fr=CGRectMake(CGRectGetMaxX(ar), ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP249 左移2pt(贴紧不叠)
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               role.hidden=NO; role.text=attr; role.frame=fr;
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
