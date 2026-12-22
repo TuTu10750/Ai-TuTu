@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY235"
+#define SWTAG @"076ALBUMCITY236"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2059,14 +2059,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=lb.text;
                     if(t.length&&[[t uppercaseString] isEqualToString:@"KG"]){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
-                        if(r.origin.y>=28&&r.origin.y<=52&&r.size.width>4) kg=lb; }
+                        if(r.origin.y>=28&&r.origin.y<=44&&r.size.width>4) kg=lb; }
                     if(t.length&&[bodySet containsObject:t]){
                         CGRect r=[lb convertRect:lb.bounds toView:content];
-                        if(r.origin.y>=28&&r.origin.y<=56) bodyPill=lb; } }
+                        if(r.origin.y>=28&&r.origin.y<=44) bodyPill=lb; } }
                 else if([v isKindOfClass:[UIImageView class]]&&v!=content){
                     CGRect r=[v convertRect:v.bounds toView:content];
-                    if(r.origin.y>=26&&r.origin.y<=56 && r.size.width<40 && r.size.height<40 && r.size.width>6)
-                        emojiPill=v; }
+                    if(r.origin.y>=28&&r.origin.y<=44 && r.size.width<40 && r.size.height<40 && r.size.width>6)
+                        emojiPill=v; } // EXP236 收紧到信息行带, 防止抓到签名区图片
                 [st addObjectsFromArray:v.subviews]; }
             UIView *anchorView=emojiPill?:bodyPill?:kg;
             if(anchorView==content) anchorView=kg; // EXP234: contentView 不作锚(mode1用); mode0 显式左上角
@@ -2102,7 +2102,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 [host addConstraints:@[lead,cy,hh,mw]];
                 objc_setAssociatedObject(cell,@"roleSpacingConstraintWidth",lead,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [host setNeedsLayout];
-                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ mode=%d anchor=%@ %.0f,%.0f tag=076ALBUMCITY235",attr,NSStringFromClass([host class]),attrLeft235,NSStringFromClass([anchorView class]),anchorView.frame.origin.x,anchorView.frame.origin.y]);
+                static int n230=0; if(n230++<10) SWLog([NSString stringWithFormat:@"v230 roleLab '%@' added to host=%@ mode=%d anchor=%@ %.0f,%.0f tag=076ALBUMCITY236",attr,NSStringFromClass([host class]),attrLeft235,NSStringFromClass([anchorView class]),anchorView.frame.origin.x,anchorView.frame.origin.y]);
             }
         }
       }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
