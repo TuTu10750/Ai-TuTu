@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY254"
+#define SWTAG @"076ALBUMCITY255"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2471,6 +2471,63 @@ static void sw_prepareReuse(id self,SEL _cmd){
     objc_setAssociatedObject(self,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     { UILabel *r=(UILabel*)objc_getAssociatedObject(self,@"roleLab"); if(r) r.hidden=YES; }
 }
+
+// ===== EXP255: 用户主页头部「角色/属性」标签 (对应原版 _HushApplyRoleToHomeHeader) =====
+static IMP gOrigHomeUpdate=NULL;      // -updateWithUserInfo:isCacheData:
+static IMP gOrigHomeLayout=NULL;      // -layoutSubviews
+static void SWHomeRoleDraw(UIView *hdr){
+    @try{
+        if(!hdr || !BHSwitchEnabled(BHKeyShowAttr)) return;
+        NSString *attr=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeAttr255");
+        if(!attr.length){
+            UILabel *r0=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
+            if(r0) r0.hidden=YES;
+            return;
+        }
+        UILabel *nick=nil;
+        @try{ id v=[hdr valueForKey:@"nickLabel"]; if([v isKindOfClass:[UILabel class]]) nick=(UILabel*)v; }@catch(NSException *e){}
+        if(!nick){
+            // 兜底: 取 y 最小的那颗非空 UILabel 当昵称
+            CGFloat bestY=1e9;
+            NSMutableArray *st=[NSMutableArray arrayWithObject:hdr];
+            while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
+                if([v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v;
+                    NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if(t.length){ CGRect r=[l convertRect:l.bounds toView:hdr]; if(r.origin.y<bestY){ bestY=r.origin.y; nick=l; } } }
+                [st addObjectsFromArray:v.subviews]; }
+        }
+        if(!nick) return;
+        UILabel *role=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
+        if(!role){
+            role=[[UILabel alloc] init];
+            role.textAlignment=NSTextAlignmentCenter;
+            role.clipsToBounds=YES;
+            role.tag=13003;
+            [hdr addSubview:role];
+            objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            static int n=0; if(n++<6) SWLog([NSString stringWithFormat:@"v255 home-role created cls=%@",NSStringFromClass([hdr class])]);
+        }
+        role.font = nick.font ?: [UIFont systemFontOfSize:11];
+        role.textColor = [UIColor secondaryLabelColor];
+        role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
+        CGRect nr=[nick convertRect:nick.bounds toView:hdr];
+        CGFloat h=MAX(14,MIN(22,nr.size.height));
+        CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
+        role.layer.cornerRadius=h/2.0;
+        role.text=attr; role.hidden=NO;
+        role.frame=CGRectMake(CGRectGetMaxX(nr)+6, nr.origin.y+(nr.size.height-h)/2.0, w, h);
+    }@catch(NSException *e){}
+}
+static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
+    if(gOrigHomeUpdate) ((void(*)(id,SEL,id,BOOL))gOrigHomeUpdate)(self,_cmd,userInfo,cache);
+    @try{ NSString *at=userInfo?SWAttrOf(userInfo):nil;
+        if(at.length) objc_setAssociatedObject(self,(__bridge const void*)@"swHomeAttr255",at,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }@catch(NSException *e){}
+    SWHomeRoleDraw((UIView*)self);
+}
+static void sw_homeLayout(id self,SEL _cmd){
+    if(gOrigHomeLayout) ((void(*)(id,SEL))gOrigHomeLayout)(self,_cmd);
+    SWHomeRoleDraw((UIView*)self); // 仅重定位, 不建视图(已存在才动)
+}
 static void (*gOrigCellLayout)(id,SEL)=NULL;
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
@@ -2597,6 +2654,8 @@ void BHSpyWatchInstall(void){
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"prepareForReuse",(IMP)sw_prepareReuse,(IMP*)&gOrigPrepareReuse,@"nearbyCell.prepareForReuse");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"layoutSubviews",(IMP)sw_cellLayout,(IMP*)&gOrigCellLayout,@"nearbyCell.layoutSubviews");
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"didMoveToWindow",(IMP)sw_cellWindow,(IMP*)&gOrigCellWindow,@"nearbyCell.didMoveToWindow");
+    SWHook(objc_getClass("BDHomePageHeaderView"),@"updateWithUserInfo:isCacheData:",(IMP)sw_homeUpdate,(IMP*)&gOrigHomeUpdate,@"homeHeader.updateUserInfo");
+    SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_homeLayout,(IMP*)&gOrigHomeLayout,@"homeHeader.layout");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
