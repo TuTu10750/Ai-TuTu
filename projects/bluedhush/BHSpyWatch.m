@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY241"
+#define SWTAG @"076ALBUMCITY242"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2065,37 +2065,29 @@ static void SWDecorateCellInner(UIView *cell,id user){
               [st addObjectsFromArray:v.subviews]; }
             UIView *anchorView=bodyPill?:kg?:emojiPill;
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
-            if(!attrLeft && bodyPill){
-              UIView *host=bodyPill.superview?:content;
+            if(attr.length){
               UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
-              if(!role||role.superview!=host){ [role removeFromSuperview];
-                role=[[UILabel alloc] init]; role.font=((UILabel*)bodyPill).font?:[UIFont systemFontOfSize:11];
-                role.textColor=((UILabel*)bodyPill).textColor?:[UIColor secondaryLabelColor]; role.backgroundColor=[UIColor clearColor];
-                role.textAlignment=NSTextAlignmentCenter;
-                [host addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-              CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-              CGFloat w=tw+6, h=bodyPill.frame.size.height;
-              role.text=attr; role.hidden=NO;
-              role.frame=CGRectMake(CGRectGetMaxX(bodyPill.frame)+2, bodyPill.frame.origin.y, w, h);
-              CGFloat need=CGRectGetMaxX(role.frame)+2;
-              if(need>host.bounds.size.width && host!=content){ CGRect hf=host.frame; hf.size.width=need; host.frame=hf; }
+              if(!role){ role=[[UILabel alloc] init]; [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+              role.font = bodyPill? ((UILabel*)bodyPill).font : [UIFont systemFontOfSize:11];
+              role.textColor = bodyPill? ((UILabel*)bodyPill).textColor : [UIColor secondaryLabelColor];
+              role.textAlignment=NSTextAlignmentCenter; role.text=attr; role.hidden=NO;
+              if(!attrLeft && bodyPill){
+                role.backgroundColor=[UIColor clearColor]; role.layer.cornerRadius=0;
+                CGRect br=[bodyPill convertRect:bodyPill.bounds toView:content];
+                CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
+                role.frame=CGRectMake(CGRectGetMaxX(br)+2, br.origin.y, tw+4, br.size.height);
+                for(UILabel *dl in labels){ if(dl!=role && [dl.text containsString:@"条动态"]){ CGRect dr=[dl convertRect:dl.bounds toView:content]; if(CGRectGetMinX(dr)<CGRectGetMaxX(role.frame)+4){ CGRect df=dl.frame; df.origin.x += (CGRectGetMaxX(role.frame)+4-CGRectGetMinX(dr)); dl.frame=df; } } }
+              } else if(attrLeft || anchorView){
+                role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07]; role.layer.cornerRadius=4;
+                CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
+                CGFloat w=MAX(24,tw+12),h=16; CGRect fr;
+                if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content]; fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0,w,h); }
+                else { fr=CGRectMake(8,2,w,h); }
+                role.frame=fr;
+              } else { role.hidden=YES; }
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              static int n241=0; if(n241++<8) SWLog([NSString stringWithFormat:@"v241 same-view '%@' host=%@ x=%.0f w=%.0f",attr,NSStringFromClass([host class]),role.frame.origin.x,w]);
-            } else if(attrLeft ? YES : (anchorView!=nil)){
-              UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
-              if(!role||role.superview!=content){ [role removeFromSuperview];
-                role=[[UILabel alloc] init]; role.font=[UIFont systemFontOfSize:11]; role.textColor=[UIColor secondaryLabelColor];
-                role.textAlignment=NSTextAlignmentCenter; role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-                role.layer.cornerRadius=4; role.clipsToBounds=YES;
-                [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-              CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-              CGFloat w=MAX(24,tw+12),h=16; CGRect fr;
-              if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content]; fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0, w, h); }
-              else { fr=CGRectMake(8,2,w,h); }
-              role.hidden=NO; role.text=attr; role.frame=fr;
-              objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              static int n241b=0; if(n241b++<8) SWLog([NSString stringWithFormat:@"v241 sep '%@' x=%.0f y=%.0f",attr,fr.origin.x,fr.origin.y]);
-            }
+              static int n242=0; if(n242++<8) SWLog([NSString stringWithFormat:@"v242 attr '%@' body=%d x=%.0f y=%.0f w=%.0f",attr,bodyPill?1:0,role.frame.origin.x,role.frame.origin.y,role.frame.size.width]);
+            } else { UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES; }
           } else if(role){ role.hidden=NO; }
         } else {
           UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES;
