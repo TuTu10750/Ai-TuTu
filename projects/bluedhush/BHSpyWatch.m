@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY257"
+#define SWTAG @"076ALBUMCITY258"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2497,26 +2497,38 @@ static void SWHomeRoleDraw(UIView *hdr){
                 [st addObjectsFromArray:v.subviews]; }
         }
         static int hd=0; if(hd++<8) SWLog([NSString stringWithFormat:@"v257 home draw attr=%@ hdr=%@ nick=%@",attr,NSStringFromClass([hdr class]),nick?NSStringFromClass([nick class]):@"nil"]);
+        // EXP258: 找宿主自带的(被隐藏的)角色标签 -> 拨开, 让宿主自己排
+        { NSSet *rs=[NSSet setWithObjects:@"1",@"0",@"0.5",@"其他",@"side",@"偏1",@"偏0",@"偏0.5",nil];
+          NSMutableArray *st=[NSMutableArray arrayWithObject:hdr]; int un=0;
+          while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
+            if([v isKindOfClass:[UILabel class]] && v.tag!=13003){ UILabel *l=(UILabel*)v;
+              NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+              if(t.length && [rs containsObject:t] && l.hidden){ l.hidden=NO; un++; } }
+            [st addObjectsFromArray:v.subviews]; }
+          static int hu=0; if(hu++<6) SWLog([NSString stringWithFormat:@"v258 home host-role unhidden=%d",un]); }
         if(!nick) return;
+        UIView *host = nick.superview ?: hdr;   // EXP258: 与昵称同容器
         UILabel *role=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
+        if(role && role.superview!=host){ [role removeFromSuperview]; role=nil; }
         if(!role){
             role=[[UILabel alloc] init];
             role.textAlignment=NSTextAlignmentCenter;
             role.clipsToBounds=YES;
             role.tag=13003;
-            [hdr addSubview:role];
+            [host addSubview:role];
             objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             static int n=0; if(n++<6) SWLog([NSString stringWithFormat:@"v256 home-role created cls=%@ nick=%@",NSStringFromClass([hdr class]),NSStringFromClass([nick class])]);
         }
         role.font = nick.font ?: [UIFont systemFontOfSize:11];
         role.textColor = [UIColor secondaryLabelColor];
         role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-        CGRect nr=[nick convertRect:nick.bounds toView:hdr];
+        CGRect nr=[nick convertRect:nick.bounds toView:host];
         CGFloat h=MAX(14,MIN(22,nr.size.height));
         CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
         role.layer.cornerRadius=h/2.0;
         role.text=attr; role.hidden=NO;
         role.frame=CGRectMake(CGRectGetMaxX(nr)+6, nr.origin.y+(nr.size.height-h)/2.0, w, h);
+        static int hf=0; if(hf++<8) SWLog([NSString stringWithFormat:@"v258 home frame x=%.0f y=%.0f w=%.0f h=%.0f sup=%@ hidden=%d",role.frame.origin.x,role.frame.origin.y,w,h,NSStringFromClass([host class]),(int)role.hidden]);
     }@catch(NSException *e){}
 }
 static IMP gOrigAllowRole=NULL;
