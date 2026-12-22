@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY250"
+#define SWTAG @"076ALBUMCITY253"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2086,6 +2086,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               role.hidden=NO; role.text=attr; role.frame=fr;
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               static int n238=0; if(n238++<8) SWLog([NSString stringWithFormat:@"v238 roleLab '%@' x=%.0f y=%.0f w=%.0f anchor=%@",attr,fr.origin.x,fr.origin.y,w,anchorView?NSStringFromClass([anchorView class]):@"nil"]);
             }
           } else if(role){ role.hidden=NO; }
@@ -2454,29 +2456,17 @@ static void sw_prepareReuse(id self,SEL _cmd){
     @try{
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        NSMutableArray *st186=[NSMutableArray arrayWithObject:cell]; // EXP189 还原内联文本/隐藏小标签，防复用串位
-        while(st186.count){ UIView *v186=st186.lastObject; [st186 removeLastObject];
-            if([v186 isKindOfClass:[UILabel class]]){ NSString *o186=objc_getAssociatedObject(v186,@"sw186orig"); if(!o186) o186=objc_getAssociatedObject(v186,@"sw189orig");
-                if(o186){ ((UILabel*)v186).text=o186; objc_setAssociatedObject(v186,@"sw186orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(v186,@"sw189orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
-            if(objc_getAssociatedObject(v186,@"sw189hid")){ v186.hidden=NO; objc_setAssociatedObject(v186,@"sw189hid",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-            [st186 addObjectsFromArray:v186.subviews]; }
-        for(UIView *v in [content.subviews copy])
-            if((v.tag==12701&&!BHSwitchEnabled(BHKeyNearbyAlbum))||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
-                [v removeFromSuperview]; // EXP162: reuse keeps strip/chip, decorate key-check decides
-        for(UIView *v in [cell.subviews copy]) if(v.tag==12901||v.tag==12701) [v removeFromSuperview];
-        objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        { NSMutableArray *st0=[NSMutableArray arrayWithObject:cell];
-          while(st0.count){ UIView *v=st0.lastObject; [st0 removeLastObject];
-              NSString *o218=objc_getAssociatedObject(v,@"sw218orig");
-              if(o218&&[v isKindOfClass:[UILabel class]]){ ((UILabel*)v).text=o218; objc_setAssociatedObject(v,@"sw218orig",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-              [st0 addObjectsFromArray:v.subviews]; } } // EXP218 restore inline
-        NSMutableArray *st=[NSMutableArray arrayWithObject:cell];
-        while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
-            if([v isKindOfClass:[UILabel class]]&&((UILabel*)v).text&&[((UILabel*)v).text containsString:@"条动态"])
-                (v.superview?:v).hidden=NO;
-            if(objc_getAssociatedObject(v,@"swEmojiHidden")){ v.hidden=NO;
-                objc_setAssociatedObject(v,@"swEmojiHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-            [st addObjectsFromArray:v.subviews]; }
+        NSString *attr=objc_getAssociatedObject(cell,@"swAttr253");
+        UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
+        UIView *anc=objc_getAssociatedObject(cell,@"swAnchorView253");
+        if(role && anc && attr.length && BHSwitchEnabled(BHKeyShowAttr) && role.superview==content){
+            CGRect ar=[anc convertRect:anc.bounds toView:content];
+            CGFloat h=MAX(14,MIN(26,ar.size.height));
+            CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
+            role.layer.cornerRadius=h/2.0;
+            role.text=attr; role.hidden=NO;
+            role.frame=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h);
+        }
     }@catch(NSException *e){}
     objc_setAssociatedObject(self,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     { UILabel *r=(UILabel*)objc_getAssociatedObject(self,@"roleLab"); if(r) r.hidden=YES; }
