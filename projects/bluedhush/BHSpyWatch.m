@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY261"
+#define SWTAG @"076ALBUMCITY262"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2482,6 +2482,14 @@ static void SWHomeRoleDraw(UIView *hdr){
         { static int he0=0; if(he0++<10) SWLog([NSString stringWithFormat:@"v261 draw enter hdr=%@ showAttr=%d",hdr?NSStringFromClass([hdr class]):@"nil",(int)BHSwitchEnabled(BHKeyShowAttr)]); }
         if(!hdr || !BHSwitchEnabled(BHKeyShowAttr)) return;
         NSString *attr=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeAttr255");
+        if(!attr.length){ // EXP262: update 钩子没触发时, 用 header 自身 uid 查列表缓存
+            long long hu2=SWUid(hdr);
+            if(hu2<=0){ for(NSString *kp in (@[@"userInfo",@"model",@"_model",@"currentUser",@"userModel",@"dataModel"])){
+                @try{ id sub=[hdr valueForKey:kp]; if(sub&&sub!=[NSNull null]){ long long t=SWUid(sub); if(t>0){ hu2=t; break; } } }@catch(NSException *e){} } }
+            NSString *at2 = (hu2>0 && gRoleByUid259) ? gRoleByUid259[[NSString stringWithFormat:@"%lld",hu2]] : nil;
+            static int hf2=0; if(hf2++<10) SWLog([NSString stringWithFormat:@"v262 home fallback uid=%lld attr=%@",hu2,at2.length?at2:@"(nil)"]);
+            if(at2.length) attr=at2;
+        }
         { static int he=0; if(he++<8) SWLog([NSString stringWithFormat:@"v259 home enter attr=%@ cls=%@",attr.length?attr:@"(nil)",NSStringFromClass([hdr class])]); }
         if(!attr.length){
             UILabel *r0=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
