@@ -213,6 +213,12 @@ void BHPresentPanel(void){
         }];
     };
     [kw addSubview:gPanel];
+    gPanel.alpha=0;
+    gPanel.transform=CGAffineTransformMakeScale(0.92,0.92);
+    gDim.alpha=0;
+    [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0.25 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState animations:^{
+        gPanel.alpha=1; gPanel.transform=CGAffineTransformIdentity; gDim.alpha=1;
+    } completion:nil];
     GLOG(@"panel shown");
 }
 
