@@ -165,6 +165,15 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
     for(UIView *v in self.subviews){ if(v.tag==7001 && [v isKindOfClass:[BHWaterRippleView class]]) [(BHWaterRippleView*)v rippleAt:p]; }
 }
 - (void)onDone{ if(self.onClose) self.onClose(); }
+- (void)onSwitch:(UITapGestureRecognizer*)g{
+    UIView *sw=g.view;
+    UIView *knob=[sw viewWithTag:8002];
+    BOOL toRight=(knob.frame.origin.x < sw.bounds.size.width/2.0);
+    [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0.5 options:0 animations:^{
+        CGRect f=knob.frame; f.origin.x = toRight ? (sw.bounds.size.width-26-2) : 2; knob.frame=f;
+        sw.backgroundColor = toRight ? [UIColor colorWithRed:0.29 green:0.49 blue:1.0 alpha:0.55] : [[UIColor whiteColor] colorWithAlphaComponent:0.30];
+    } completion:nil];
+}
 @end
 
 @interface BHUIEntryBall : UIView
