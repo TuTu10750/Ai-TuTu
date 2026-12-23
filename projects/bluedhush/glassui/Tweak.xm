@@ -395,8 +395,62 @@ static void BHSwizzle(void){
     GLOG(@"swizzled info layout");
 }
 
+// ===== 身边页整页液态表面 =====
+static BHWaterView *gPageWater=nil;
+static UIView *gPageGlass=nil;
+@interface BHPageTapHelper : NSObject @end
+@implementation BHPageTapHelper
+- (void)onTap:(UITapGestureRecognizer*)g{ CGPoint p=[g locationInView:g.view]; if(gPageWater) BHRipple(g.view,gPageWater,p,3); }
+@end
+static BHPageTapHelper *gTapHelper=nil;
+static void BHInstallPageSurface(UIViewController*vc){
+    if(!vc||!vc.view) return;
+    if([vc.view viewWithTag:77001]) return;
+    CGRect b=vc.view.bounds;
+    UIView *glass=BHGlassCard(0); glass.tag=77001; glass.frame=b;
+    glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; glass.userInteractionEnabled=NO;
+    [vc.view insertSubview:glass atIndex:0];
+    BHWaterView *w=[[BHWaterView alloc] initWithFrame:b];
+    w.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    w.layer.cornerRadius=0; w.clipsToBounds=YES; w.tag=77002; w.userInteractionEnabled=NO;
+    [vc.view insertSubview:w aboveSubview:glass];
+    gPageWater=w;
+    vc.view.backgroundColor=[UIColor colorWithWhite:0.05 alpha:1];
+    for(UIView *v in vc.view.subviews){
+        if([v isKindOfClass:[UITableView class]]){ UITableView*t=(UITableView*)v; t.backgroundColor=[UIColor clearColor]; t.separatorStyle=UITableViewCellSeparatorStyleNone; }
+    }
+    if(!gTapHelper) gTapHelper=[BHPageTapHelper new];
+    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:gTapHelper action:@selector(onTap:)];
+    tap.cancelsTouchesInView=NO;
+    [vc.view addGestureRecognizer:tap];
+    GLOG(@"page surface installed");
+}
+static void (*gOrigNearbyAppear)(id,SEL,BOOL)=NULL;
+static void BHPageAppear(id self,SEL _cmd,BOOL anim){ if(gOrigNearbyAppear) gOrigNearbyAppear(self,_cmd,anim); @try{ BHInstallPageSurface((UIViewController*)self); }@catch(id e){} }
+static void (*gOrigCellLayout2)(id,SEL)=NULL;
+static void BHCellLayout2(id self,SEL _cmd){
+    if(gOrigCellLayout2) gOrigCellLayout2(self,_cmd);
+    @try{
+        UIView *cell=(UIView*)self; cell.backgroundColor=[UIColor clearColor];
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        content.backgroundColor=[UIColor clearColor];
+        NSMutableArray *st=[NSMutableArray arrayWithObject:content];
+        while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
+            if([v isKindOfClass:[UILabel class]]) ((UILabel*)v).textColor=[UIColor whiteColor];
+            [st addObjectsFromArray:v.subviews];
+        }
+    }@catch(id e){}
+}
+static void BHPageSwizzle(void){
+    Class c=objc_getClass("BDNearbyBViewController");
+    if(c){ Method m=class_getInstanceMethod(c,@selector(viewDidAppear:)); if(m){ gOrigNearbyAppear=(void(*)(id,SEL,BOOL))method_getImplementation(m); method_setImplementation(m,(IMP)BHPageAppear); GLOG(@"swizzled nearby appear"); } }
+    Class c2=objc_getClass("BDNearbyListTableViewCell");
+    if(c2){ Method m2=class_getInstanceMethod(c2,@selector(layoutSubviews)); if(m2){ gOrigCellLayout2=(void(*)(id,SEL))method_getImplementation(m2); method_setImplementation(m2,(IMP)BHCellLayout2); GLOG(@"swizzled cell layout"); } }
+}
+
 __attribute__((constructor)) static void BHUIBoot(void){
-    GLOG(@"ctor v0.5.0");
+    GLOG(@"ctor v0.7.0");
     BHSwizzle();
+    BHPageSwizzle();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(0); });
 }
