@@ -387,7 +387,7 @@ static void BHSwizzle(void){
 }
 
 __attribute__((constructor)) static void BHUIBoot(void){
-    GLOG(@"ctor v0.4.0");
+    GLOG(@"ctor v0.5.0");
     BHSwizzle();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(0); });
 }
