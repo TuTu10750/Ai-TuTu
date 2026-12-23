@@ -77,3 +77,5 @@ AB1排除。本轮controlsStyle=@1+纯色占位层，保留preferred只设一次
 基线 d07d1655。LCKeepAlive 默认开（多任务设置「后台保活（实验）」），LCMirrorSession 区分 PiP 会话与保命链，LCMirrorLowPower 息屏降载。真机验：无 PiP 切后台挂机/Blued 收信息、挂 PiP 息屏 10/30 分钟 PID 不变、日志 keepalive renew/screen-off/foreground。未真机确认不报修好。
 
 - 2026-12-23 杠杆实时同步：捏大过程 tick 实时写宽/高杠杆（范围扩 0.40-2.50）并按峰值比例重报 preferred，不等松手；日志 lever sync。真机日志 armed peak=440x481 多次无 attempt，松手检测未触发。preferred 只定比例，待真机验 got 是否停峰值。
+
+- 定版：放到最大自动锁定不自动变小，参数以画中画捏出为准锁死；设置杠杆只读显示+解锁/重置按钮，不手动拉。

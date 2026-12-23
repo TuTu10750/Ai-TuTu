@@ -134,7 +134,7 @@ struct LCMultitaskSettingView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("画中画窗口宽（调窗口比例）")
+                            Text("画中画窗口宽（锁定值，只读）")
                             Spacer()
                             Text(String(format: "%.2f", min(max(pipWindowW, 0.40), 2.50)))
                                 .foregroundColor(.secondary).font(.caption)
@@ -142,9 +142,10 @@ struct LCMultitaskSettingView: View {
                         Slider(value: Binding(
                             get: { min(max(pipWindowW, 0.40), 2.50) },
                             set: { pipWindowW = min(max($0, 0.40), 2.50) }
-                        ), in: 0.40...1.80, step: 0.01)
+                        ), in: 0.40...2.50, step: 0.01)
+                        .disabled(true)
                         HStack {
-                            Text("画中画窗口高（调窗口比例）")
+                            Text("画中画窗口高（锁定值，只读）")
                             Spacer()
                             Text(String(format: "%.2f", min(max(pipWindowH, 0.40), 2.50)))
                                 .foregroundColor(.secondary).font(.caption)
@@ -152,17 +153,23 @@ struct LCMultitaskSettingView: View {
                         Slider(value: Binding(
                             get: { min(max(pipWindowH, 0.40), 2.50) },
                             set: { pipWindowH = min(max($0, 0.40), 2.50) }
-                        ), in: 0.40...1.80, step: 0.01)
-                        Text("当前窗口比例约 \(pipWindowRatioText)。宽/高滑杆改的是系统窗口形状，画中画开着时拖动实时改报比例，试窗口跟不跟变；高度不够就把高拉大或宽拉小。下面的横向/纵向拉伸改的是窗口里面的内容，别混。")
+                        ), in: 0.40...2.50, step: 0.01)
+                        .disabled(true)
+                        Text("当前锁定比例约 \(pipWindowRatioText)。大小以你在画中画里捏出的修改为准：放到最大自动锁定、不自动变小，杠杆只显示锁定值不能手动拉。想改大小就在画中画里重新捏，或点下面解锁重置。")
                             .font(.footnote).foregroundColor(.gray)
                     }
                     Toggle(isOn: $pipLockPinch) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("锁定捏大尺寸（实验）")
-                            Text("默认开启。双指捏大画中画松手弹回固定最大档时，立刻按捏大峰值比例重报并保持，试能不能锁住比固定档更大的窗口。这是实验：窗口大小最终系统定，天花板不跟就锁不住，日志 lock peak/got/want 会实锤。单指点画面返回不受双指捏影响。")
+                            Text("默认开启。画中画里放到最大自动锁定这个尺寸不让变小，杠杆实时获取数值锁死，设置里只读显示。解锁重置后重新开启再捏。窗口大小最终系统定，天花板不跟日志 lever sync/got 会实锤。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
                         }
+                    }
+                    Button("解锁 / 重置锁定尺寸") {
+                        pipLockPinch = false
+                        pipWindowW = min(max(pipTierAspect(pipAspectTier), 0.40), 2.50)
+                        pipWindowH = 1.0
                     }
                     Toggle(isOn: $keepAlive) {
                         VStack(alignment: .leading, spacing: 4) {
