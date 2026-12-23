@@ -6,5 +6,5 @@ Author: Arue
 Section: Tweaks
 Depends: mobilesubstrate (>= 0.9.5000)
 Architecture: iphoneos-arm64
-Version: 1.0.0-1
-Installed-Size: 612
+Version: 1.0.0
+Installed-Size: 1384

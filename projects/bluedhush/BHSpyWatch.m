@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY267"
+#define SWTAG @"076ALBUMCITY268"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2078,14 +2078,15 @@ static void SWDecorateCellInner(UIView *cell,id user){
               role.textColor = bpL? bpL.textColor : [UIColor secondaryLabelColor];
               if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
               UIColor *pbg = bodyPill? bodyPill.superview.backgroundColor : nil;
-              if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[[UIColor labelColor] colorWithAlphaComponent:.06];
-              role.backgroundColor=pbg; role.layer.cornerRadius=9; role.clipsToBounds=YES;
+              if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[UIColor colorWithWhite:0.953 alpha:1.0];
+              role.backgroundColor=pbg; role.layer.cornerRadius=7.5; role.clipsToBounds=YES;
+              role.layer.maskedCorners = kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner; // 只圆右侧, 左侧与宿主胶囊无缝
               role.textAlignment=NSTextAlignmentCenter; role.layer.mask=nil;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-              CGFloat w=MAX(25,tw+13); CGRect fr; // 圆点气泡: 文字+13
+              CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
               if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content];
-                CGFloat h=18; role.layer.cornerRadius=9;
-                fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP250 右移6pt 不压体型
+                CGFloat h=15; role.layer.cornerRadius=7.5;
+                fr=CGRectMake(CGRectGetMaxX(ar)+4, ar.origin.y+(ar.size.height-h)/2.0-1, w, h); } // 实测: +4, 与胶囊同高15pt
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr; // EXP257: 直接显示(256 的隐藏导致不出)
@@ -2543,12 +2544,12 @@ static void SWHomeRoleDraw(UIView *hdr){
         }
         role.font = nick.font ?: [UIFont systemFontOfSize:11];
         role.textColor = [UIColor secondaryLabelColor];
-        role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.06];
-        role.layer.cornerRadius=9;
+        role.backgroundColor=[UIColor colorWithWhite:0.953 alpha:1.0];
+        role.layer.cornerRadius=7.5; role.layer.maskedCorners=kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner;
         role.layer.cornerRadius=0;
         CGRect nr=[nick convertRect:nick.bounds toView:host];
         static int nb=0; if(nb++<6) SWLog([NSString stringWithFormat:@"v260 home nickRect x=%.0f y=%.0f w=%.0f h=%.0f hdrH=%.0f",nr.origin.x,nr.origin.y,nr.size.width,nr.size.height,((UIView*)hdr).bounds.size.height]);
-        CGFloat h=MAX(14,MIN(22,nr.size.height));
+        CGFloat h=15;
         CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
         role.layer.cornerRadius=0; role.text=attr; role.hidden=NO;
         role.layer.zPosition = 1000;

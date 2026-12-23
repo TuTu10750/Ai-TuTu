@@ -1,6 +1,9 @@
 /root/Ai-TuTu/projects/bluedhush/.theos/obj/arm64/Tweak.xm.b96b9a85.o: \
   /root/Ai-TuTu/projects/bluedhush/.theos/obj/arm64/Tweak.xm.mm \
   /root/theos/Prefix.pch /root/Ai-TuTu/projects/bluedhush/BHVLocPanel.h \
+  /root/Ai-TuTu/projects/bluedhush/BHSecret.h \
+  /root/Ai-TuTu/projects/bluedhush/BHTarget.h \
+  /root/Ai-TuTu/projects/bluedhush/BHSpyWatch.h \
   /root/Ai-TuTu/projects/bluedhush/BHProbeP1.h \
   /root/Ai-TuTu/projects/bluedhush/BHProbeBundle.h \
   /root/Ai-TuTu/projects/bluedhush/BHProbeRev26M.h \
@@ -22,6 +25,9 @@
   /root/theos/vendor/lib/iphone/rootless/CydiaSubstrate.framework/Headers/CydiaSubstrate.h
 /root/theos/Prefix.pch:
 /root/Ai-TuTu/projects/bluedhush/BHVLocPanel.h:
+/root/Ai-TuTu/projects/bluedhush/BHSecret.h:
+/root/Ai-TuTu/projects/bluedhush/BHTarget.h:
+/root/Ai-TuTu/projects/bluedhush/BHSpyWatch.h:
 /root/Ai-TuTu/projects/bluedhush/BHProbeP1.h:
 /root/Ai-TuTu/projects/bluedhush/BHProbeBundle.h:
 /root/Ai-TuTu/projects/bluedhush/BHProbeRev26M.h:
