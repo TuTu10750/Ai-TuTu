@@ -249,7 +249,7 @@ static void BHSweep(UIView *card, CGFloat radius){
         UILabel *hint=[UILabel new]; hint.text=@"点空白起波 · 拨开关 · 按按钮"; hint.font=[UIFont systemFontOfSize:12]; hint.textColor=[UIColor colorWithRed:0.30 green:0.36 blue:0.46 alpha:1];
         hint.frame=CGRectMake(18,42,290,18); [self addSubview:hint];
 
-        _sw1=[[BHGlassSwitch alloc] initWithFrame:CGRectMake(f.size.width-18-54,96,54,32)]; [_sw1 setOn:YES]; [self addSubview:_sw1];
+        _sw1=[[BHGlassSwitch alloc] initWithFrame:CGRectMake(f.size.width-18-54,96,54,32)]; [_sw1 setSwOn:YES]; [self addSubview:_sw1];
         UILabel *l1=[UILabel new]; l1.text=@"开关 A"; l1.font=[UIFont systemFontOfSize:14]; l1.textColor=[UIColor colorWithRed:0.2 green:0.26 blue:0.38 alpha:1];
         l1.frame=CGRectMake(18,100,140,24); [self addSubview:l1];
         _sw2=[[BHGlassSwitch alloc] initWithFrame:CGRectMake(f.size.width-18-54,146,54,32)]; [self addSubview:_sw2];
