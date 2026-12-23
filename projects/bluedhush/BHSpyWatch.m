@@ -2083,7 +2083,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
           if(!role || role.superview!=content){ [role removeFromSuperview];
             role=[UILabel new]; role.tag=13001; role.userInteractionEnabled=NO; role.textAlignment=NSTextAlignmentCenter;
             role.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; role.textColor=[UIColor colorWithWhite:0.33 alpha:1];
-            role.backgroundColor=[UIColor colorWithWhite:1.0 alpha:0.10]; role.layer.cornerRadius=7; role.layer.cornerCurve=kCACornerCurveContinuous; role.clipsToBounds=YES;
+            role.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90]; role.layer.cornerRadius=7; role.layer.cornerCurve=kCACornerCurveContinuous; role.clipsToBounds=YES;
             role.layer.borderWidth=1.0; role.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
             [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
           }
@@ -2092,7 +2092,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
           role.text=joined; role.hidden=NO;
           CGFloat tw=[joined sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
           CGFloat avail=content.bounds.size.width-minX-8; CGFloat w=MIN(tw+12, MAX(60,avail));
-          role.frame=CGRectMake(minX, rowY-1, w, 18); for(CALayer *L in [role.layer.sublayers copy]) if([L.name isEqualToString:@"glassSheen284"]) [L removeFromSuperlayer]; { CAGradientLayer *sh=[CAGradientLayer layer]; sh.name=@"glassSheen284"; sh.frame=CGRectMake(-w*0.5,0,w*0.5,18); sh.colors=@[(id)[UIColor colorWithWhite:1 alpha:0.0].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.0].CGColor]; sh.locations=@[@0.0,@0.5,@1.0]; sh.startPoint=CGPointMake(0,0); sh.endPoint=CGPointMake(1,0); [role.layer addSublayer:sh]; CABasicAnimation *an=[CABasicAnimation animationWithKeyPath:@"position.x"]; an.fromValue=@(-w*0.25); an.toValue=@(w*1.25); an.duration=2.4; an.repeatCount=HUGE_VALF; an.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]; [sh addAnimation:an forKey:@"sweep"]; sh.position=CGPointMake(w*1.25,9); } [content bringSubviewToFront:role];
+          role.frame=CGRectMake(minX, rowY-1, w, 18); for(CALayer *L in [role.layer.sublayers copy]) if([L.name isEqualToString:@"glassSheen284"]||[L.name isEqualToString:@"glassBase284"]) [L removeFromSuperlayer]; { CAGradientLayer *bs=[CAGradientLayer layer]; bs.name=@"glassBase284"; bs.frame=role.bounds; bs.cornerRadius=7; bs.colors=@[(id)[UIColor colorWithWhite:1.0 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1.0 alpha:0.12].CGColor]; bs.locations=@[@0.0,@1.0]; bs.startPoint=CGPointMake(0,0); bs.endPoint=CGPointMake(0,1); [role.layer insertSublayer:bs atIndex:0]; } { CAGradientLayer *sh=[CAGradientLayer layer]; sh.name=@"glassSheen284"; sh.frame=CGRectMake(-w*0.5,0,w*0.5,18); sh.colors=@[(id)[UIColor colorWithWhite:1 alpha:0.0].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.0].CGColor]; sh.locations=@[@0.0,@0.5,@1.0]; sh.startPoint=CGPointMake(0,0); sh.endPoint=CGPointMake(1,0); [role.layer addSublayer:sh]; CABasicAnimation *an=[CABasicAnimation animationWithKeyPath:@"position.x"]; an.fromValue=@(-w*0.25); an.toValue=@(w*1.25); an.duration=2.4; an.repeatCount=HUGE_VALF; an.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]; [sh addAnimation:an forKey:@"sweep"]; sh.position=CGPointMake(w*1.25,9); } [content bringSubviewToFront:role];
           static int n285=0; if(n285++<20) SWLog([NSString stringWithFormat:@"v285 chip '%@' x=%.0f y=%.0f cap=%@",joined,minX,rowY,cap?NSStringFromClass([cap class]):@"nil"]);
           { long long _u=SWUid(user); if(_u>0){ if(attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; }
               NSMutableDictionary *d=[NSMutableDictionary dictionary];
@@ -2181,7 +2181,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
 static void sw_setUser(id self,SEL _cmd,id user){
     { static int n176=0; if(n176++<5) SWLog(@"entry BDNearbyListTableViewCell.setUser:"); } // EXP176 sampled
     if(gOrigSetUser) gOrigSetUser(self,_cmd,user);
-    @try{ if(user) SWDecorateCell((UIView*)self,user); }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"decorate exception %@",e.name]); }
+    @try{ if(user){ objc_setAssociatedObject(self,@"swUser285",user,OBJC_ASSOCIATION_RETAIN_NONATOMIC); SWDecorateCell((UIView*)self,user);} }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"decorate exception %@",e.name]); }
 }
 
 // ---------- visitor page ----------
@@ -2589,8 +2589,8 @@ static void sw_homeLayout(id self,SEL _cmd){
       if(!at.length){ long long hu=SWUid((id)self); if(hu>0&&gRoleByUid259) at=gRoleByUid259[[NSString stringWithFormat:@"%lld",hu]]; }
       UIView *hdr=(UIView*)self;
       UILabel *chip=(UILabel*)objc_getAssociatedObject(self,(__bridge const void*)@"swHomeChip283");
-      if(!chip){ chip=[UILabel new]; chip.userInteractionEnabled=NO; chip.textAlignment=NSTextAlignmentCenter; chip.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; chip.textColor=[UIColor colorWithWhite:0.33 alpha:1]; chip.backgroundColor=[UIColor colorWithWhite:1.0 alpha:0.12]; chip.layer.cornerRadius=7; chip.layer.cornerCurve=kCACornerCurveContinuous; chip.clipsToBounds=YES; chip.layer.borderWidth=1.0; chip.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor; [hdr addSubview:chip]; objc_setAssociatedObject(self,(__bridge const void*)@"swHomeChip283",chip,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-      if(!at.length){ chip.hidden=YES; } else { chip.hidden=NO; chip.text=at; CGFloat tw=[at sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+10; chip.frame=CGRectMake(15, MAX(8, hdr.bounds.size.height-26), w, 16); [hdr bringSubviewToFront:chip]; }
+      if(!chip){ chip=[UILabel new]; chip.userInteractionEnabled=NO; chip.textAlignment=NSTextAlignmentCenter; chip.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; chip.textColor=[UIColor colorWithWhite:0.33 alpha:1]; chip.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90]; chip.layer.cornerRadius=7; chip.layer.cornerCurve=kCACornerCurveContinuous; chip.clipsToBounds=YES; chip.layer.borderWidth=1.0; chip.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor; [hdr addSubview:chip]; objc_setAssociatedObject(self,(__bridge const void*)@"swHomeChip283",chip,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+      if(!at.length){ chip.hidden=YES; } else { chip.hidden=NO; chip.text=at; CGFloat tw=[at sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+10; CGFloat cx=15, cy=10; UILabel *nl=nil; CGFloat bsz=0; { NSMutableArray *stq=[NSMutableArray arrayWithObject:hdr]; while(stq.count){ UIView *vv=[stq lastObject]; [stq removeLastObject]; if([vv isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)vv; if(l.text.length && l.font.pointSize>bsz){ bsz=l.font.pointSize; nl=l; } } [stq addObjectsFromArray:vv.subviews]; } } if(nl){ CGRect nr=[nl convertRect:nl.bounds toView:hdr]; cx=CGRectGetMaxX(nr)+6; cy=nr.origin.y+(nr.size.height-16)/2.0; } if(cx+w>hdr.bounds.size.width-8) cx=MAX(8,hdr.bounds.size.width-w-8); chip.frame=CGRectMake(cx,cy,w,16); [hdr bringSubviewToFront:chip]; }
     }@catch(id e){}
 
 }
@@ -2667,6 +2667,7 @@ static void sw_chatDidAppear(id self,SEL _cmd,BOOL anim){
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
     if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
+    @try{ id u=objc_getAssociatedObject(self,@"swUser285"); if(u && ((UIView*)self).window) SWDecorateCell((UIView*)self,u); }@catch(NSException *e){}
     // EXP282: 创建只在 decorate 一处; 这里不再扫描/建视图(此前两处并存导致叠加/错位/时有时无)
 }
 static void sw_cellLayout(id self,SEL _cmd){
