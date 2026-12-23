@@ -2685,7 +2685,17 @@ static void sw_chatDidAppear(id self,SEL _cmd,BOOL anim){
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
     if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
-    @try{ id u=objc_getAssociatedObject(self,@"swUser285"); if(u && ((UIView*)self).window){ static int cw=0; if(cw++<40) SWLog(@"v291 cellwindow redecorate"); SWDecorateCell((UIView*)self,u);} }@catch(NSException *e){}
+    @try{
+      if(BHSwitchEnabled(BHKeyShowAttr) && ((UIView*)self).window){
+        UIView *content=[(UIView*)self respondsToSelector:@selector(contentView)]?[(UITableViewCell*)self contentView]:(UIView*)self;
+        NSMutableArray *q=[NSMutableArray arrayWithObject:content];
+        while(q.count){ UIView *v=[q lastObject]; [q removeLastObject];
+          if([v isKindOfClass:[UILabel class]]||[v isKindOfClass:[UIImageView class]]){ [q addObjectsFromArray:v.subviews]; continue; }
+          CGFloat hh=v.bounds.size.height; UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; @try{[bg getRed:&rr green:&gg blue:&bb alpha:&aa];}@catch(id e){}
+          if(aa>0.02&&aa<0.25&&rr<0.3&&gg<0.3&&bb<0.3&&hh>=10&&hh<=22&&v.bounds.size.width>=20){ v.hidden=YES; }
+          [q addObjectsFromArray:v.subviews]; }
+      }
+    }@catch(NSException *e){}
 }
 
 static void sw_cellLayout(id self,SEL _cmd){
