@@ -2594,6 +2594,8 @@ static void sw_homeLayout(id self,SEL _cmd){
         NSString *tt=[t stringByReplacingOccurrencesOfString:@"cm" withString:@""]; tt=[tt stringByReplacingOccurrencesOfString:@"CM" withString:@""]; tt=[tt stringByReplacingOccurrencesOfString:@"kg" withString:@""]; tt=[tt stringByReplacingOccurrencesOfString:@"KG" withString:@""]; tt=[tt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         if(tt.length && [[tt stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ [nums addObject:@[l,t]]; }
       }
+      CGFloat hy=-9999; for(UILabel *l in labs){ if([l.text rangeOfString:@"km" options:NSCaseInsensitiveSearch].location!=NSNotFound){ CGRect rr=[l convertRect:l.bounds toView:hdr]; hy=rr.origin.y+rr.size.height/2.0; break; } }
+      if(hy>-5000){ NSMutableArray *fn=[NSMutableArray array]; for(NSArray *a in nums){ UILabel *lb=(UILabel*)a[0]; CGRect rr=[lb convertRect:lb.bounds toView:hdr]; CGFloat cy=rr.origin.y+rr.size.height/2.0; CGFloat d=(cy-hy); if(d<0)d=-d; if(d<=14)[fn addObject:a]; } nums=fn; if(bodyLab){ CGRect br=[bodyLab convertRect:bodyLab.bounds toView:hdr]; CGFloat bc=br.origin.y+br.size.height/2.0; CGFloat db=(bc-hy); if(db<0)db=-db; if(db>14) bodyLab=nil; } }
       if(nums.count>=2){
         [nums sortUsingComparator:^NSComparisonResult(NSArray*a,NSArray*b){ CGFloat xa=[(UILabel*)a[0] convertRect:[(UILabel*)a[0] bounds] toView:hdr].origin.x; CGFloat xb=[(UILabel*)b[0] convertRect:[(UILabel*)b[0] bounds] toView:hdr].origin.x; return xa<xb?NSOrderedAscending:(xa>xb?NSOrderedDescending:NSOrderedSame); }];
         UILabel *l0=(UILabel*)nums[0][0];
