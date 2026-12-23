@@ -93,8 +93,8 @@ static UIView *BHGlassCard(CGFloat radius){
 }
 - (instancetype)initWithFrame:(CGRect)f{
     if(self=[super initWithFrame:f]){
-        _prev=calloc(BHW_GW*BHW_GH,sizeof(float));
-        _curr=calloc(BHW_GW*BHW_GH,sizeof(float));
+        _prev=(float*)calloc(BHW_GW*BHW_GH,sizeof(float));
+        _curr=(float*)calloc(BHW_GW*BHW_GH,sizeof(float));
         self.userInteractionEnabled=NO; self.backgroundColor=[UIColor clearColor]; self.opaque=NO;
         self.layer.magnificationFilter=kCAFilterLinear; self.layer.minificationFilter=kCAFilterLinear;
         self.layer.cornerRadius=f.size.width>0? 0:0; // 圆角由调用者设
@@ -156,9 +156,9 @@ static UIView *BHGlassCard(CGFloat radius){
 
 // ===== 玻璃开关 54x32 =====
 @interface BHGlassSwitch : UIControl
-@property(nonatomic,assign) BOOL on;
+- (void)setSwOn:(BOOL)on;
 @end
-@implementation BHGlassSwitch { UIView *_inner; UIView *_knob; }
+@implementation BHGlassSwitch { UIView *_inner; UIView *_knob; BOOL _swOn; }
 - (instancetype)initWithFrame:(CGRect)f{
     if(self=[super initWithFrame:f]){
         self.layer.cornerRadius=f.size.height/2.0; self.layer.cornerCurve=kCACornerCurveContinuous;
