@@ -2078,7 +2078,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
             UIView *anchorView=kg?:bodyPill?:emojiPill; // EXP277: 放在信息行(KG)后面
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
-              UIView *capHost = content; // 回到顶层, 自带底色拼接
+              UIView *capHost = anchorView?anchorView.superview:content; // 放进宿主同容器
               { UIView *dup=[content viewWithTag:13001]; if(dup && dup!=(UIView*)role) [dup removeFromSuperview]; }
               if(!role || role.superview!=capHost){ [role removeFromSuperview];
                 role=[[UILabel alloc] init]; role.tag=13001; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
@@ -2089,9 +2089,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
               role.textAlignment=NSTextAlignmentLeft;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
-              if(!attrLeft && anchorView){ CGRect ar=anchorView.frame; // 同一容器坐标系, 无需转换
-                fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16); }
-              else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
+              if(!attrLeft && anchorView){ CGRect ar=anchorView.frame;
+                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16); }
+              else { fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.tag=0x4855524F; role.userInteractionEnabled=NO; role.hidden=NO;
               role.backgroundColor=[UIColor clearColor]; role.layer.cornerRadius=0; role.layer.maskedCorners=0; role.layer.mask=nil;
@@ -2109,16 +2109,6 @@ static void SWDecorateCellInner(UIView *cell,id user){
                     if(!hit){ CGRect f=cv.frame; f.size.width += (tw+16); cv.frame=f; }
                     static int cl=0; if(cl++<30) SWLog([NSString stringWithFormat:@"v275 widen cv=%@ hit=%d tw=%.0f capW=%.0f labX=%.0f labW=%.0f",NSStringFromClass([cv class]),(int)hit,tw,cv.bounds.size.width,fr.origin.x,fr.size.width]);
                   } } }
-              { CGFloat ww=fr.size.width, hh=fr.size.height, sl=5.0, r=hh/2.0;
-                UIBezierPath *bp=[UIBezierPath bezierPath];
-                [bp moveToPoint:CGPointMake(sl,0)];
-                [bp addLineToPoint:CGPointMake(ww-r,0)];
-                [bp addArcWithCenter:CGPointMake(ww-r,r) radius:r startAngle:-M_PI_2 endAngle:0 clockwise:YES];
-                [bp addLineToPoint:CGPointMake(ww,hh-r)];
-                [bp addArcWithCenter:CGPointMake(ww-r,hh-r) radius:r startAngle:0 endAngle:M_PI_2 clockwise:YES];
-                [bp addLineToPoint:CGPointMake(0,hh)];
-                [bp closePath];
-                CAShapeLayer *mk=[CAShapeLayer layer]; mk.path=bp.CGPath; mk.frame=CGRectMake(0,0,ww,hh); role.layer.mask=mk; }
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               { long long _u2=SWUid(user); if(_u2>0&&nums266.count>=2){ if(!gInfoByUid266) gInfoByUid266=[NSMutableDictionary new];
@@ -2537,7 +2527,7 @@ static void SWHomeRoleDraw(UIView *hdr){
         }
         UILabel *nick=nil;
         @try{ id v=[hdr valueForKey:@"nickLabel"]; if([v isKindOfClass:[UILabel class]]) nick=(UILabel*)v; }@catch(NSException *e){}
-        if(!nick){ static int nn=0; if(nn++<6) SWLog([NSString stringWithFormat:@"v269 home no-nickLabel cls=%@",NSStringFromClass([hdr class])]); return; }
+        if(!nick){ static int nn=0; if(nn++<6) SWLog([NSString stringWithFormat:@"v269 home no-nickLabel cls=%@",NSStringFromClass([hdr class])]); }
         if(!nick || nick.text.length==0){
             UILabel *best=nil; CGFloat bsz=0;
             NSSet *hints=[NSSet setWithObjects:@"点开有惊喜",@"新动态",@"有照片",@"新资料",@"在线",@"距离",@"最近",@"刚刚",nil];
