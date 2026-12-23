@@ -1,0 +1,169 @@
+
+0x2cf1c          <_HushRoleDisplayText>:
+0002cf1c  ff0301d1                     sub sp, sp, #0x40        
+0002cf20  f65701a9                     stp x22, x21, [sp, #0x10] 
+0002cf24  f44f02a9                     stp x20, x19, [sp, #0x20] 
+0002cf28  fd7b03a9                     stp x29, x30, [sp, #0x30] 
+0002cf2c  fdc30091                     add x29, sp, #0x30       
+0002cf30  f30300aa                     mov x19, x0              
+0002cf34  7fa60694                     bl #0x1d6930             objc_retain
+0002cf38  400500b4                     cbz x0, #0x2cfe0         
+0002cf3c  28120090                     adrp x8, #0x270000       
+0002cf40  007d43f9                     ldr x0, [x8, #0x6f8]     ; class NSNull
+0002cf44  48120090                     adrp x8, #0x274000       
+0002cf48  019d42f9                     ldr x1, [x8, #0x538]     ; "null"
+0002cf4c  85a60694                     bl #0x1d6960             objc_msgSend   ;; [NSNull null]
+0002cf50  fd031daa                     mov x29, x29             
+0002cf54  80a60694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002cf58  f40300aa                     mov x20, x0              
+0002cf5c  6fa60694                     bl #0x1d6918             objc_release
+0002cf60  9f0213eb                     cmp x20, x19             
+0002cf64  e0030054                     b.eq #0x2cfe0            
+0002cf68  28120090                     adrp x8, #0x270000       
+0002cf6c  008143f9                     ldr x0, [x8, #0x700]     ; class NSString
+0002cf70  48120090                     adrp x8, #0x274000       
+0002cf74  01a142f9                     ldr x1, [x8, #0x540]     ; "class"
+0002cf78  7aa60694                     bl #0x1d6960             objc_msgSend   ;; [NSString class]
+0002cf7c  e20300aa                     mov x2, x0               
+0002cf80  48120090                     adrp x8, #0x274000       
+0002cf84  01a542f9                     ldr x1, [x8, #0x548]     ; "isKindOfClass:"
+0002cf88  e00313aa                     mov x0, x19              
+0002cf8c  75a60694                     bl #0x1d6960             objc_msgSend   ;; [NSString isKindOfClass:] args:x2=('class', 'NSString')
+0002cf90  c0020036                     tbz w0, #0, #0x2cfe8     
+0002cf94  28120090                     adrp x8, #0x270000       
+0002cf98  008543f9                     ldr x0, [x8, #0x708]     ; class NSCharacterSet
+0002cf9c  48120090                     adrp x8, #0x274000       
+0002cfa0  01a942f9                     ldr x1, [x8, #0x550]     ; "whitespaceAndNewlineCharacterSet"
+0002cfa4  6fa60694                     bl #0x1d6960             objc_msgSend   ;; [NSCharacterSet whitespaceAndNewlineCharacterSet] args:x2=('class', 'NSString')
+0002cfa8  fd031daa                     mov x29, x29             
+0002cfac  6aa60694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002cfb0  f50300aa                     mov x21, x0              
+0002cfb4  48120090                     adrp x8, #0x274000       
+0002cfb8  01ad42f9                     ldr x1, [x8, #0x558]     ; "stringByTrimmingCharactersInSet:"
+0002cfbc  e00313aa                     mov x0, x19              
+0002cfc0  e20315aa                     mov x2, x21              
+0002cfc4  67a60694                     bl #0x1d6960             objc_msgSend   ;; [NSCharacterSet stringByTrimmingCharactersInSet:] args:x2=('class', 'NSCharacterSet')
+0002cfc8  fd031daa                     mov x29, x29             
+0002cfcc  62a60694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002cfd0  f40300aa                     mov x20, x0              
+0002cfd4  e00315aa                     mov x0, x21              
+0002cfd8  50a60694                     bl #0x1d6918             objc_release
+0002cfdc  0a000014                     b #0x2d004               
+0002cfe0  160080d2                     mov x22, #0              
+0002cfe4  6d000014                     b #0x2d198               
+0002cfe8  48120090                     adrp x8, #0x274000       
+0002cfec  01b142f9                     ldr x1, [x8, #0x560]     ; "description"
+0002cff0  e00313aa                     mov x0, x19              
+0002cff4  5ba60694                     bl #0x1d6960             objc_msgSend   ;; [NSCharacterSet description] args:x2=('class', 'NSCharacterSet')
+0002cff8  fd031daa                     mov x29, x29             
+0002cffc  56a60694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002d000  f40300aa                     mov x20, x0              
+0002d004  281200f0                     adrp x8, #0x274000       
+0002d008  01b542f9                     ldr x1, [x8, #0x568]     ; "length"
+0002d00c  e00314aa                     mov x0, x20              
+0002d010  54a60694                     bl #0x1d6960             objc_msgSend   ;; [NSCharacterSet length] args:x2=('class', 'NSCharacterSet')
+0002d014  600100b4                     cbz x0, #0x2d040         
+0002d018  281200f0                     adrp x8, #0x274000       
+0002d01c  01b942f9                     ldr x1, [x8, #0x570]     ; "isEqualToString:"
+0002d020  c21000b0                     adrp x2, #0x246000       
+0002d024  42603391                     add x2, x2, #0xcd8       ; cf"~"
+0002d028  e00314aa                     mov x0, x20              
+0002d02c  4da60694                     bl #0x1d6960             objc_msgSend   ;; [NSCharacterSet isEqualToString:] args:x2=('addr', 2387160)
+0002d030  c0000036                     tbz w0, #0, #0x2d048     
+0002d034  d61000b0                     adrp x22, #0x246000      
+0002d038  d6e23391                     add x22, x22, #0xcf8     ; cf"保密"
+0002d03c  55000014                     b #0x2d190               
+0002d040  160080d2                     mov x22, #0              
+0002d044  53000014                     b #0x2d190               
+0002d048  081200f0                     adrp x8, #0x270000       
+0002d04c  008943f9                     ldr x0, [x8, #0x710]     ; class NSScanner
+0002d050  281200f0                     adrp x8, #0x274000       
+0002d054  01bd42f9                     ldr x1, [x8, #0x578]     ; "scannerWithString:"
+0002d058  e20314aa                     mov x2, x20              
+0002d05c  41a60694                     bl #0x1d6960             objc_msgSend   ;; [NSScanner scannerWithString:] args:x2=('class', 'NSCharacterSet')
+0002d060  fd031daa                     mov x29, x29             
+0002d064  3ca60694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002d068  f50300aa                     mov x21, x0              
+0002d06c  ff0700f9                     str xzr, [sp, #8]        
+0002d070  281200f0                     adrp x8, #0x274000       
+0002d074  01c142f9                     ldr x1, [x8, #0x580]     ; "scanDouble:"
+0002d078  e2230091                     add x2, sp, #8           
+0002d07c  39a60694                     bl #0x1d6960             objc_msgSend   ;; [NSScanner scanDouble:] args:x2=('class', 'NSCharacterSet')
+0002d080  e0070034                     cbz w0, #0x2d17c         
+0002d084  281200f0                     adrp x8, #0x274000       
+0002d088  01c542f9                     ldr x1, [x8, #0x588]     ; "isAtEnd"
+0002d08c  e00315aa                     mov x0, x21              
+0002d090  34a60694                     bl #0x1d6960             objc_msgSend   ;; [NSScanner isAtEnd] args:x2=('class', 'NSCharacterSet')
+0002d094  40070034                     cbz w0, #0x2d17c         
+0002d098  e00740fd                     ldr d0, [sp, #8]         
+0002d09c  0110601e                     fmov d1, #2.00000000     
+0002d0a0  0128611e                     fadd d1, d0, d1          
+0002d0a4  22c0601e                     fabs d2, d1              
+0002d0a8  480d00d0                     adrp x8, #0x1d7000       
+0002d0ac  01f543fd                     ldr d1, [x8, #0x7e8]     ; ->0x6f000007a0b5ed8d
+0002d0b0  4020611e                     fcmp d2, d1              
+0002d0b4  85000054                     b.pl #0x2d0c4            
+0002d0b8  d61000b0                     adrp x22, #0x246000      
+0002d0bc  d6623491                     add x22, x22, #0xd18     ; cf"side"
+0002d0c0  32000014                     b #0x2d188               
+0002d0c4  02106e1e                     fmov d2, #1.00000000     
+0002d0c8  0228621e                     fadd d2, d0, d2          
+0002d0cc  42c0601e                     fabs d2, d2              
+0002d0d0  4020611e                     fcmp d2, d1              
+0002d0d4  85000054                     b.pl #0x2d0e4            
+0002d0d8  d61000b0                     adrp x22, #0x246000      
+0002d0dc  d6e23491                     add x22, x22, #0xd38     ; cf"其他"
+0002d0e0  2a000014                     b #0x2d188               
+0002d0e4  02c0601e                     fabs d2, d0              
+0002d0e8  4020611e                     fcmp d2, d1              
+0002d0ec  85000054                     b.pl #0x2d0fc            
+0002d0f0  b61000b0                     adrp x22, #0x242000      
+0002d0f4  d6621a91                     add x22, x22, #0x698     ; cf"0"
+0002d0f8  24000014                     b #0x2d188               
+0002d0fc  02107a1e                     fmov d2, #-0.25000000    
+0002d100  0228621e                     fadd d2, d0, d2          
+0002d104  42c0601e                     fabs d2, d2              
+0002d108  4020611e                     fcmp d2, d1              
+0002d10c  85000054                     b.pl #0x2d11c            
+0002d110  d61000b0                     adrp x22, #0x246000      
+0002d114  d6623591                     add x22, x22, #0xd58     ; cf"偏0"
+0002d118  1c000014                     b #0x2d188               
+0002d11c  02107c1e                     fmov d2, #-0.50000000    
+0002d120  0228621e                     fadd d2, d0, d2          
+0002d124  42c0601e                     fabs d2, d2              
+0002d128  4020611e                     fcmp d2, d1              
+0002d12c  85000054                     b.pl #0x2d13c            
+0002d130  d61000b0                     adrp x22, #0x246000      
+0002d134  d6e23591                     add x22, x22, #0xd78     ; cf"0.5"
+0002d138  14000014                     b #0x2d188               
+0002d13c  02107d1e                     fmov d2, #-0.75000000    
+0002d140  0228621e                     fadd d2, d0, d2          
+0002d144  42c0601e                     fabs d2, d2              
+0002d148  4020611e                     fcmp d2, d1              
+0002d14c  85000054                     b.pl #0x2d15c            
+0002d150  d61000b0                     adrp x22, #0x246000      
+0002d154  d6623691                     add x22, x22, #0xd98     ; cf"偏1"
+0002d158  0c000014                     b #0x2d188               
+0002d15c  02107e1e                     fmov d2, #-1.00000000    
+0002d160  0028621e                     fadd d0, d0, d2          
+0002d164  00c0601e                     fabs d0, d0              
+0002d168  0020611e                     fcmp d0, d1              
+0002d16c  85000054                     b.pl #0x2d17c            
+0002d170  d61000b0                     adrp x22, #0x246000      
+0002d174  d6e23691                     add x22, x22, #0xdb8     ; cf"1"
+0002d178  04000014                     b #0x2d188               
+0002d17c  e00314aa                     mov x0, x20              
+0002d180  eca50694                     bl #0x1d6930             objc_retain
+0002d184  f60314aa                     mov x22, x20             
+0002d188  e00315aa                     mov x0, x21              
+0002d18c  e3a50694                     bl #0x1d6918             objc_release
+0002d190  e00314aa                     mov x0, x20              
+0002d194  e1a50694                     bl #0x1d6918             objc_release
+0002d198  e00313aa                     mov x0, x19              
+0002d19c  dfa50694                     bl #0x1d6918             objc_release
+0002d1a0  e00316aa                     mov x0, x22              
+0002d1a4  fd7b43a9                     ldp x29, x30, [sp, #0x30] 
+0002d1a8  f44f42a9                     ldp x20, x19, [sp, #0x20] 
+0002d1ac  f65741a9                     ldp x22, x21, [sp, #0x10] 
+0002d1b0  ff030191                     add sp, sp, #0x40        
+0002d1b4  faa50614                     b #0x1d699c              

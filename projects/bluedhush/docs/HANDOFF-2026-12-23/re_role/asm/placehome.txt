@@ -1,0 +1,346 @@
+
+0x369a8          <_HushRolePlaceAtHomeNickRight>:
+000369a8  ff0307d1                     sub sp, sp, #0x1c0       
+000369ac  ef3b126d                     stp d15, d14, [sp, #0x120] 
+000369b0  ed33136d                     stp d13, d12, [sp, #0x130] 
+000369b4  eb2b146d                     stp d11, d10, [sp, #0x140] 
+000369b8  e923156d                     stp d9, d8, [sp, #0x150] 
+000369bc  fc6f16a9                     stp x28, x27, [sp, #0x160] 
+000369c0  fa6717a9                     stp x26, x25, [sp, #0x170] 
+000369c4  f85f18a9                     stp x24, x23, [sp, #0x180] 
+000369c8  f65719a9                     stp x22, x21, [sp, #0x190] 
+000369cc  f44f1aa9                     stp x20, x19, [sp, #0x1a0] 
+000369d0  fd7b1ba9                     stp x29, x30, [sp, #0x1b0] 
+000369d4  fdc30691                     add x29, sp, #0x1b0      
+000369d8  0a40601e                     fmov d10, d0             
+000369dc  f40302aa                     mov x20, x2              
+000369e0  f60301aa                     mov x22, x1              
+000369e4  f30300aa                     mov x19, x0              
+000369e8  081000d0                     adrp x8, #0x238000       
+000369ec  081d40f9                     ldr x8, [x8, #0x38]      ; @___stack_chk_guard
+000369f0  080140f9                     ldr x8, [x8]             ; @_objc_release
+000369f4  a80316f8                     stur x8, [x29, #-0xa0]   
+000369f8  ce7f0694                     bl #0x1d6930             objc_retain
+000369fc  15008052                     mov w21, #0              
+00036a00  802500b4                     cbz x0, #0x36eb0         
+00036a04  762500b4                     cbz x22, #0x36eb0        
+00036a08  e00316aa                     mov x0, x22              
+00036a0c  e10314aa                     mov x1, x20              
+00036a10  9ffeff97                     bl #0x3648c              
+00036a14  fd031daa                     mov x29, x29             
+00036a18  cf7f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036a1c  f40300aa                     mov x20, x0              
+00036a20  202400b4                     cbz x0, #0x36ea4         
+00036a24  e81100d0                     adrp x8, #0x274000       
+00036a28  16ed42f9                     ldr x22, [x8, #0x5d8]    ; "superview"
+00036a2c  e00314aa                     mov x0, x20              
+00036a30  e10316aa                     mov x1, x22              
+00036a34  cb7f0694                     bl #0x1d6960             objc_msgSend   ;; [? superview]
+00036a38  fd031daa                     mov x29, x29             
+00036a3c  c67f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036a40  f50300aa                     mov x21, x0              
+00036a44  b57f0694                     bl #0x1d6918             objc_release
+00036a48  152300b4                     cbz x21, #0x36ea8        
+00036a4c  e00314aa                     mov x0, x20              
+00036a50  e10316aa                     mov x1, x22              
+00036a54  c37f0694                     bl #0x1d6960             objc_msgSend   ;; [? superview]
+00036a58  fd031daa                     mov x29, x29             
+00036a5c  be7f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036a60  f50300aa                     mov x21, x0              
+00036a64  e00313aa                     mov x0, x19              
+00036a68  e10316aa                     mov x1, x22              
+00036a6c  bd7f0694                     bl #0x1d6960             objc_msgSend   ;; [? superview]
+00036a70  fd031daa                     mov x29, x29             
+00036a74  b87f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036a78  f60300aa                     mov x22, x0              
+00036a7c  a77f0694                     bl #0x1d6918             objc_release
+00036a80  df0215eb                     cmp x22, x21             
+00036a84  40010054                     b.eq #0x36aac            
+00036a88  e81100d0                     adrp x8, #0x274000       
+00036a8c  014d43f9                     ldr x1, [x8, #0x698]     ; "removeFromSuperview"
+00036a90  e00313aa                     mov x0, x19              
+00036a94  b37f0694                     bl #0x1d6960             objc_msgSend   ;; [? removeFromSuperview]
+00036a98  e81100d0                     adrp x8, #0x274000       
+00036a9c  01f143f9                     ldr x1, [x8, #0x7e0]     ; "addSubview:"
+00036aa0  e00315aa                     mov x0, x21              
+00036aa4  e20313aa                     mov x2, x19              
+00036aa8  ae7f0694                     bl #0x1d6960             objc_msgSend   ;; [? addSubview:]
+00036aac  e81100d0                     adrp x8, #0x274000       
+00036ab0  175543f9                     ldr x23, [x8, #0x6a8]    ; "bounds"
+00036ab4  e00313aa                     mov x0, x19              
+00036ab8  e10317aa                     mov x1, x23              
+00036abc  a97f0694                     bl #0x1d6960             objc_msgSend   ;; [? bounds]
+00036ac0  e81100d0                     adrp x8, #0x274000       
+00036ac4  160944f9                     ldr x22, [x8, #0x810]    ; "frame"
+00036ac8  00106e1e                     fmov d0, #1.00000000     
+00036acc  4020601e                     fcmp d2, d0              
+00036ad0  64000054                     b.mi #0x36adc            
+00036ad4  6020601e                     fcmp d3, d0              
+00036ad8  85000054                     b.pl #0x36ae8            
+00036adc  e00313aa                     mov x0, x19              
+00036ae0  e10316aa                     mov x1, x22              
+00036ae4  9f7f0694                     bl #0x1d6960             objc_msgSend   ;; [? frame]
+00036ae8  4078631e                     fminnm d0, d2, d3        
+00036aec  01106e1e                     fmov d1, #1.00000000     
+00036af0  0020611e                     fcmp d0, d1              
+00036af4  2808e8d2                     mov x8, #0x4041000000000000 
+00036af8  0001679e                     fmov d0, x8              
+00036afc  004c621e                     fcsel d0, d0, d2, mi     
+00036b00  e02300fd                     str d0, [sp, #0x40]      
+00036b04  00d0671e                     fmov d0, #30.00000000    
+00036b08  0b4c631e                     fcsel d11, d0, d3, mi    
+00036b0c  e00314aa                     mov x0, x20              
+00036b10  e10316aa                     mov x1, x22              
+00036b14  937f0694                     bl #0x1d6960             objc_msgSend   ;; [? frame]
+00036b18  ec7f0694                     bl #0x1d6ac8             CGRectGetMaxX
+00036b1c  0840601e                     fmov d8, d0              
+00036b20  e00314aa                     mov x0, x20              
+00036b24  e10316aa                     mov x1, x22              
+00036b28  8e7f0694                     bl #0x1d6960             objc_msgSend   ;; [? frame]
+00036b2c  08800694                     bl #0x1d6b4c             CGRectGetMidY
+00036b30  09106c1e                     fmov d9, #0.50000000     
+00036b34  6109691e                     fmul d1, d11, d9         
+00036b38  0038611e                     fsub d0, d0, d1          
+00036b3c  e0af026d                     stp d0, d11, [sp, #0x28] 
+00036b40  e00315aa                     mov x0, x21              
+00036b44  e10317aa                     mov x1, x23              
+00036b48  867f0694                     bl #0x1d6960             objc_msgSend   ;; [? bounds]
+00036b4c  18008052                     mov w24, #0              
+00036b50  e81100d0                     adrp x8, #0x274000       
+00036b54  171543f9                     ldr x23, [x8, #0x628]    ; "subviews"
+00036b58  ea0700fd                     str d10, [sp, #8]        
+00036b5c  00296a1e                     fadd d0, d8, d10         
+00036b60  e01f00fd                     str d0, [sp, #0x38]      
+00036b64  1f2003d5                     nop                      
+00036b68  08e542f9                     ldr x8, [x8, #0x5c8]     ; "countByEnumeratingWithState:objects:count:"
+00036b6c  e82700f9                     str x8, [sp, #0x48]      
+00036b70  4b08691e                     fmul d11, d2, d9         
+00036b74  4940601e                     fmov d9, d2              
+00036b78  080d00b0                     adrp x8, #0x1d7000       
+00036b7c  0dd143fd                     ldr d13, [x8, #0x7a0]    ; ->0xae00000147ae147b
+00036b80  0c10601e                     fmov d12, #2.00000000    
+00036b84  f7d701a9                     stp x23, x21, [sp, #0x18] 
+00036b88  f81700b9                     str w24, [sp, #0x14]     
+00036b8c  00e4004f                     movi v0.16b, #0          
+00036b90  e08303ad                     stp q0, q0, [sp, #0x70]  
+00036b94  e08302ad                     stp q0, q0, [sp, #0x50]  
+00036b98  e00315aa                     mov x0, x21              
+00036b9c  e10317aa                     mov x1, x23              
+00036ba0  707f0694                     bl #0x1d6960             objc_msgSend   ;; [? subviews]
+00036ba4  fd031daa                     mov x29, x29             
+00036ba8  6b7f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036bac  f90300aa                     mov x25, x0              
+00036bb0  e2430191                     add x2, sp, #0x50        
+00036bb4  e3430291                     add x3, sp, #0x90        
+00036bb8  e12740f9                     ldr x1, [sp, #0x48]      
+00036bbc  04028052                     mov w4, #0x10            
+00036bc0  687f0694                     bl #0x1d6960             objc_msgSend   ;; [? subviews]
+00036bc4  200d00b4                     cbz x0, #0x36d68         
+00036bc8  fa0300aa                     mov x26, x0              
+00036bcc  e83340f9                     ldr x8, [sp, #0x60]      
+00036bd0  150140f9                     ldr x21, [x8]            ; @?4376080
+00036bd4  180080d2                     mov x24, #0              
+00036bd8  e81100d0                     adrp x8, #0x274000       
+00036bdc  1c2943f9                     ldr x28, [x8, #0x650]    ; "isHidden"
+00036be0  1f2003d5                     nop                      
+00036be4  172d43f9                     ldr x23, [x8, #0x658]    ; "alpha"
+00036be8  e83340f9                     ldr x8, [sp, #0x60]      
+00036bec  080140f9                     ldr x8, [x8]             ; "valueWithCGRect:"
+00036bf0  1f0115eb                     cmp x8, x21              
+00036bf4  60000054                     b.eq #0x36c00            
+00036bf8  e00319aa                     mov x0, x25              
+00036bfc  777f0694                     bl #0x1d69d8             objc_enumerationMutation
+00036c00  e82f40f9                     ldr x8, [sp, #0x58]      
+00036c04  1b7978f8                     ldr x27, [x8, x24, lsl #3] ; "valueWithCGRect:"
+00036c08  7f0313eb                     cmp x27, x19             
+00036c0c  641354fa                     ccmp x27, x20, #4, ne    
+00036c10  a0060054                     b.eq #0x36ce4            
+00036c14  e0031baa                     mov x0, x27              
+00036c18  e1031caa                     mov x1, x28              
+00036c1c  517f0694                     bl #0x1d6960             objc_msgSend   ;; [str isHidden]
+00036c20  20060037                     tbnz w0, #0, #0x36ce4    
+00036c24  e0031baa                     mov x0, x27              
+00036c28  e10317aa                     mov x1, x23              
+00036c2c  4d7f0694                     bl #0x1d6960             objc_msgSend   ;; [str alpha]
+00036c30  00206d1e                     fcmp d0, d13             
+00036c34  84050054                     b.mi #0x36ce4            
+00036c38  e0031baa                     mov x0, x27              
+00036c3c  e10316aa                     mov x1, x22              
+00036c40  487f0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036c44  40206c1e                     fcmp d2, d12             
+00036c48  68546c1e                     fccmp d3, d12, #8, pl    
+00036c4c  c4040054                     b.mi #0x36ce4            
+00036c50  0e40601e                     fmov d14, d0             
+00036c54  4840601e                     fmov d8, d2              
+00036c58  6a40601e                     fmov d10, d3             
+00036c5c  40206b1e                     fcmp d2, d11             
+00036c60  e003679e                     fmov d0, xzr             
+00036c64  24c5601e                     fccmp d9, d0, #4, gt     
+00036c68  c808e8d2                     mov x8, #0x4046000000000000 
+00036c6c  0001679e                     fmov d0, x8              
+00036c70  60d4601e                     fccmp d3, d0, #0, le     
+00036c74  8c030054                     b.gt #0x36ce4            
+00036c78  2f40601e                     fmov d15, d1             
+00036c7c  c041601e                     fmov d0, d14             
+00036c80  0241601e                     fmov d2, d8              
+00036c84  4341601e                     fmov d3, d10             
+00036c88  1a800694                     bl #0x1d6cf0             CGRectGetMinX
+00036c8c  6c41601e                     fmov d12, d11            
+00036c90  2b41601e                     fmov d11, d9             
+00036c94  0940601e                     fmov d9, d0              
+00036c98  e00314aa                     mov x0, x20              
+00036c9c  e10316aa                     mov x1, x22              
+00036ca0  307f0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036ca4  897f0694                     bl #0x1d6ac8             CGRectGetMaxX
+00036ca8  01107e1e                     fmov d1, #-1.00000000    
+00036cac  0028611e                     fadd d0, d0, d1          
+00036cb0  2021601e                     fcmp d9, d0              
+00036cb4  6941601e                     fmov d9, d11             
+00036cb8  8b41601e                     fmov d11, d12            
+00036cbc  0c10601e                     fmov d12, #2.00000000    
+00036cc0  24010054                     b.mi #0x36ce4            
+00036cc4  e08b436d                     ldp d0, d2, [sp, #0x38]  
+00036cc8  e18f426d                     ldp d1, d3, [sp, #0x28]  
+00036ccc  c441601e                     fmov d4, d14             
+00036cd0  e541601e                     fmov d5, d15             
+00036cd4  0641601e                     fmov d6, d8              
+00036cd8  4741601e                     fmov d7, d10             
+00036cdc  a1800694                     bl #0x1d6f60             CGRectIntersectsRect
+00036ce0  a0010037                     tbnz w0, #0, #0x36d14    
+00036ce4  18070091                     add x24, x24, #1         
+00036ce8  5f0318eb                     cmp x26, x24             
+00036cec  e1f7ff54                     b.ne #0x36be8            
+00036cf0  e2430191                     add x2, sp, #0x50        
+00036cf4  e3430291                     add x3, sp, #0x90        
+00036cf8  e00319aa                     mov x0, x25              
+00036cfc  e12740f9                     ldr x1, [sp, #0x48]      
+00036d00  04028052                     mov w4, #0x10            
+00036d04  177f0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036d08  fa0300aa                     mov x26, x0              
+00036d0c  40f6ffb5                     cbnz x0, #0x36bd4        
+00036d10  16000014                     b #0x36d68               
+00036d14  e0031baa                     mov x0, x27              
+00036d18  067f0694                     bl #0x1d6930             objc_retain
+00036d1c  e00319aa                     mov x0, x25              
+00036d20  fe7e0694                     bl #0x1d6918             objc_release
+00036d24  f7d741a9                     ldp x23, x21, [sp, #0x18] 
+00036d28  f81740b9                     ldr w24, [sp, #0x14]     
+00036d2c  5b0200b4                     cbz x27, #0x36d74        
+00036d30  e0031baa                     mov x0, x27              
+00036d34  e10316aa                     mov x1, x22              
+00036d38  0a7f0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036d3c  637f0694                     bl #0x1d6ac8             CGRectGetMaxX
+00036d40  0840601e                     fmov d8, d0              
+00036d44  e0031baa                     mov x0, x27              
+00036d48  f47e0694                     bl #0x1d6918             objc_release
+00036d4c  18070011                     add w24, w24, #1         
+00036d50  e00740fd                     ldr d0, [sp, #8]         
+00036d54  0029601e                     fadd d0, d8, d0          
+00036d58  e01f00fd                     str d0, [sp, #0x38]      
+00036d5c  1f1b0071                     cmp w24, #6              
+00036d60  41f1ff54                     b.ne #0x36b88            
+00036d64  04000014                     b #0x36d74               
+00036d68  e00319aa                     mov x0, x25              
+00036d6c  eb7e0694                     bl #0x1d6918             objc_release
+00036d70  f7d741a9                     ldp x23, x21, [sp, #0x18] 
+00036d74  e283436d                     ldp d2, d0, [sp, #0x38]  
+00036d78  2039601e                     fsub d0, d9, d0          
+00036d7c  0110721e                     fmov d1, #-4.00000000    
+00036d80  0028611e                     fadd d0, d0, d1          
+00036d84  4020601e                     fcmp d2, d0              
+00036d88  0110621e                     fmov d1, #4.00000000     
+00036d8c  04c4611e                     fccmp d0, d1, #4, gt     
+00036d90  00cc621e                     fcsel d0, d0, d2, gt     
+00036d94  0110601e                     fmov d1, #2.00000000     
+00036d98  0020611e                     fcmp d0, d1              
+00036d9c  284c601e                     fcsel d8, d1, d0, mi     
+00036da0  e11740fd                     ldr d1, [sp, #0x28]      
+00036da4  2820601e                     fcmp d1, #0.0            
+00036da8  e003679e                     fmov d0, xzr             
+00036dac  0a4c611e                     fcsel d10, d0, d1, mi    
+00036db0  e00313aa                     mov x0, x19              
+00036db4  e10316aa                     mov x1, x22              
+00036db8  ea7e0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036dbc  00d4e87e                     fabd d0, d0, d8          
+00036dc0  09106c1e                     fmov d9, #0.50000000     
+00036dc4  0020691e                     fcmp d0, d9              
+00036dc8  ac020054                     b.gt #0x36e1c            
+00036dcc  e00313aa                     mov x0, x19              
+00036dd0  e10316aa                     mov x1, x22              
+00036dd4  e37e0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036dd8  20d4ea7e                     fabd d0, d1, d10         
+00036ddc  0020691e                     fcmp d0, d9              
+00036de0  ec010054                     b.gt #0x36e1c            
+00036de4  e00313aa                     mov x0, x19              
+00036de8  e10316aa                     mov x1, x22              
+00036dec  dd7e0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036df0  e02340fd                     ldr d0, [sp, #0x40]      
+00036df4  40d4e07e                     fabd d0, d2, d0          
+00036df8  0020691e                     fcmp d0, d9              
+00036dfc  0c010054                     b.gt #0x36e1c            
+00036e00  e00313aa                     mov x0, x19              
+00036e04  e10316aa                     mov x1, x22              
+00036e08  d67e0694                     bl #0x1d6960             objc_msgSend   ;; [str frame]
+00036e0c  e01b40fd                     ldr d0, [sp, #0x30]      
+00036e10  60d4e07e                     fabd d0, d3, d0          
+00036e14  0020691e                     fcmp d0, d9              
+00036e18  2d010054                     b.le #0x36e3c            
+00036e1c  e81100d0                     adrp x8, #0x274000       
+00036e20  01fd43f9                     ldr x1, [x8, #0x7f8]     ; "setFrame:"
+00036e24  e00313aa                     mov x0, x19              
+00036e28  0041601e                     fmov d0, d8              
+00036e2c  4141601e                     fmov d1, d10             
+00036e30  e22340fd                     ldr d2, [sp, #0x40]      
+00036e34  e31b40fd                     ldr d3, [sp, #0x30]      
+00036e38  ca7e0694                     bl #0x1d6960             objc_msgSend   ;; [str setFrame:]
+00036e3c  e00315aa                     mov x0, x21              
+00036e40  e10317aa                     mov x1, x23              
+00036e44  c77e0694                     bl #0x1d6960             objc_msgSend   ;; [bind alpha]
+00036e48  fd031daa                     mov x29, x29             
+00036e4c  c27e0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036e50  f60300aa                     mov x22, x0              
+00036e54  e81100d0                     adrp x8, #0x274000       
+00036e58  012143f9                     ldr x1, [x8, #0x640]     ; "lastObject"
+00036e5c  c17e0694                     bl #0x1d6960             objc_msgSend   ;; [bind lastObject]
+00036e60  fd031daa                     mov x29, x29             
+00036e64  bc7e0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00036e68  f70300aa                     mov x23, x0              
+00036e6c  ab7e0694                     bl #0x1d6918             objc_release
+00036e70  e00316aa                     mov x0, x22              
+00036e74  a97e0694                     bl #0x1d6918             objc_release
+00036e78  ff0213eb                     cmp x23, x19             
+00036e7c  c0000054                     b.eq #0x36e94            
+00036e80  e81100d0                     adrp x8, #0x274000       
+00036e84  010d44f9                     ldr x1, [x8, #0x818]     ; "bringSubviewToFront:"
+00036e88  e00315aa                     mov x0, x21              
+00036e8c  e20313aa                     mov x2, x19              
+00036e90  b47e0694                     bl #0x1d6960             objc_msgSend   ;; [bind bringSubviewToFront:]
+00036e94  e00315aa                     mov x0, x21              
+00036e98  a07e0694                     bl #0x1d6918             objc_release
+00036e9c  35008052                     mov w21, #1              
+00036ea0  02000014                     b #0x36ea8               
+00036ea4  15008052                     mov w21, #0              
+00036ea8  e00314aa                     mov x0, x20              
+00036eac  9b7e0694                     bl #0x1d6918             objc_release
+00036eb0  e00313aa                     mov x0, x19              
+00036eb4  997e0694                     bl #0x1d6918             objc_release
+00036eb8  a80356f8                     ldur x8, [x29, #-0xa0]   
+00036ebc  091000d0                     adrp x9, #0x238000       
+00036ec0  291d40f9                     ldr x9, [x9, #0x38]      ; @___stack_chk_guard
+00036ec4  290140f9                     ldr x9, [x9]             ; @_objc_release
+00036ec8  3f0108eb                     cmp x9, x8               
+00036ecc  c1010054                     b.ne #0x36f04            
+00036ed0  e00315aa                     mov x0, x21              
+00036ed4  fd7b5ba9                     ldp x29, x30, [sp, #0x1b0] 
+00036ed8  f44f5aa9                     ldp x20, x19, [sp, #0x1a0] 
+00036edc  f65759a9                     ldp x22, x21, [sp, #0x190] 
+00036ee0  f85f58a9                     ldp x24, x23, [sp, #0x180] 
+00036ee4  fa6757a9                     ldp x26, x25, [sp, #0x170] 
+00036ee8  fc6f56a9                     ldp x28, x27, [sp, #0x160] 
+00036eec  e923556d                     ldp d9, d8, [sp, #0x150] 
+00036ef0  eb2b546d                     ldp d11, d10, [sp, #0x140] 
+00036ef4  ed33536d                     ldp d13, d12, [sp, #0x130] 
+00036ef8  ef3b526d                     ldp d15, d14, [sp, #0x120] 
+00036efc  ff030791                     add sp, sp, #0x1c0       
+00036f00  c0035fd6                     ret                      
+00036f04  917e0694                     bl #0x1d6948             __stack_chk_fail

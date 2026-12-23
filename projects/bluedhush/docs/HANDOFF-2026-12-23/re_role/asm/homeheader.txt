@@ -1,0 +1,615 @@
+
+0x2e354          <_HushApplyRoleToHomeHeader>:
+0002e354  fc6fbaa9                     stp x28, x27, [sp, #-0x60]! 
+0002e358  fa6701a9                     stp x26, x25, [sp, #0x10] 
+0002e35c  f85f02a9                     stp x24, x23, [sp, #0x20] 
+0002e360  f65703a9                     stp x22, x21, [sp, #0x30] 
+0002e364  f44f04a9                     stp x20, x19, [sp, #0x40] 
+0002e368  fd7b05a9                     stp x29, x30, [sp, #0x50] 
+0002e36c  fd430191                     add x29, sp, #0x50       
+0002e370  ff830bd1                     sub sp, sp, #0x2e0       
+0002e374  f30300aa                     mov x19, x0              
+0002e378  481000d0                     adrp x8, #0x238000       
+0002e37c  081d40f9                     ldr x8, [x8, #0x38]      ; @___stack_chk_guard
+0002e380  080140f9                     ldr x8, [x8]             ; @_objc_release
+0002e384  a8031af8                     stur x8, [x29, #-0x60]   
+0002e388  6aa10694                     bl #0x1d6930             objc_retain
+0002e38c  081200d0                     adrp x8, #0x270000       
+0002e390  009d43f9                     ldr x0, [x8, #0x738]     ; class UIView
+0002e394  281200d0                     adrp x8, #0x274000       
+0002e398  16a142f9                     ldr x22, [x8, #0x540]    ; "class"
+0002e39c  e10316aa                     mov x1, x22              
+0002e3a0  70a10694                     bl #0x1d6960             objc_msgSend   ;; [UIView class]
+0002e3a4  e20300aa                     mov x2, x0               
+0002e3a8  281200d0                     adrp x8, #0x274000       
+0002e3ac  01a542f9                     ldr x1, [x8, #0x548]     ; "isKindOfClass:"
+0002e3b0  e00313aa                     mov x0, x19              
+0002e3b4  e12700f9                     str x1, [sp, #0x48]      
+0002e3b8  6aa10694                     bl #0x1d6960             objc_msgSend   ;; [UIView isKindOfClass:] args:x2=('class', 'UIView')
+0002e3bc  401b0036                     tbz w0, #0, #0x2e724     
+0002e3c0  f62300f9                     str x22, [sp, #0x40]     
+0002e3c4  00e4004f                     movi v0.16b, #0          
+0002e3c8  e08307ad                     stp q0, q0, [sp, #0xf0]  
+0002e3cc  e08306ad                     stp q0, q0, [sp, #0xd0]  
+0002e3d0  a81000b0                     adrp x8, #0x243000       
+0002e3d4  08e10491                     add x8, x8, #0x138       ; cf"isSelf"
+0002e3d8  c9100090                     adrp x9, #0x246000       
+0002e3dc  29e13a91                     add x9, x9, #0xeb8       ; cf"isMyself"
+0002e3e0  a82731a9                     stp x8, x9, [x29, #-0xf0] 
+0002e3e4  081200d0                     adrp x8, #0x270000       
+0002e3e8  009943f9                     ldr x0, [x8, #0x730]     ; class NSArray
+0002e3ec  281200d0                     adrp x8, #0x274000       
+0002e3f0  01e142f9                     ldr x1, [x8, #0x5c0]     ; "arrayWithObjects:count:"
+0002e3f4  a2c303d1                     sub x2, x29, #0xf0       
+0002e3f8  e11b00f9                     str x1, [sp, #0x30]      
+0002e3fc  43008052                     mov w3, #2               
+0002e400  58a10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray arrayWithObjects:count:] args:x2=('class', 'UIView')
+0002e404  fd031daa                     mov x29, x29             
+0002e408  53a10694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e40c  f50300aa                     mov x21, x0              
+0002e410  281200d0                     adrp x8, #0x274000       
+0002e414  01e542f9                     ldr x1, [x8, #0x5c8]     ; "countByEnumeratingWithState:objects:count:"
+0002e418  e2430391                     add x2, sp, #0xd0        
+0002e41c  a38303d1                     sub x3, x29, #0xe0       
+0002e420  e11f00f9                     str x1, [sp, #0x38]      
+0002e424  04028052                     mov w4, #0x10            
+0002e428  4ea10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray countByEnumeratingWithState:objects:count:] args:x2=('class', 'UIView')
+0002e42c  a00600b4                     cbz x0, #0x2e500         
+0002e430  f60300aa                     mov x22, x0              
+0002e434  e87340f9                     ldr x8, [sp, #0xe0]      
+0002e438  180140f9                     ldr x24, [x8]            ; "valueWithCGRect:"
+0002e43c  341200d0                     adrp x20, #0x274000      
+0002e440  170080d2                     mov x23, #0              
+0002e444  281200d0                     adrp x8, #0x274000       
+0002e448  190d43f9                     ldr x25, [x8, #0x618]    ; "boolValue"
+0002e44c  9b1243f9                     ldr x27, [x20, #0x620]   ; "respondsToSelector:"
+0002e450  e87340f9                     ldr x8, [sp, #0xe0]      
+0002e454  080140f9                     ldr x8, [x8]             ; "valueWithCGRect:"
+0002e458  1f0118eb                     cmp x8, x24              
+0002e45c  60000054                     b.eq #0x2e468            
+0002e460  e00315aa                     mov x0, x21              
+0002e464  5da10694                     bl #0x1d69d8             objc_enumerationMutation
+0002e468  e86f40f9                     ldr x8, [sp, #0xd8]      
+0002e46c  1a7977f8                     ldr x26, [x8, x23, lsl #3] ; "valueWithCGRect:"
+0002e470  e00313aa                     mov x0, x19              
+0002e474  e1031aaa                     mov x1, x26              
+0002e478  0b320094                     bl #0x3aca4              
+0002e47c  fd031daa                     mov x29, x29             
+0002e480  35a10694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e484  fc0300aa                     mov x28, x0              
+0002e488  400100b4                     cbz x0, #0x2e4b0         
+0002e48c  e0031caa                     mov x0, x28              
+0002e490  e1031baa                     mov x1, x27              
+0002e494  e20319aa                     mov x2, x25              
+0002e498  32a10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray respondsToSelector:] args:x2=boolValue
+0002e49c  a0000034                     cbz w0, #0x2e4b0         
+0002e4a0  e0031caa                     mov x0, x28              
+0002e4a4  e10319aa                     mov x1, x25              
+0002e4a8  2ea10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray boolValue] args:x2=boolValue
+0002e4ac  e0160035                     cbnz w0, #0x2e788        
+0002e4b0  e0031caa                     mov x0, x28              
+0002e4b4  19a10694                     bl #0x1d6918             objc_release
+0002e4b8  f7060091                     add x23, x23, #1         
+0002e4bc  df0217eb                     cmp x22, x23             
+0002e4c0  81fcff54                     b.ne #0x2e450            
+0002e4c4  07000014                     b #0x2e4e0               
+0002e4c8  3f040071                     cmp w1, #1               
+0002e4cc  c1400054                     b.ne #0x2ece4            
+0002e4d0  30a10694                     bl #0x1d6990             objc_begin_catch
+0002e4d4  2ca10694                     bl #0x1d6984             objc_end_catch
+0002e4d8  1c0080d2                     mov x28, #0              
+0002e4dc  f5ffff17                     b #0x2e4b0               
+0002e4e0  e2430391                     add x2, sp, #0xd0        
+0002e4e4  a38303d1                     sub x3, x29, #0xe0       
+0002e4e8  e00315aa                     mov x0, x21              
+0002e4ec  e11f40f9                     ldr x1, [sp, #0x38]      
+0002e4f0  04028052                     mov w4, #0x10            
+0002e4f4  1ba10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray boolValue] args:x2=boolValue
+0002e4f8  f60300aa                     mov x22, x0              
+0002e4fc  20faffb5                     cbnz x0, #0x2e440        
+0002e500  e00315aa                     mov x0, x21              
+0002e504  05a10694                     bl #0x1d6918             objc_release
+0002e508  00e4004f                     movi v0.16b, #0          
+0002e50c  e08305ad                     stp q0, q0, [sp, #0xb0]  
+0002e510  a81000b0                     adrp x8, #0x243000       
+0002e514  08e10591                     add x8, x8, #0x178       ; cf"userInfo"
+0002e518  e08304ad                     stp q0, q0, [sp, #0x90]  
+0002e51c  c9100090                     adrp x9, #0x246000       
+0002e520  29e13b91                     add x9, x9, #0xef8       ; cf"userInfoModel"
+0002e524  e8271ba9                     stp x8, x9, [sp, #0x1b0] 
+0002e528  1b1200d0                     adrp x27, #0x270000      
+0002e52c  609b43f9                     ldr x0, [x27, #0x730]    ; class NSArray
+0002e530  e2c30691                     add x2, sp, #0x1b0       
+0002e534  f81b40f9                     ldr x24, [sp, #0x30]     
+0002e538  e10318aa                     mov x1, x24              
+0002e53c  43008052                     mov w3, #2               
+0002e540  08a10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray valueWithCGRect:] args:x2=boolValue
+0002e544  fd031daa                     mov x29, x29             
+0002e548  03a10694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e54c  f60300aa                     mov x22, x0              
+0002e550  e2430291                     add x2, sp, #0x90        
+0002e554  e3030791                     add x3, sp, #0x1c0       
+0002e558  e11f40f9                     ldr x1, [sp, #0x38]      
+0002e55c  04028052                     mov w4, #0x10            
+0002e560  00a10694                     bl #0x1d6960             objc_msgSend   ;; [NSArray valueWithCGRect:] args:x2=boolValue
+0002e564  c00400b4                     cbz x0, #0x2e5fc         
+0002e568  f90300aa                     mov x25, x0              
+0002e56c  e85340f9                     ldr x8, [sp, #0xa0]      
+0002e570  140140f9                     ldr x20, [x8]            ; ->0x7c8
+0002e574  170080d2                     mov x23, #0              
+0002e578  e85340f9                     ldr x8, [sp, #0xa0]      
+0002e57c  080140f9                     ldr x8, [x8]             ; ->0x7c8
+0002e580  1f0114eb                     cmp x8, x20              
+0002e584  60000054                     b.eq #0x2e590            
+0002e588  e00316aa                     mov x0, x22              
+0002e58c  13a10694                     bl #0x1d69d8             objc_enumerationMutation
+0002e590  e84f40f9                     ldr x8, [sp, #0x98]      
+0002e594  017977f8                     ldr x1, [x8, x23, lsl #3] ; ->0x7c8
+0002e598  e00313aa                     mov x0, x19              
+0002e59c  c2310094                     bl #0x3aca4              
+0002e5a0  fd031daa                     mov x29, x29             
+0002e5a4  eca00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e5a8  f50300aa                     mov x21, x0              
+0002e5ac  a00200b5                     cbnz x0, #0x2e600        
+0002e5b0  f7060091                     add x23, x23, #1         
+0002e5b4  3f0317eb                     cmp x25, x23             
+0002e5b8  01feff54                     b.ne #0x2e578            
+0002e5bc  08000014                     b #0x2e5dc               
+0002e5c0  3f040071                     cmp w1, #1               
+0002e5c4  01390054                     b.ne #0x2ece4            
+0002e5c8  f2a00694                     bl #0x1d6990             objc_begin_catch
+0002e5cc  eea00694                     bl #0x1d6984             objc_end_catch
+0002e5d0  f81b40f9                     ldr x24, [sp, #0x30]     
+0002e5d4  1b1200d0                     adrp x27, #0x270000      
+0002e5d8  f6ffff17                     b #0x2e5b0               
+0002e5dc  e2430291                     add x2, sp, #0x90        
+0002e5e0  e3030791                     add x3, sp, #0x1c0       
+0002e5e4  e00316aa                     mov x0, x22              
+0002e5e8  e11f40f9                     ldr x1, [sp, #0x38]      
+0002e5ec  04028052                     mov w4, #0x10            
+0002e5f0  dca00694                     bl #0x1d6960             objc_msgSend   ;; [NSArray x1?] args:x2=boolValue
+0002e5f4  f90300aa                     mov x25, x0              
+0002e5f8  e0fbffb5                     cbnz x0, #0x2e574        
+0002e5fc  150080d2                     mov x21, #0              
+0002e600  e00316aa                     mov x0, x22              
+0002e604  c5a00694                     bl #0x1d6918             objc_release
+0002e608  e00315aa                     mov x0, x21              
+0002e60c  73fbff97                     bl #0x2d3d8              
+0002e610  fd031daa                     mov x29, x29             
+0002e614  d0a00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e618  f90300aa                     mov x25, x0              
+0002e61c  40faff97                     bl #0x2cf1c              
+0002e620  fd031daa                     mov x29, x29             
+0002e624  cca00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e628  fc0300aa                     mov x28, x0              
+0002e62c  e00319aa                     mov x0, x25              
+0002e630  baa00694                     bl #0x1d6918             objc_release
+0002e634  281200d0                     adrp x8, #0x274000       
+0002e638  19b542f9                     ldr x25, [x8, #0x568]    ; "length"
+0002e63c  e0031caa                     mov x0, x28              
+0002e640  e10319aa                     mov x1, x25              
+0002e644  c7a00694                     bl #0x1d6960             objc_msgSend   ;; [NSArray length] args:x2=boolValue
+0002e648  800d00b4                     cbz x0, #0x2e7f8         
+0002e64c  c1100090                     adrp x1, #0x246000       
+0002e650  21603d91                     add x1, x1, #0xf58       ; cf"BDPersonInfoTagScrollView"
+0002e654  e00313aa                     mov x0, x19              
+0002e658  f6fbff97                     bl #0x2d630              
+0002e65c  fd031daa                     mov x29, x29             
+0002e660  bda00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e664  f70300aa                     mov x23, x0              
+0002e668  f62340f9                     ldr x22, [sp, #0x40]     
+0002e66c  c00e00b4                     cbz x0, #0x2e844         
+0002e670  e0031caa                     mov x0, x28              
+0002e674  afa00694                     bl #0x1d6930             objc_retain
+0002e678  e10319aa                     mov x1, x25              
+0002e67c  b9a00694                     bl #0x1d6960             objc_msgSend   ;; [NSArray length] args:x2=boolValue
+0002e680  400100b4                     cbz x0, #0x2e6a8         
+0002e684  281200d0                     adrp x8, #0x274000       
+0002e688  015143f9                     ldr x1, [x8, #0x6a0]     ; "copy"
+0002e68c  e0031caa                     mov x0, x28              
+0002e690  b4a00694                     bl #0x1d6960             objc_msgSend   ;; [NSArray copy] args:x2=boolValue
+0002e694  49130090                     adrp x9, #0x296000       
+0002e698  282945f9                     ldr x8, [x9, #0xa50]     ; ->0x0
+0002e69c  202905f9                     str x0, [x9, #0xa50]     
+0002e6a0  e00308aa                     mov x0, x8               
+0002e6a4  9da00694                     bl #0x1d6918             objc_release
+0002e6a8  e0031caa                     mov x0, x28              
+0002e6ac  9ba00694                     bl #0x1d6918             objc_release
+0002e6b0  e00317aa                     mov x0, x23              
+0002e6b4  e10313aa                     mov x1, x19              
+0002e6b8  c2010094                     bl #0x2edc0              
+0002e6bc  fa0300aa                     mov x26, x0              
+0002e6c0  141200d0                     adrp x20, #0x270000      
+0002e6c4  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e6c8  281200d0                     adrp x8, #0x274000       
+0002e6cc  010143f9                     ldr x1, [x8, #0x600]     ; "isEnabledForLevel:"
+0002e6d0  e11b00f9                     str x1, [sp, #0x30]      
+0002e6d4  82008052                     mov w2, #4               
+0002e6d8  a2a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=boolValue
+0002e6dc  99aa43f9                     ldr x25, [x20, #0x750]   ; ->0x282148
+0002e6e0  7a0d0034                     cbz w26, #0x2e88c        
+0002e6e4  40110034                     cbz w0, #0x2e90c         
+0002e6e8  e00315aa                     mov x0, x21              
+0002e6ec  3bfbff97                     bl #0x2d3d8              
+0002e6f0  fd031daa                     mov x29, x29             
+0002e6f4  98a00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e6f8  f40300aa                     mov x20, x0              
+0002e6fc  281200d0                     adrp x8, #0x274000       
+0002e700  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002e704  e07300a9                     stp x0, x28, [sp]        
+0002e708  c3100090                     adrp x3, #0x246000       
+0002e70c  63603e91                     add x3, x3, #0xf98       ; cf"[Role] 主页属性已显示：role=%@ → 「%@」（资料信息行内）"
+0002e710  e00319aa                     mov x0, x25              
+0002e714  82008052                     mov w2, #4               
+0002e718  92a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=boolValue,x3=('addr', 2387864)
+0002e71c  e00314aa                     mov x0, x20              
+0002e720  59010014                     b #0x2ec84               
+0002e724  141200d0                     adrp x20, #0x270000      
+0002e728  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e72c  281200d0                     adrp x8, #0x274000       
+0002e730  010143f9                     ldr x1, [x8, #0x600]     ; "isEnabledForLevel:"
+0002e734  82008052                     mov w2, #4               
+0002e738  8aa00694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=boolValue,x3=('addr', 2387864)
+0002e73c  95aa43f9                     ldr x21, [x20, #0x750]   ; ->0x282148
+0002e740  60040034                     cbz w0, #0x2e7cc         
+0002e744  e00313aa                     mov x0, x19              
+0002e748  e10316aa                     mov x1, x22              
+0002e74c  85a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr x1?] args:x2=boolValue,x3=('addr', 2387864)
+0002e750  a5a00694                     bl #0x1d69e4             NSStringFromClass
+0002e754  fd031daa                     mov x29, x29             
+0002e758  7fa00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e75c  f40300aa                     mov x20, x0              
+0002e760  281200d0                     adrp x8, #0x274000       
+0002e764  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002e768  e00300f9                     str x0, [sp]             
+0002e76c  c3100090                     adrp x3, #0x246000       
+0002e770  63603a91                     add x3, x3, #0xe98       ; cf"[Role] 主页 header 不是 UIView（%@）"
+0002e774  e00315aa                     mov x0, x21              
+0002e778  82008052                     mov w2, #4               
+0002e77c  79a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=boolValue,x3=('addr', 2387608)
+0002e780  e00314aa                     mov x0, x20              
+0002e784  46010014                     b #0x2ec9c               
+0002e788  141200d0                     adrp x20, #0x270000      
+0002e78c  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e790  281200d0                     adrp x8, #0x274000       
+0002e794  010143f9                     ldr x1, [x8, #0x600]     ; "isEnabledForLevel:"
+0002e798  82008052                     mov w2, #4               
+0002e79c  71a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=boolValue,x3=('addr', 2387608)
+0002e7a0  e80300aa                     mov x8, x0               
+0002e7a4  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e7a8  e8010034                     cbz w8, #0x2e7e4         
+0002e7ac  281200d0                     adrp x8, #0x274000       
+0002e7b0  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002e7b4  fa0300f9                     str x26, [sp]            
+0002e7b8  c3100090                     adrp x3, #0x246000       
+0002e7bc  63603b91                     add x3, x3, #0xed8       ; cf"[Role] 主页 header.%@=YES 判为自己 → 不显示"
+0002e7c0  82008052                     mov w2, #4               
+0002e7c4  67a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=boolValue,x3=('addr', 2387672)
+0002e7c8  32010014                     b #0x2ec90               
+0002e7cc  281200d0                     adrp x8, #0x274000       
+0002e7d0  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002e7d4  e00315aa                     mov x0, x21              
+0002e7d8  82008052                     mov w2, #4               
+0002e7dc  61a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=boolValue,x3=('addr', 2387672)
+0002e7e0  30010014                     b #0x2eca0               
+0002e7e4  281200d0                     adrp x8, #0x274000       
+0002e7e8  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002e7ec  82008052                     mov w2, #4               
+0002e7f0  5ca00694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=boolValue,x3=('addr', 2387672)
+0002e7f4  27010014                     b #0x2ec90               
+0002e7f8  141200d0                     adrp x20, #0x270000      
+0002e7fc  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e800  281200d0                     adrp x8, #0x274000       
+0002e804  010143f9                     ldr x1, [x8, #0x600]     ; "isEnabledForLevel:"
+0002e808  82008052                     mov w2, #4               
+0002e80c  55a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=boolValue,x3=('addr', 2387672)
+0002e810  97aa43f9                     ldr x23, [x20, #0x750]   ; ->0x282148
+0002e814  a0060034                     cbz w0, #0x2e8e8         
+0002e818  d6100090                     adrp x22, #0x246000      
+0002e81c  d6e23c91                     add x22, x22, #0xf38     ; cf"nil"
+0002e820  951e00b4                     cbz x21, #0x2ebf0        
+0002e824  e00315aa                     mov x0, x21              
+0002e828  e12340f9                     ldr x1, [sp, #0x40]      
+0002e82c  4da00694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=boolValue,x3=('addr', 2387672)
+0002e830  6da00694                     bl #0x1d69e4             NSStringFromClass
+0002e834  fd031daa                     mov x29, x29             
+0002e838  47a00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e83c  f40300aa                     mov x20, x0              
+0002e840  ed000014                     b #0x2ebf4               
+0002e844  141200d0                     adrp x20, #0x270000      
+0002e848  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e84c  281200d0                     adrp x8, #0x274000       
+0002e850  010143f9                     ldr x1, [x8, #0x600]     ; "isEnabledForLevel:"
+0002e854  e11b00f9                     str x1, [sp, #0x30]      
+0002e858  82008052                     mov w2, #4               
+0002e85c  41a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=boolValue,x3=('addr', 2387672)
+0002e860  e80300aa                     mov x8, x0               
+0002e864  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002e868  f77302a9                     stp x23, x28, [sp, #0x20] 
+0002e86c  a8040034                     cbz w8, #0x2e900         
+0002e870  281200d0                     adrp x8, #0x274000       
+0002e874  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002e878  c3100090                     adrp x3, #0x246000       
+0002e87c  63e03d91                     add x3, x3, #0xf78       ; cf"[Role] 未找到资料信息行（页内）→ 回落昵称"
+0002e880  82008052                     mov w2, #4               
+0002e884  37a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=boolValue,x3=('addr', 2387832)
+0002e888  2c000014                     b #0x2e938               
+0002e88c  f77302a9                     stp x23, x28, [sp, #0x20] 
+0002e890  a0040034                     cbz w0, #0x2e924         
+0002e894  281200d0                     adrp x8, #0x274000       
+0002e898  011543f9                     ldr x1, [x8, #0x628]     ; "subviews"
+0002e89c  e00317aa                     mov x0, x23              
+0002e8a0  30a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr subviews] args:x2=boolValue,x3=('addr', 2387832)
+0002e8a4  fd031daa                     mov x29, x29             
+0002e8a8  2ba00694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e8ac  fa0300aa                     mov x26, x0              
+0002e8b0  281200d0                     adrp x8, #0x274000       
+0002e8b4  011943f9                     ldr x1, [x8, #0x630]     ; "count"
+0002e8b8  2aa00694                     bl #0x1d6960             objc_msgSend   ;; [ptr count] args:x2=boolValue,x3=('addr', 2387832)
+0002e8bc  281200d0                     adrp x8, #0x274000       
+0002e8c0  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002e8c4  e00300f9                     str x0, [sp]             
+0002e8c8  c3100090                     adrp x3, #0x246000       
+0002e8cc  63e03e91                     add x3, x3, #0xfb8       ; cf"[Role] 找到信息行但暂无可锚定的 label（子视图 %lu 个）→ 回落昵称"
+0002e8d0  e00319aa                     mov x0, x25              
+0002e8d4  82008052                     mov w2, #4               
+0002e8d8  22a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=boolValue,x3=('addr', 2387896)
+0002e8dc  e0031aaa                     mov x0, x26              
+0002e8e0  0ea00694                     bl #0x1d6918             objc_release
+0002e8e4  15000014                     b #0x2e938               
+0002e8e8  281200d0                     adrp x8, #0x274000       
+0002e8ec  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002e8f0  e00317aa                     mov x0, x23              
+0002e8f4  82008052                     mov w2, #4               
+0002e8f8  1aa00694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=boolValue,x3=('addr', 2387896)
+0002e8fc  d2000014                     b #0x2ec44               
+0002e900  281200d0                     adrp x8, #0x274000       
+0002e904  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002e908  0a000014                     b #0x2e930               
+0002e90c  281200d0                     adrp x8, #0x274000       
+0002e910  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002e914  e00319aa                     mov x0, x25              
+0002e918  82008052                     mov w2, #4               
+0002e91c  11a00694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=boolValue,x3=('addr', 2387896)
+0002e920  da000014                     b #0x2ec88               
+0002e924  281200d0                     adrp x8, #0x274000       
+0002e928  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002e92c  e00319aa                     mov x0, x25              
+0002e930  82008052                     mov w2, #4               
+0002e934  0ba00694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=boolValue,x3=('addr', 2387896)
+0002e938  00e4004f                     movi v0.16b, #0          
+0002e93c  e08303ad                     stp q0, q0, [sp, #0x70]  
+0002e940  a8100090                     adrp x8, #0x242000       
+0002e944  08e11e91                     add x8, x8, #0x7b8       ; cf"nameLabel"
+0002e948  e08302ad                     stp q0, q0, [sp, #0x50]  
+0002e94c  c9100090                     adrp x9, #0x246000       
+0002e950  29613f91                     add x9, x9, #0xfd8       ; cf"nickLabel"
+0002e954  ca100090                     adrp x10, #0x246000      
+0002e958  4a612591                     add x10, x10, #0x958     ; cf"nickNameLabel"
+0002e95c  e82711a9                     stp x8, x9, [sp, #0x110] 
+0002e960  c8100090                     adrp x8, #0x246000       
+0002e964  08e12591                     add x8, x8, #0x978       ; cf"userNameLabel"
+0002e968  ea2312a9                     stp x10, x8, [sp, #0x120] 
+0002e96c  609b43f9                     ldr x0, [x27, #0x730]    ; class NSArray
+0002e970  e2430491                     add x2, sp, #0x110       
+0002e974  e10318aa                     mov x1, x24              
+0002e978  83008052                     mov w3, #4               
+0002e97c  f99f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray valueWithCGRect:] args:x2=boolValue,x3=('addr', 2387896)
+0002e980  fd031daa                     mov x29, x29             
+0002e984  f49f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e988  fc0300aa                     mov x28, x0              
+0002e98c  e2430191                     add x2, sp, #0x50        
+0002e990  e3c30491                     add x3, sp, #0x130       
+0002e994  e11f40f9                     ldr x1, [sp, #0x38]      
+0002e998  04028052                     mov w4, #0x10            
+0002e99c  f19f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray valueWithCGRect:] args:x2=boolValue,x3=('addr', 2387896)
+0002e9a0  600700b4                     cbz x0, #0x2ea8c         
+0002e9a4  f90300aa                     mov x25, x0              
+0002e9a8  e83340f9                     ldr x8, [sp, #0x60]      
+0002e9ac  180140f9                     ldr x24, [x8]            ; ->0x7d0
+0002e9b0  281200d0                     adrp x8, #0x274000       
+0002e9b4  141200d0                     adrp x20, #0x270000      
+0002e9b8  170080d2                     mov x23, #0              
+0002e9bc  1bed42f9                     ldr x27, [x8, #0x5d8]    ; "superview"
+0002e9c0  e83340f9                     ldr x8, [sp, #0x60]      
+0002e9c4  080140f9                     ldr x8, [x8]             ; "valueWithCGRect:"
+0002e9c8  1f0118eb                     cmp x8, x24              
+0002e9cc  60000054                     b.eq #0x2e9d8            
+0002e9d0  e0031caa                     mov x0, x28              
+0002e9d4  01a00694                     bl #0x1d69d8             objc_enumerationMutation
+0002e9d8  e82f40f9                     ldr x8, [sp, #0x58]      
+0002e9dc  017977f8                     ldr x1, [x8, x23, lsl #3] ; "valueWithCGRect:"
+0002e9e0  e00313aa                     mov x0, x19              
+0002e9e4  b0300094                     bl #0x3aca4              
+0002e9e8  fd031daa                     mov x29, x29             
+0002e9ec  da9f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002e9f0  fa0300aa                     mov x26, x0              
+0002e9f4  80a243f9                     ldr x0, [x20, #0x740]    ; class UILabel
+0002e9f8  e10316aa                     mov x1, x22              
+0002e9fc  d99f0694                     bl #0x1d6960             objc_msgSend   ;; [UILabel x1?] args:x2=boolValue,x3=('addr', 2387896)
+0002ea00  e20300aa                     mov x2, x0               
+0002ea04  e0031aaa                     mov x0, x26              
+0002ea08  e12740f9                     ldr x1, [sp, #0x48]      
+0002ea0c  d59f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray x1?] args:x2=('class', 'UILabel'),x3=('addr', 2387896)
+0002ea10  40010034                     cbz w0, #0x2ea38         
+0002ea14  e0031aaa                     mov x0, x26              
+0002ea18  e1031baa                     mov x1, x27              
+0002ea1c  d19f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray superview] args:x2=('class', 'UILabel'),x3=('addr', 2387896)
+0002ea20  fd031daa                     mov x29, x29             
+0002ea24  cc9f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002ea28  f60300aa                     mov x22, x0              
+0002ea2c  bb9f0694                     bl #0x1d6918             objc_release
+0002ea30  760300b5                     cbnz x22, #0x2ea9c       
+0002ea34  f62340f9                     ldr x22, [sp, #0x40]     
+0002ea38  e0031aaa                     mov x0, x26              
+0002ea3c  b79f0694                     bl #0x1d6918             objc_release
+0002ea40  f7060091                     add x23, x23, #1         
+0002ea44  3f0317eb                     cmp x25, x23             
+0002ea48  c1fbff54                     b.ne #0x2e9c0            
+0002ea4c  07000014                     b #0x2ea68               
+0002ea50  3f040071                     cmp w1, #1               
+0002ea54  81140054                     b.ne #0x2ece4            
+0002ea58  ce9f0694                     bl #0x1d6990             objc_begin_catch
+0002ea5c  ca9f0694                     bl #0x1d6984             objc_end_catch
+0002ea60  1a0080d2                     mov x26, #0              
+0002ea64  f4ffff17                     b #0x2ea34               
+0002ea68  e2430191                     add x2, sp, #0x50        
+0002ea6c  e3c30491                     add x3, sp, #0x130       
+0002ea70  e0031caa                     mov x0, x28              
+0002ea74  e11f40f9                     ldr x1, [sp, #0x38]      
+0002ea78  04028052                     mov w4, #0x10            
+0002ea7c  b99f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray superview] args:x2=('class', 'UILabel'),x3=('addr', 2387896)
+0002ea80  f90300aa                     mov x25, x0              
+0002ea84  281200d0                     adrp x8, #0x274000       
+0002ea88  80f9ffb5                     cbnz x0, #0x2e9b8        
+0002ea8c  e0031caa                     mov x0, x28              
+0002ea90  a29f0694                     bl #0x1d6918             objc_release
+0002ea94  1a0080d2                     mov x26, #0              
+0002ea98  41000014                     b #0x2eb9c               
+0002ea9c  e0031caa                     mov x0, x28              
+0002eaa0  9e9f0694                     bl #0x1d6918             objc_release
+0002eaa4  da0700b4                     cbz x26, #0x2eb9c        
+0002eaa8  e0031aaa                     mov x0, x26              
+0002eaac  e1031baa                     mov x1, x27              
+0002eab0  ac9f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray superview] args:x2=('class', 'UILabel'),x3=('addr', 2387896)
+0002eab4  fd031daa                     mov x29, x29             
+0002eab8  a79f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002eabc  f40300aa                     mov x20, x0              
+0002eac0  969f0694                     bl #0x1d6918             objc_release
+0002eac4  fc1740f9                     ldr x28, [sp, #0x28]     
+0002eac8  d40600b4                     cbz x20, #0x2eba0        
+0002eacc  e0031aaa                     mov x0, x26              
+0002ead0  e1031baa                     mov x1, x27              
+0002ead4  a39f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray superview] args:x2=('class', 'UILabel'),x3=('addr', 2387896)
+0002ead8  fd031daa                     mov x29, x29             
+0002eadc  9e9f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002eae0  f60300aa                     mov x22, x0              
+0002eae4  e00313aa                     mov x0, x19              
+0002eae8  e10316aa                     mov x1, x22              
+0002eaec  600b0094                     bl #0x3186c              
+0002eaf0  fd031daa                     mov x29, x29             
+0002eaf4  989f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002eaf8  f40300aa                     mov x20, x0              
+0002eafc  e00316aa                     mov x0, x22              
+0002eb00  869f0694                     bl #0x1d6918             objc_release
+0002eb04  d40b00b4                     cbz x20, #0x2ec7c        
+0002eb08  281200d0                     adrp x8, #0x274000       
+0002eb0c  01e942f9                     ldr x1, [x8, #0x5d0]     ; "setText:"
+0002eb10  e00314aa                     mov x0, x20              
+0002eb14  e2031caa                     mov x2, x28              
+0002eb18  929f0694                     bl #0x1d6960             objc_msgSend   ;; [NSArray setText:] args:x2=('class', 'NSArray'),x3=('addr', 2387896)
+0002eb1c  e00314aa                     mov x0, x20              
+0002eb20  e1031aaa                     mov x1, x26              
+0002eb24  0dfdff97                     bl #0x2df58              
+0002eb28  e00313aa                     mov x0, x19              
+0002eb2c  e10314aa                     mov x1, x20              
+0002eb30  cb0b0094                     bl #0x31a5c              
+0002eb34  161200d0                     adrp x22, #0x270000      
+0002eb38  c0aa43f9                     ldr x0, [x22, #0x750]    ; ->0x282148
+0002eb3c  e11b40f9                     ldr x1, [sp, #0x30]      
+0002eb40  82008052                     mov w2, #4               
+0002eb44  879f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr x1?] args:x2=('class', 'NSArray'),x3=('addr', 2387896)
+0002eb48  d7aa43f9                     ldr x23, [x22, #0x750]   ; ->0x282148
+0002eb4c  a0080034                     cbz w0, #0x2ec60         
+0002eb50  e00315aa                     mov x0, x21              
+0002eb54  21faff97                     bl #0x2d3d8              
+0002eb58  fd031daa                     mov x29, x29             
+0002eb5c  7e9f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002eb60  f60300aa                     mov x22, x0              
+0002eb64  e00313aa                     mov x0, x19              
+0002eb68  620c0094                     bl #0x31cf0              
+0002eb6c  281200d0                     adrp x8, #0x274000       
+0002eb70  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002eb74  fc8300a9                     stp x28, x0, [sp, #8]    
+0002eb78  f60300f9                     str x22, [sp]            
+0002eb7c  c31000b0                     adrp x3, #0x247000       
+0002eb80  63600091                     add x3, x3, #0x18        ; cf"[Role] 主页属性已显示：role=%@ → 「%@」，锚点=昵称(回落)，窗口内标签数=%lu"
+0002eb84  e00317aa                     mov x0, x23              
+0002eb88  82008052                     mov w2, #4               
+0002eb8c  759f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=('class', 'NSArray'),x3=('addr', 2387992)
+0002eb90  e00316aa                     mov x0, x22              
+0002eb94  619f0694                     bl #0x1d6918             objc_release
+0002eb98  37000014                     b #0x2ec74               
+0002eb9c  fc1740f9                     ldr x28, [sp, #0x28]     
+0002eba0  141200d0                     adrp x20, #0x270000      
+0002eba4  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002eba8  e11b40f9                     ldr x1, [sp, #0x30]      
+0002ebac  82008052                     mov w2, #4               
+0002ebb0  6c9f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=('class', 'NSArray'),x3=('addr', 2387992)
+0002ebb4  e80300aa                     mov x8, x0               
+0002ebb8  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+0002ebbc  08010034                     cbz w8, #0x2ebdc         
+0002ebc0  281200d0                     adrp x8, #0x274000       
+0002ebc4  010543f9                     ldr x1, [x8, #0x608]     ; "logLevel:format:"
+0002ebc8  c3100090                     adrp x3, #0x246000       
+0002ebcc  63e03f91                     add x3, x3, #0xff8       ; cf"[Role] 主页取不到锚点（无资料信息行，也无昵称 label）→ 属性未显示"
+0002ebd0  82008052                     mov w2, #4               
+0002ebd4  639f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=('class', 'NSArray'),x3=('addr', 2387960)
+0002ebd8  29000014                     b #0x2ec7c               
+0002ebdc  281200d0                     adrp x8, #0x274000       
+0002ebe0  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002ebe4  82008052                     mov w2, #4               
+0002ebe8  5e9f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=('class', 'NSArray'),x3=('addr', 2387960)
+0002ebec  24000014                     b #0x2ec7c               
+0002ebf0  f40316aa                     mov x20, x22             
+0002ebf4  e00315aa                     mov x0, x21              
+0002ebf8  f8f9ff97                     bl #0x2d3d8              
+0002ebfc  fd031daa                     mov x29, x29             
+0002ec00  559f0694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0002ec04  f80300aa                     mov x24, x0              
+0002ec08  1f0000f1                     cmp x0, #0               
+0002ec0c  c802809a                     csel x8, x22, x0, eq     
+0002ec10  291200d0                     adrp x9, #0x274000       
+0002ec14  210543f9                     ldr x1, [x9, #0x608]     ; "logLevel:format:"
+0002ec18  f42300a9                     stp x20, x8, [sp]        
+0002ec1c  c3100090                     adrp x3, #0x246000       
+0002ec20  63603c91                     add x3, x3, #0xf18       ; cf"[Role] 主页 header 取不到 role（user=%@ role=%@）"
+0002ec24  e00317aa                     mov x0, x23              
+0002ec28  82008052                     mov w2, #4               
+0002ec2c  4d9f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=('class', 'NSArray'),x3=('addr', 2387736)
+0002ec30  e00318aa                     mov x0, x24              
+0002ec34  399f0694                     bl #0x1d6918             objc_release
+0002ec38  750000b4                     cbz x21, #0x2ec44        
+0002ec3c  e00314aa                     mov x0, x20              
+0002ec40  369f0694                     bl #0x1d6918             objc_release
+0002ec44  48130090                     adrp x8, #0x296000       
+0002ec48  002945f9                     ldr x0, [x8, #0xa50]     ; ->0x0
+0002ec4c  1f2905f9                     str xzr, [x8, #0xa50]    
+0002ec50  329f0694                     bl #0x1d6918             objc_release
+0002ec54  e00313aa                     mov x0, x19              
+0002ec58  28000094                     bl #0x2ecf8              
+0002ec5c  0d000014                     b #0x2ec90               
+0002ec60  281200d0                     adrp x8, #0x274000       
+0002ec64  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+0002ec68  e00317aa                     mov x0, x23              
+0002ec6c  82008052                     mov w2, #4               
+0002ec70  3c9f0694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=('class', 'NSArray'),x3=('addr', 2387736)
+0002ec74  e00314aa                     mov x0, x20              
+0002ec78  289f0694                     bl #0x1d6918             objc_release
+0002ec7c  f71340f9                     ldr x23, [sp, #0x20]     
+0002ec80  e0031aaa                     mov x0, x26              
+0002ec84  259f0694                     bl #0x1d6918             objc_release
+0002ec88  e00317aa                     mov x0, x23              
+0002ec8c  239f0694                     bl #0x1d6918             objc_release
+0002ec90  e0031caa                     mov x0, x28              
+0002ec94  219f0694                     bl #0x1d6918             objc_release
+0002ec98  e00315aa                     mov x0, x21              
+0002ec9c  1f9f0694                     bl #0x1d6918             objc_release
+0002eca0  e00313aa                     mov x0, x19              
+0002eca4  1d9f0694                     bl #0x1d6918             objc_release
+0002eca8  a8035af8                     ldur x8, [x29, #-0x60]   
+0002ecac  491000d0                     adrp x9, #0x238000       
+0002ecb0  291d40f9                     ldr x9, [x9, #0x38]      ; @___stack_chk_guard
+0002ecb4  290140f9                     ldr x9, [x9]             ; @_objc_release
+0002ecb8  3f0108eb                     cmp x9, x8               
+0002ecbc  21010054                     b.ne #0x2ece0            
+0002ecc0  ff830b91                     add sp, sp, #0x2e0       
+0002ecc4  fd7b45a9                     ldp x29, x30, [sp, #0x50] 
+0002ecc8  f44f44a9                     ldp x20, x19, [sp, #0x40] 
+0002eccc  f65743a9                     ldp x22, x21, [sp, #0x30] 
+0002ecd0  f85f42a9                     ldp x24, x23, [sp, #0x20] 
+0002ecd4  fa6741a9                     ldp x26, x25, [sp, #0x10] 
+0002ecd8  fc6fc6a8                     ldp x28, x27, [sp], #0x60 
+0002ecdc  c0035fd6                     ret                      
+0002ece0  1a9f0694                     bl #0x1d6948             __stack_chk_fail
+0002ece4  259f0694                     bl #0x1d6978             _Unwind_Resume

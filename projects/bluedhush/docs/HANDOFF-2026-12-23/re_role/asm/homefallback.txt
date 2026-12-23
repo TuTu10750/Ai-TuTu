@@ -1,0 +1,469 @@
+
+0x321e8          <_HushRoleApplyHomeHeaderFallbackIfNeeded>:
+000321e8  fc6fbaa9                     stp x28, x27, [sp, #-0x60]! 
+000321ec  fa6701a9                     stp x26, x25, [sp, #0x10] 
+000321f0  f85f02a9                     stp x24, x23, [sp, #0x20] 
+000321f4  f65703a9                     stp x22, x21, [sp, #0x30] 
+000321f8  f44f04a9                     stp x20, x19, [sp, #0x40] 
+000321fc  fd7b05a9                     stp x29, x30, [sp, #0x50] 
+00032200  fd430191                     add x29, sp, #0x50       
+00032204  ff0308d1                     sub sp, sp, #0x200       
+00032208  f30300aa                     mov x19, x0              
+0003220c  281000d0                     adrp x8, #0x238000       
+00032210  081d40f9                     ldr x8, [x8, #0x38]      ; @___stack_chk_guard
+00032214  080140f9                     ldr x8, [x8]             ; @_objc_release
+00032218  a8031af8                     stur x8, [x29, #-0x60]   
+0003221c  c5910694                     bl #0x1d6930             objc_retain
+00032220  22a0ff97                     bl #0x1a2a8              
+00032224  40310034                     cbz w0, #0x3284c         
+00032228  f41100d0                     adrp x20, #0x270000      
+0003222c  809e43f9                     ldr x0, [x20, #0x738]    ; class UIView
+00032230  081200d0                     adrp x8, #0x274000       
+00032234  18a142f9                     ldr x24, [x8, #0x540]    ; "class"
+00032238  e10318aa                     mov x1, x24              
+0003223c  c9910694                     bl #0x1d6960             objc_msgSend   ;; [UIView class]
+00032240  e20300aa                     mov x2, x0               
+00032244  081200d0                     adrp x8, #0x274000       
+00032248  15a542f9                     ldr x21, [x8, #0x548]    ; "isKindOfClass:"
+0003224c  e00313aa                     mov x0, x19              
+00032250  e10315aa                     mov x1, x21              
+00032254  c3910694                     bl #0x1d6960             objc_msgSend   ;; [UIView isKindOfClass:] args:x2=('class', 'UIView')
+00032258  a02f0034                     cbz w0, #0x3284c         
+0003225c  e81100d0                     adrp x8, #0x270000       
+00032260  00b143f9                     ldr x0, [x8, #0x760]     ; ->0x282058
+00032264  081200d0                     adrp x8, #0x274000       
+00032268  014143f9                     ldr x1, [x8, #0x680]     ; "shared"
+0003226c  bd910694                     bl #0x1d6960             objc_msgSend   ;; [ptr shared] args:x2=('class', 'UIView')
+00032270  fd031daa                     mov x29, x29             
+00032274  b8910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00032278  f60300aa                     mov x22, x0              
+0003227c  281000f0                     adrp x8, #0x239000       
+00032280  1f2003d5                     nop                      
+00032284  02b140f9                     ldr x2, [x8, #0x160]     ; "switch_version_spoof"
+00032288  081200d0                     adrp x8, #0x274000       
+0003228c  014543f9                     ldr x1, [x8, #0x688]     ; "isEnabled:"
+00032290  b4910694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabled:] args:x2=switch_version_spoof
+00032294  f70300aa                     mov x23, x0              
+00032298  e00316aa                     mov x0, x22              
+0003229c  9f910694                     bl #0x1d6918             objc_release
+000322a0  77040034                     cbz w23, #0x3232c        
+000322a4  a1100090                     adrp x1, #0x246000       
+000322a8  21603d91                     add x1, x1, #0xf58       ; cf"BDPersonInfoTagScrollView"
+000322ac  e00313aa                     mov x0, x19              
+000322b0  e0ecff97                     bl #0x2d630              
+000322b4  fd031daa                     mov x29, x29             
+000322b8  a7910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+000322bc  f60300aa                     mov x22, x0              
+000322c0  809e43f9                     ldr x0, [x20, #0x738]    ; class UIView
+000322c4  e10318aa                     mov x1, x24              
+000322c8  a6910694                     bl #0x1d6960             objc_msgSend   ;; [UIView class] args:x2=switch_version_spoof
+000322cc  e20300aa                     mov x2, x0               
+000322d0  e00316aa                     mov x0, x22              
+000322d4  e10315aa                     mov x1, x21              
+000322d8  a2910694                     bl #0x1d6960             objc_msgSend   ;; [ptr isKindOfClass:] args:x2=('class', 'UIView')
+000322dc  40020034                     cbz w0, #0x32324         
+000322e0  081200d0                     adrp x8, #0x274000       
+000322e4  01b542f9                     ldr x1, [x8, #0x568]     ; "length"
+000322e8  000080d2                     mov x0, #0               
+000322ec  9d910694                     bl #0x1d6960             objc_msgSend   ;; [ptr length] args:x2=('class', 'UIView')
+000322f0  400100b4                     cbz x0, #0x32318         
+000322f4  081200d0                     adrp x8, #0x274000       
+000322f8  015143f9                     ldr x1, [x8, #0x6a0]     ; "copy"
+000322fc  000080d2                     mov x0, #0               
+00032300  98910694                     bl #0x1d6960             objc_msgSend   ;; [ptr copy] args:x2=('class', 'UIView')
+00032304  29130090                     adrp x9, #0x296000       
+00032308  282945f9                     ldr x8, [x9, #0xa50]     ; ->0x0
+0003230c  202905f9                     str x0, [x9, #0xa50]     
+00032310  e00308aa                     mov x0, x8               
+00032314  81910694                     bl #0x1d6918             objc_release
+00032318  e00316aa                     mov x0, x22              
+0003231c  e10313aa                     mov x1, x19              
+00032320  a8f2ff97                     bl #0x2edc0              
+00032324  e00316aa                     mov x0, x22              
+00032328  48010014                     b #0x32848               
+0003232c  f85703a9                     stp x24, x21, [sp, #0x30] 
+00032330  e00313aa                     mov x0, x19              
+00032334  7f910694                     bl #0x1d6930             objc_retain
+00032338  00e4004f                     movi v0.16b, #0          
+0003233c  e08305ad                     stp q0, q0, [sp, #0xb0]  
+00032340  e08304ad                     stp q0, q0, [sp, #0x90]  
+00032344  881000b0                     adrp x8, #0x243000       
+00032348  08e10591                     add x8, x8, #0x178       ; cf"userInfo"
+0003234c  a9100090                     adrp x9, #0x246000       
+00032350  29e13b91                     add x9, x9, #0xef8       ; cf"userInfoModel"
+00032354  a82731a9                     stp x8, x9, [x29, #-0xf0] 
+00032358  fb1100d0                     adrp x27, #0x270000      
+0003235c  609b43f9                     ldr x0, [x27, #0x730]    ; class NSArray
+00032360  081200d0                     adrp x8, #0x274000       
+00032364  19e142f9                     ldr x25, [x8, #0x5c0]    ; "arrayWithObjects:count:"
+00032368  a2c303d1                     sub x2, x29, #0xf0       
+0003236c  e10319aa                     mov x1, x25              
+00032370  43008052                     mov w3, #2               
+00032374  7b910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray arrayWithObjects:count:] args:x2=('class', 'UIView')
+00032378  fd031daa                     mov x29, x29             
+0003237c  76910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00032380  f70300aa                     mov x23, x0              
+00032384  081200d0                     adrp x8, #0x274000       
+00032388  18e542f9                     ldr x24, [x8, #0x5c8]    ; "countByEnumeratingWithState:objects:count:"
+0003238c  e2430291                     add x2, sp, #0x90        
+00032390  a38303d1                     sub x3, x29, #0xe0       
+00032394  e10318aa                     mov x1, x24              
+00032398  04028052                     mov w4, #0x10            
+0003239c  71910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray countByEnumeratingWithState:objects:count:] args:x2=('class', 'UIView')
+000323a0  800400b4                     cbz x0, #0x32430         
+000323a4  fa0300aa                     mov x26, x0              
+000323a8  e85340f9                     ldr x8, [sp, #0xa0]      
+000323ac  140140f9                     ldr x20, [x8]            ; "valueWithCGRect:"
+000323b0  150080d2                     mov x21, #0              
+000323b4  e85340f9                     ldr x8, [sp, #0xa0]      
+000323b8  080140f9                     ldr x8, [x8]             ; "valueWithCGRect:"
+000323bc  1f0114eb                     cmp x8, x20              
+000323c0  60000054                     b.eq #0x323cc            
+000323c4  e00317aa                     mov x0, x23              
+000323c8  84910694                     bl #0x1d69d8             objc_enumerationMutation
+000323cc  e84f40f9                     ldr x8, [sp, #0x98]      
+000323d0  017975f8                     ldr x1, [x8, x21, lsl #3] ; "valueWithCGRect:"
+000323d4  e00313aa                     mov x0, x19              
+000323d8  33220094                     bl #0x3aca4              
+000323dc  fd031daa                     mov x29, x29             
+000323e0  5d910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+000323e4  f60300aa                     mov x22, x0              
+000323e8  600200b5                     cbnz x0, #0x32434        
+000323ec  b5060091                     add x21, x21, #1         
+000323f0  5f0315eb                     cmp x26, x21             
+000323f4  01feff54                     b.ne #0x323b4            
+000323f8  06000014                     b #0x32410               
+000323fc  3f040071                     cmp w1, #1               
+00032400  81290054                     b.ne #0x32930            
+00032404  63910694                     bl #0x1d6990             objc_begin_catch
+00032408  5f910694                     bl #0x1d6984             objc_end_catch
+0003240c  f8ffff17                     b #0x323ec               
+00032410  e2430291                     add x2, sp, #0x90        
+00032414  a38303d1                     sub x3, x29, #0xe0       
+00032418  e00317aa                     mov x0, x23              
+0003241c  e10318aa                     mov x1, x24              
+00032420  04028052                     mov w4, #0x10            
+00032424  4f910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray countByEnumeratingWithState:objects:count:] args:x2=('class', 'UIView')
+00032428  fa0300aa                     mov x26, x0              
+0003242c  20fcffb5                     cbnz x0, #0x323b0        
+00032430  160080d2                     mov x22, #0              
+00032434  e00317aa                     mov x0, x23              
+00032438  38910694                     bl #0x1d6918             objc_release
+0003243c  e00316aa                     mov x0, x22              
+00032440  e6ebff97                     bl #0x2d3d8              
+00032444  fd031daa                     mov x29, x29             
+00032448  43910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0003244c  f70300aa                     mov x23, x0              
+00032450  b3eaff97                     bl #0x2cf1c              
+00032454  fd031daa                     mov x29, x29             
+00032458  3f910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0003245c  e02700f9                     str x0, [sp, #0x48]      
+00032460  e00317aa                     mov x0, x23              
+00032464  2d910694                     bl #0x1d6918             objc_release
+00032468  00e4004f                     movi v0.16b, #0          
+0003246c  e08303ad                     stp q0, q0, [sp, #0x70]  
+00032470  881000b0                     adrp x8, #0x243000       
+00032474  08e10491                     add x8, x8, #0x138       ; cf"isSelf"
+00032478  e08302ad                     stp q0, q0, [sp, #0x50]  
+0003247c  a9100090                     adrp x9, #0x246000       
+00032480  29e13a91                     add x9, x9, #0xeb8       ; cf"isMyself"
+00032484  e8270da9                     stp x8, x9, [sp, #0xd0]  
+00032488  609b43f9                     ldr x0, [x27, #0x730]    ; class NSArray
+0003248c  e2430391                     add x2, sp, #0xd0        
+00032490  e10319aa                     mov x1, x25              
+00032494  43008052                     mov w3, #2               
+00032498  32910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray arrayWithObjects:count:] args:x2=('class', 'UIView')
+0003249c  fd031daa                     mov x29, x29             
+000324a0  2d910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+000324a4  f90300aa                     mov x25, x0              
+000324a8  e2430191                     add x2, sp, #0x50        
+000324ac  e3830391                     add x3, sp, #0xe0        
+000324b0  e10318aa                     mov x1, x24              
+000324b4  04028052                     mov w4, #0x10            
+000324b8  2a910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray countByEnumeratingWithState:objects:count:] args:x2=('class', 'UIView')
+000324bc  800600b4                     cbz x0, #0x3258c         
+000324c0  fa0300aa                     mov x26, x0              
+000324c4  e83340f9                     ldr x8, [sp, #0x60]      
+000324c8  140140f9                     ldr x20, [x8]            ; ->0x7c8
+000324cc  150080d2                     mov x21, #0              
+000324d0  081200d0                     adrp x8, #0x274000       
+000324d4  1b0d43f9                     ldr x27, [x8, #0x618]    ; "boolValue"
+000324d8  1f2003d5                     nop                      
+000324dc  1c1143f9                     ldr x28, [x8, #0x620]    ; "respondsToSelector:"
+000324e0  e83340f9                     ldr x8, [sp, #0x60]      
+000324e4  080140f9                     ldr x8, [x8]             ; "valueWithCGRect:"
+000324e8  1f0114eb                     cmp x8, x20              
+000324ec  60000054                     b.eq #0x324f8            
+000324f0  e00319aa                     mov x0, x25              
+000324f4  39910694                     bl #0x1d69d8             objc_enumerationMutation
+000324f8  e82f40f9                     ldr x8, [sp, #0x58]      
+000324fc  017975f8                     ldr x1, [x8, x21, lsl #3] ; "valueWithCGRect:"
+00032500  e00313aa                     mov x0, x19              
+00032504  e8210094                     bl #0x3aca4              
+00032508  fd031daa                     mov x29, x29             
+0003250c  12910694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00032510  f70300aa                     mov x23, x0              
+00032514  400100b4                     cbz x0, #0x3253c         
+00032518  e00317aa                     mov x0, x23              
+0003251c  e1031caa                     mov x1, x28              
+00032520  e2031baa                     mov x2, x27              
+00032524  0f910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray respondsToSelector:] args:x2=boolValue
+00032528  a0000034                     cbz w0, #0x3253c         
+0003252c  e00317aa                     mov x0, x23              
+00032530  e1031baa                     mov x1, x27              
+00032534  0b910694                     bl #0x1d6960             objc_msgSend   ;; [NSArray boolValue] args:x2=boolValue
+00032538  c0050037                     tbnz w0, #0, #0x325f0    
+0003253c  e00317aa                     mov x0, x23              
+00032540  f6900694                     bl #0x1d6918             objc_release
+00032544  b5060091                     add x21, x21, #1         
+00032548  5f0315eb                     cmp x26, x21             
+0003254c  a1fcff54                     b.ne #0x324e0            
+00032550  07000014                     b #0x3256c               
+00032554  3f040071                     cmp w1, #1               
+00032558  c11e0054                     b.ne #0x32930            
+0003255c  0d910694                     bl #0x1d6990             objc_begin_catch
+00032560  09910694                     bl #0x1d6984             objc_end_catch
+00032564  170080d2                     mov x23, #0              
+00032568  f5ffff17                     b #0x3253c               
+0003256c  e2430191                     add x2, sp, #0x50        
+00032570  e3830391                     add x3, sp, #0xe0        
+00032574  e00319aa                     mov x0, x25              
+00032578  e10318aa                     mov x1, x24              
+0003257c  04028052                     mov w4, #0x10            
+00032580  f8900694                     bl #0x1d6960             objc_msgSend   ;; [NSArray countByEnumeratingWithState:objects:count:] args:x2=boolValue
+00032584  fa0300aa                     mov x26, x0              
+00032588  20faffb5                     cbnz x0, #0x324cc        
+0003258c  e00319aa                     mov x0, x25              
+00032590  e2900694                     bl #0x1d6918             objc_release
+00032594  a1100090                     adrp x1, #0x246000       
+00032598  21603d91                     add x1, x1, #0xf58       ; cf"BDPersonInfoTagScrollView"
+0003259c  e00313aa                     mov x0, x19              
+000325a0  24ecff97                     bl #0x2d630              
+000325a4  fd031daa                     mov x29, x29             
+000325a8  eb900694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+000325ac  f80300aa                     mov x24, x0              
+000325b0  1f0000f1                     cmp x0, #0               
+000325b4  e8179f1a                     cset w8, eq              
+000325b8  e84700b9                     str w8, [sp, #0x44]      
+000325bc  081200d0                     adrp x8, #0x274000       
+000325c0  17b542f9                     ldr x23, [x8, #0x568]    ; "length"
+000325c4  401600b4                     cbz x0, #0x3288c         
+000325c8  f52740f9                     ldr x21, [sp, #0x48]     
+000325cc  e00315aa                     mov x0, x21              
+000325d0  e10317aa                     mov x1, x23              
+000325d4  e3900694                     bl #0x1d6960             objc_msgSend   ;; [str length] args:x2=boolValue
+000325d8  001600b4                     cbz x0, #0x32898         
+000325dc  e00318aa                     mov x0, x24              
+000325e0  e10315aa                     mov x1, x21              
+000325e4  1efeff97                     bl #0x31e5c              
+000325e8  14000052                     eor w20, w0, #1          
+000325ec  ac000014                     b #0x3289c               
+000325f0  e00317aa                     mov x0, x23              
+000325f4  c9900694                     bl #0x1d6918             objc_release
+000325f8  e00319aa                     mov x0, x25              
+000325fc  c7900694                     bl #0x1d6918             objc_release
+00032600  180080d2                     mov x24, #0              
+00032604  b71000b0                     adrp x23, #0x247000      
+00032608  f7e20091                     add x23, x23, #0x38      ; cf"自己的主页 → 不画"
+0003260c  3c008052                     mov w28, #1              
+00032610  28008052                     mov w8, #1               
+00032614  e84700b9                     str w8, [sp, #0x44]      
+00032618  881000f0                     adrp x8, #0x245000       
+0003261c  08e13691                     add x8, x8, #0xdb8       ; cf"S"
+00032620  f52740f9                     ldr x21, [sp, #0x48]     
+00032624  1b008052                     mov w27, #0              
+00032628  bf0200f1                     cmp x21, #0              
+0003262c  e9179f1a                     cset w9, eq              
+00032630  e94b00b9                     str w9, [sp, #0x48]      
+00032634  8a1000b0                     adrp x10, #0x243000      
+00032638  4ae10a91                     add x10, x10, #0x2b8     ; cf"-"
+0003263c  4901959a                     csel x9, x10, x21, eq    
+00032640  eb1100d0                     adrp x11, #0x270000      
+00032644  608143f9                     ldr x0, [x11, #0x700]    ; class NSString
+00032648  0b1200d0                     adrp x11, #0x274000      
+0003264c  614943f9                     ldr x1, [x11, #0x690]    ; "stringWithFormat:"
+00032650  eaa300a9                     stp x10, x8, [sp, #8]    
+00032654  e90300f9                     str x9, [sp]             
+00032658  a2100090                     adrp x2, #0x246000       
+0003265c  42e03091                     add x2, x2, #0xc38       ; cf"%@|%@|%@"
+00032660  c0900694                     bl #0x1d6960             objc_msgSend   ;; [NSString stringWithFormat:] args:x2=('addr', 2387000)
+00032664  fd031daa                     mov x29, x29             
+00032668  bb900694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+0003266c  f90300aa                     mov x25, x0              
+00032670  741200f0                     adrp x20, #0x281000      
+00032674  813a43f9                     ldr x1, [x20, #0x670]    ; ->0x281670
+00032678  e00313aa                     mov x0, x19              
+0003267c  e0900694                     bl #0x1d69fc             objc_getAssociatedObject
+00032680  fd031daa                     mov x29, x29             
+00032684  b4900694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+00032688  fa0300aa                     mov x26, x0              
+0003268c  081200d0                     adrp x8, #0x274000       
+00032690  01b942f9                     ldr x1, [x8, #0x570]     ; "isEqualToString:"
+00032694  e20319aa                     mov x2, x25              
+00032698  b2900694                     bl #0x1d6960             objc_msgSend   ;; [NSString isEqualToString:] args:x2=('class', 'NSString')
+0003269c  00070037                     tbnz w0, #0, #0x3277c    
+000326a0  f81700f9                     str x24, [sp, #0x28]     
+000326a4  f8031caa                     mov x24, x28             
+000326a8  fc0317aa                     mov x28, x23             
+000326ac  813a43f9                     ldr x1, [x20, #0x670]    ; ->0x281670
+000326b0  e00313aa                     mov x0, x19              
+000326b4  e20319aa                     mov x2, x25              
+000326b8  63008052                     mov w3, #3               
+000326bc  cd900694                     bl #0x1d69f0             objc_setAssociatedObject
+000326c0  f41100d0                     adrp x20, #0x270000      
+000326c4  80aa43f9                     ldr x0, [x20, #0x750]    ; ->0x282148
+000326c8  081200d0                     adrp x8, #0x274000       
+000326cc  010143f9                     ldr x1, [x8, #0x600]     ; "isEnabledForLevel:"
+000326d0  62008052                     mov w2, #3               
+000326d4  a3900694                     bl #0x1d6960             objc_msgSend   ;; [ptr isEnabledForLevel:] args:x2=('class', 'NSString')
+000326d8  97aa43f9                     ldr x23, [x20, #0x750]   ; ->0x282148
+000326dc  20040034                     cbz w0, #0x32760         
+000326e0  e00316aa                     mov x0, x22              
+000326e4  3debff97                     bl #0x2d3d8              
+000326e8  fd031daa                     mov x29, x29             
+000326ec  9a900694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+000326f0  f4031baa                     mov x20, x27             
+000326f4  fb0300aa                     mov x27, x0              
+000326f8  a8100090                     adrp x8, #0x246000       
+000326fc  08e13c91                     add x8, x8, #0xf38       ; cf"nil"
+00032700  1f0000f1                     cmp x0, #0               
+00032704  0901809a                     csel x9, x8, x0, eq      
+00032708  ecab4829                     ldp w12, w10, [sp, #0x44] 
+0003270c  5f010071                     cmp w10, #0              
+00032710  0811959a                     csel x8, x8, x21, ne     
+00032714  aa1000b0                     adrp x10, #0x247000      
+00032718  4ae10391                     add x10, x10, #0xf8      ; cf"有"
+0003271c  ab1000b0                     adrp x11, #0x247000      
+00032720  6b610491                     add x11, x11, #0x118     ; cf"无"
+00032724  9f010071                     cmp w12, #0              
+00032728  6a118a9a                     csel x10, x11, x10, ne   
+0003272c  0b1200d0                     adrp x11, #0x274000      
+00032730  610543f9                     ldr x1, [x11, #0x608]    ; "logLevel:format:"
+00032734  ea7301a9                     stp x10, x28, [sp, #0x10] 
+00032738  e92300a9                     stp x9, x8, [sp]         
+0003273c  a31000b0                     adrp x3, #0x247000       
+00032740  63600391                     add x3, x3, #0xd8        ; cf"[Role] 标准版自绘兜底：role=%@ 文本=%@ 信息行=%@ → %@"
+00032744  e00317aa                     mov x0, x23              
+00032748  62008052                     mov w2, #3               
+0003274c  85900694                     bl #0x1d6960             objc_msgSend   ;; [ptr logLevel:format:] args:x2=('class', 'NSString'),x3=('addr', 2388184)
+00032750  e0031baa                     mov x0, x27              
+00032754  fb0314aa                     mov x27, x20             
+00032758  70900694                     bl #0x1d6918             objc_release
+0003275c  06000014                     b #0x32774               
+00032760  081200d0                     adrp x8, #0x274000       
+00032764  010943f9                     ldr x1, [x8, #0x610]     ; "noteFiltered:"
+00032768  e00317aa                     mov x0, x23              
+0003276c  62008052                     mov w2, #3               
+00032770  7c900694                     bl #0x1d6960             objc_msgSend   ;; [ptr noteFiltered:] args:x2=('class', 'NSString'),x3=('addr', 2388184)
+00032774  fc0318aa                     mov x28, x24             
+00032778  f81740f9                     ldr x24, [sp, #0x28]     
+0003277c  3c010037                     tbnz w28, #0, #0x327a0   
+00032780  081200d0                     adrp x8, #0x274000       
+00032784  01b542f9                     ldr x1, [x8, #0x568]     ; "length"
+00032788  e00315aa                     mov x0, x21              
+0003278c  75900694                     bl #0x1d6960             objc_msgSend   ;; [str length] args:x2=('class', 'NSString'),x3=('addr', 2388184)
+00032790  1f0000f1                     cmp x0, #0               
+00032794  e8079f1a                     cset w8, ne              
+00032798  08013b0a                     bic w8, w8, w27          
+0003279c  c8030037                     tbnz w8, #0, #0x32814    
+000327a0  611200f0                     adrp x1, #0x281000       
+000327a4  21e01991                     add x1, x1, #0x678       
+000327a8  e00313aa                     mov x0, x19              
+000327ac  94900694                     bl #0x1d69fc             objc_getAssociatedObject
+000327b0  fd031daa                     mov x29, x29             
+000327b4  68900694                     bl #0x1d6954             objc_retainAutoreleasedReturnValue
+000327b8  fb0300aa                     mov x27, x0              
+000327bc  e81100d0                     adrp x8, #0x270000       
+000327c0  00a143f9                     ldr x0, [x8, #0x740]     ; class UILabel
+000327c4  e11b40f9                     ldr x1, [sp, #0x30]      
+000327c8  66900694                     bl #0x1d6960             objc_msgSend   ;; [UILabel x1?] args:x2=('class', 'NSString'),x3=('addr', 2388184)
+000327cc  e20300aa                     mov x2, x0               
+000327d0  e0031baa                     mov x0, x27              
+000327d4  e11f40f9                     ldr x1, [sp, #0x38]      
+000327d8  62900694                     bl #0x1d6960             objc_msgSend   ;; [str x1?] args:x2=('class', 'UILabel'),x3=('addr', 2388184)
+000327dc  a0000034                     cbz w0, #0x327f0         
+000327e0  081200d0                     adrp x8, #0x274000       
+000327e4  014d43f9                     ldr x1, [x8, #0x698]     ; "removeFromSuperview"
+000327e8  e0031baa                     mov x0, x27              
+000327ec  5d900694                     bl #0x1d6960             objc_msgSend   ;; [str removeFromSuperview] args:x2=('class', 'UILabel'),x3=('addr', 2388184)
+000327f0  e84740b9                     ldr w8, [sp, #0x44]      
+000327f4  1f010071                     cmp w8, #0               
+000327f8  6012989a                     csel x0, x19, x24, ne    
+000327fc  4e000094                     bl #0x32934              
+00032800  e00313aa                     mov x0, x19              
+00032804  4c000094                     bl #0x32934              
+00032808  e0031baa                     mov x0, x27              
+0003280c  43900694                     bl #0x1d6918             objc_release
+00032810  03000014                     b #0x3281c               
+00032814  e00313aa                     mov x0, x19              
+00032818  cfeeff97                     bl #0x2e354              
+0003281c  e0031aaa                     mov x0, x26              
+00032820  3e900694                     bl #0x1d6918             objc_release
+00032824  e00319aa                     mov x0, x25              
+00032828  3c900694                     bl #0x1d6918             objc_release
+0003282c  e00318aa                     mov x0, x24              
+00032830  3a900694                     bl #0x1d6918             objc_release
+00032834  e00315aa                     mov x0, x21              
+00032838  38900694                     bl #0x1d6918             objc_release
+0003283c  e00316aa                     mov x0, x22              
+00032840  36900694                     bl #0x1d6918             objc_release
+00032844  e00313aa                     mov x0, x19              
+00032848  34900694                     bl #0x1d6918             objc_release
+0003284c  e00313aa                     mov x0, x19              
+00032850  32900694                     bl #0x1d6918             objc_release
+00032854  a8035af8                     ldur x8, [x29, #-0x60]   
+00032858  291000d0                     adrp x9, #0x238000       
+0003285c  291d40f9                     ldr x9, [x9, #0x38]      ; @___stack_chk_guard
+00032860  290140f9                     ldr x9, [x9]             ; @_objc_release
+00032864  3f0108eb                     cmp x9, x8               
+00032868  21060054                     b.ne #0x3292c            
+0003286c  ff030891                     add sp, sp, #0x200       
+00032870  fd7b45a9                     ldp x29, x30, [sp, #0x50] 
+00032874  f44f44a9                     ldp x20, x19, [sp, #0x40] 
+00032878  f65743a9                     ldp x22, x21, [sp, #0x30] 
+0003287c  f85f42a9                     ldp x24, x23, [sp, #0x20] 
+00032880  fa6741a9                     ldp x26, x25, [sp, #0x10] 
+00032884  fc6fc6a8                     ldp x28, x27, [sp], #0x60 
+00032888  c0035fd6                     ret                      
+0003288c  34008052                     mov w20, #1              
+00032890  f52740f9                     ldr x21, [sp, #0x48]     
+00032894  02000014                     b #0x3289c               
+00032898  34008052                     mov w20, #1              
+0003289c  e00315aa                     mov x0, x21              
+000328a0  e10317aa                     mov x1, x23              
+000328a4  2f900694                     bl #0x1d6960             objc_msgSend   ;; [str x1?] args:x2=('class', 'UILabel'),x3=('addr', 2388184)
+000328a8  000100b4                     cbz x0, #0x328c8         
+000328ac  881000b0                     adrp x8, #0x243000       
+000328b0  08e10a91                     add x8, x8, #0x2b8       ; cf"-"
+000328b4  1c008052                     mov w28, #0              
+000328b8  74020036                     tbz w20, #0, #0x32904    
+000328bc  b71000b0                     adrp x23, #0x247000      
+000328c0  f7620291                     add x23, x23, #0x98      ; cf"宿主未显示 → 自绘"
+000328c4  58ffff17                     b #0x32624               
+000328c8  1c008052                     mov w28, #0              
+000328cc  bf0200f1                     cmp x21, #0              
+000328d0  e8179f1a                     cset w8, eq              
+000328d4  e84b00b9                     str w8, [sp, #0x48]      
+000328d8  881000b0                     adrp x8, #0x243000       
+000328dc  08e10a91                     add x8, x8, #0x2b8       ; cf"-"
+000328e0  aa1000b0                     adrp x10, #0x247000      
+000328e4  4ae10291                     add x10, x10, #0xb8      ; cf"H"
+000328e8  0901959a                     csel x9, x8, x21, eq     
+000328ec  9f020071                     cmp w20, #0              
+000328f0  0a118a9a                     csel x10, x8, x10, ne    
+000328f4  9b020052                     eor w27, w20, #1         
+000328f8  b71000b0                     adrp x23, #0x247000      
+000328fc  f7620191                     add x23, x23, #0x58      ; cf"取不到 role → 撤销自绘"
+00032900  50ffff17                     b #0x32640               
+00032904  bf0200f1                     cmp x21, #0              
+00032908  e9179f1a                     cset w9, eq              
+0003290c  e94b00b9                     str w9, [sp, #0x48]      
+00032910  0901959a                     csel x9, x8, x21, eq     
+00032914  aa1000b0                     adrp x10, #0x247000      
+00032918  4ae10291                     add x10, x10, #0xb8      ; cf"H"
+0003291c  3b008052                     mov w27, #1              
+00032920  b71000b0                     adrp x23, #0x247000      
+00032924  f7e20191                     add x23, x23, #0x78      ; cf"宿主已显示 → 只撤自绘（防双属性）"
+00032928  46ffff17                     b #0x32640               
+0003292c  07900694                     bl #0x1d6948             __stack_chk_fail
+00032930  12900694                     bl #0x1d6978             _Unwind_Resume
