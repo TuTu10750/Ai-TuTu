@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
+#import <objc/runtime.h>
 
 static NSString *GLogPath(void){ return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/glassui.log"]; }
 static void GFLog(NSString *s){
@@ -142,7 +143,10 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
         knob.backgroundColor=[UIColor whiteColor]; knob.layer.cornerRadius=13; knob.layer.borderWidth=1.0;
         knob.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
         knob.layer.shadowColor=[UIColor colorWithWhite:0.25 alpha:1].CGColor; knob.layer.shadowOpacity=0.25; knob.layer.shadowRadius=4; knob.layer.shadowOffset=CGSizeMake(0,2);
-        [sw addSubview:knob]; [self addSubview:sw];
+        [sw addSubview:knob];
+        sw.tag=8001; knob.tag=8002; sw.userInteractionEnabled=YES;
+        [sw addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onSwitch:)]];
+        [self addSubview:sw];
         UILabel *note=BHLabelMake(@"全液态玻璃 · 点面板任意处看水波纹",12,[UIColor colorWithRed:0.36 green:0.42 blue:0.52 alpha:1],NSTextAlignmentLeft);
         note.frame=CGRectMake(18,176,f.size.width-36,20); [self addSubview:note];
         UIView *ok=[[UIView alloc] initWithFrame:CGRectMake(16,f.size.height-64,f.size.width-32,46)];
@@ -223,7 +227,48 @@ static void BHInstallBall(int attempt){
     GLOG(@"ball added attempt=%d win=%@ size=%.0fx%.0f",attempt,NSStringFromClass([kw class]),kw.bounds.size.width,kw.bounds.size.height);
 }
 
+// ---- 身边页信息标签玻璃化（hook 宿主 BDNearbyListPublicUserInfoView.layoutSubviews）----
+static void BHGlassifyCapsule(UIView *v){
+    if(!v || [v viewWithTag:88001]) return;
+    CGFloat h=v.bounds.size.height, w=v.bounds.size.width;
+    if(h<10||h>20||w<20||w>320) return;
+    UIVisualEffectView *blur=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight]];
+    blur.frame=v.bounds; blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    blur.userInteractionEnabled=NO; blur.alpha=0.55; blur.tag=88001;
+    blur.layer.cornerRadius=v.layer.cornerRadius; blur.clipsToBounds=YES;
+    [v insertSubview:blur atIndex:0];
+    v.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.30];
+    v.layer.borderWidth=1.0;
+    v.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.55].CGColor;
+}
+static void BHSkinInfoView(UIView *root){
+    if(!root) return;
+    for(UIView *v in root.subviews){
+        CGFloat h=v.bounds.size.height;
+        UIColor *bg=v.backgroundColor; CGFloat r=0,g=0,b=0,a=0;
+        @try{ [bg getRed:&r green:&g blue:&b alpha:&a]; }@catch(id e){}
+        BOOL grayCapsule=(a>0.02 && a<0.25 && r<0.3 && g<0.3 && b<0.3);
+        if(grayCapsule && h>=10 && h<=20){ BHGlassifyCapsule(v); }
+    }
+}
+static void (*gOrigInfoLayout)(id,SEL)=NULL;
+static void BHSwizInfoLayout(id self, SEL _cmd){
+    if(gOrigInfoLayout) gOrigInfoLayout(self,_cmd);
+    @try{ BHSkinInfoView((UIView*)self); }@catch(id e){}
+}
+static void BHSwizzleInfo(void){
+    Class c=objc_getClass("BDNearbyListPublicUserInfoView");
+    if(!c){ GLOG(@"no info class"); return; }
+    SEL s=@selector(layoutSubviews);
+    Method m=class_getInstanceMethod(c,s);
+    if(!m){ GLOG(@"no layoutSubviews"); return; }
+    gOrigInfoLayout=(void(*)(id,SEL))method_getImplementation(m);
+    method_setImplementation(m,(IMP)BHSwizInfoLayout);
+    GLOG(@"swizzled %@ layoutSubviews",NSStringFromClass(c));
+}
+
 __attribute__((constructor)) static void BHUIBoot(void){
-    GLOG(@"ctor v0.1.2");
+    GLOG(@"ctor v0.2.0");
+    BHSwizzleInfo();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(0); });
 }
