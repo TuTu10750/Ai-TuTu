@@ -1,7 +1,17 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <dispatch/dispatch.h>
 
-#define GLOG(fmt, ...) NSLog(@"[BluedGlassUI] " fmt, ##__VA_ARGS__)
+static NSString *GLogPath(void){ return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/glassui.log"]; }
+static void GFLog(NSString *s){
+    @try{
+        NSString *p=GLogPath();
+        if(![[NSFileManager defaultManager] fileExistsAtPath:p]){ [[NSData data] writeToFile:p atomically:YES]; }
+        NSFileHandle *h=[NSFileHandle fileHandleForWritingAtPath:p];
+        if(h){ [h seekToEndOfFile]; [h writeData:[[s stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]]; [h closeFile]; }
+    }@catch(id e){}
+}
+#define GLOG(fmt, ...) do{ NSString *_s=[NSString stringWithFormat:fmt, ##__VA_ARGS__]; NSLog(@"[BluedGlassUI] %@",_s); GFLog(_s); }while(0)
 
 static UIWindow *BHKeyWindow(void){
     UIWindow *kw=nil;
@@ -12,7 +22,7 @@ static UIWindow *BHKeyWindow(void){
             if(kw) break;
         }
     }@catch(NSException *e){}
-    if(!kw) kw=[UIApplication sharedApplication].keyWindow;
+    if(!kw){ @try{ kw=[UIApplication sharedApplication].keyWindow; }@catch(id e){} }
     return kw;
 }
 
@@ -57,15 +67,15 @@ static UIView *BHGlassCard(CGFloat radius){
 
 static UIView *BHCircleGlass(CGFloat d){
     UIView *v=[UIView new]; v.frame=CGRectMake(0,0,d,d);
-    v.backgroundColor=[UIColor colorWithWhite:1 alpha:0.20];
+    v.backgroundColor=[UIColor colorWithWhite:1.0 alpha:0.55];
     v.layer.cornerRadius=d/2.0; v.layer.cornerCurve=kCACornerCurveContinuous;
-    v.layer.borderWidth=1.0;
-    v.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
-    v.layer.shadowColor=[UIColor colorWithWhite:0.32 alpha:1].CGColor;
-    v.layer.shadowOpacity=0.5; v.layer.shadowRadius=8; v.layer.shadowOffset=CGSizeMake(0,4);
+    v.layer.borderWidth=1.5;
+    v.layer.borderColor=[[UIColor colorWithRed:0.29 green:0.49 blue:1.0 alpha:0.9] CGColor];
+    v.layer.shadowColor=[UIColor colorWithWhite:0.20 alpha:1].CGColor;
+    v.layer.shadowOpacity=0.55; v.layer.shadowRadius=10; v.layer.shadowOffset=CGSizeMake(0,5);
     UIVisualEffectView *blur=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight]];
     blur.frame=v.bounds; blur.layer.cornerRadius=d/2.0; blur.clipsToBounds=YES;
-    blur.userInteractionEnabled=NO; blur.alpha=0.85;
+    blur.userInteractionEnabled=NO; blur.alpha=0.7;
     [v addSubview:blur];
     return v;
 }
@@ -85,10 +95,8 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
     for(int i=0;i<4;i++){
         CGFloat d0=26.0+i*6.0, d1=148.0+i*34.0, dur=0.72+i*0.12;
         UIView *ring=[[UIView alloc] initWithFrame:CGRectMake(p.x-d0/2.0,p.y-d0/2.0,d0,d0)];
-        ring.backgroundColor=[UIColor clearColor];
-        ring.userInteractionEnabled=NO;
-        ring.layer.cornerRadius=d0/2.0;
-        ring.layer.borderWidth=3.0;
+        ring.backgroundColor=[UIColor clearColor]; ring.userInteractionEnabled=NO;
+        ring.layer.cornerRadius=d0/2.0; ring.layer.borderWidth=3.0;
         ring.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
         ring.layer.shadowColor=[UIColor colorWithWhite:0.32 alpha:1.0].CGColor;
         ring.layer.shadowOpacity=0.55; ring.layer.shadowRadius=3.0; ring.layer.shadowOffset=CGSizeMake(0,1.0);
@@ -96,8 +104,7 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
         [self addSubview:ring];
         [UIView animateWithDuration:dur delay:i*0.06 options:UIViewAnimationOptionCurveEaseOut animations:^{
             ring.frame=CGRectMake(p.x-d1/2.0,p.y-d1/2.0,d1,d1);
-            ring.layer.cornerRadius=d1/2.0;
-            ring.alpha=0.0;
+            ring.layer.cornerRadius=d1/2.0; ring.alpha=0.0;
         } completion:^(BOOL f){ [ring removeFromSuperview]; }];
     }
 }
@@ -113,57 +120,39 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
         UIView *glass=BHGlassCard(38); glass.frame=b; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         [self addSubview:glass];
         BHWaterRippleView *water=[[BHWaterRippleView alloc] initWithFrame:b];
-        water.userInteractionEnabled=NO; water.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        water.tag=7001;
+        water.userInteractionEnabled=NO; water.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; water.tag=7001;
         [self addSubview:water];
-
         UIColor *dark=[UIColor colorWithRed:0.14 green:0.19 blue:0.30 alpha:1];
         UIColor *mid=[UIColor colorWithRed:0.22 green:0.28 blue:0.40 alpha:1];
-
         UILabel *ttl=BHLabelMake(@"UI 风格 · 全液态玻璃",17,dark,NSTextAlignmentLeft);
         ttl.frame=CGRectMake(18,16,f.size.width-36,26); [self addSubview:ttl];
-
         UIView *seg=[[UIView alloc] initWithFrame:CGRectMake(16,56,f.size.width-32,36)];
         seg.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.34];
         seg.layer.cornerRadius=18; seg.layer.borderWidth=1.0;
-        seg.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.55].CGColor;
-        [self addSubview:seg];
+        seg.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.55].CGColor; [self addSubview:seg];
         NSArray *names=@[@"热门",@"历史",@"收藏",@"自定"];
         CGFloat cw=(f.size.width-32-8)/4.0;
-        for(int i=0;i<4;i++){
-            UILabel *t=BHLabelMake(names[i],13,mid,NSTextAlignmentCenter);
-            t.frame=CGRectMake(4+i*cw,4,cw,28); [seg addSubview:t];
-        }
-
-        UILabel *sl=BHLabelMake(@"玻璃开关",15,mid,NSTextAlignmentLeft);
-        sl.frame=CGRectMake(18,118,140,26); [self addSubview:sl];
+        for(int i=0;i<4;i++){ UILabel *t=BHLabelMake(names[i],13,mid,NSTextAlignmentCenter); t.frame=CGRectMake(4+i*cw,4,cw,28); [seg addSubview:t]; }
+        UILabel *sl=BHLabelMake(@"玻璃开关",15,mid,NSTextAlignmentLeft); sl.frame=CGRectMake(18,118,140,26); [self addSubview:sl];
         UIView *sw=[[UIView alloc] initWithFrame:CGRectMake(f.size.width-18-54,116,54,32)];
         sw.backgroundColor=[UIColor colorWithRed:0.29 green:0.49 blue:1.0 alpha:0.55];
         sw.layer.cornerRadius=16; sw.layer.borderWidth=1.0;
         sw.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
         UIView *knob=[[UIView alloc] initWithFrame:CGRectMake(24,2,26,26)];
-        knob.backgroundColor=[UIColor whiteColor]; knob.layer.cornerRadius=13;
-        knob.layer.borderWidth=1.0; knob.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
-        knob.layer.shadowColor=[UIColor colorWithWhite:0.25 alpha:1].CGColor;
-        knob.layer.shadowOpacity=0.25; knob.layer.shadowRadius=4; knob.layer.shadowOffset=CGSizeMake(0,2);
+        knob.backgroundColor=[UIColor whiteColor]; knob.layer.cornerRadius=13; knob.layer.borderWidth=1.0;
+        knob.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
+        knob.layer.shadowColor=[UIColor colorWithWhite:0.25 alpha:1].CGColor; knob.layer.shadowOpacity=0.25; knob.layer.shadowRadius=4; knob.layer.shadowOffset=CGSizeMake(0,2);
         [sw addSubview:knob]; [self addSubview:sw];
-
         UILabel *note=BHLabelMake(@"全液态玻璃 · 点面板任意处看水波纹",12,[UIColor colorWithRed:0.36 green:0.42 blue:0.52 alpha:1],NSTextAlignmentLeft);
         note.frame=CGRectMake(18,176,f.size.width-36,20); [self addSubview:note];
-
         UIView *ok=[[UIView alloc] initWithFrame:CGRectMake(16,f.size.height-64,f.size.width-32,46)];
         ok.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.42];
         ok.layer.cornerRadius=23; ok.layer.borderWidth=1.5;
-        ok.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.70].CGColor;
+        ok.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.70].CGColor; ok.userInteractionEnabled=YES;
         UILabel *okl=BHLabelMake(@"完成",15,[UIColor colorWithRed:0.12 green:0.17 blue:0.28 alpha:1],NSTextAlignmentCenter);
-        okl.frame=CGRectMake(0,0,ok.bounds.size.width,ok.bounds.size.height);
-        [ok addSubview:okl]; [self addSubview:ok];
-        UITapGestureRecognizer *okt=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onDone)];
-        [ok addGestureRecognizer:okt];
-        ok.userInteractionEnabled=YES;
-
-        UITapGestureRecognizer *t=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
-        [self addGestureRecognizer:t];
+        okl.frame=CGRectMake(0,0,ok.bounds.size.width,ok.bounds.size.height); [ok addSubview:okl]; [self addSubview:ok];
+        [ok addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onDone)]];
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)]];
     }
     return self;
 }
@@ -182,13 +171,10 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
         UIView *g=BHCircleGlass(f.size.width);
         g.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         [self addSubview:g];
-        UILabel *l=BHLabelMake(@"UI",15,[UIColor colorWithRed:0.12 green:0.17 blue:0.30 alpha:1],NSTextAlignmentCenter);
-        l.frame=self.bounds; l.font=[UIFont systemFontOfSize:15 weight:UIFontWeightBold];
-        [self addSubview:l];
-        UITapGestureRecognizer *t=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)];
-        [self addGestureRecognizer:t];
-        UIPanGestureRecognizer *p=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
-        [self addGestureRecognizer:p];
+        UILabel *l=BHLabelMake(@"UI",15,[UIColor colorWithRed:0.10 green:0.16 blue:0.30 alpha:1],NSTextAlignmentCenter);
+        l.frame=self.bounds; l.font=[UIFont systemFontOfSize:15 weight:UIFontWeightBold]; [self addSubview:l];
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap)]];
+        [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)]];
     }
     return self;
 }
@@ -203,7 +189,7 @@ static UILabel *BHLabelMake(NSString *t, CGFloat sz, UIColor *c, NSTextAlignment
 static UIView *gDim=nil;
 static BHGlassPanel *gPanel=nil;
 void BHPresentPanel(void){
-    UIWindow *kw=BHKeyWindow(); if(!kw) return;
+    UIWindow *kw=BHKeyWindow(); if(!kw){ GLOG(@"panel no window"); return; }
     if(gPanel){
         [UIView animateWithDuration:0.2 animations:^{ gPanel.alpha=0; gDim.alpha=0; } completion:^(BOOL f){
             [gPanel removeFromSuperview]; [gDim removeFromSuperview]; gPanel=nil; gDim=nil;
@@ -211,10 +197,8 @@ void BHPresentPanel(void){
         return;
     }
     CGRect b=kw.bounds;
-    gDim=[[UIView alloc] initWithFrame:b];
-    gDim.backgroundColor=[UIColor colorWithWhite:0 alpha:0.28];
+    gDim=[[UIView alloc] initWithFrame:b]; gDim.backgroundColor=[UIColor colorWithWhite:0 alpha:0.28];
     [kw addSubview:gDim];
-
     CGFloat W=332,H=480;
     gPanel=[[BHGlassPanel alloc] initWithFrame:CGRectMake((b.size.width-W)/2.0,(b.size.height-H)/2.0,W,H)];
     __weak typeof(gPanel) wp=gPanel;
@@ -228,14 +212,18 @@ void BHPresentPanel(void){
     GLOG(@"panel shown");
 }
 
+static void BHInstallBall(int attempt){
+    UIWindow *kw=BHKeyWindow();
+    if(!kw){ GLOG(@"install: no window attempt=%d",attempt); if(attempt<10){ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(attempt+1); }); } return; }
+    if([kw viewWithTag:987654]){ return; }
+    BHUIEntryBall *ball=[[BHUIEntryBall alloc] initWithFrame:CGRectMake(kw.bounds.size.width-72,kw.bounds.size.height*0.4,56,56)];
+    ball.tag=987654;
+    [kw addSubview:ball];
+    [kw bringSubviewToFront:ball];
+    GLOG(@"ball added attempt=%d win=%@ size=%.0fx%.0f",attempt,NSStringFromClass([kw class]),kw.bounds.size.width,kw.bounds.size.height);
+}
+
 __attribute__((constructor)) static void BHUIBoot(void){
-    GLOG(@"ctor");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        UIWindow *kw=BHKeyWindow();
-        if(!kw){ GLOG(@"no window"); return; }
-        BHUIEntryBall *ball=[[BHUIEntryBall alloc] initWithFrame:CGRectMake(kw.bounds.size.width-72,kw.bounds.size.height*0.4,56,56)];
-        ball.tag=987654;
-        [kw addSubview:ball];
-        GLOG(@"ball added");
-    });
+    GLOG(@"ctor v0.1.2");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(0); });
 }
