@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY277"
+#define SWTAG @"076ALBUMCITY278"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2732,48 +2732,17 @@ static void sw_cellLayout(id self,SEL _cmd){
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         SWHideEmojiPills(cell,content); // EXP133 host layout may revive pill
-        NSString *attr=objc_getAssociatedObject(cell,@"swAttr");
-        // EXP221: 宿主排版之后再做内联追加(host 排版会把文本改回原样 -> decorate 里写会被覆盖)
-        if(attr.length && BHSwitchEnabled(BHKeyShowAttr)){
-            UILabel *kg=nil; UILabel *rmost=nil; CGFloat rmx=-1; (void)kg;
-            NSMutableArray *st2=[NSMutableArray arrayWithObject:content];
-            while(st2.count){ UIView *w=st2.lastObject; [st2 removeLastObject];
-                if([w isKindOfClass:[UILabel class]]){
-                    UILabel *lb=(UILabel*)w; NSString *t=lb.text;
-                    if(t.length&&t.length<=10){
-                        CGRect r=[lb convertRect:lb.bounds toView:content];
-                        if(r.origin.y>=26&&r.origin.y<=56){
-                            if([[t uppercaseString] containsString:@"KG"]) kg=lb;
-                            if(r.origin.x>rmx){ rmx=r.origin.x; rmost=lb; }
-                        }
-                    }
-                }
-                [st2 addObjectsFromArray:w.subviews]; }
-            // EXP222: 不再改写宿主文本(会被截断/KG 单位标签过窄); 改为在 KG 同一父容器里并排加我们的属性 label
-            UILabel *tmp=rmost;
-            UILabel *unit=nil;
-            for(UIView *w in [content.subviews copy]){ (void)w; }
-            { NSMutableArray *s3=[NSMutableArray arrayWithObject:content];
-              while(s3.count){ UIView *v=s3.lastObject; [s3 removeLastObject];
-                  if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=lb.text;
-                      if([[t uppercaseString] isEqualToString:@"KG"]) unit=lb; }
-                  [s3 addObjectsFromArray:v.subviews]; } }
-            UILabel *anchorLab=unit?:tmp;
-            if(anchorLab){
-                UIView *host=anchorLab.superview?:content;
-                UILabel *chip=(UILabel*)[host viewWithTag:12902];
-                UIFont *fnt=anchorLab.font?:[UIFont systemFontOfSize:12];
-                CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:fnt}].width;
-                CGRect ar=[anchorLab convertRect:anchorLab.bounds toView:host];
-                CGFloat w=tw+12, h=MAX(18,ar.size.height+4);
-                CGRect fr=CGRectMake(CGRectGetMaxX(ar)+4, ar.origin.y-2, w, h);
-                if(!chip){ chip=[[UILabel alloc] initWithFrame:fr]; chip.tag=12902; chip.textAlignment=NSTextAlignmentCenter;
-                    chip.font=fnt; chip.textColor=[UIColor secondaryLabelColor];
-                    chip.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.07];
-                    chip.layer.cornerRadius=h/2.0; chip.clipsToBounds=YES; [host addSubview:chip]; }
-                chip.text=attr; chip.frame=fr; chip.font=fnt; chip.hidden=YES; // EXP235 disabled
-                static int n222=0; if(n222++<10) SWLog([NSString stringWithFormat:@"v222 chip-in-container '%@' x=%.0f y=%.0f w=%.0f h=%.0f font=%.1f tag=076ALBUMCITY222",attr,fr.origin.x,fr.origin.y,w,h,fnt.pointSize]);
-            } else { static int na=0; if(na++<5) SWLog([NSString stringWithFormat:@"v222 no-anchor attr=%@ tag=076ALBUMCITY222",attr]); }
+        // EXP278: layout 只做轻量重定位(不 DFS, 不建视图)
+        NSString *attr278=objc_getAssociatedObject(cell,@"swAttr253");
+        UILabel *role278=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
+        UIView *anc278=objc_getAssociatedObject(cell,@"swAnchorView253");
+        if(role278){
+          if(attr278.length && anc278 && BHSwitchEnabled(BHKeyShowAttr)){
+            CGRect ar=[anc278 convertRect:anc278.bounds toView:content];
+            CGFloat tw=[attr278 sizeWithAttributes:@{NSFontAttributeName:role278.font}].width;
+            role278.frame=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-13)/2.0, tw+16, 13);
+            role278.hidden=NO; role278.userInteractionEnabled=NO;
+          } else { role278.hidden=YES; }
         }
         /* EXP238: attr 统一在 decorate 构建+缓存, layout 不再做 DFS */
     }@catch(NSException *e){}
