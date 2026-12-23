@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY274"
+#define SWTAG @"076ALBUMCITY275"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2086,8 +2086,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
               if(!attrLeft && anchorView){ CGRect ar=anchorView.frame; // 同一容器坐标系, 无需转换
-                CGFloat h=ar.size.height; if(h<10||h>40) h=MAX(14,MIN(24,ar.size.height));
-                fr=CGRectMake(CGRectGetMaxX(ar)+4, ar.origin.y, w, h); }
+                CGFloat h=13;
+                fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+1, tw+2, h); }
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr;
@@ -2098,10 +2098,10 @@ static void SWDecorateCellInner(UIView *cell,id user){
                   BOOL need=![done containsObject:k];
                   if(need){ [done addObject:k];
                     BOOL hit=NO;
-                    for(NSLayoutConstraint *c in cv.constraints){ if(c.firstItem==cv && c.firstAttribute==NSLayoutAttributeWidth){ c.constant += (fr.size.width+4); hit=YES; break; } }
-                    if(!hit){ for(NSLayoutConstraint *c in cv.superview.constraints){ if((c.firstItem==cv&&c.firstAttribute==NSLayoutAttributeWidth)){ c.constant += (fr.size.width+4); hit=YES; break; } } }
-                    if(!hit){ CGRect f=cv.frame; f.size.width += (fr.size.width+4); cv.frame=f; }
-                    static int cl=0; if(cl++<20) SWLog([NSString stringWithFormat:@"v274 widen cv=%@ hitConstraint=%d w=%.0f",NSStringFromClass([cv class]),(int)hit,fr.size.width]);
+                    for(NSLayoutConstraint *c in cv.constraints){ if(c.firstItem==cv && c.firstAttribute==NSLayoutAttributeWidth){ c.constant += (tw+16); hit=YES; break; } }
+                    if(!hit){ for(NSLayoutConstraint *c in cv.superview.constraints){ if((c.firstItem==cv&&c.firstAttribute==NSLayoutAttributeWidth)){ c.constant += (tw+16); hit=YES; break; } } }
+                    if(!hit){ CGRect f=cv.frame; f.size.width += (tw+16); cv.frame=f; }
+                    static int cl=0; if(cl++<30) SWLog([NSString stringWithFormat:@"v275 widen cv=%@ hit=%d tw=%.0f capW=%.0f labX=%.0f labW=%.0f",NSStringFromClass([cv class]),(int)hit,tw,cv.bounds.size.width,fr.origin.x,fr.size.width]);
                   } } }
               { CGFloat ww=fr.size.width, hh=fr.size.height, sl=5.0, r=hh/2.0;
                 UIBezierPath *bp=[UIBezierPath bezierPath];
@@ -2623,7 +2623,7 @@ static IMP gOrigChatSetupTitle=NULL;
 static void (*gOrigChatDidAppear)(id,SEL,BOOL)=NULL;
 static void (*gOrigChatWillAppear)(id,SEL,BOOL)=NULL;
 static void SWChatLineDraw(id vc){
-    { static int e0=0; if(e0++<10) SWLog([NSString stringWithFormat:@"v267 chat enter cls=%@",vc?NSStringFromClass([vc class]):@"nil"]); }
+    { static int e0=0; if(e0++<100) SWLog([NSString stringWithFormat:@"v275 chat enter cls=%@",vc?NSStringFromClass([vc class]):@"nil"]); }
     @try{
         if(!vc) return;
         long long uid=0;
@@ -2672,7 +2672,7 @@ static IMP gOrigChatInit=NULL;
 static void sw_chatInit(id self,SEL _cmd,id nick,id uid,id head,int vb,BOOL b1,BOOL b2,id model){
     if(gOrigChatInit) ((void(*)(id,SEL,id,id,id,int,BOOL,BOOL,id))gOrigChatInit)(self,_cmd,nick,uid,head,vb,b1,b2,model);
     @try{ long long u=[[uid description] longLongValue]; if(u>0){ objc_setAssociatedObject(self,(__bridge const void*)@"swChatUid274",@(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        static int i0=0; if(i0++<10) SWLog([NSString stringWithFormat:@"v274 chat init uid=%lld nick=%@",u,nick]); } }@catch(NSException *e){}
+        static int i0=0; if(i0++<50) SWLog([NSString stringWithFormat:@"v275 chat init uid=%lld nick=%@",u,nick]); } }@catch(NSException *e){}
 }
 static void sw_chatWillAppear(id self,SEL _cmd,BOOL anim){
     if(gOrigChatWillAppear) gOrigChatWillAppear(self,_cmd,anim);
