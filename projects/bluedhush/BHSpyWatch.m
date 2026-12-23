@@ -2582,18 +2582,39 @@ static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
 }
 static void sw_homeLayout(id self,SEL _cmd){
     if(gOrigHomeLayout) ((void(*)(id,SEL))gOrigHomeLayout)(self,_cmd);
-    { static int hl=0; if(hl++<10) SWLog([NSString stringWithFormat:@"v261 home layout hit cls=%@",NSStringFromClass([self class])]); }
-    SWHomeRoleDraw((UIView*)self); // 仅重定位, 不建视图(已存在才动)
+    SWHomeRoleDraw((UIView*)self);
     @try{
+      UIView *hdr=(UIView*)self;
       NSString *at=objc_getAssociatedObject(self,(__bridge const void*)@"swHomeAttr255");
       if(!at.length){ long long hu=SWUid((id)self); if(hu>0&&gRoleByUid259) at=gRoleByUid259[[NSString stringWithFormat:@"%lld",hu]]; }
-      UIView *hdr=(UIView*)self;
+      UIView *tagScroll=nil; NSMutableArray *st=[NSMutableArray arrayWithObject:hdr];
+      while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
+        NSString *cn=NSStringFromClass([v class]);
+        if([cn rangeOfString:@"PersonInfoTagScrollView"].location!=NSNotFound){ tagScroll=v; break; }
+        [st addObjectsFromArray:v.subviews]; }
       UILabel *chip=(UILabel*)objc_getAssociatedObject(self,(__bridge const void*)@"swHomeChip283");
       if(!chip){ chip=[UILabel new]; chip.userInteractionEnabled=NO; chip.textAlignment=NSTextAlignmentCenter; chip.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; chip.textColor=[UIColor colorWithWhite:0.33 alpha:1]; chip.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90]; chip.layer.cornerRadius=7; chip.layer.cornerCurve=kCACornerCurveContinuous; chip.clipsToBounds=YES; chip.layer.borderWidth=1.0; chip.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor; [hdr addSubview:chip]; objc_setAssociatedObject(self,(__bridge const void*)@"swHomeChip283",chip,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-      if(!at.length){ chip.hidden=YES; } else { chip.hidden=NO; chip.text=at; CGFloat tw=[at sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+10; CGFloat cx=15, cy=10; UILabel *nl=nil; CGFloat bsz=0; { NSMutableArray *stq=[NSMutableArray arrayWithObject:hdr]; while(stq.count){ UIView *vv=[stq lastObject]; [stq removeLastObject]; if([vv isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)vv; if(l.text.length && l.font.pointSize>bsz){ bsz=l.font.pointSize; nl=l; } } [stq addObjectsFromArray:vv.subviews]; } } if(nl){ CGRect nr=[nl convertRect:nl.bounds toView:hdr]; cx=CGRectGetMaxX(nr)+6; cy=nr.origin.y+(nr.size.height-16)/2.0; } if(cx+w>hdr.bounds.size.width-8) cx=MAX(8,hdr.bounds.size.width-w-8); chip.frame=CGRectMake(cx,cy,w,16); [hdr bringSubviewToFront:chip]; }
+      if(tagScroll){
+        NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+        NSMutableArray *parts=[NSMutableArray array]; NSString *age=nil,*het=nil,*wet=nil,*body=nil;
+        NSMutableArray *labs=[NSMutableArray array]; { NSMutableArray *q=[NSMutableArray arrayWithObject:tagScroll]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; if([v isKindOfClass:[UILabel class]]) [labs addObject:v]; [q addObjectsFromArray:v.subviews]; } }
+        for(UILabel *l in labs){ NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(!t.length) continue;
+          if([t containsString:@"cm"]){ het=t; } else if([t containsString:@"kg"]||[t containsString:@"KG"]){ wet=t; } else if([bodySet containsObject:t]){ body=t; } else if(!age && t.length<=3 && [[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ age=t; } }
+        if(age) [parts addObject:[NSString stringWithFormat:@"%@岁",age]];
+        if(het) [parts addObject:het]; if(wet) [parts addObject:wet]; if(body) [parts addObject:body]; if(at.length) [parts addObject:at];
+        tagScroll.hidden=YES;
+        CGRect trg=[tagScroll convertRect:tagScroll.bounds toView:hdr];
+        chip.hidden=NO; chip.text=[parts componentsJoinedByString:@" · "];
+        CGFloat tw=[chip.text sizeWithAttributes:@{NSFontAttributeName:chip.font}].width;
+        CGFloat w=MIN(tw+12, hdr.bounds.size.width-trg.origin.x-8); if(w<60) w=60;
+        chip.frame=CGRectMake(trg.origin.x, trg.origin.y-1, w, 18); [hdr bringSubviewToFront:chip];
+        static int hh=0; if(hh++<10) SWLog([NSString stringWithFormat:@"v289 home reforge '%@' x=%.0f y=%.0f",chip.text,trg.origin.x,trg.origin.y]);
+      } else {
+        if(!at.length){ chip.hidden=YES; } else { chip.hidden=NO; chip.text=at; CGFloat tw=[at sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+10; UILabel *nl=nil; CGFloat bsz=0; NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; if([v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v; if(l.text.length&&l.font.pointSize>bsz){bsz=l.font.pointSize;nl=l;} } [q addObjectsFromArray:v.subviews]; } CGFloat cx=15,cy=10; if(nl){ CGRect nr=[nl convertRect:nl.bounds toView:hdr]; cx=CGRectGetMaxX(nr)+6; cy=nr.origin.y+(nr.size.height-16)/2.0; } if(cx+w>hdr.bounds.size.width-8) cx=MAX(8,hdr.bounds.size.width-w-8); chip.frame=CGRectMake(cx,cy,w,16); [hdr bringSubviewToFront:chip]; }
+      }
     }@catch(id e){}
-
 }
+
 static void (*gOrigCellLayout)(id,SEL)=NULL;
 // ===== EXP266: 聊天页顶部「资料行」(1:1 原版 ProfileIntel：纯文本) =====
 static IMP gOrigChatSetupTitle=NULL;
@@ -2667,7 +2688,18 @@ static void sw_chatDidAppear(id self,SEL _cmd,BOOL anim){
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
     if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
-    @try{ id u=objc_getAssociatedObject(self,@"swUser285"); if(u && ((UIView*)self).window) SWDecorateCell((UIView*)self,u); }@catch(NSException *e){}
+    @try{
+      if(BHSwitchEnabled(BHKeyShowAttr) && ((UIView*)self).window){
+        UIView *content=[(UIView*)self respondsToSelector:@selector(contentView)]?[(UITableViewCell*)self contentView]:(UIView*)self;
+        NSMutableArray *q=[NSMutableArray arrayWithObject:content];
+        while(q.count){ UIView *v=[q lastObject]; [q removeLastObject];
+          if([v isKindOfClass:[UILabel class]] || [v isKindOfClass:[UIImageView class]]){ [q addObjectsFromArray:v.subviews]; continue; }
+          CGFloat hh=v.bounds.size.height; UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; @try{[bg getRed:&rr green:&gg blue:&bb alpha:&aa];}@catch(id e){}
+          if(aa>0.02&&aa<0.25&&rr<0.3&&gg<0.3&&bb<0.3&&hh>=10&&hh<=22&&v.bounds.size.width>=20){ v.hidden=YES; }
+          [q addObjectsFromArray:v.subviews]; }
+      }
+      id u=objc_getAssociatedObject(self,@"swUser285"); if(u && ((UIView*)self).window) SWDecorateCell((UIView*)self,u);
+    }@catch(NSException *e){}
     // EXP282: 创建只在 decorate 一处; 这里不再扫描/建视图(此前两处并存导致叠加/错位/时有时无)
 }
 static void sw_cellLayout(id self,SEL _cmd){
