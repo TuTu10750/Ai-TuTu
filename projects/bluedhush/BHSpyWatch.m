@@ -2089,7 +2089,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
               role.textAlignment=NSTextAlignmentLeft;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
-              if(!attrLeft && anchorView){ CGRect ar=anchorView.frame;
+              if(!attrLeft && anchorView){
+                CGRect ar=anchorView.frame;
+                for(UIView *sv in capHost.subviews){ if(sv==role) continue; if([sv isKindOfClass:[UILabel class]] && ((UILabel*)sv).text.length){ CGRect f=sv.frame; if(CGRectGetMaxX(f)>CGRectGetMaxX(ar)) ar=f; } }
                 fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16); }
               else { fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
@@ -2535,8 +2537,7 @@ static void SWHomeRoleDraw(UIView *hdr){
             while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
               if([v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v;
                 NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                CGRect r=[l convertRect:l.bounds toView:hdr];
-                if(t.length && r.origin.y < ((UIView*)hdr).bounds.size.height*0.5 && ![hints containsObject:t] && l.font.pointSize>bsz){ bsz=l.font.pointSize; best=l; } }
+                if(t.length && ![hints containsObject:t] && l.font.pointSize>bsz){ bsz=l.font.pointSize; best=l; } }
               [st addObjectsFromArray:v.subviews]; }
             if(best){ nick=best; static int nb2=0; if(nb2++<10) SWLog([NSString stringWithFormat:@"v271 home nick pick '%@' w=%.0f",best.text,bsz]); }
         }
