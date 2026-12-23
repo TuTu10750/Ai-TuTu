@@ -361,15 +361,20 @@ static void BHSkinCapsule(UIView *v){
     static int sk=0; if(sk++<8) GLOG(@"skinned capsule h=%.0f w=%.0f",h,v.bounds.size.width);
 }
 static void BHSkinInfo(UIView *root){
-    int found=0;
-    for(UIView *v in root.subviews){
-        CGFloat h=v.bounds.size.height;
-        UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
-        @try{ [bg getRed:&rr green:&gg blue:&bb alpha:&aa]; }@catch(id e){}
-        BOOL grayCapsule=(aa>0.02 && aa<0.25 && rr<0.3 && gg<0.3 && bb<0.3);
-        if(grayCapsule && h>=10 && h<=20){ BHSkinCapsule(v); found++; }
+    int found=0, visited=0;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    while(stack.count){
+        UIView *v=[stack lastObject]; [stack removeLastObject]; visited++;
+        if(v!=root){
+            CGFloat h=v.bounds.size.height;
+            UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
+            @try{ [bg getRed:&rr green:&gg blue:&bb alpha:&aa]; }@catch(id e){}
+            BOOL grayCapsule=(aa>0.02 && aa<0.25 && rr<0.3 && gg<0.3 && bb<0.3);
+            if(grayCapsule && h>=10 && h<=20 && v.bounds.size.width>=20){ BHSkinCapsule(v); found++; }
+        }
+        for(UIView *c in v.subviews){ if(c.tag>=88011&&c.tag<=88013) continue; [stack addObject:c]; }
     }
-    static int inf=0; if(found>0 && inf++<8) GLOG(@"info view found %d capsules",found);
+    static int inf=0; if(inf++<10) GLOG(@"info scan visited=%d skinned=%d",visited,found);
 }
 static void (*gOrigInfoLayout)(id,SEL)=NULL;
 static void BHSwizInfoLayout(id self,SEL _cmd){
