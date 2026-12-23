@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY279"
+#define SWTAG @"076ALBUMCITY280"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2052,6 +2052,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
       @try{
         NSString *attr=SWAttrOf(user);
         if(attr){
+          { static int d280=0; if(d280++<3){ NSMutableString *dmp=[NSMutableString string]; NSMutableArray *q=[NSMutableArray arrayWithObject:content]; int cnt=0;
+              while(q.count && cnt<80){ UIView *v=[q objectAtIndex:0]; [q removeObjectAtIndex:0]; cnt++;
+                CGRect r=[v convertRect:v.bounds toView:content];
+                NSString *cls=NSStringFromClass([v class]); NSString *tx=@"";
+                if([v isKindOfClass:[UILabel class]]) tx=[(UILabel*)v text]?:@"";
+                [dmp appendFormat:@"|%@(%.0f,%.0f,%.0f,%.0f)%@",cls,r.origin.x,r.origin.y,r.size.width,r.size.height,tx.length?[NSString stringWithFormat:@"[%@]",tx]:@""];
+                [q addObjectsFromArray:v.subviews]; }
+              SWLog([NSString stringWithFormat:@"v280 tree uid=%lld %@",uid,dmp]); } }
           UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
           NSString *sig=[NSString stringWithFormat:@"%lld|%.0f|%.0f|%@",uid,content.bounds.size.width,content.bounds.size.height,attr];
           BOOL already=[sig isEqual:objc_getAssociatedObject(cell,@"swAttrSig238")];
