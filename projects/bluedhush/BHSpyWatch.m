@@ -2586,41 +2586,27 @@ static void sw_homeLayout(id self,SEL _cmd){
       if(!at.length){ long long hu=SWUid((id)self); if(hu>0&&gRoleByUid259) at=gRoleByUid259[[NSString stringWithFormat:@"%lld",hu]]; }
       UILabel *chip=(UILabel*)objc_getAssociatedObject(self,(__bridge const void*)@"swHomeChip283");
       if(!chip){ chip=[UILabel new]; chip.userInteractionEnabled=NO; chip.textAlignment=NSTextAlignmentCenter; chip.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; chip.textColor=[UIColor colorWithWhite:0.33 alpha:1]; chip.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90]; chip.layer.cornerRadius=7; chip.layer.cornerCurve=kCACornerCurveContinuous; chip.clipsToBounds=YES; chip.layer.borderWidth=1.0; chip.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor; [hdr addSubview:chip]; objc_setAssociatedObject(self,(__bridge const void*)@"swHomeChip283",chip,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-      NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
-      NSMutableArray *labs=[NSMutableArray array]; { NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; if(v!=chip && [v isKindOfClass:[UILabel class]]) [labs addObject:v]; [q addObjectsFromArray:v.subviews]; } }
-      NSMutableArray *nums=[NSMutableArray array]; UILabel *bodyLab=nil;
-      for(UILabel *l in labs){ NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(!t.length) continue;
-        if([bodySet containsObject:t]){ bodyLab=l; continue; }
-        NSString *tt=[t stringByReplacingOccurrencesOfString:@"cm" withString:@""]; tt=[tt stringByReplacingOccurrencesOfString:@"CM" withString:@""]; tt=[tt stringByReplacingOccurrencesOfString:@"kg" withString:@""]; tt=[tt stringByReplacingOccurrencesOfString:@"KG" withString:@""]; tt=[tt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if(tt.length && [[tt stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ [nums addObject:@[l,t]]; }
-      }
-      CGFloat hy=-9999; for(UILabel *l in labs){ if([l.text rangeOfString:@"km" options:NSCaseInsensitiveSearch].location!=NSNotFound){ CGRect rr=[l convertRect:l.bounds toView:hdr]; hy=rr.origin.y+rr.size.height/2.0; break; } }
-      if(hy>-5000){ NSMutableArray *fn=[NSMutableArray array]; for(NSArray *a in nums){ UILabel *lb=(UILabel*)a[0]; CGRect rr=[lb convertRect:lb.bounds toView:hdr]; CGFloat cy=rr.origin.y+rr.size.height/2.0; CGFloat d=(cy-hy); if(d<0)d=-d; if(d<=14)[fn addObject:a]; } nums=fn; if(bodyLab){ CGRect br=[bodyLab convertRect:bodyLab.bounds toView:hdr]; CGFloat bc=br.origin.y+br.size.height/2.0; CGFloat db=(bc-hy); if(db<0)db=-db; if(db>14) bodyLab=nil; } }
-      if(nums.count>=2){
-        [nums sortUsingComparator:^NSComparisonResult(NSArray*a,NSArray*b){ CGFloat xa=[(UILabel*)a[0] convertRect:[(UILabel*)a[0] bounds] toView:hdr].origin.x; CGFloat xb=[(UILabel*)b[0] convertRect:[(UILabel*)b[0] bounds] toView:hdr].origin.x; return xa<xb?NSOrderedAscending:(xa>xb?NSOrderedDescending:NSOrderedSame); }];
-        UILabel *l0=(UILabel*)nums[0][0];
-        NSString *age=nums[0][1]; NSString *het=nums[1][1]; NSString *wet=(nums.count>2?nums[2][1]:nil);
-        NSMutableArray *parts=[NSMutableArray array];
-        if(age.length)[parts addObject:[NSString stringWithFormat:@"%@岁",age]];
-        if(het.length)[parts addObject:([het rangeOfString:@"cm"].location!=NSNotFound?het:[NSString stringWithFormat:@"%@cm",het])];
-        if(wet.length)[parts addObject:([wet rangeOfString:@"kg"].location!=NSNotFound?wet:[NSString stringWithFormat:@"%@kg",wet])];
-        if(bodyLab && bodyLab.text.length)[parts addObject:bodyLab.text];
-        if(at.length)[parts addObject:at];
-        UIView *rowSup=l0.superview;
-        for(NSArray *a in nums){ UILabel *lb=(UILabel*)a[0]; lb.hidden=YES; }
-        if(bodyLab) bodyLab.hidden=YES;
-        if(rowSup){ for(UIView *sv in rowSup.subviews){ if([sv isKindOfClass:[UIImageView class]] && sv.bounds.size.width<=16) sv.hidden=YES; } }
-        CGRect tr=[l0 convertRect:l0.bounds toView:hdr];
+      NSSet *hints=[NSSet setWithObjects:@"编辑",@"关注",@"粉丝",@"获赞",@"动态",@"相册",@"更多",@"设置",@"关注我",nil];
+      UIView *tagScroll=nil; { NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; NSString *cn=NSStringFromClass([v class]); if([cn rangeOfString:@"PersonInfoTagScrollView"].location!=NSNotFound){ tagScroll=v; break; } [q addObjectsFromArray:v.subviews]; } }
+      CGFloat baseY=-9999; if(tagScroll){ CGRect rr=[tagScroll convertRect:tagScroll.bounds toView:hdr]; baseY=rr.origin.y+rr.size.height/2.0; }
+      NSMutableArray *cand=[NSMutableArray array]; { NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; if(v!=chip && [v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v; NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(t.length && ![hints containsObject:t]){ if(baseY<-5000){ [cand addObject:l]; } else { CGRect rr=[l convertRect:l.bounds toView:hdr]; CGFloat cy=rr.origin.y+rr.size.height/2.0; CGFloat d=cy-baseY; if(d<0)d=-d; if(d<=24) [cand addObject:l]; } } } [q addObjectsFromArray:v.subviews]; } }
+      [cand sortUsingComparator:^NSComparisonResult(UILabel*a,UILabel*b){ CGFloat xa=[a convertRect:a.bounds toView:hdr].origin.x; CGFloat xb=[b convertRect:b.bounds toView:hdr].origin.x; return xa<xb?NSOrderedAscending:(xa>xb?NSOrderedDescending:NSOrderedSame); }];
+      NSMutableArray *parts=[NSMutableArray array]; NSMutableArray *hid=[NSMutableArray array]; NSString *last=nil;
+      for(UILabel *l in cand){ NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(!t.length||[t isEqualToString:last]) continue; last=t; [parts addObject:t]; [hid addObject:l]; }
+      if(at.length) [parts addObject:at];
+      if(parts.count==0){ chip.hidden=YES; }
+      else {
+        for(UILabel *l in hid) l.hidden=YES;
+        for(UILabel *l in hid){ UIView *sv=l.superview; if(sv){ for(UIView *x in sv.subviews){ if([x isKindOfClass:[UIImageView class]] && x.bounds.size.width<=16) x.hidden=YES; } } }
         chip.hidden=NO; chip.text=[parts componentsJoinedByString:@" · "];
-        CGFloat tw=[chip.text sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=MIN(tw+14, hdr.bounds.size.width-tr.origin.x-8); if(w<60) w=60;
-        chip.frame=CGRectMake(tr.origin.x, tr.origin.y-1, w, 18);
+        UILabel *f0=(UILabel*)hid[0]; CGRect fr=[f0 convertRect:f0.bounds toView:hdr];
+        CGFloat tw=[chip.text sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+14; CGFloat maxw=hdr.bounds.size.width-fr.origin.x-8; if(w>maxw) w=maxw; if(w<80) w=80;
+        chip.frame=CGRectMake(fr.origin.x, fr.origin.y-1, w, 18);
         for(CALayer *L in [chip.layer.sublayers copy]) if([L.name isEqualToString:@"glassBase284"]||[L.name isEqualToString:@"glassSheen284"]) [L removeFromSuperlayer];
         CAGradientLayer *base=[CAGradientLayer layer]; base.frame=chip.bounds; base.cornerRadius=7; base.name=@"glassBase284"; base.colors=@[(id)[UIColor colorWithWhite:1 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor]; base.startPoint=CGPointMake(0,0); base.endPoint=CGPointMake(0,1); [chip.layer insertSublayer:base atIndex:0];
         CAGradientLayer *sh=[CAGradientLayer layer]; sh.name=@"glassSheen284"; sh.frame=CGRectMake(-w*0.5,0,w*0.5,18); sh.colors=@[(id)[UIColor colorWithWhite:1 alpha:0].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.55].CGColor,(id)[UIColor colorWithWhite:1 alpha:0].CGColor]; sh.startPoint=CGPointMake(0,0); sh.endPoint=CGPointMake(1,0); sh.locations=@[@0.0,@0.5,@1.0]; [chip.layer addSublayer:sh]; CABasicAnimation *an=[CABasicAnimation animationWithKeyPath:@"position.x"]; an.fromValue=@(-w*0.25); an.toValue=@(w*1.25); an.duration=2.4; an.repeatCount=HUGE_VALF; an.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]; [sh addAnimation:an forKey:@"sweep"]; sh.position=CGPointMake(w*1.25,9);
         [hdr bringSubviewToFront:chip];
-        static int hh=0; if(hh++<10) SWLog([NSString stringWithFormat:@"v293 home reforge '%@'",chip.text]);
-      } else {
-        if(!at.length){ chip.hidden=YES; } else { chip.hidden=NO; chip.text=at; CGFloat tw=[at sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+10; UILabel *nl=nil; CGFloat bsz=0; for(UILabel *l in labs){ if(l.text.length && !l.hidden && l.font.pointSize>bsz){ bsz=l.font.pointSize; nl=l; } } CGFloat cx=15,cy=10; if(nl){ CGRect nr=[nl convertRect:nl.bounds toView:hdr]; cx=CGRectGetMaxX(nr)+6; cy=nr.origin.y+(nr.size.height-16)/2.0; } if(cx+w>hdr.bounds.size.width-8) cx=MAX(8,hdr.bounds.size.width-w-8); chip.frame=CGRectMake(cx,cy,w,16); [hdr bringSubviewToFront:chip]; }
+        static int hh=0; if(hh++<12) SWLog([NSString stringWithFormat:@"v294 home rowband '%@' x=%.0f y=%.0f",chip.text,fr.origin.x,fr.origin.y]);
       }
     }@catch(id e){}
 }
