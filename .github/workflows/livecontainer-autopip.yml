@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15
     defaults:
       run:
         working-directory: projects/livecontainer-autopip
@@ -22,10 +22,10 @@ jobs:
       - name: Show Xcode
         run: xcodebuild -version
 
-      - name: Select Xcode 27
+      - name: Select Xcode 26.3
         run: |
-          if [ -d /Applications/Xcode_27.app ]; then
-            sudo xcode-select -s /Applications/Xcode_27.app/Contents/Developer
+          if [ -d /Applications/Xcode_26.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           fi
           xcodebuild -version
 
