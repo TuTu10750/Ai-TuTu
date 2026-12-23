@@ -2604,10 +2604,11 @@ static void sw_homeLayout(id self,SEL _cmd){
         if(wet.length)[parts addObject:([wet rangeOfString:@"kg"].location!=NSNotFound?wet:[NSString stringWithFormat:@"%@kg",wet])];
         if(bodyLab && bodyLab.text.length)[parts addObject:bodyLab.text];
         if(at.length)[parts addObject:at];
-        UIView *cap=l0.superview;
-        if(cap && cap!=hdr && cap.bounds.size.height<=44 && ![cap isKindOfClass:[UILabel class]]){ cap.hidden=YES; }
-        else { for(NSArray *a in nums) ((UILabel*)a[0]).hidden=YES; if(bodyLab) bodyLab.hidden=YES; cap=nil; }
-        CGRect tr = cap?[cap convertRect:cap.bounds toView:hdr]:[l0 convertRect:l0.bounds toView:hdr];
+        UIView *rowSup=l0.superview;
+        for(NSArray *a in nums){ UILabel *lb=(UILabel*)a[0]; lb.hidden=YES; }
+        if(bodyLab) bodyLab.hidden=YES;
+        if(rowSup){ for(UIView *sv in rowSup.subviews){ if([sv isKindOfClass:[UIImageView class]] && sv.bounds.size.width<=16) sv.hidden=YES; } }
+        CGRect tr=[l0 convertRect:l0.bounds toView:hdr];
         chip.hidden=NO; chip.text=[parts componentsJoinedByString:@" · "];
         CGFloat tw=[chip.text sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=MIN(tw+14, hdr.bounds.size.width-tr.origin.x-8); if(w<60) w=60;
         chip.frame=CGRectMake(tr.origin.x, tr.origin.y-1, w, 18);
