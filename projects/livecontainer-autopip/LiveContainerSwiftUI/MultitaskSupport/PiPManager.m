@@ -81,7 +81,7 @@ static CGFloat LCPiPAspectTierValue(NSInteger tier) {
     }
 }
 // 窗口宽/高滑杆实时调比例（2026-12-20 21:06 爸爸：宽度合适但窗口高度不够）：
-// LCPiPWindowW/LCPiPWindowH 各 0.40-1.80，preferred 按宽/高比报、长边 1099。
+// LCPiPWindowW/LCPiPWindowH 各 0.40-2.50（杠杆同步捏大峰值需容纳 >1.80），preferred 按宽/高比报、长边 1099。
 // 与内容拉伸摇杆（LCPiPZoomX/Y）是两回事：这个改系统窗口形状，那个改内容缩放。
 // 档位 Picker 选中时同步宽高值；滑杆手动调后以滑杆为准（存值即事实源）。
 // 无存值时按当前档位比例初始化（宽=比例、高=1.00，宽版宽>1）。
@@ -89,7 +89,7 @@ static double LCPiPWindowAxisSetting(NSString *key, double fallback) {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
     double value = [defaults objectForKey:key] ? [defaults doubleForKey:key] : fallback;
     if (!(value >= 0.40)) value = 0.40;
-    return MIN(value, 1.80);
+    return MIN(value, 2.50);
 }
 static double LCPiPWindowWSetting(void) {
     return LCPiPWindowAxisSetting(@"LCPiPWindowW", LCPiPAspectTierValue(LCPiPAspectTier()));
@@ -277,6 +277,8 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) NSInteger lockAttempts;
 @property(nonatomic) CFTimeInterval lockLastAttemptAt;
 @property(nonatomic) CFTimeInterval lockStableSince;
+@property(nonatomic) double leverAnchorW;
+@property(nonatomic) double leverAnchorH;
 @end
 
 
@@ -582,6 +584,8 @@ static PiPManager* sharedInstance = nil;
     self.lockAttempts = 0;
     self.lockLastAttemptAt = 0;
     self.lockStableSince = 0;
+    self.leverAnchorW = 0;
+    self.leverAnchorH = 0;
 }
 
 // 锁定捏大实验轮询（captureAutoPiPFrames 15fps 调用）：
@@ -592,6 +596,34 @@ static PiPManager* sharedInstance = nil;
 // peak 必须超过 baseline 面积 12% 才 armed；回落到 peak 面积 92% 以下
 // 首帧判定松手弹回，立刻按 peak 比例重报 preferred（长边 1099）并保持。
 // 系统不跟时 1s 后微调 want 重报，最多 3 次，之后只记日志不死循环。
+
+// 杠杆实时同步（2026-12-23 爸爸想法）：捏大过程中不等松手，tick 实时把实际
+// 窗口宽高按 baseline 比例写回宽/高杠杆存值（设置页 @AppStorage 跟随），
+// 同时按峰值比例实时重报 preferred。松手后杠杆值保持，下次开窗按杠杆比例。
+// 诚实边界：preferred 只定比例，440x481 与 332x363 同比例 0.915，
+// 杠杆数值变大不等于系统给绝对尺寸，真机看 got 是否停在峰值。
+- (void)leverSyncPinchPeak:(CGSize)peak got:(CGSize)got {
+    if (self.lockBaselineSize.width < 2 || self.lockBaselineSize.height < 2) return;
+    double baseW = self.leverAnchorW > 0.01 ? self.leverAnchorW : LCPiPWindowWSetting();
+    double baseH = self.leverAnchorH > 0.01 ? self.leverAnchorH : LCPiPWindowHSetting();
+    // 以开窗杠杆为锚按峰值/baseline 等比放大，避免每 tick 复利叠加：
+    // 用 lockWantSize 记录已同步峰值面积，同一峰值不重复写。
+    double leverW = MIN(MAX(baseW * peak.width / self.lockBaselineSize.width, 0.40), 2.50);
+    double leverH = MIN(MAX(baseH * peak.height / self.lockBaselineSize.height, 0.40), 2.50);
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    [defaults setDouble:leverW forKey:@"LCPiPWindowW"];
+    [defaults setDouble:leverH forKey:@"LCPiPWindowH"];
+    CGFloat aspect = peak.width / peak.height;
+    CGSize want = aspect >= 1.0 ? CGSizeMake(1099, 1099 / aspect)
+                                : CGSizeMake(1099 * aspect, 1099);
+    self.lockWantSize = want;
+    self.pipVideoCallViewController.preferredContentSize = want;
+    self.autoPreferredSetCount++;
+    LCPiPLog(@"lever sync peak=%.0fx%.0f wh=%.2fx%.2f want=%.0fx%.0f got=%.0fx%.0f baseline=%.0fx%.0f",
+             peak.width, peak.height, leverW, leverH, want.width, want.height,
+             got.width, got.height, self.lockBaselineSize.width, self.lockBaselineSize.height);
+}
+
 - (void)pollLockPinchSize {
     if (!self.autoPipMode || !self.pipController.isPictureInPictureActive) return;
     if (!LCPiPLockPinchEnabled()) {
@@ -616,7 +648,9 @@ static PiPManager* sharedInstance = nil;
     if (self.lockBaselineSize.width < 2) {
         if (stable && now - self.lockStableSince > 0.5) {
             self.lockBaselineSize = got;
-            LCPiPLog(@"lock baseline got=%.0fx%.0f", got.width, got.height);
+            self.leverAnchorW = LCPiPWindowWSetting();
+            self.leverAnchorH = LCPiPWindowHSetting();
+            LCPiPLog(@"lock baseline got=%.0fx%.0f wh=%.2fx%.2f", got.width, got.height, self.leverAnchorW, self.leverAnchorH);
         }
         return;
     }
@@ -631,6 +665,7 @@ static PiPManager* sharedInstance = nil;
             LCPiPLog(@"lock armed peak=%.0fx%.0f baseline=%.0fx%.0f got=%.0fx%.0f",
                      got.width, got.height, self.lockBaselineSize.width, self.lockBaselineSize.height,
                      got.width, got.height);
+            [self leverSyncPinchPeak:got got:got];
         } else if (stable && now - self.lockStableSince > 0.5 &&
                    gotArea > baseArea * 1.05) {
             // baseline 只升不降：开窗小档后停到固定最大档才上调；
@@ -641,12 +676,14 @@ static PiPManager* sharedInstance = nil;
         return;
     }
 
-    if (gotArea > peakArea) {
+    if (gotArea > peakArea * 1.01) {
         self.lockPeakSize = got;
         peakArea = gotArea;
         self.lockFallbackPolls = 0;
+        [self leverSyncPinchPeak:got got:got];
         return;
     }
+    if (gotArea > peakArea) { self.lockPeakSize = got; peakArea = gotArea; }
     if (gotArea >= peakArea * 0.92) { self.lockFallbackPolls = 0; return; }
 
     // 回落首帧立刻动手重报，不等第二帧，赶在系统弹回固定档前判定。

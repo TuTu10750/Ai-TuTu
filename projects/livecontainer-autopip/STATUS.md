@@ -107,3 +107,5 @@ AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsS
 - memory warning：宿主清帧缓存，客体 malloc pressure relief。
 - 诊断：日志 keepalive 事件带 host/guest PID、footprint、续命事件、息屏/亮屏/前后台。
 - 诚实边界：概率改善不保证常驻，耗电增加；画面不能停靠客体继续执行，截图心跳只是证明活着。
+
+- 2026-12-23 杠杆实时同步：捏大过程 tick 实时写宽/高杠杆（范围扩 0.40-2.50）并按峰值比例重报 preferred，不等松手；日志 lever sync。真机日志 armed peak=440x481 多次无 attempt，松手检测未触发。preferred 只定比例，待真机验 got 是否停峰值。

@@ -129,29 +129,29 @@ struct LCMultitaskSettingView: View {
                     }
                     .onChange(of: pipAspectTier) { newTier in
                         // 选档位同步窗口宽/高滑杆；之后手动拖滑杆以滑杆为准。
-                        pipWindowW = min(max(pipTierAspect(newTier), 0.40), 1.80)
+                        pipWindowW = min(max(pipTierAspect(newTier), 0.40), 2.50)
                         pipWindowH = 1.0
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("画中画窗口宽（调窗口比例）")
                             Spacer()
-                            Text(String(format: "%.2f", min(max(pipWindowW, 0.40), 1.80)))
+                            Text(String(format: "%.2f", min(max(pipWindowW, 0.40), 2.50)))
                                 .foregroundColor(.secondary).font(.caption)
                         }
                         Slider(value: Binding(
-                            get: { min(max(pipWindowW, 0.40), 1.80) },
-                            set: { pipWindowW = min(max($0, 0.40), 1.80) }
+                            get: { min(max(pipWindowW, 0.40), 2.50) },
+                            set: { pipWindowW = min(max($0, 0.40), 2.50) }
                         ), in: 0.40...1.80, step: 0.01)
                         HStack {
                             Text("画中画窗口高（调窗口比例）")
                             Spacer()
-                            Text(String(format: "%.2f", min(max(pipWindowH, 0.40), 1.80)))
+                            Text(String(format: "%.2f", min(max(pipWindowH, 0.40), 2.50)))
                                 .foregroundColor(.secondary).font(.caption)
                         }
                         Slider(value: Binding(
-                            get: { min(max(pipWindowH, 0.40), 1.80) },
-                            set: { pipWindowH = min(max($0, 0.40), 1.80) }
+                            get: { min(max(pipWindowH, 0.40), 2.50) },
+                            set: { pipWindowH = min(max($0, 0.40), 2.50) }
                         ), in: 0.40...1.80, step: 0.01)
                         Text("当前窗口比例约 \(pipWindowRatioText)。宽/高滑杆改的是系统窗口形状，画中画开着时拖动实时改报比例，试窗口跟不跟变；高度不够就把高拉大或宽拉小。下面的横向/纵向拉伸改的是窗口里面的内容，别混。")
                             .font(.footnote).foregroundColor(.gray)
@@ -286,11 +286,11 @@ struct LCMultitaskSettingView: View {
             }
             // 窗口宽/高滑杆：无存值时按当前档位初始化，之后以滑杆存值为准。
             if defaults.object(forKey: "LCPiPWindowW") == nil {
-                pipWindowW = min(max(pipTierAspect(pipAspectTier), 0.40), 1.80)
+                pipWindowW = min(max(pipTierAspect(pipAspectTier), 0.40), 2.50)
             }
             if defaults.object(forKey: "LCPiPWindowH") == nil { pipWindowH = 1.0 }
-            pipWindowW = min(max(pipWindowW, 0.40), 1.80)
-            pipWindowH = min(max(pipWindowH, 0.40), 1.80)
+            pipWindowW = min(max(pipWindowW, 0.40), 2.50)
+            pipWindowH = min(max(pipWindowH, 0.40), 2.50)
         }
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
