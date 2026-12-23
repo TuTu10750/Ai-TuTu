@@ -457,11 +457,11 @@ static void LCInstallMirrorObserver(void) {
             malloc_zone_pressure_relief(NULL, 0);
             LCWriteKeepAliveDiag(@"memory-warning");
         }];
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationProtectedDataWillBecomeUnavailableNotification
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationProtectedDataWillBecomeUnavailable
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
             LCGuestLowPower = YES; LCWriteKeepAliveDiag(@"screen-off");
         }];
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationProtectedDataDidBecomeAvailableNotification
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationProtectedDataDidBecomeAvailable
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
             LCGuestLowPower = [LCSharedDefaultsCached() boolForKey:@"LCMirrorLowPower"];
             LCWriteKeepAliveDiag(@"screen-on");
