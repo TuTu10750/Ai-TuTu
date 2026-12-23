@@ -177,12 +177,11 @@ static UIView *BHGlassCard(CGFloat radius){
     }
     return self;
 }
-- (BOOL)on{ return _on; }
-- (void)setOn:(BOOL)on{ _on=on; [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.66 initialSpringVelocity:0.6 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+- (void)setSwOn:(BOOL)on{ _swOn=on; [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.66 initialSpringVelocity:0.6 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
     CGRect f=_knob.frame; f.origin.x = on ? (self.bounds.size.width-f.size.width-2) : 2; _knob.frame=f;
     self.backgroundColor = on ? [UIColor colorWithRed:0.29 green:0.49 blue:1.0 alpha:0.55] : [UIColor colorWithWhite:1 alpha:0.28];
 } completion:nil]; }
-- (void)onUp{ self.on=!self.on;
+- (void)onUp{ [self setSwOn:!_swOn];
     UIImpactFeedbackGenerator *g=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight]; [g impactOccurred]; }
 @end
 
