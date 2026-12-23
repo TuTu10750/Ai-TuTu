@@ -96,3 +96,9 @@ tier=4 为 5:6（want≈916x1099）、tier=5 为 1:1 方窗（want=1099x1099）�
 
 ## 2026-12-20 21:06 窗口宽/高滑杆实时调比例（待真机验收）
 验收：PiP 开着停在设置页拖窗口宽/高滑杆，看窗口形状跟不跟变、日志 orientation(tick) wh/ratio/want/got 变化；高度不够把高拉大。选档位宽高滑杆同步。内容拉伸横到 ×2.50、纵到 ×2.00。点画面回 App、后台不自动起。
+
+## 2026-12-23 锁定捏大尺寸实验（待真机验收）
+- 爸爸：双指捏着窗口几乎满屏，松手弹回固定最大档（got=332x363，wh1.40x1.53），捏着没法点返回，要锁住捏大尺寸。
+- 设置加「锁定捏大尺寸（实验）」开关 LCPiPLockPinch 默认开。tick 15fps 轮询实际窗口 got，固定档稳定记 baseline、捏大超 baseline 面积 12% 记 peak，松手回落到 peak 92% 以下连续 2 帧立刻按 peak 宽高比重报 preferredContentSize（长边 1099）并保持，tick 刷新不改回滑杆值；系统不跟 1s 后微调重报最多 3 次。日志 lock baseline/armed/attempt/giveup 带 peak/got/want。
+- 点返回只认单指（numberOfTouchesRequired=1），双指捏不误触发，捏完单指点仍返回。
+- 诚实标注实验：preferred 只定比例，系统天花板可能不跟，锁不住日志实锤。保留宽高滑杆、拉伸、档位、controlsStyle=@2、后台不自动起、手动开、回前台不结束。

@@ -23,6 +23,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPZoomAuto", store: LCUtils.appGroupUserDefault) var pipZoomAuto = true
     @AppStorage("LCPiPWindowW", store: LCUtils.appGroupUserDefault) var pipWindowW: Double = 0.86
     @AppStorage("LCPiPWindowH", store: LCUtils.appGroupUserDefault) var pipWindowH: Double = 1.0
+    @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
     private func pipTierAspect(_ tier: Int) -> Double {
@@ -153,6 +154,14 @@ struct LCMultitaskSettingView: View {
                         ), in: 0.40...1.80, step: 0.01)
                         Text("当前窗口比例约 \(pipWindowRatioText)。宽/高滑杆改的是系统窗口形状，画中画开着时拖动实时改报比例，试窗口跟不跟变；高度不够就把高拉大或宽拉小。下面的横向/纵向拉伸改的是窗口里面的内容，别混。")
                             .font(.footnote).foregroundColor(.gray)
+                    }
+                    Toggle(isOn: $pipLockPinch) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("锁定捏大尺寸（实验）")
+                            Text("默认开启。双指捏大画中画松手弹回固定最大档时，立刻按捏大峰值比例重报并保持，试能不能锁住比固定档更大的窗口。这是实验：窗口大小最终系统定，天花板不跟就锁不住，日志 lock peak/got/want 会实锤。单指点画面返回不受双指捏影响。")
+                                .font(.footnote)
+                                .foregroundColor(.gray)
+                        }
                     }
                     Toggle(isOn: $pipZoomAuto) {
                         VStack(alignment: .leading, spacing: 4) {

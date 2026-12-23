@@ -94,3 +94,9 @@ AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsS
 - 实时：PiP 开着 tick 每 0.5s 轮询存值，want 变了动态改报 preferredContentSize，日志 orientation 带 wh/ratio/want/got，试系统窗口跟不跟变。
 - 内容拉伸加大：横向 ×1.00–×2.50、纵向 ×1.00–×2.00。文案区分窗口比例滑杆 vs 内容拉伸滑杆。
 - 保留自动铺满、controlsStyle=@2 无图标点返回、跟随方向、后台不自动起、手动开、回前台不结束。
+
+## 2026-12-23 锁定捏大尺寸实验（待真机验收）
+- 爸爸：双指捏着窗口几乎满屏，松手弹回固定最大档（got=332x363，wh1.40x1.53），捏着没法点返回，要锁住捏大尺寸。
+- 设置加「锁定捏大尺寸（实验）」开关 LCPiPLockPinch 默认开。tick 15fps 轮询实际窗口 got，固定档稳定记 baseline、捏大超 baseline 面积 12% 记 peak，松手回落到 peak 92% 以下连续 2 帧立刻按 peak 宽高比重报 preferredContentSize（长边 1099）并保持，tick 刷新不改回滑杆值；系统不跟 1s 后微调重报最多 3 次。日志 lock baseline/armed/attempt/giveup 带 peak/got/want。
+- 点返回只认单指（numberOfTouchesRequired=1），双指捏不误触发，捏完单指点仍返回。
+- 诚实标注实验：preferred 只定比例，系统天花板可能不跟，锁不住日志实锤。保留宽高滑杆、拉伸、档位、controlsStyle=@2、后台不自动起、手动开、回前台不结束。

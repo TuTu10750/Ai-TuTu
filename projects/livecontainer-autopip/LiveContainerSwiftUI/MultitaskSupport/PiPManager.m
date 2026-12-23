@@ -100,6 +100,15 @@ static CGFloat LCPiPWindowAspect(void) {
     double h = LCPiPWindowHSetting();
     return (CGFloat)(LCPiPWindowWSetting() / (h > 0.01 ? h : 1.0));
 }
+// 锁定捏大尺寸实验（2026-12-23 爸爸：双指捏着几乎满屏，松手弹回固定最大档
+// got=332x363，捏着没法点返回）：tick 高频记实际窗口峰值，松手回落瞬间按峰值
+// 宽高比重报 preferredContentSize 并保持。诚实标注实验：preferred 只定比例、
+// 系统天花板可能不跟，锁不住就日志实锤，不假装锁定。开关默认开。
+static BOOL LCPiPLockPinchEnabled(void) {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if ([defaults objectForKey:@"LCPiPLockPinch"]) return [defaults boolForKey:@"LCPiPLockPinch"];
+    return YES;
+}
 // 摇杆宽高分开调整（内容缩放，只在 PiP 期间生效，容器内不受影响）：
 // 自动铺满开关 LCPiPZoomAuto（默认开）：开时横向自动拉到铺满窗口宽、纵向 x1
 // （非等比横向拉伸消两侧黑框，不裁切）；关时横向 LCPiPZoomX x1.00-x2.50、
@@ -244,6 +253,16 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) NSInteger autoPreferredSetCount;
 @property(nonatomic) NSInteger autoPreferredSkippedCount;
 @property(nonatomic) CFTimeInterval autoLastOrientationCheck;
+// 锁定捏大实验状态：baseline=松手后固定档，peak=捏大峰值，lockWant=锁定重报值。
+@property(nonatomic) CGSize lockBaselineSize;
+@property(nonatomic) CGSize lockPeakSize;
+@property(nonatomic) CGSize lockLastGotSize;
+@property(nonatomic) CGSize lockWantSize;
+@property(nonatomic) BOOL lockArmed;
+@property(nonatomic) NSInteger lockFallbackPolls;
+@property(nonatomic) NSInteger lockAttempts;
+@property(nonatomic) CFTimeInterval lockLastAttemptAt;
+@property(nonatomic) CFTimeInterval lockStableSince;
 @end
 
 
@@ -475,6 +494,10 @@ static PiPManager* sharedInstance = nil;
         fabs(aspect - self.autoReportedAspect) / self.autoReportedAspect > 0.08;
     self.autoContentRect = rect;
     CGSize want = LCPiPPreferredSize(rect.size, LCLargeWindowEnabled());
+    // 锁定捏大保持：锁定 want 生效期间 tick/方向刷新不许把它改回滑杆值。
+    if (LCPiPLockPinchEnabled() && self.lockWantSize.width >= 2 && self.lockWantSize.height >= 2) {
+        want = self.lockWantSize;
+    }
     // 实时调比例：tick 轮询宽/高滑杆存值，want 变了就动态改报，
     // 试系统窗口跟不跟变（设置页与 PiP 同时可见时拖滑杆）。
     CGSize currentPreferred = self.pipVideoCallViewController.preferredContentSize;
@@ -505,8 +528,115 @@ static PiPManager* sharedInstance = nil;
 
 - (void)handleAutoPiPTapToRestore:(UITapGestureRecognizer *)recognizer {
     if (!self.autoPipMode || !self.pipController.isPictureInPictureActive) return;
-    LCPiPLog(@"tap on PiP content: restore + stop (user action)");
+    // 只认单指短点：双指捏缩放不触发返回，捏完单指点仍可返回。
+    if (recognizer.numberOfTouches > 1) return;
+    LCPiPLog(@"tap on PiP content: restore + stop (user action, touches=%lu)",
+             (unsigned long)recognizer.numberOfTouches);
     [self.pipController stopPictureInPicture];
+}
+
+- (void)resetLockPinchState {
+    self.lockBaselineSize = CGSizeZero;
+    self.lockPeakSize = CGSizeZero;
+    self.lockLastGotSize = CGSizeZero;
+    self.lockWantSize = CGSizeZero;
+    self.lockArmed = NO;
+    self.lockFallbackPolls = 0;
+    self.lockAttempts = 0;
+    self.lockLastAttemptAt = 0;
+    self.lockStableSince = 0;
+}
+
+// 锁定捏大实验轮询（captureAutoPiPFrames 15fps 调用）：
+// got = PiP 内容 VC bounds（系统实际窗口）。固定档稳定 0.5s 记 baseline；
+// 捏大超过 baseline 面积 12% 记 peak 并 armed；回落到 peak 面积 92% 以下
+// 连续 2 帧判定松手弹回，立刻按 peak 比例重报 preferred（长边 1099）并保持。
+// 系统不跟时 1s 后微调 want 重报，最多 3 次，之后只记日志不死循环。
+- (void)pollLockPinchSize {
+    if (!self.autoPipMode || !self.pipController.isPictureInPictureActive) return;
+    if (!LCPiPLockPinchEnabled()) {
+        if (self.lockWantSize.width >= 2) {
+            LCPiPLog(@"lock off: clear lockWant=%.0fx%.0f", self.lockWantSize.width, self.lockWantSize.height);
+            [self resetLockPinchState];
+        }
+        return;
+    }
+    CGSize got = self.pipVideoCallViewController.view.bounds.size;
+    if (got.width < 50 || got.height < 50) return;
+    // arm/过渡期 got 是宿主整窗尺寸，不是系统 PiP 窗口，跳过防误记峰值。
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    if (got.width >= screen.width - 2 && got.height >= screen.height - 2) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    CGFloat gotArea = got.width * got.height;
+    BOOL stable = fabs(got.width - self.lockLastGotSize.width) < 1.0 &&
+                  fabs(got.height - self.lockLastGotSize.height) < 1.0;
+    if (!stable) self.lockStableSince = now;
+    self.lockLastGotSize = got;
+
+    if (self.lockBaselineSize.width < 2) {
+        if (stable && now - self.lockStableSince > 0.5) {
+            self.lockBaselineSize = got;
+            LCPiPLog(@"lock baseline got=%.0fx%.0f", got.width, got.height);
+        }
+        return;
+    }
+    CGFloat baseArea = self.lockBaselineSize.width * self.lockBaselineSize.height;
+    CGFloat peakArea = self.lockPeakSize.width * self.lockPeakSize.height;
+
+    if (!self.lockArmed) {
+        if (gotArea > baseArea * 1.12) {
+            self.lockArmed = YES;
+            self.lockPeakSize = got;
+            self.lockFallbackPolls = 0;
+            LCPiPLog(@"lock armed peak=%.0fx%.0f baseline=%.0fx%.0f got=%.0fx%.0f",
+                     got.width, got.height, self.lockBaselineSize.width, self.lockBaselineSize.height,
+                     got.width, got.height);
+        } else if (stable && now - self.lockStableSince > 0.5 &&
+                   fabs(gotArea - baseArea) / baseArea > 0.05) {
+            // 用户把窗口停在别的固定档：baseline 跟着更新，不拿旧档判捏大。
+            self.lockBaselineSize = got;
+            LCPiPLog(@"lock baseline update got=%.0fx%.0f", got.width, got.height);
+        }
+        return;
+    }
+
+    if (gotArea > peakArea) {
+        self.lockPeakSize = got;
+        peakArea = gotArea;
+        self.lockFallbackPolls = 0;
+        return;
+    }
+    if (gotArea >= peakArea * 0.92) { self.lockFallbackPolls = 0; return; }
+
+    // 回落中：连续 2 帧低于峰值 92% 才动手，防捏合抖动误触发。
+    self.lockFallbackPolls++;
+    if (self.lockFallbackPolls < 2) return;
+    if (self.lockAttempts >= 3) {
+        if (self.lockAttempts == 3) {
+            self.lockAttempts = 4;
+            LCPiPLog(@"lock giveup peak=%.0fx%.0f got=%.0fx%.0f want=%.0fx%.0f (system ceiling, not locked)",
+                     self.lockPeakSize.width, self.lockPeakSize.height, got.width, got.height,
+                     self.lockWantSize.width, self.lockWantSize.height);
+        }
+        return;
+    }
+    if (self.lockLastAttemptAt > 0 && now - self.lockLastAttemptAt < 1.0) return;
+    self.lockAttempts++;
+    self.lockLastAttemptAt = now;
+    // 按峰值宽高比重报，长边 1099；重试微调长边逼系统重新判定比例。
+    CGFloat peakAspect = self.lockPeakSize.width / self.lockPeakSize.height;
+    CGFloat longest = 1099.0 - (self.lockAttempts - 1) * 11.0;
+    CGSize want = peakAspect >= 1.0
+        ? CGSizeMake(longest, longest / peakAspect)
+        : CGSizeMake(longest * peakAspect, longest);
+    self.lockWantSize = want;
+    self.pipVideoCallViewController.preferredContentSize = want;
+    self.autoPreferredSetCount++;
+    [self applyAutoContainerScale];
+    LCPiPLog(@"lock attempt=%ld peak=%.0fx%.0f got=%.0fx%.0f want=%.0fx%.0f baseline=%.0fx%.0f",
+             (long)self.lockAttempts, self.lockPeakSize.width, self.lockPeakSize.height,
+             got.width, got.height, want.width, want.height,
+             self.lockBaselineSize.width, self.lockBaselineSize.height);
 }
 
 - (BOOL)armAutoPiP {
@@ -531,6 +661,7 @@ static PiPManager* sharedInstance = nil;
     // 跟随方向：arm 时先按客窗并集矩形定比例，容器仍是宿主尺寸承载 live view。
     self.autoContentRect = [self autoEffectiveContentRectFromHost];
     self.autoReportedAspect = 0;
+    [self resetLockPinchState];
     if (size.width < 2 || size.height < 2) {
         LCPiPLog(@"arm: host has zero size");
         return NO;
@@ -586,9 +717,11 @@ static PiPManager* sharedInstance = nil;
     }
     // 点画面返回：手势挂在 PiP 内容 view 与容器上，用户主动结束并恢复 UI。
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAutoPiPTapToRestore:)];
+    tap.numberOfTouchesRequired = 1;
     tap.cancelsTouchesInView = NO;
     [videoCallVC.view addGestureRecognizer:tap];
     UITapGestureRecognizer *tap2 = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAutoPiPTapToRestore:)];
+    tap2.numberOfTouchesRequired = 1;
     tap2.cancelsTouchesInView = NO;
     [container addGestureRecognizer:tap2];
     [self.pipController addObserver:self forKeyPath:@"isPictureInPicturePossible" options:NSKeyValueObservingOptionNew context:&kAutoPiPPossibleContext];
@@ -971,6 +1104,7 @@ static PiPManager* sharedInstance = nil;
     // tick 只做存活探针：不再重摆 live view、不再同步镜像槽位，
     // 缩放唯一事实源是 bounds KVO -> applyAutoContainerScale。
     if (!self.autoPipMode) return;
+    [self pollLockPinchSize];
     CFTimeInterval now = CACurrentMediaTime();
     // 跟随方向：PiP 开着时每 0.5s 看客窗比例，feed 竖 -> 视频横就动态改报。
     if (self.pipController.isPictureInPictureActive && now - self.autoLastOrientationCheck > 0.5) {
@@ -1198,6 +1332,7 @@ static PiPManager* sharedInstance = nil;
     self.autoReportedAspect = 0;
     self.autoPendingStart = NO;
     self.autoTransitionStarted = NO;
+    [self resetLockPinchState];
     if (self.pipController) {
         @try {
             [self.pipController removeObserver:self forKeyPath:@"isPictureInPicturePossible"];
