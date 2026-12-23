@@ -2050,59 +2050,56 @@ static void SWDecorateCellInner(UIView *cell,id user){
     SWHideEmojiPills(cell,content); // EXP133 image/text emoji pill
     if(BHSwitchEnabled(BHKeyShowAttr)){
       @try{
-        // 还原上次隐藏的宿主标签
-        NSArray *prev=objc_getAssociatedObject(cell,@"swHiddenRow283");
-        for(UIView *v in prev) v.hidden=NO;
-        objc_setAssociatedObject(cell,@"swHiddenRow283",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIView *oldCap=objc_getAssociatedObject(cell,@"swHideCap285"); if(oldCap) ((UIView*)oldCap).hidden=NO;
+        objc_setAssociatedObject(cell,@"swHideCap285",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSString *attr=SWAttrOf(user);
         NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
-        NSMutableArray *numLabs=[NSMutableArray array]; UILabel *bodyLab=nil; CGFloat minX=1e9; CGFloat rowY=36; UIView *capView=nil;
-        for(UIView *v in content.subviews){ if(![v isKindOfClass:[UILabel class]]) continue; UILabel *l=(UILabel*)v;
+        NSMutableArray *labs=[NSMutableArray array];
+        { NSMutableArray *st=[NSMutableArray arrayWithObject:content]; while(st.count){ UIView *v=[st lastObject]; [st removeLastObject]; if([v isKindOfClass:[UILabel class]]) [labs addObject:v]; [st addObjectsFromArray:v.subviews]; } }
+        NSMutableArray *numLabs=[NSMutableArray array]; UILabel *bodyLab=nil; CGFloat minX=1e9,rowY=36; UIView *cap=nil;
+        for(UILabel *l in labs){
           NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
           if(!t.length) continue;
           if([t containsString:@"动态"]||[t containsString:@"广告"]||[t isEqualToString:@"·"]) continue;
           CGRect r=[l convertRect:l.bounds toView:content];
-          if(r.origin.y<24||r.origin.y>52) continue;
-          BOOL numeric = (t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0);
-          if(numeric){ [numLabs addObject:l]; if(r.origin.x<minX){minX=r.origin.x; rowY=r.origin.y;} if(!capView)capView=l.superview; }
-          else if([bodySet containsObject:t]){ bodyLab=l; if(r.origin.x<minX){minX=r.origin.x; rowY=r.origin.y;} if(!capView)capView=l.superview; }
+          if(r.origin.y<22||r.origin.y>54) continue;
+          BOOL numeric=(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0);
+          if(numeric || [bodySet containsObject:t]){
+            if(numeric) [numLabs addObject:l]; else bodyLab=l;
+            if(r.origin.x<minX){ minX=r.origin.x; rowY=r.origin.y; }
+            if(!cap){ UIView *sv=l.superview; if(sv&&sv!=content&&sv.bounds.size.height<=44&&sv.bounds.size.width>=20) cap=sv; }
+          }
         }
         if(numLabs.count>=2){
           NSArray *ss=[numLabs sortedArrayUsingComparator:^NSComparisonResult(UILabel*a,UILabel*b){ CGFloat xa=[a convertRect:a.bounds toView:content].origin.x, xb=[b convertRect:b.bounds toView:content].origin.x; return xa<xb?NSOrderedAscending:NSOrderedDescending; }];
           NSMutableArray *parts=[NSMutableArray array];
-          NSString *age=((UILabel*)ss[0]).text; [parts addObject:[NSString stringWithFormat:@"%@岁",age]];
+          [parts addObject:[NSString stringWithFormat:@"%@岁",((UILabel*)ss[0]).text]];
           if(ss.count>=3){ [parts addObject:[NSString stringWithFormat:@"%@cm",((UILabel*)ss[1]).text]]; [parts addObject:[NSString stringWithFormat:@"%@kg",((UILabel*)ss[2]).text]]; }
-          if(bodyLab && bodyLab.text.length) [parts addObject:bodyLab.text];
-          NSMutableArray *hid=[NSMutableArray array];
-          for(UILabel *l in numLabs){ l.hidden=YES; [hid addObject:l]; }
-          if(bodyLab){ bodyLab.hidden=YES; [hid addObject:bodyLab]; }
-          objc_setAssociatedObject(cell,@"swHiddenRow283",hid,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          if(bodyLab&&bodyLab.text.length) [parts addObject:bodyLab.text];
           if(attr.length) [parts addObject:attr];
-          // 清掉宿主胶囊底色
-          if(capView && capView!=content){ UIColor *bg=capView.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; [bg getRed:&rr green:&gg blue:&bb alpha:&aa]; if(aa>0.02&&aa<0.25&&rr<0.3) capView.backgroundColor=[UIColor clearColor]; }
+          if(cap){ cap.hidden=YES; objc_setAssociatedObject(cell,@"swHideCap285",cap,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
           UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
           { UIView *dup=[content viewWithTag:13001]; if(dup && dup!=(UIView*)role) [dup removeFromSuperview]; }
           if(!role || role.superview!=content){ [role removeFromSuperview];
             role=[UILabel new]; role.tag=13001; role.userInteractionEnabled=NO; role.textAlignment=NSTextAlignmentCenter;
             role.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; role.textColor=[UIColor colorWithWhite:0.33 alpha:1];
-            role.backgroundColor=[UIColor colorWithWhite:0.97 alpha:0.98]; 
-            role.layer.cornerRadius=7; role.clipsToBounds=YES; role.layer.borderWidth=0.5; role.layer.borderColor=[UIColor colorWithWhite:0 alpha:0.10].CGColor;
+            role.backgroundColor=[UIColor colorWithWhite:0.97 alpha:0.98]; role.layer.cornerRadius=7; role.clipsToBounds=YES;
+            role.layer.borderWidth=0.5; role.layer.borderColor=[UIColor colorWithWhite:0 alpha:0.10].CGColor;
             [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
           }
           role.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
           NSString *joined=[parts componentsJoinedByString:@" · "];
           role.text=joined; role.hidden=NO;
           CGFloat tw=[joined sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-          CGFloat maxW=content.bounds.size.width-minX-10; CGFloat w=MIN(tw+12,maxW);
-          role.frame=CGRectMake(minX, rowY+(15-18)/2.0, w, 18);
-          [content bringSubviewToFront:role];
-          static int n284=0; if(n284++<20) SWLog([NSString stringWithFormat:@"v284 rowchip '%@' x=%.0f y=%.0f w=%.0f",joined,minX,rowY,w]);
-          { long long _u=SWUid(user); if(_u>0&&attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; }
-            if(_u>0){ NSMutableDictionary *d=[NSMutableDictionary dictionary];
+          CGFloat avail=content.bounds.size.width-minX-8; CGFloat w=MIN(tw+12, MAX(60,avail));
+          role.frame=CGRectMake(minX, rowY-1, w, 18); [content bringSubviewToFront:role];
+          static int n285=0; if(n285++<20) SWLog([NSString stringWithFormat:@"v285 chip '%@' x=%.0f y=%.0f cap=%@",joined,minX,rowY,cap?NSStringFromClass([cap class]):@"nil"]);
+          { long long _u=SWUid(user); if(_u>0){ if(attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; }
+              NSMutableDictionary *d=[NSMutableDictionary dictionary];
               if(ss.count>=3){ d[@"age"]=((UILabel*)ss[0]).text; d[@"height"]=((UILabel*)ss[1]).text; d[@"weight"]=((UILabel*)ss[2]).text; }
               if(!gInfoByUid266) gInfoByUid266=[NSMutableDictionary new]; gInfoByUid266[[NSString stringWithFormat:@"%lld",_u]]=d; } }
         } else { UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES; }
-      }@catch(NSException *e){ BHLog(@"[BHSpy] v284 exc %@", e.reason); }
+      }@catch(NSException *e){ BHLog(@"[BHSpy] v285 exc %@", e.reason); }
     }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
