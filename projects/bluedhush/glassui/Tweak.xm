@@ -348,10 +348,14 @@ static void BHSkinCapsule(UIView *v){
     CGFloat h=v.bounds.size.height; if(h<10||h>22) return;
     CGFloat r=v.layer.cornerRadius; if(r<=0) r=4;
     UIView *ov=[UIView new]; ov.frame=v.bounds; ov.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    ov.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.26]; ov.layer.cornerRadius=r; ov.layer.cornerCurve=kCACornerCurveContinuous;
-    ov.layer.borderWidth=1.0; ov.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
+    ov.backgroundColor=[UIColor colorWithRed:0.62 green:0.74 blue:0.95 alpha:0.55]; ov.layer.cornerRadius=r; ov.layer.cornerCurve=kCACornerCurveContinuous;
+    ov.layer.borderWidth=1.2; ov.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
     ov.userInteractionEnabled=NO; ov.tag=88011;
     [v insertSubview:ov atIndex:0];
+    UIView *gloss=[UIView new]; gloss.frame=CGRectMake(0,0,v.bounds.size.width,MAX(1.0,v.bounds.size.height*0.5));
+    gloss.autoresizingMask=UIViewAutoresizingFlexibleWidth; gloss.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.45];
+    gloss.userInteractionEnabled=NO; gloss.tag=88013; gloss.layer.cornerRadius=r;
+    [v insertSubview:gloss atIndex:1];
     UIVisualEffectView *blur=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight]];
     blur.frame=v.bounds; blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     blur.alpha=0.55; blur.layer.cornerRadius=r; blur.layer.cornerCurve=kCACornerCurveContinuous; blur.clipsToBounds=YES;
