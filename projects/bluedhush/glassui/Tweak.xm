@@ -342,7 +342,49 @@ static void BHInstallBall(int attempt){
     GLOG(@"ball added attempt=%d",attempt);
 }
 
+// ===== 身边页：信息标签玻璃化 =====
+static void BHSkinCapsule(UIView *v){
+    if(!v || [v viewWithTag:88011]) return;
+    CGFloat h=v.bounds.size.height; if(h<10||h>22) return;
+    CGFloat r=v.layer.cornerRadius; if(r<=0) r=4;
+    UIView *ov=[UIView new]; ov.frame=v.bounds; ov.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    ov.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.26]; ov.layer.cornerRadius=r; ov.layer.cornerCurve=kCACornerCurveContinuous;
+    ov.layer.borderWidth=1.0; ov.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
+    ov.userInteractionEnabled=NO; ov.tag=88011;
+    [v insertSubview:ov atIndex:0];
+    UIVisualEffectView *blur=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight]];
+    blur.frame=v.bounds; blur.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    blur.alpha=0.55; blur.layer.cornerRadius=r; blur.layer.cornerCurve=kCACornerCurveContinuous; blur.clipsToBounds=YES;
+    blur.userInteractionEnabled=NO; blur.tag=88012;
+    [v insertSubview:blur atIndex:0];
+    v.backgroundColor=[UIColor clearColor];
+}
+static void BHSkinInfo(UIView *root){
+    for(UIView *v in root.subviews){
+        CGFloat h=v.bounds.size.height;
+        UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
+        @try{ [bg getRed:&rr green:&gg blue:&bb alpha:&aa]; }@catch(id e){}
+        BOOL grayCapsule=(aa>0.02 && aa<0.25 && rr<0.3 && gg<0.3 && bb<0.3);
+        if(grayCapsule && h>=10 && h<=20){ BHSkinCapsule(v); }
+    }
+}
+static void (*gOrigInfoLayout)(id,SEL)=NULL;
+static void BHSwizInfoLayout(id self,SEL _cmd){
+    if(gOrigInfoLayout) gOrigInfoLayout(self,_cmd);
+    @try{ BHSkinInfo((UIView*)self); }@catch(id e){}
+}
+static void BHSwizzle(void){
+    Class c=objc_getClass("BDNearbyListPublicUserInfoView");
+    if(!c){ GLOG(@"no info class"); return; }
+    Method m=class_getInstanceMethod(c,@selector(layoutSubviews));
+    if(!m){ GLOG(@"no layoutSubviews"); return; }
+    gOrigInfoLayout=(void(*)(id,SEL))method_getImplementation(m);
+    method_setImplementation(m,(IMP)BHSwizInfoLayout);
+    GLOG(@"swizzled info layout");
+}
+
 __attribute__((constructor)) static void BHUIBoot(void){
-    GLOG(@"ctor v0.3.0");
+    GLOG(@"ctor v0.4.0");
+    BHSwizzle();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(0); });
 }
