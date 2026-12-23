@@ -405,51 +405,25 @@ static UIView *gPageGlass=nil;
 static BHPageTapHelper *gTapHelper=nil;
 static void BHInstallPageSurface(UIViewController*vc){
     if(!vc||!vc.view) return;
-    if([vc.view viewWithTag:77001]) return;
+    if([vc.view viewWithTag:77002]) return;
     CGRect b=vc.view.bounds;
-    // 深色底（让玻璃模糊采到深色，避免白上白）
-    UIView *base=[[UIView alloc] initWithFrame:b]; base.tag=77000;
-    base.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    base.backgroundColor=[UIColor colorWithRed:0.06 green:0.08 blue:0.14 alpha:1.0];
-    CAGradientLayer *gl=[CAGradientLayer layer]; gl.frame=base.bounds;
-    gl.colors=@[(__bridge id)[UIColor colorWithRed:0.11 green:0.15 blue:0.27 alpha:1].CGColor,
-                (__bridge id)[UIColor colorWithRed:0.04 green:0.06 blue:0.11 alpha:1].CGColor];
-    gl.startPoint=CGPointMake(0,0); gl.endPoint=CGPointMake(0.6,1);
-    [base.layer addSublayer:gl];
-    [vc.view insertSubview:base atIndex:0];
-    UIView *glass=BHGlassCard(0); glass.tag=77001; glass.frame=b;
-    glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; glass.userInteractionEnabled=NO;
-    [vc.view insertSubview:glass aboveSubview:base];
     BHWaterView *w=[[BHWaterView alloc] initWithFrame:b];
     w.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     w.layer.cornerRadius=0; w.clipsToBounds=YES; w.tag=77002; w.userInteractionEnabled=NO;
-    [vc.view insertSubview:w aboveSubview:glass];
+    [vc.view addSubview:w];
+    [vc.view bringSubviewToFront:w];
     gPageWater=w;
-    vc.view.backgroundColor=[UIColor colorWithWhite:0.05 alpha:1];
-    for(UIView *v in vc.view.subviews){
-        if([v isKindOfClass:[UITableView class]]){ UITableView*t=(UITableView*)v; t.backgroundColor=[UIColor clearColor]; t.separatorStyle=UITableViewCellSeparatorStyleNone; }
-    }
     if(!gTapHelper) gTapHelper=[BHPageTapHelper new];
     UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:gTapHelper action:@selector(onTap:)];
     tap.cancelsTouchesInView=NO;
     [vc.view addGestureRecognizer:tap];
-    GLOG(@"page surface installed");
+    GLOG(@"page water overlay installed");
 }
 static void (*gOrigNearbyAppear)(id,SEL,BOOL)=NULL;
 static void BHPageAppear(id self,SEL _cmd,BOOL anim){ if(gOrigNearbyAppear) gOrigNearbyAppear(self,_cmd,anim); @try{ BHInstallPageSurface((UIViewController*)self); }@catch(id e){} }
 static void (*gOrigCellLayout2)(id,SEL)=NULL;
 static void BHCellLayout2(id self,SEL _cmd){
     if(gOrigCellLayout2) gOrigCellLayout2(self,_cmd);
-    @try{
-        UIView *cell=(UIView*)self; cell.backgroundColor=[UIColor clearColor];
-        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        content.backgroundColor=[UIColor clearColor];
-        NSMutableArray *st=[NSMutableArray arrayWithObject:content];
-        while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
-            if([v isKindOfClass:[UILabel class]]) ((UILabel*)v).textColor=[UIColor whiteColor];
-            [st addObjectsFromArray:v.subviews];
-        }
-    }@catch(id e){}
 }
 static void BHPageSwizzle(void){
     Class c=objc_getClass("BDNearbyBViewController");
