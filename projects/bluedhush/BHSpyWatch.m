@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY271"
+#define SWTAG @"076ALBUMCITY272"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2067,8 +2067,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 if(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) [nums266 addObject:lb]; } }
               else if([v isKindOfClass:[UIImageView class]]&&v!=content){ CGRect r=[v convertRect:v.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width<40&&r.size.height<40&&r.size.width>6&&r.origin.x>=150) emojiPill=v; }
               [st addObjectsFromArray:v.subviews]; }
-            UIView *capView = bodyPill? bodyPill.superview : nil; // 宿主浅灰胶囊容器
-            UIView *anchorView=capView?:bodyPill?:kg?:emojiPill;
+            UIView *anchorView=bodyPill?:kg?:emojiPill; // EXP272: 贴体型标签拼接
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
               if(!role || role.superview!=content){ [role removeFromSuperview];
@@ -2087,7 +2086,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
               if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content];
                 CGFloat h=MAX(15,MIN(20,ar.size.height)); role.layer.cornerRadius=h/2.0;
-                fr=CGRectMake(CGRectGetMaxX(ar)-1, ar.origin.y+(ar.size.height-h)/2.0, w+6, h); } // 左侧留斜切
+                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0, w+6, h); } // 贴体型右缘+2
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr;
@@ -2113,7 +2112,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
               objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               static int n238=0; if(n238++<30) SWLog([NSString stringWithFormat:@"v238 roleLab '%@' x=%.0f y=%.0f w=%.0f anchor=%@",attr,fr.origin.x,fr.origin.y,w,anchorView?NSStringFromClass([anchorView class]):@"nil"]);
             }
-          } else if(role){ role.hidden=NO; }
+          } else if(role){ role.hidden=NO; role.userInteractionEnabled=NO; }
         } else {
           UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES;
           objc_setAssociatedObject(cell,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2521,15 +2520,16 @@ static void SWHomeRoleDraw(UIView *hdr){
         @try{ id v=[hdr valueForKey:@"nickLabel"]; if([v isKindOfClass:[UILabel class]]) nick=(UILabel*)v; }@catch(NSException *e){}
         if(!nick){ static int nn=0; if(nn++<6) SWLog([NSString stringWithFormat:@"v269 home no-nickLabel cls=%@",NSStringFromClass([hdr class])]); return; }
         if(!nick || nick.text.length==0){
-            UILabel *best=nil; CGFloat bw=0;
+            UILabel *best=nil; CGFloat bsz=0;
+            NSSet *hints=[NSSet setWithObjects:@"点开有惊喜",@"新动态",@"有照片",@"新资料",@"在线",@"距离",@"最近",@"刚刚",nil];
             NSMutableArray *st=[NSMutableArray arrayWithObject:hdr];
             while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
               if([v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v;
                 NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
                 CGRect r=[l convertRect:l.bounds toView:hdr];
-                if(t.length && r.origin.y < ((UIView*)hdr).bounds.size.height*0.5 && r.size.width>bw){ bw=r.size.width; best=l; } }
+                if(t.length && r.origin.y < ((UIView*)hdr).bounds.size.height*0.5 && ![hints containsObject:t] && l.font.pointSize>bsz){ bsz=l.font.pointSize; best=l; } }
               [st addObjectsFromArray:v.subviews]; }
-            if(best){ nick=best; static int nb2=0; if(nb2++<10) SWLog([NSString stringWithFormat:@"v271 home nick pick '%@' w=%.0f",best.text,bw]); }
+            if(best){ nick=best; static int nb2=0; if(nb2++<10) SWLog([NSString stringWithFormat:@"v271 home nick pick '%@' w=%.0f",best.text,bsz]); }
         }
         { static int nt=0; if(nt++<30) SWLog([NSString stringWithFormat:@"v269 home nick text='%@' cls=%@",nick.text?nick.text:@"(nil)",NSStringFromClass([nick class])]); }
         { CGRect nr0=[nick convertRect:nick.bounds toView:hdr];
@@ -2625,6 +2625,11 @@ static void SWChatLineDraw(id vc){
             SWLog([NSString stringWithFormat:@"v269 chat ivars%@",dmp]); } }
         NSString *attr=(uid>0&&gRoleByUid259)?gRoleByUid259[[NSString stringWithFormat:@"%lld",uid]]:nil;
         { static int st0=0; if(st0++<20) SWLog([NSString stringWithFormat:@"v271 chat state uid=%lld attr=%@ hasinfo=%d",uid,attr?attr:@"nil",(int)((uid>0&&gInfoByUid266)?1:0)]); }
+        if(uid<=0){ static int d2=0; if(d2++<8){ NSDictionary *iv=SWIvars(vc); NSMutableString *dmp=[NSMutableString string];
+            for(NSString *k in iv){ NSString *lk=[k lowercaseString];
+                if([lk containsString:@"uid"]||[lk containsString:@"user"]||[lk containsString:@"chat"]||[lk containsString:@"session"]||[lk containsString:@"model"]){
+                    id v=iv[k]; if([v isKindOfClass:[NSNumber class]]||[v isKindOfClass:[NSString class]]) [dmp appendFormat:@" %@=%@",k,v]; else [dmp appendFormat:@" %@=%s",k,object_getClassName(v)]; } }
+            SWLog([NSString stringWithFormat:@"v272 chat ivars%@",dmp]); } }
         NSDictionary *info=(uid>0&&gInfoByUid266)?gInfoByUid266[[NSString stringWithFormat:@"%lld",uid]]:nil;
         if(!attr.length && !info){ static int s0=0; if(s0++<5) SWLog(@"v266 chatline skip uid=0/nodata"); return; }
         UILabel *titleLab=nil;
