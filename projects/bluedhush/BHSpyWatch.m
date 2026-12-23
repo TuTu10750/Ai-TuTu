@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY263"
+#define SWTAG @"076ALBUMCITY265"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2071,18 +2071,17 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 role=[[UILabel alloc] init];
                 [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
               UILabel *bpL=(UILabel*)bodyPill;
-              role.font = bpL? bpL.font : [UIFont systemFontOfSize:11];
-              if(!role.font) role.font=[UIFont systemFontOfSize:11];
+              role.font = [UIFont systemFontOfSize:11];
               role.textColor = bpL? bpL.textColor : [UIColor secondaryLabelColor];
               if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
               UIColor *pbg = bodyPill? bodyPill.superview.backgroundColor : nil;
-              if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[[UIColor labelColor] colorWithAlphaComponent:.07];
-              role.backgroundColor=pbg; role.layer.cornerRadius=4; role.clipsToBounds=YES;
+              if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[[UIColor labelColor] colorWithAlphaComponent:.06];
+              role.backgroundColor=pbg; role.layer.cornerRadius=9; role.clipsToBounds=YES;
               role.textAlignment=NSTextAlignmentCenter; role.layer.mask=nil;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-              CGFloat w=MAX(24,tw+12); CGRect fr;
+              CGFloat w=MAX(25,tw+13); CGRect fr; // 圆点气泡: 文字+13
               if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content];
-                CGFloat h=MAX(14,MIN(26,ar.size.height)); role.layer.cornerRadius=h/2.0;
+                CGFloat h=18; role.layer.cornerRadius=9;
                 fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP250 右移6pt 不压体型
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               role.hidden=NO; role.text=attr; role.frame=fr; // EXP257: 直接显示(256 的隐藏导致不出)
@@ -2534,7 +2533,8 @@ static void SWHomeRoleDraw(UIView *hdr){
         }
         role.font = nick.font ?: [UIFont systemFontOfSize:11];
         role.textColor = [UIColor secondaryLabelColor];
-        role.backgroundColor=[UIColor clearColor]; // EXP263: 纯文本
+        role.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.06];
+        role.layer.cornerRadius=9;
         role.layer.cornerRadius=0;
         CGRect nr=[nick convertRect:nick.bounds toView:host];
         static int nb=0; if(nb++<6) SWLog([NSString stringWithFormat:@"v260 home nickRect x=%.0f y=%.0f w=%.0f h=%.0f hdrH=%.0f",nr.origin.x,nr.origin.y,nr.size.width,nr.size.height,((UIView*)hdr).bounds.size.height]);
