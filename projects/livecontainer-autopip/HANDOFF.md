@@ -72,3 +72,6 @@ AB1排除。本轮controlsStyle=@1+纯色占位层，保留preferred只设一次
 - 设置加「锁定捏大尺寸（实验）」开关 LCPiPLockPinch 默认开。tick 15fps 轮询实际窗口 got，baseline 只取开窗稳定最大档、只升不随缩小下调（2026-12-23 真机 332x363 被 250x273/190x208 覆盖误 armed 已修），peak 须超 baseline 面积 12% 才 armed，松手回落到 peak 92% 以下首帧立刻按 peak 宽高比重报 preferredContentSize（长边 1099）并保持，tick 刷新不改回滑杆值；系统不跟 1s 后微调重报最多 3 次。日志 lock baseline/armed/attempt/giveup 带 peak/got/want。
 - 点返回只认单指（numberOfTouchesRequired=1），双指捏不误触发，捏完单指点仍返回。
 - 诚实标注实验：preferred 只定比例，系统天花板可能不跟，锁不住日志实锤。保留宽高滑杆、拉伸、档位、controlsStyle=@2、后台不自动起、手动开、回前台不结束。
+
+## 后台保活（2026-12-23）
+基线 d07d1655。LCKeepAlive 默认开（多任务设置「后台保活（实验）」），LCMirrorSession 区分 PiP 会话与保命链，LCMirrorLowPower 息屏降载。真机验：无 PiP 切后台挂机/Blued 收信息、挂 PiP 息屏 10/30 分钟 PID 不变、日志 keepalive renew/screen-off/foreground。未真机确认不报修好。

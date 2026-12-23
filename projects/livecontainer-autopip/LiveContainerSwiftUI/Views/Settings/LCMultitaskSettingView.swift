@@ -24,6 +24,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPWindowW", store: LCUtils.appGroupUserDefault) var pipWindowW: Double = 0.86
     @AppStorage("LCPiPWindowH", store: LCUtils.appGroupUserDefault) var pipWindowH: Double = 1.0
     @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
+    @AppStorage("LCKeepAlive", store: LCUtils.appGroupUserDefault) var keepAlive = true
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
     private func pipTierAspect(_ tier: Int) -> Double {
@@ -161,6 +162,13 @@ struct LCMultitaskSettingView: View {
                             Text("默认开启。双指捏大画中画松手弹回固定最大档时，立刻按捏大峰值比例重报并保持，试能不能锁住比固定档更大的窗口。这是实验：窗口大小最终系统定，天花板不跟就锁不住，日志 lock peak/got/want 会实锤。单指点画面返回不受双指捏影响。")
                                 .font(.footnote)
                                 .foregroundColor(.gray)
+                        }
+                    }
+                    Toggle(isOn: $keepAlive) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("后台保活（实验）")
+                            Text("默认开启。不挂画中画也低频续命，挂机画面继续跑、Blued 后台能收信息；息屏自动降载省内存。不压低手机音量、不会自动起画中画。代价是更耗电，且系统内存紧时仍可能被杀，这是概率改善不是保证常驻。")
+                                .font(.footnote).foregroundColor(.gray)
                         }
                     }
                     Toggle(isOn: $pipZoomAuto) {

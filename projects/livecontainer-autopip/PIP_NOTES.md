@@ -102,3 +102,6 @@ tier=4 为 5:6（want≈916x1099）、tier=5 为 1:1 方窗（want=1099x1099）�
 - 设置加「锁定捏大尺寸（实验）」开关 LCPiPLockPinch 默认开。tick 15fps 轮询实际窗口 got，baseline 只取开窗稳定最大档、只升不随缩小下调（2026-12-23 真机 332x363 被 250x273/190x208 覆盖误 armed 已修），peak 须超 baseline 面积 12% 才 armed，松手回落到 peak 92% 以下首帧立刻按 peak 宽高比重报 preferredContentSize（长边 1099）并保持，tick 刷新不改回滑杆值；系统不跟 1s 后微调重报最多 3 次。日志 lock baseline/armed/attempt/giveup 带 peak/got/want。
 - 点返回只认单指（numberOfTouchesRequired=1），双指捏不误触发，捏完单指点仍返回。
 - 诚实标注实验：preferred 只定比例，系统天花板可能不跟，锁不住日志实锤。保留宽高滑杆、拉伸、档位、controlsStyle=@2、后台不自动起、手动开、回前台不结束。
+
+## 后台保活降载（2026-12-23）
+近期回归排查：15fps lock tick、18fps 镜像 JPEG、宽高滑杆 0.5s 轮询叠加内存/CPU。已降：宿主 tick 10fps、探针 5s、客体镜像 12fps（息屏/无 PiP 1fps 小图）、息屏跳过锁定/方向/解码。无 PiP 保命默认开，概率改善不保证。

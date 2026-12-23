@@ -10,6 +10,8 @@
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
 #include <stdio.h>
+#import <mach/mach.h>
+#import <malloc/malloc.h>
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
@@ -27,6 +29,43 @@ static BOOL LCGuestMirrorBusy = NO;
 static UIBackgroundTaskIdentifier LCGuestMirrorTask = 0;
 static BOOL LCGuestMirrorActive = NO;
 static NSUInteger LCGuestMirrorTick = 0;
+// 后台保活（2026-12-23 爸爸：画面不能停、Blued 后台要收信息、之前没杀这么频繁）：
+// 续命链不再只靠 PiP 镜像。LCKeepAlive 默认开时，无 PiP 也低频续期 backgroundTask；
+// 息屏/无 PiP 时镜像降到 1fps 小图心跳（客体本身继续跑，截图只是证明活着），
+// 亮屏 PiP 12fps（原 18fps 截图+JPEG 是内存/CPU 大头，降载减 jetsam 概率）。
+// 诚实边界：概率改善，不保证常驻；iOS 无公开 API 保证扩展后台不被杀。
+static BOOL LCGuestLowPower = NO;
+static CFTimeInterval LCGuestLastRenew = 0;
+static NSUserDefaults *LCSharedDefaultsCached(void) {
+    static NSUserDefaults *defaults;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID]; });
+    return defaults;
+}
+static BOOL LCKeepAliveEnabled(void) {
+    NSUserDefaults *defaults = LCSharedDefaultsCached();
+    if ([defaults objectForKey:@"LCKeepAlive"]) return [defaults boolForKey:@"LCKeepAlive"];
+    return YES;
+}
+static double LCGuestFootprintMB(void) {
+    task_vm_info_data_t info; mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
+    return info.phys_footprint / 1048576.0;
+}
+static void LCWriteKeepAliveDiag(NSString *event) {
+    static CFTimeInterval lastWrite = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL urgent = ![event isEqualToString:@"renew"];
+    if (!urgent && now - lastWrite < 60.0) return;
+    lastWrite = now;
+    NSUserDefaults *defaults = LCSharedDefaultsCached();
+    [defaults setObject:@(getpid()) forKey:@"LCKeepAliveGuestPID"];
+    [defaults setDouble:LCGuestFootprintMB() forKey:@"LCKeepAliveGuestFootprintMB"];
+    [defaults setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"LCKeepAliveDiagAt"];
+    [defaults setObject:event ?: @"" forKey:@"LCKeepAliveDiagEvent"];
+    [defaults setBool:LCGuestLowPower forKey:@"LCKeepAliveLowPower"];
+    [defaults synchronize];
+}
 
 // LiveProcess is an app extension target, where +sharedApplication is marked
 // unavailable. The guest app really does run its own UIApplication here, so look
@@ -92,11 +131,15 @@ static void LCRenewGuestBackgroundTask(void) {
         [app endBackgroundTask:LCGuestMirrorTask];
         LCGuestMirrorTask = 0;
     }
+    LCGuestLastRenew = CACurrentMediaTime();
     LCGuestMirrorTask = [app beginBackgroundTaskWithName:@"LCMirror" expirationHandler:^{
+        // 过期才续是竞速：正常路径下面每 10s 提前续，这里只兜底并留诊断痕迹。
+        LCWriteKeepAliveDiag(@"expire");
         dispatch_async(dispatch_get_main_queue(), ^{
             if (LCGuestMirrorTimer) LCRenewGuestBackgroundTask();
         });
     }];
+    LCWriteKeepAliveDiag(@"renew");
 }
 
 static void LCSendGuestFrame(xpc_connection_t connection, NSData *jpeg, CGSize size) {
@@ -119,14 +162,21 @@ static void LCStartGuestMirror(xpc_connection_t connection) {
     uint64_t interval = NSEC_PER_SEC / 18;
     dispatch_source_set_timer(LCGuestMirrorTimer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     dispatch_source_set_event_handler(LCGuestMirrorTimer, ^{
-        // Idle mirroring only keeps a rough preview; full rate when PiP is up.
         LCGuestMirrorTick++;
-        if (!LCGuestMirrorActive && (LCGuestMirrorTick % 4) != 0) return;
+        // 提前续期：backgroundTask 剩余额度见底前就换新，不等 expiration 竞速。
+        if (CACurrentMediaTime() - LCGuestLastRenew > 10.0) {
+            dispatch_async(dispatch_get_main_queue(), ^{ LCRenewGuestBackgroundTask(); });
+        }
+        // 降载：亮屏 PiP 12fps；息屏/无 PiP 只 1fps 心跳帧，客体照常跑不冻结画面逻辑。
+        BOOL low = LCGuestLowPower || !LCGuestMirrorActive;
+        if (low) { if ((LCGuestMirrorTick % 18) != 0) return; }
+        else if ((LCGuestMirrorTick % 3) == 0) return;
         if (LCGuestMirrorBusy) return;
         LCGuestMirrorBusy = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
             CGSize size = CGSizeZero;
-            UIImage *image = LCCaptureGuestImage(448.0, &size);
+            BOOL low = LCGuestLowPower || !LCGuestMirrorActive;
+            UIImage *image = LCCaptureGuestImage(low ? 256.0 : 448.0, &size);
             if (!image) {
                 LCGuestMirrorBusy = NO;
                 if ((LCGuestMirrorTick % 60) == 0) {
@@ -138,7 +188,7 @@ static void LCStartGuestMirror(xpc_connection_t connection) {
                 return;
             }
             dispatch_async(queue, ^{
-                NSData *jpeg = UIImageJPEGRepresentation(image, 0.65);
+                NSData *jpeg = UIImageJPEGRepresentation(image, low ? 0.5 : 0.65);
                 LCSendGuestFrame(connection, jpeg, size);
                 LCGuestMirrorBusy = NO;
             });
@@ -343,9 +393,11 @@ static xpc_connection_t hostConnection;
 
 static void LCMirrorDarwinCallback(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef userInfo) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
-        BOOL enabled = [defaults boolForKey:@"LCMirrorOn"];
+        NSUserDefaults *defaults = LCSharedDefaultsCached();
+        BOOL enabled = [defaults boolForKey:@"LCMirrorSession"] || LCKeepAliveEnabled();
         LCGuestMirrorActive = [defaults boolForKey:@"LCMirrorActive"];
+        UIApplication *app = LCGuestApplication();
+        LCGuestLowPower = [defaults boolForKey:@"LCMirrorLowPower"] || (app && !app.protectedDataAvailable);
         NSNumber *probe = [defaults objectForKey:@"LCMirrorProbe"];
         NSNumber *lastProbe = [defaults objectForKey:@"LCMirrorProbeLast"];
         if (probe && ![probe isEqual:lastProbe]) {
@@ -373,13 +425,16 @@ static void LCStartFlagPolling(void) {
     if (flagTimer) return;
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.flags", DISPATCH_QUEUE_SERIAL);
     flagTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    dispatch_source_set_timer(flagTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    dispatch_source_set_timer(flagTimer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
     dispatch_source_set_event_handler(flagTimer, ^{
-        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
-        BOOL on = [defaults boolForKey:@"LCMirrorOn"];
+        NSUserDefaults *defaults = LCSharedDefaultsCached();
+        BOOL on = [defaults boolForKey:@"LCMirrorSession"] || LCKeepAliveEnabled();
         BOOL active = [defaults boolForKey:@"LCMirrorActive"];
+        BOOL low = [defaults boolForKey:@"LCMirrorLowPower"];
         dispatch_async(dispatch_get_main_queue(), ^{
             LCGuestMirrorActive = active;
+            UIApplication *app = LCGuestApplication();
+            LCGuestLowPower = low || (app && !app.protectedDataAvailable);
             if (on && hostConnection) {
                 if (!LCGuestMirrorTimer) LCStartGuestMirror(hostConnection);
             } else if (!on) {
@@ -393,9 +448,25 @@ static void LCStartFlagPolling(void) {
 static void LCInstallMirrorObserver(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, LCMirrorDarwinCallback,
                                     CFSTR("com.kdt.livecontainer.mirror"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
+    NSUserDefaults *defaults = LCSharedDefaultsCached();
     LCGuestMirrorActive = [defaults boolForKey:@"LCMirrorActive"];
-    if ([defaults boolForKey:@"LCMirrorOn"] && hostConnection) {
+    LCGuestLowPower = [defaults boolForKey:@"LCMirrorLowPower"];
+    // 内存警告主动还内存，别等 jetsam 挑中；息屏/亮屏事件留诊断痕迹。
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+            malloc_zone_pressure_relief(NULL, 0);
+            LCWriteKeepAliveDiag(@"memory-warning");
+        }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationProtectedDataWillBecomeUnavailableNotification
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+            LCGuestLowPower = YES; LCWriteKeepAliveDiag(@"screen-off");
+        }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationProtectedDataDidBecomeAvailableNotification
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+            LCGuestLowPower = [LCSharedDefaultsCached() boolForKey:@"LCMirrorLowPower"];
+            LCWriteKeepAliveDiag(@"screen-on");
+        }];
+    if (([defaults boolForKey:@"LCMirrorSession"] || LCKeepAliveEnabled()) && hostConnection) {
         LCStartGuestMirror(hostConnection);
     }
 }

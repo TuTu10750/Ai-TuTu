@@ -100,3 +100,10 @@ AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsS
 - 设置加「锁定捏大尺寸（实验）」开关 LCPiPLockPinch 默认开。tick 15fps 轮询实际窗口 got，baseline 只取开窗稳定最大档、只升不随缩小下调（2026-12-23 真机 332x363 被 250x273/190x208 覆盖误 armed 已修），peak 须超 baseline 面积 12% 才 armed，松手回落到 peak 92% 以下首帧立刻按 peak 宽高比重报 preferredContentSize（长边 1099）并保持，tick 刷新不改回滑杆值；系统不跟 1s 后微调重报最多 3 次。日志 lock baseline/armed/attempt/giveup 带 peak/got/want。
 - 点返回只认单指（numberOfTouchesRequired=1），双指捏不误触发，捏完单指点仍返回。
 - 诚实标注实验：preferred 只定比例，系统天花板可能不跟，锁不住日志实锤。保留宽高滑杆、拉伸、档位、controlsStyle=@2、后台不自动起、手动开、回前台不结束。
+
+## 后台保活降载（2026-12-23）
+- 无 PiP 保命开关 LCKeepAlive 默认开：关 PiP 不断客体续命链，低频续期 backgroundTask（提前 10s 续，不等过期竞速）；切后台不自动起 PiP 不变。
+- 降载：客体镜像亮屏 PiP 18→12fps，息屏/无 PiP 1fps 256px 心跳帧；宿主 tick 15→10fps，探针 2→5s，息屏跳过锁定/方向轮询且不解码帧。
+- memory warning：宿主清帧缓存，客体 malloc pressure relief。
+- 诊断：日志 keepalive 事件带 host/guest PID、footprint、续命事件、息屏/亮屏/前后台。
+- 诚实边界：概率改善不保证常驻，耗电增加；画面不能停靠客体继续执行，截图心跳只是证明活着。

@@ -12,6 +12,7 @@
 #include "../../LiveContainer/utils.h"
 #include "../../LiveContainer/LCSharedUtils.h"
 #include "../../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
+#import <mach/mach.h>
 
 #pragma mark - Diagnostics
 // Written to Documents/LC-AutoPiP.log so the file can be pulled out through Files.app
@@ -104,6 +105,19 @@ static CGFloat LCPiPWindowAspect(void) {
 // got=332x363，捏着没法点返回）：tick 高频记实际窗口峰值，松手回落瞬间按峰值
 // 宽高比重报 preferredContentSize 并保持。诚实标注实验：preferred 只定比例、
 // 系统天花板可能不跟，锁不住就日志实锤，不假装锁定。开关默认开。
+// 后台保活（2026-12-23）：无 PiP 保命开关默认开。关 PiP 时不切断客体续命链，
+// 只把镜像降到低频心跳；息屏同理降载。切后台绝不自动起 PiP 的底线不变，
+// 这只是后台续期链。概率改善不保证常驻。
+static BOOL LCKeepAliveEnabledHost(void) {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if ([defaults objectForKey:@"LCKeepAlive"]) return [defaults boolForKey:@"LCKeepAlive"];
+    return YES;
+}
+static double LCHostFootprintMB(void) {
+    task_vm_info_data_t info; mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
+    return info.phys_footprint / 1048576.0;
+}
 static BOOL LCPiPLockPinchEnabled(void) {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
     if ([defaults objectForKey:@"LCPiPLockPinch"]) return [defaults boolForKey:@"LCPiPLockPinch"];
@@ -333,6 +347,10 @@ static PiPManager* sharedInstance = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrameError:) name:@"LCLivePlugInFrameError" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMemoryWarning) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataUnavailable) name:UIApplicationProtectedDataWillBecomeUnavailableNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailableNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
     return self;
 }
 
@@ -417,12 +435,31 @@ static PiPManager* sharedInstance = nil;
 // themselves; the host only has to receive them.
 - (void)broadcastMirrorState:(BOOL)enabled {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
-    [defaults setBool:enabled forKey:@"LCMirrorOn"];
+    BOOL keepAlive = !enabled && LCKeepAliveEnabledHost();
+    // 保命开时关 PiP 不断链：LCMirrorOn 保持、Active 关，客体自动降 1fps 心跳续期。
+    [defaults setBool:(enabled || keepAlive) forKey:@"LCMirrorOn"];
+    [defaults setBool:enabled forKey:@"LCMirrorSession"];
     if (!enabled) [defaults setBool:NO forKey:@"LCMirrorActive"];
+    [defaults setBool:![UIApplication sharedApplication].protectedDataAvailable forKey:@"LCMirrorLowPower"];
     [defaults synchronize];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
-    LCPiPLog(@"mirror broadcast=%d", enabled);
+    LCPiPLog(@"mirror broadcast=%d keepAlive=%d", enabled, keepAlive);
+}
+
+- (void)logKeepAliveDiag:(NSString *)event {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    NSMutableString *pids = [NSMutableString string];
+    for (LCPiPWindowItem *item in self.autoItems) {
+        [pids appendFormat:@"%d,", item.decorated.appSceneVC.pid];
+    }
+    LCPiPLog(@"keepalive %@ hostPid=%d hostMB=%.0f guestPids=%@ guestDiagPid=%ld guestMB=%.0f guestEvent=%@ lowPower=%d mirrorOn=%d active=%d",
+             event, getpid(), LCHostFootprintMB(), pids.length ? pids : @"-",
+             (long)[defaults integerForKey:@"LCKeepAliveGuestPID"],
+             [defaults doubleForKey:@"LCKeepAliveGuestFootprintMB"],
+             [defaults stringForKey:@"LCKeepAliveDiagEvent"] ?: @"-",
+             [defaults boolForKey:@"LCMirrorLowPower"],
+             [defaults boolForKey:@"LCMirrorOn"], [defaults boolForKey:@"LCMirrorActive"]);
 }
 
 - (void)broadcastMirrorActive:(BOOL)active {
@@ -975,7 +1012,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoFrameTimer) return;
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.autopip.frames", DISPATCH_QUEUE_SERIAL);
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    uint64_t interval = NSEC_PER_SEC / 15;
+    uint64_t interval = NSEC_PER_SEC / 10;
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     __weak typeof(self) weakSelf = self;
     dispatch_source_set_event_handler(timer, ^{
@@ -987,7 +1024,7 @@ static PiPManager* sharedInstance = nil;
     });
     dispatch_resume(timer);
     self.autoFrameTimer = timer;
-    LCPiPLog(@"layout ticker started (15 fps)");
+    LCPiPLog(@"layout ticker started (10 fps)");
 }
 
 - (void)stopAutoFramePipeline {
@@ -1002,6 +1039,7 @@ static PiPManager* sharedInstance = nil;
 
 - (void)handleLiveFrame:(NSNotification *)notification {
     if (!self.autoPipMode) return;
+    if (![UIApplication sharedApplication].protectedDataAvailable) return; // 息屏不解码，省内存 churn
     NSNumber *framePid = notification.userInfo[@"pid"];
     NSData *jpeg = notification.userInfo[@"jpeg"];
     if (![framePid isKindOfClass:NSNumber.class] || ![jpeg isKindOfClass:NSData.class]) return;
@@ -1108,14 +1146,22 @@ static PiPManager* sharedInstance = nil;
     // tick 只做存活探针：不再重摆 live view、不再同步镜像槽位，
     // 缩放唯一事实源是 bounds KVO -> applyAutoContainerScale。
     if (!self.autoPipMode) return;
-    [self pollLockPinchSize];
     CFTimeInterval now = CACurrentMediaTime();
+    if (![UIApplication sharedApplication].protectedDataAvailable) {
+        // 息屏降载：不跑锁定轮询/方向检查，只 30s 探针 + 60s 诊断，少抢内存。
+        if (now - self.autoLastProbe > 30.0) {
+            self.autoLastProbe = now;
+            [self logKeepAliveDiag:@"screen-off-tick"];
+        }
+        return;
+    }
+    [self pollLockPinchSize];
     // 跟随方向：PiP 开着时每 0.5s 看客窗比例，feed 竖 -> 视频横就动态改报。
     if (self.pipController.isPictureInPictureActive && now - self.autoLastOrientationCheck > 0.5) {
         self.autoLastOrientationCheck = now;
         [self refreshAutoPiPOrientationIfNeeded:@"tick" force:NO];
     }
-    if (now - self.autoLastProbe > 2.0) {
+    if (now - self.autoLastProbe > 5.0) {
         self.autoLastProbe = now;
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
         [defaults setObject:@(now) forKey:@"LCMirrorProbe"];
@@ -1274,7 +1320,35 @@ static PiPManager* sharedInstance = nil;
 
 // 进后台硬保险：PiP 没手动开着（也没在手动开启过渡中）就销毁常驻 controller，
 // 系统切后台自动起无从下手。手动开着的 PiP 切后台继续，不受影响。
+- (void)handleMemoryWarning {
+    NSUInteger cached = self.autoFrameCache.count;
+    [self.autoFrameCache removeAllObjects];
+    [self.autoMirrorStamps removeAllObjects];
+    LCPiPLog(@"memory warning: cleared frame cache=%lu", (unsigned long)cached);
+    [self logKeepAliveDiag:@"memory-warning"];
+}
+- (void)handleProtectedDataUnavailable {
+    // 息屏：镜像/续期降载，客体继续跑；宿主 tick 在 capture 里同步降频。
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    [defaults setBool:YES forKey:@"LCMirrorLowPower"];
+    [defaults synchronize];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
+    [self logKeepAliveDiag:@"screen-off"];
+}
+- (void)handleProtectedDataAvailable {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    [defaults setBool:NO forKey:@"LCMirrorLowPower"];
+    [defaults synchronize];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
+    [self logKeepAliveDiag:@"screen-on"];
+}
+- (void)handleWillEnterForeground {
+    [self logKeepAliveDiag:@"foreground"];
+}
 - (void)handleDidEnterBackground {
+    [self logKeepAliveDiag:@"background"];
     if (!self.pipController || self.pipController.isPictureInPictureActive || self.autoTransitionStarted) return;
     LCPiPLog(@"didEnterBackground: PiP not active, destroying idle controller (auto=%d)", self.autoPipMode);
     self.autoPendingStart = NO;
@@ -1362,6 +1436,7 @@ static PiPManager* sharedInstance = nil;
         }
     }
     [self.autoMirrorStamps removeAllObjects];
+    [self.autoFrameCache removeAllObjects];
 }
 
 - (void)stopPiP {
