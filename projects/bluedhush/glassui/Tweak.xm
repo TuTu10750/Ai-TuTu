@@ -407,9 +407,19 @@ static void BHInstallPageSurface(UIViewController*vc){
     if(!vc||!vc.view) return;
     if([vc.view viewWithTag:77001]) return;
     CGRect b=vc.view.bounds;
+    // 深色底（让玻璃模糊采到深色，避免白上白）
+    UIView *base=[[UIView alloc] initWithFrame:b]; base.tag=77000;
+    base.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    base.backgroundColor=[UIColor colorWithRed:0.06 green:0.08 blue:0.14 alpha:1.0];
+    CAGradientLayer *gl=[CAGradientLayer layer]; gl.frame=base.bounds;
+    gl.colors=@[(__bridge id)[UIColor colorWithRed:0.11 green:0.15 blue:0.27 alpha:1].CGColor,
+                (__bridge id)[UIColor colorWithRed:0.04 green:0.06 blue:0.11 alpha:1].CGColor];
+    gl.startPoint=CGPointMake(0,0); gl.endPoint=CGPointMake(0.6,1);
+    [base.layer addSublayer:gl];
+    [vc.view insertSubview:base atIndex:0];
     UIView *glass=BHGlassCard(0); glass.tag=77001; glass.frame=b;
     glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight; glass.userInteractionEnabled=NO;
-    [vc.view insertSubview:glass atIndex:0];
+    [vc.view insertSubview:glass aboveSubview:base];
     BHWaterView *w=[[BHWaterView alloc] initWithFrame:b];
     w.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     w.layer.cornerRadius=0; w.clipsToBounds=YES; w.tag=77002; w.userInteractionEnabled=NO;
