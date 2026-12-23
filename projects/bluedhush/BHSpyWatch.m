@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY273"
+#define SWTAG @"076ALBUMCITY274"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2070,7 +2070,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
             UIView *anchorView=bodyPill?:kg?:emojiPill; // EXP273: 与锚点同一容器
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
-              UIView *capHost = anchorView? anchorView.superview : content;
+              UIView *capHost = nil; UIView *vwalk=anchorView;
+              while(vwalk && vwalk!=cell && vwalk!=content){ if(vwalk.backgroundColor && CGColorGetAlpha(vwalk.backgroundColor.CGColor)>0.02){ capHost=vwalk; break; } vwalk=vwalk.superview; }
+              if(!capHost) capHost = anchorView? anchorView.superview : content;
               capHost.clipsToBounds = NO;
               if(!role || role.superview!=capHost){ [role removeFromSuperview];
                 role=[[UILabel alloc] init]; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
@@ -2090,14 +2092,17 @@ static void SWDecorateCellInner(UIView *cell,id user){
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr;
               { // 扩宽宿主容器, 让属性真的"长在"原生胶囊里
-                UIView *cv=anchorView? anchorView.superview : nil;
-                if(cv){ static int one=0; if(one<60){ one++;
-                  for(NSLayoutConstraint *c in cv.constraints){
-                    if((c.firstItem==cv && c.firstAttribute==NSLayoutAttributeWidth) ||
-                       (c.firstItem==anchorView && c.firstAttribute==NSLayoutAttributeWidth)){
-                      c.constant += (fr.size.width+4);
-                      static int cl=0; if(cl++<20) SWLog([NSString stringWithFormat:@"v273 widen sup=%@ const=%.0f",NSStringFromClass([cv class]),c.constant]);
-                      break; } } } } }
+                UIView *cv=capHost;
+                if(cv){ static NSMutableSet *done=nil; if(!done) done=[NSMutableSet new];
+                  NSString *k=[NSString stringWithFormat:@"%p|%lld",cv,(long long)objc_getAssociatedObject(cell,@"swAttrSig238")];
+                  BOOL need=![done containsObject:k];
+                  if(need){ [done addObject:k];
+                    BOOL hit=NO;
+                    for(NSLayoutConstraint *c in cv.constraints){ if(c.firstItem==cv && c.firstAttribute==NSLayoutAttributeWidth){ c.constant += (fr.size.width+4); hit=YES; break; } }
+                    if(!hit){ for(NSLayoutConstraint *c in cv.superview.constraints){ if((c.firstItem==cv&&c.firstAttribute==NSLayoutAttributeWidth)){ c.constant += (fr.size.width+4); hit=YES; break; } } }
+                    if(!hit){ CGRect f=cv.frame; f.size.width += (fr.size.width+4); cv.frame=f; }
+                    static int cl=0; if(cl++<20) SWLog([NSString stringWithFormat:@"v274 widen cv=%@ hitConstraint=%d w=%.0f",NSStringFromClass([cv class]),(int)hit,fr.size.width]);
+                  } } }
               { CGFloat ww=fr.size.width, hh=fr.size.height, sl=5.0, r=hh/2.0;
                 UIBezierPath *bp=[UIBezierPath bezierPath];
                 [bp moveToPoint:CGPointMake(sl,0)];
@@ -2622,7 +2627,8 @@ static void SWChatLineDraw(id vc){
     @try{
         if(!vc) return;
         long long uid=0;
-        @try{ uid=SWUid(vc); }@catch(NSException *e){}
+        @try{ id cu=objc_getAssociatedObject(vc,(__bridge const void*)@"swChatUid274"); if(cu) uid=[cu longLongValue]; }@catch(NSException *e){}
+        if(uid<=0){ @try{ uid=SWUid(vc); }@catch(NSException *e){} }
         if(uid<=0){ for(NSString *k in (@[@"chatUserUid",@"toUid",@"userId",@"uid",@"targetUid",@"requestToIgnoreUid",@"toUserId",@"peerUid",@"chatUid"])){ @try{ id v=[vc valueForKey:k]; if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]){ long long t=[[v description] longLongValue]; if(t>0){ uid=t; break; } } }@catch(NSException *e){} } }
         { static int u0=0; if(u0++<30) SWLog([NSString stringWithFormat:@"v267 chat uid=%lld",uid]); }
         if(uid<=0){ static int d0=0; if(d0++<20){ NSDictionary *iv=SWIvars(vc); NSMutableString *dmp=[NSMutableString string];
@@ -2661,6 +2667,12 @@ static void SWChatLineDraw(id vc){
         lab.frame=CGRectMake(tr.origin.x, CGRectGetMaxY(tr)+2, w, 14);
         static int s1=0; if(s1++<8) SWLog([NSString stringWithFormat:@"v266 chatline '%@' x=%.0f y=%.0f",txt,lab.frame.origin.x,lab.frame.origin.y]);
     }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"v267 chat exc %@",e.reason]); }
+}
+static IMP gOrigChatInit=NULL;
+static void sw_chatInit(id self,SEL _cmd,id nick,id uid,id head,int vb,BOOL b1,BOOL b2,id model){
+    if(gOrigChatInit) ((void(*)(id,SEL,id,id,id,int,BOOL,BOOL,id))gOrigChatInit)(self,_cmd,nick,uid,head,vb,b1,b2,model);
+    @try{ long long u=[[uid description] longLongValue]; if(u>0){ objc_setAssociatedObject(self,(__bridge const void*)@"swChatUid274",@(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        static int i0=0; if(i0++<10) SWLog([NSString stringWithFormat:@"v274 chat init uid=%lld nick=%@",u,nick]); } }@catch(NSException *e){}
 }
 static void sw_chatWillAppear(id self,SEL _cmd,BOOL anim){
     if(gOrigChatWillAppear) gOrigChatWillAppear(self,_cmd,anim);
@@ -2804,6 +2816,7 @@ void BHSpyWatchInstall(void){
     SWHook(objc_getClass("PrivateChatViewController"),@"setupTitleView",(IMP)sw_chatSetupTitle,(IMP*)&gOrigChatSetupTitle,@"chat.setupTitleView");
     SWHook(objc_getClass("PrivateChatViewController"),@"viewDidAppear:",(IMP)sw_chatDidAppear,(IMP*)&gOrigChatDidAppear,@"chat.viewDidAppear");
     SWHook(objc_getClass("PrivateChatViewController"),@"viewWillAppear:",(IMP)sw_chatWillAppear,(IMP*)&gOrigChatWillAppear,@"chat.viewWillAppear");
+    SWHook(objc_getClass("PrivateChatViewController"),@"initWithChatUserNickName:chatUserUid:chatUserHeadImageUrl:vbadge:isFromMessageView:isPeep:searchMsgModel:",(IMP)sw_chatInit,(IMP*)&gOrigChatInit,@"chat.initWithUid");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
