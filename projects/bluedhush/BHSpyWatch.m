@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY265"
+#define SWTAG @"076ALBUMCITY266"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -89,6 +89,7 @@ static NSString *SWStr(id o,NSArray *keys){
     return nil;
 }
 static NSMutableDictionary *gRoleByUid259=nil;
+static NSMutableDictionary *gInfoByUid266=nil; // uid -> {age,height,weight}
 static long long SWUid(id o){ NSString *s=SWStr(o,@[@"uid",@"target_uid",@"user_id"]); return s?[s longLongValue]:0; }
 static NSDictionary *SWIvars(id o){
     NSMutableDictionary *d=[NSMutableDictionary dictionary];
@@ -2056,12 +2057,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
           BOOL already=[sig isEqual:objc_getAssociatedObject(cell,@"swAttrSig238")];
           if(!already){
             UILabel *kg=nil; UIView *emojiPill=nil; UIView *bodyPill=nil;
+            NSMutableArray *nums266=[NSMutableArray array];
             NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
             NSMutableArray *st=[NSMutableArray arrayWithObject:content];
             while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
-              if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=lb.text;
+              if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=[lb.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
                 if(t.length&&[[t uppercaseString] isEqualToString:@"KG"]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width>4) kg=lb; }
-                if(t.length&&[bodySet containsObject:t]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) bodyPill=lb; } }
+                if(t.length&&[bodySet containsObject:t]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) bodyPill=lb; }
+                if(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) [nums266 addObject:lb]; } }
               else if([v isKindOfClass:[UIImageView class]]&&v!=content){ CGRect r=[v convertRect:v.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width<40&&r.size.height<40&&r.size.width>6&&r.origin.x>=150) emojiPill=v; }
               [st addObjectsFromArray:v.subviews]; }
             UIView *anchorView=bodyPill?:kg?:emojiPill;
@@ -2087,6 +2090,12 @@ static void SWDecorateCellInner(UIView *cell,id user){
               role.hidden=NO; role.text=attr; role.frame=fr; // EXP257: 直接显示(256 的隐藏导致不出)
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              { long long _u2=SWUid(user); if(_u2>0&&nums266.count>=2){ if(!gInfoByUid266) gInfoByUid266=[NSMutableDictionary new];
+                  NSArray *ss=[nums266 sortedArrayUsingComparator:^NSComparisonResult(UILabel *a,UILabel *b){ CGFloat xa=[a convertRect:a.bounds toView:content].origin.x, xb=[b convertRect:b.bounds toView:content].origin.x; return xa<xb?NSOrderedAscending:NSOrderedDescending; }];
+                  NSMutableDictionary *d=[NSMutableDictionary dictionary];
+                  if(ss.count>=3){ d[@"age"]=((UILabel*)ss[0]).text; d[@"height"]=((UILabel*)ss[1]).text; d[@"weight"]=((UILabel*)ss[2]).text; }
+                  else { d[@"height"]=((UILabel*)ss[0]).text; d[@"weight"]=((UILabel*)ss[1]).text; }
+                  gInfoByUid266[[NSString stringWithFormat:@"%lld",_u2]]=d; } }
               { long long _u=SWUid(user); if(_u>0&&attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; } } // EXP259 inline cache
               objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               static int n238=0; if(n238++<8) SWLog([NSString stringWithFormat:@"v238 roleLab '%@' x=%.0f y=%.0f w=%.0f anchor=%@",attr,fr.origin.x,fr.origin.y,w,anchorView?NSStringFromClass([anchorView class]):@"nil"]);
@@ -2579,6 +2588,48 @@ static void sw_homeLayout(id self,SEL _cmd){
     SWHomeRoleDraw((UIView*)self); // 仅重定位, 不建视图(已存在才动)
 }
 static void (*gOrigCellLayout)(id,SEL)=NULL;
+// ===== EXP266: 聊天页顶部「资料行」(1:1 原版 ProfileIntel：纯文本) =====
+static IMP gOrigChatSetupTitle=NULL;
+static void (*gOrigChatDidAppear)(id,SEL,BOOL)=NULL;
+static void SWChatLineDraw(id vc){
+    @try{
+        if(!vc) return;
+        long long uid=0;
+        @try{ uid=SWUid(vc); }@catch(NSException *e){}
+        if(uid<=0){ for(NSString *k in (@[@"chatUserUid",@"toUid",@"userId",@"uid",@"targetUid",@"requestToIgnoreUid"])){ @try{ id v=[vc valueForKey:k]; if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]){ long long t=[[v description] longLongValue]; if(t>0){ uid=t; break; } } }@catch(NSException *e){} } }
+        NSString *attr=(uid>0&&gRoleByUid259)?gRoleByUid259[[NSString stringWithFormat:@"%lld",uid]]:nil;
+        NSDictionary *info=(uid>0&&gInfoByUid266)?gInfoByUid266[[NSString stringWithFormat:@"%lld",uid]]:nil;
+        if(!attr.length && !info){ static int s0=0; if(s0++<5) SWLog(@"v266 chatline skip uid=0/nodata"); return; }
+        UILabel *titleLab=nil;
+        @try{ id t=[vc valueForKey:@"titleLab"]; if([t isKindOfClass:[UILabel class]]) titleLab=(UILabel*)t; }@catch(NSException *e){}
+        UIView *root=nil;
+        if(titleLab) root=titleLab.superview; if(!root) root=((UIViewController*)vc).view;
+        if(!root) return;
+        NSMutableString *txt=[NSMutableString string];
+        if(attr.length) [txt appendString:attr];
+        if(info[@"age"]) [txt appendFormat:@"%@%@岁",(txt.length?@" · ":@""),info[@"age"]];
+        if(info[@"height"]||info[@"weight"]){ [txt appendString:txt.length?@" / ":@""]; if(info[@"height"]) [txt appendFormat:@"%@cm",info[@"height"]]; if(info[@"weight"]) [txt appendFormat:@"%@%@kg",(info[@"height"]?@" ":@""),info[@"weight"]]; }
+        NSDateFormatter *df=[NSDateFormatter new]; df.dateFormat=@"yyyy-MM-dd HH:mm";
+        [txt appendFormat:@" / %@",[df stringFromDate:[NSDate date]]];
+        UILabel *lab=(UILabel*)objc_getAssociatedObject(vc,(__bridge const void*)@"chatLine266");
+        if(!lab){ lab=[UILabel new]; lab.numberOfLines=1; lab.backgroundColor=[UIColor clearColor];
+            lab.textColor=[UIColor secondaryLabelColor]; lab.font=[UIFont systemFontOfSize:10];
+            [root addSubview:lab]; objc_setAssociatedObject(vc,(__bridge const void*)@"chatLine266",lab,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        lab.text=txt;
+        CGRect tr=titleLab?[titleLab convertRect:titleLab.bounds toView:root]:CGRectMake(12,44,200,20);
+        CGFloat w=[txt sizeWithAttributes:@{NSFontAttributeName:lab.font}].width+2;
+        lab.frame=CGRectMake(tr.origin.x, CGRectGetMaxY(tr)+2, w, 14);
+        static int s1=0; if(s1++<8) SWLog([NSString stringWithFormat:@"v266 chatline '%@' x=%.0f y=%.0f",txt,lab.frame.origin.x,lab.frame.origin.y]);
+    }@catch(NSException *e){}
+}
+static void sw_chatSetupTitle(id self,SEL _cmd){
+    if(gOrigChatSetupTitle) ((void(*)(id,SEL))gOrigChatSetupTitle)(self,_cmd);
+    SWChatLineDraw(self);
+}
+static void sw_chatDidAppear(id self,SEL _cmd,BOOL anim){
+    if(gOrigChatDidAppear) gOrigChatDidAppear(self,_cmd,anim);
+    SWChatLineDraw(self);
+}
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
     if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
@@ -2706,6 +2757,8 @@ void BHSpyWatchInstall(void){
     SWHook(objc_getClass("BDHomePageHeaderView"),@"updateWithUserInfo:isCacheData:",(IMP)sw_homeUpdate,(IMP*)&gOrigHomeUpdate,@"homeHeader.updateUserInfo");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_homeLayout,(IMP*)&gOrigHomeLayout,@"homeHeader.layout");
     SWHook(objc_getClass("UserSetting"),@"is_allow_view_role",(IMP)sw_allowRole,(IMP*)&gOrigAllowRole,@"userSetting.allowViewRole");
+    SWHook(objc_getClass("PrivateChatViewController"),@"setupTitleView",(IMP)sw_chatSetupTitle,(IMP*)&gOrigChatSetupTitle,@"chat.setupTitleView");
+    SWHook(objc_getClass("PrivateChatViewController"),@"viewDidAppear:",(IMP)sw_chatDidAppear,(IMP*)&gOrigChatDidAppear,@"chat.viewDidAppear");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
