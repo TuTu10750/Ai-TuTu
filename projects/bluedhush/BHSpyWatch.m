@@ -2455,28 +2455,25 @@ static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *labe
 }
 static void (*gOrigPrepareReuse)(id,SEL)=NULL;
 static void sw_prepareReuse(id self,SEL _cmd){
-    static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.prepareForReuse");
     if(gOrigPrepareReuse) gOrigPrepareReuse(self,_cmd);
     @try{
-        UIView *cell=(UIView*)self;
-        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        NSString *attr=objc_getAssociatedObject(cell,@"swAttr253");
-        UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
-        UIView *anc=objc_getAssociatedObject(cell,@"swAnchorView253");
-        if(role && anc && attr.length && BHSwitchEnabled(BHKeyShowAttr) && role.superview==content){
-            CGRect ar=[anc convertRect:anc.bounds toView:content];
-            CGFloat h=MAX(14,MIN(26,ar.size.height));
-            CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
-            role.layer.cornerRadius=h/2.0;
-            role.text=attr; role.hidden=NO;
-            role.frame=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h);
-        }
+      UIView *cell=(UIView*)self;
+      UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+      UIView *old=objc_getAssociatedObject(cell,@"swHideCap285"); if(old) ((UIView*)old).hidden=NO;
+      objc_setAssociatedObject(cell,@"swHideCap285",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      if(BHSwitchEnabled(BHKeyShowAttr)){
+        NSMutableArray *q=[NSMutableArray arrayWithObject:content];
+        while(q.count){ UIView *v=[q lastObject]; [q removeLastObject];
+          if([v isKindOfClass:[UILabel class]]||[v isKindOfClass:[UIImageView class]]){ [q addObjectsFromArray:v.subviews]; continue; }
+          CGFloat hh=v.bounds.size.height; UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; @try{[bg getRed:&rr green:&gg blue:&bb alpha:&aa];}@catch(id e){}
+          if(aa>0.02&&aa<0.25&&rr<0.3&&gg<0.3&&bb<0.3&&hh>=10&&hh<=22&&v.bounds.size.width>=20){ v.hidden=YES; objc_setAssociatedObject(cell,@"swHideCap285",v,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+          [q addObjectsFromArray:v.subviews]; }
+      }
     }@catch(NSException *e){}
     objc_setAssociatedObject(self,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     { UILabel *r=(UILabel*)objc_getAssociatedObject(self,@"roleLab"); if(r) r.hidden=YES; }
 }
 
-// ===== EXP255: 用户主页头部「角色/属性」标签 (对应原版 _HushApplyRoleToHomeHeader) =====
 static IMP gOrigHomeUpdate=NULL;      // -updateWithUserInfo:isCacheData:
 static IMP gOrigHomeLayout=NULL;      // -layoutSubviews
 static void SWHomeRoleDraw(UIView *hdr){
@@ -2688,20 +2685,9 @@ static void sw_chatDidAppear(id self,SEL _cmd,BOOL anim){
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
     if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
-    @try{
-      if(BHSwitchEnabled(BHKeyShowAttr) && ((UIView*)self).window){
-        UIView *content=[(UIView*)self respondsToSelector:@selector(contentView)]?[(UITableViewCell*)self contentView]:(UIView*)self;
-        NSMutableArray *q=[NSMutableArray arrayWithObject:content];
-        while(q.count){ UIView *v=[q lastObject]; [q removeLastObject];
-          if([v isKindOfClass:[UILabel class]] || [v isKindOfClass:[UIImageView class]]){ [q addObjectsFromArray:v.subviews]; continue; }
-          CGFloat hh=v.bounds.size.height; UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; @try{[bg getRed:&rr green:&gg blue:&bb alpha:&aa];}@catch(id e){}
-          if(aa>0.02&&aa<0.25&&rr<0.3&&gg<0.3&&bb<0.3&&hh>=10&&hh<=22&&v.bounds.size.width>=20){ v.hidden=YES; }
-          [q addObjectsFromArray:v.subviews]; }
-      }
-      id u=objc_getAssociatedObject(self,@"swUser285"); if(u && ((UIView*)self).window) SWDecorateCell((UIView*)self,u);
-    }@catch(NSException *e){}
-    // EXP282: 创建只在 decorate 一处; 这里不再扫描/建视图(此前两处并存导致叠加/错位/时有时无)
+    @try{ id u=objc_getAssociatedObject(self,@"swUser285"); if(u && ((UIView*)self).window){ static int cw=0; if(cw++<40) SWLog(@"v291 cellwindow redecorate"); SWDecorateCell((UIView*)self,u);} }@catch(NSException *e){}
 }
+
 static void sw_cellLayout(id self,SEL _cmd){
     static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.layoutSubviews");
     if(gOrigCellLayout) gOrigCellLayout(self,_cmd);
