@@ -400,30 +400,42 @@ static BHWaterView *gPageWater=nil;
 static UIView *gPageGlass=nil;
 @interface BHPageTapHelper : NSObject @end
 @implementation BHPageTapHelper
-- (void)onTap:(UITapGestureRecognizer*)g{ CGPoint p=[g locationInView:g.view]; if(gPageWater) BHRipple(g.view,gPageWater,p,3); }
+- (void)onTap:(UITapGestureRecognizer*)g{ CGPoint p=[g locationInView:g.view]; BHRipple(g.view,nil,p,4); }
 @end
 static BHPageTapHelper *gTapHelper=nil;
-static void BHInstallPageSurface(UIViewController*vc){
-    if(!vc||!vc.view) return;
-    if([vc.view viewWithTag:77002]) return;
-    CGRect b=vc.view.bounds;
-    BHWaterView *w=[[BHWaterView alloc] initWithFrame:b];
-    w.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    w.layer.cornerRadius=0; w.clipsToBounds=YES; w.tag=77002; w.userInteractionEnabled=NO;
-    [vc.view addSubview:w];
-    [vc.view bringSubviewToFront:w];
-    gPageWater=w;
-    if(!gTapHelper) gTapHelper=[BHPageTapHelper new];
-    UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:gTapHelper action:@selector(onTap:)];
-    tap.cancelsTouchesInView=NO;
-    [vc.view addGestureRecognizer:tap];
-    GLOG(@"page water overlay installed");
-}
+static void BHInstallPageSurface(UIViewController*vc){ (void)vc; gPageWater=nil; GLOG(@"page overlay off"); }
 static void (*gOrigNearbyAppear)(id,SEL,BOOL)=NULL;
 static void BHPageAppear(id self,SEL _cmd,BOOL anim){ if(gOrigNearbyAppear) gOrigNearbyAppear(self,_cmd,anim); @try{ BHInstallPageSurface((UIViewController*)self); }@catch(id e){} }
 static void (*gOrigCellLayout2)(id,SEL)=NULL;
+static UIView *BHTintCard(CGFloat radius){
+    UIView *card=[UIView new];
+    card.backgroundColor=[UIColor colorWithRed:0.72 green:0.80 blue:0.95 alpha:0.45];
+    card.layer.cornerRadius=radius; card.layer.cornerCurve=kCACornerCurveContinuous;
+    card.layer.borderWidth=1.2; card.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.9].CGColor;
+    card.layer.shadowColor=[UIColor colorWithWhite:0.30 alpha:1].CGColor; card.layer.shadowOpacity=0.12;
+    card.layer.shadowRadius=8; card.layer.shadowOffset=CGSizeMake(0,3);
+    return card;
+}
 static void BHCellLayout2(id self,SEL _cmd){
     if(gOrigCellLayout2) gOrigCellLayout2(self,_cmd);
+    @try{
+        UIView *cell=(UIView*)self;
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        if([content viewWithTag:88020]) return;
+        CGRect cb=content.bounds; if(cb.size.height<40||cb.size.width<100) return;
+        UIView *card=BHTintCard(18); card.tag=88020;
+        card.frame=CGRectInset(cb,10,8);
+        card.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        UIView *gloss=[UIView new]; gloss.frame=CGRectMake(0,0,card.bounds.size.width,MAX(1,card.bounds.size.height*0.5));
+        gloss.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:0.30];
+        gloss.layer.cornerRadius=18; gloss.userInteractionEnabled=NO; gloss.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+        [card insertSubview:gloss atIndex:0];
+        [content insertSubview:card atIndex:0];
+        if(!gTapHelper) gTapHelper=[BHPageTapHelper new];
+        UITapGestureRecognizer *t=[[UITapGestureRecognizer alloc] initWithTarget:gTapHelper action:@selector(onTap:)];
+        t.cancelsTouchesInView=NO; [content addGestureRecognizer:t];
+        GLOG(@"row card glass w=%.0f h=%.0f",cb.size.width,cb.size.height);
+    }@catch(id e){}
 }
 static void BHPageSwizzle(void){
     Class c=objc_getClass("BDNearbyBViewController");
