@@ -548,9 +548,12 @@ static PiPManager* sharedInstance = nil;
 }
 
 // 锁定捏大实验轮询（captureAutoPiPFrames 15fps 调用）：
-// got = PiP 内容 VC bounds（系统实际窗口）。固定档稳定 0.5s 记 baseline；
-// 捏大超过 baseline 面积 12% 记 peak 并 armed；回落到 peak 面积 92% 以下
-// 连续 2 帧判定松手弹回，立刻按 peak 比例重报 preferred（长边 1099）并保持。
+// got = PiP 内容 VC bounds（系统实际窗口）。baseline 只取开窗后稳定最大档：
+// 首次稳定记 baseline，之后只允许稳定且面积更大时上调，缩小绝不下调
+// （2026-12-23 真机：332x363 被缩小档 250x273/190x208 覆盖，峰值 327x357
+// 还没固定最大档大就误 armed，无 attempt，证明不了锁不住）。
+// peak 必须超过 baseline 面积 12% 才 armed；回落到 peak 面积 92% 以下
+// 首帧判定松手弹回，立刻按 peak 比例重报 preferred（长边 1099）并保持。
 // 系统不跟时 1s 后微调 want 重报，最多 3 次，之后只记日志不死循环。
 - (void)pollLockPinchSize {
     if (!self.autoPipMode || !self.pipController.isPictureInPictureActive) return;
@@ -592,8 +595,9 @@ static PiPManager* sharedInstance = nil;
                      got.width, got.height, self.lockBaselineSize.width, self.lockBaselineSize.height,
                      got.width, got.height);
         } else if (stable && now - self.lockStableSince > 0.5 &&
-                   fabs(gotArea - baseArea) / baseArea > 0.05) {
-            // 用户把窗口停在别的固定档：baseline 跟着更新，不拿旧档判捏大。
+                   gotArea > baseArea * 1.05) {
+            // baseline 只升不降：开窗小档后停到固定最大档才上调；
+            // 缩小档绝不覆盖最大档，否则峰值还没最大档大就误 armed。
             self.lockBaselineSize = got;
             LCPiPLog(@"lock baseline update got=%.0fx%.0f", got.width, got.height);
         }
@@ -608,9 +612,9 @@ static PiPManager* sharedInstance = nil;
     }
     if (gotArea >= peakArea * 0.92) { self.lockFallbackPolls = 0; return; }
 
-    // 回落中：连续 2 帧低于峰值 92% 才动手，防捏合抖动误触发。
+    // 回落首帧立刻动手重报，不等第二帧，赶在系统弹回固定档前判定。
     self.lockFallbackPolls++;
-    if (self.lockFallbackPolls < 2) return;
+    if (self.lockFallbackPolls < 1) return;
     if (self.lockAttempts >= 3) {
         if (self.lockAttempts == 3) {
             self.lockAttempts = 4;
