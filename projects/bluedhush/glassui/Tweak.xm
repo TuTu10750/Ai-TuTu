@@ -361,6 +361,7 @@ static void BHSkinCapsule(UIView *v){
     static int sk=0; if(sk++<8) GLOG(@"skinned capsule h=%.0f w=%.0f",h,v.bounds.size.width);
 }
 static void BHSkinInfo(UIView *root){
+    int found=0;
     for(UIView *v in root.subviews){
         CGFloat h=v.bounds.size.height;
         UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
