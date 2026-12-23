@@ -350,8 +350,8 @@ static PiPManager* sharedInstance = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrameError:) name:@"LCLivePlugInFrameError" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMemoryWarning) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataUnavailable) name:UIApplicationProtectedDataWillBecomeUnavailableNotification object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailableNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataUnavailable) name:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
     return self;
 }
