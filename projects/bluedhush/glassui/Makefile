@@ -8,7 +8,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = BluedGlassUI
 BluedGlassUI_FILES = Tweak.xm
 BluedGlassUI_CFLAGS = -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations
-BluedGlassUI_FRAMEWORKS = UIKit QuartzCore Foundation
+BluedGlassUI_FRAMEWORKS = UIKit QuartzCore CoreGraphics Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
