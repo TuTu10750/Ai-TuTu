@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY266"
+#define SWTAG @"076ALBUMCITY267"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2071,7 +2071,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
               if(!role || role.superview!=content){ [role removeFromSuperview];
-                role=[[UILabel alloc] init];
+                role=[[UILabel alloc] init]; role.userInteractionEnabled=NO;
                 [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
               UILabel *bpL=(UILabel*)bodyPill;
               role.font = [UIFont systemFontOfSize:11];
@@ -2087,7 +2087,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 CGFloat h=18; role.layer.cornerRadius=9;
                 fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h); } // EXP250 右移6pt 不压体型
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
-              role.hidden=NO; role.text=attr; role.frame=fr; // EXP257: 直接显示(256 的隐藏导致不出)
+              if(fr.size.width>260) fr.size.width=260;
+              role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr; // EXP257: 直接显示(256 的隐藏导致不出)
               objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               { long long _u2=SWUid(user); if(_u2>0&&nums266.count>=2){ if(!gInfoByUid266) gInfoByUid266=[NSMutableDictionary new];
@@ -2532,7 +2533,7 @@ static void SWHomeRoleDraw(UIView *hdr){
         UILabel *role=(UILabel*)objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeRole255");
         if(role && role.superview!=host){ [role removeFromSuperview]; role=nil; }
         if(!role){
-            role=[[UILabel alloc] init];
+            role=[[UILabel alloc] init]; role.userInteractionEnabled=NO;
             role.textAlignment=NSTextAlignmentCenter;
             role.clipsToBounds=YES;
             role.tag=13003;
@@ -2591,12 +2592,15 @@ static void (*gOrigCellLayout)(id,SEL)=NULL;
 // ===== EXP266: 聊天页顶部「资料行」(1:1 原版 ProfileIntel：纯文本) =====
 static IMP gOrigChatSetupTitle=NULL;
 static void (*gOrigChatDidAppear)(id,SEL,BOOL)=NULL;
+static void (*gOrigChatWillAppear)(id,SEL,BOOL)=NULL;
 static void SWChatLineDraw(id vc){
+    { static int e0=0; if(e0++<10) SWLog([NSString stringWithFormat:@"v267 chat enter cls=%@",vc?NSStringFromClass([vc class]):@"nil"]); }
     @try{
         if(!vc) return;
         long long uid=0;
         @try{ uid=SWUid(vc); }@catch(NSException *e){}
-        if(uid<=0){ for(NSString *k in (@[@"chatUserUid",@"toUid",@"userId",@"uid",@"targetUid",@"requestToIgnoreUid"])){ @try{ id v=[vc valueForKey:k]; if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]){ long long t=[[v description] longLongValue]; if(t>0){ uid=t; break; } } }@catch(NSException *e){} } }
+        if(uid<=0){ for(NSString *k in (@[@"chatUserUid",@"toUid",@"userId",@"uid",@"targetUid",@"requestToIgnoreUid",@"toUserId",@"peerUid",@"chatUid"])){ @try{ id v=[vc valueForKey:k]; if([v isKindOfClass:[NSString class]]||[v isKindOfClass:[NSNumber class]]){ long long t=[[v description] longLongValue]; if(t>0){ uid=t; break; } } }@catch(NSException *e){} } }
+        { static int u0=0; if(u0++<10) SWLog([NSString stringWithFormat:@"v267 chat uid=%lld",uid]); }
         NSString *attr=(uid>0&&gRoleByUid259)?gRoleByUid259[[NSString stringWithFormat:@"%lld",uid]]:nil;
         NSDictionary *info=(uid>0&&gInfoByUid266)?gInfoByUid266[[NSString stringWithFormat:@"%lld",uid]]:nil;
         if(!attr.length && !info){ static int s0=0; if(s0++<5) SWLog(@"v266 chatline skip uid=0/nodata"); return; }
@@ -2612,7 +2616,7 @@ static void SWChatLineDraw(id vc){
         NSDateFormatter *df=[NSDateFormatter new]; df.dateFormat=@"yyyy-MM-dd HH:mm";
         [txt appendFormat:@" / %@",[df stringFromDate:[NSDate date]]];
         UILabel *lab=(UILabel*)objc_getAssociatedObject(vc,(__bridge const void*)@"chatLine266");
-        if(!lab){ lab=[UILabel new]; lab.numberOfLines=1; lab.backgroundColor=[UIColor clearColor];
+        if(!lab){ lab=[UILabel new]; lab.userInteractionEnabled=NO; lab.numberOfLines=1; lab.backgroundColor=[UIColor clearColor];
             lab.textColor=[UIColor secondaryLabelColor]; lab.font=[UIFont systemFontOfSize:10];
             [root addSubview:lab]; objc_setAssociatedObject(vc,(__bridge const void*)@"chatLine266",lab,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
         lab.text=txt;
@@ -2620,7 +2624,11 @@ static void SWChatLineDraw(id vc){
         CGFloat w=[txt sizeWithAttributes:@{NSFontAttributeName:lab.font}].width+2;
         lab.frame=CGRectMake(tr.origin.x, CGRectGetMaxY(tr)+2, w, 14);
         static int s1=0; if(s1++<8) SWLog([NSString stringWithFormat:@"v266 chatline '%@' x=%.0f y=%.0f",txt,lab.frame.origin.x,lab.frame.origin.y]);
-    }@catch(NSException *e){}
+    }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"v267 chat exc %@",e.reason]); }
+}
+static void sw_chatWillAppear(id self,SEL _cmd,BOOL anim){
+    if(gOrigChatWillAppear) gOrigChatWillAppear(self,_cmd,anim);
+    SWChatLineDraw(self);
 }
 static void sw_chatSetupTitle(id self,SEL _cmd){
     if(gOrigChatSetupTitle) ((void(*)(id,SEL))gOrigChatSetupTitle)(self,_cmd);
@@ -2759,6 +2767,7 @@ void BHSpyWatchInstall(void){
     SWHook(objc_getClass("UserSetting"),@"is_allow_view_role",(IMP)sw_allowRole,(IMP*)&gOrigAllowRole,@"userSetting.allowViewRole");
     SWHook(objc_getClass("PrivateChatViewController"),@"setupTitleView",(IMP)sw_chatSetupTitle,(IMP*)&gOrigChatSetupTitle,@"chat.setupTitleView");
     SWHook(objc_getClass("PrivateChatViewController"),@"viewDidAppear:",(IMP)sw_chatDidAppear,(IMP*)&gOrigChatDidAppear,@"chat.viewDidAppear");
+    SWHook(objc_getClass("PrivateChatViewController"),@"viewWillAppear:",(IMP)sw_chatWillAppear,(IMP*)&gOrigChatWillAppear,@"chat.viewWillAppear");
     SWHook(objc_getClass("RecentlyVisitorViewController"),@"viewWillAppear:",(IMP)sw_visitorWillAppear,
            (IMP*)&gOrigVisitorWillAppear,@"visitor.viewWillAppear:");
     SWHook(objc_getClass("BDHomePageHeaderView"),@"layoutSubviews",(IMP)sw_headerLayout,
