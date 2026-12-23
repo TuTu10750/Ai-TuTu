@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY272"
+#define SWTAG @"076ALBUMCITY273"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2067,29 +2067,37 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 if(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) [nums266 addObject:lb]; } }
               else if([v isKindOfClass:[UIImageView class]]&&v!=content){ CGRect r=[v convertRect:v.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width<40&&r.size.height<40&&r.size.width>6&&r.origin.x>=150) emojiPill=v; }
               [st addObjectsFromArray:v.subviews]; }
-            UIView *anchorView=bodyPill?:kg?:emojiPill; // EXP272: 贴体型标签拼接
+            UIView *anchorView=bodyPill?:kg?:emojiPill; // EXP273: 与锚点同一容器
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
-              if(!role || role.superview!=content){ [role removeFromSuperview];
-                role=[[UILabel alloc] init]; role.userInteractionEnabled=NO;
-                [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+              UIView *capHost = anchorView? anchorView.superview : content;
+              capHost.clipsToBounds = NO;
+              if(!role || role.superview!=capHost){ [role removeFromSuperview];
+                role=[[UILabel alloc] init]; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
+                [capHost addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
               UILabel *bpL=(UILabel*)bodyPill;
               role.font = [UIFont systemFontOfSize:11];
               role.textColor = bpL? bpL.textColor : [UIColor secondaryLabelColor];
               if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
-              UIColor *pbg = bodyPill? bodyPill.superview.backgroundColor : nil;
-              if(!pbg || CGColorGetAlpha(pbg.CGColor)<0.01) pbg=[UIColor colorWithWhite:0.953 alpha:1.0];
-              role.backgroundColor=pbg; role.clipsToBounds=YES; role.layer.cornerRadius=0; role.layer.maskedCorners = 0;
-              role.layer.mask=nil;
-              role.textAlignment=NSTextAlignmentCenter; role.layer.mask=nil;
+              role.backgroundColor=[UIColor clearColor]; role.clipsToBounds=NO; role.layer.cornerRadius=0; role.layer.maskedCorners=0; role.layer.mask=nil;
+              role.textAlignment=NSTextAlignmentLeft;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
-              if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:content];
-                CGFloat h=MAX(15,MIN(20,ar.size.height)); role.layer.cornerRadius=h/2.0;
-                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0, w+6, h); } // 贴体型右缘+2
+              if(!attrLeft && anchorView){ CGRect ar=anchorView.frame; // 同一容器坐标系, 无需转换
+                CGFloat h=ar.size.height; if(h<10||h>40) h=MAX(14,MIN(24,ar.size.height));
+                fr=CGRectMake(CGRectGetMaxX(ar)+4, ar.origin.y, w, h); }
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr;
+              { // 扩宽宿主容器, 让属性真的"长在"原生胶囊里
+                UIView *cv=anchorView? anchorView.superview : nil;
+                if(cv){ static int one=0; if(one<60){ one++;
+                  for(NSLayoutConstraint *c in cv.constraints){
+                    if((c.firstItem==cv && c.firstAttribute==NSLayoutAttributeWidth) ||
+                       (c.firstItem==anchorView && c.firstAttribute==NSLayoutAttributeWidth)){
+                      c.constant += (fr.size.width+4);
+                      static int cl=0; if(cl++<20) SWLog([NSString stringWithFormat:@"v273 widen sup=%@ const=%.0f",NSStringFromClass([cv class]),c.constant]);
+                      break; } } } } }
               { CGFloat ww=fr.size.width, hh=fr.size.height, sl=5.0, r=hh/2.0;
                 UIBezierPath *bp=[UIBezierPath bezierPath];
                 [bp moveToPoint:CGPointMake(sl,0)];
