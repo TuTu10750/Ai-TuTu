@@ -461,6 +461,6 @@ static void BHPageSwizzle(void){
 __attribute__((constructor)) static void BHUIBoot(void){
     GLOG(@"ctor v0.7.0");
     BHSwizzle();
-    // BHPageSwizzle(); // 整页白屏，暂时关闭
+    BHPageSwizzle();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ BHInstallBall(0); });
 }
