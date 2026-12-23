@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY276"
+#define SWTAG @"076ALBUMCITY277"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2067,7 +2067,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
                 if(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) [nums266 addObject:lb]; } }
               else if([v isKindOfClass:[UIImageView class]]&&v!=content){ CGRect r=[v convertRect:v.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width<40&&r.size.height<40&&r.size.width>6&&r.origin.x>=150) emojiPill=v; }
               [st addObjectsFromArray:v.subviews]; }
-            UIView *anchorView=bodyPill?:kg?:emojiPill; // EXP273: 与锚点同一容器
+            UIView *anchorView=kg?:bodyPill?:emojiPill; // EXP277: 放在信息行(KG)后面
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
               UIView *capHost = content; // 回到顶层, 自带底色拼接
@@ -2087,7 +2087,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
               if(!attrLeft && anchorView){ CGRect ar=anchorView.frame; // 同一容器坐标系, 无需转换
                 CGFloat h=13; role.layer.cornerRadius=6.5;
-                fr=CGRectMake(CGRectGetMaxX(ar)+3, ar.origin.y+(ar.size.height-h)/2.0, tw+12, h); }
+                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-h)/2.0, tw+16, h); }
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr;
