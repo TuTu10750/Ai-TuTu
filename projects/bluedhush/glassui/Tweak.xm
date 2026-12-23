@@ -358,6 +358,7 @@ static void BHSkinCapsule(UIView *v){
     blur.userInteractionEnabled=NO; blur.tag=88012;
     [v insertSubview:blur atIndex:0];
     v.backgroundColor=[UIColor clearColor];
+    static int sk=0; if(sk++<8) GLOG(@"skinned capsule h=%.0f w=%.0f",h,v.bounds.size.width);
 }
 static void BHSkinInfo(UIView *root){
     for(UIView *v in root.subviews){
@@ -365,8 +366,9 @@ static void BHSkinInfo(UIView *root){
         UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
         @try{ [bg getRed:&rr green:&gg blue:&bb alpha:&aa]; }@catch(id e){}
         BOOL grayCapsule=(aa>0.02 && aa<0.25 && rr<0.3 && gg<0.3 && bb<0.3);
-        if(grayCapsule && h>=10 && h<=20){ BHSkinCapsule(v); }
+        if(grayCapsule && h>=10 && h<=20){ BHSkinCapsule(v); found++; }
     }
+    static int inf=0; if(found>0 && inf++<8) GLOG(@"info view found %d capsules",found);
 }
 static void (*gOrigInfoLayout)(id,SEL)=NULL;
 static void BHSwizInfoLayout(id self,SEL _cmd){
