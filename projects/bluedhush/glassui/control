@@ -1,0 +1,9 @@
+Package: com.aitu.bluedglassui
+Name: BluedGlassUI
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: 全液态玻璃 UI 独立实验插件（身边页/玻璃组件）
+Maintainer: Arue
+Author: Arue
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)

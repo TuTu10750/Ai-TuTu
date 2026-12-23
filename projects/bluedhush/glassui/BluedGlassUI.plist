@@ -1,0 +1,1 @@
+{ Filter = { Bundles = ( "com.danlan.xiaolan", "com.danlan.xiaolanLL", "com.bluecity.blued" ); }; }
