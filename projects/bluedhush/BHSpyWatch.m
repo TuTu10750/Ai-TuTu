@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY278"
+#define SWTAG @"076ALBUMCITY279"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2071,8 +2071,9 @@ static void SWDecorateCellInner(UIView *cell,id user){
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
               UIView *capHost = content; // 回到顶层, 自带底色拼接
+              { UIView *dup=[content viewWithTag:13001]; if(dup && dup!=(UIView*)role) [dup removeFromSuperview]; }
               if(!role || role.superview!=capHost){ [role removeFromSuperview];
-                role=[[UILabel alloc] init]; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
+                role=[[UILabel alloc] init]; role.tag=13001; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
                 [capHost addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
               UILabel *bpL=(UILabel*)bodyPill;
               role.font = [UIFont systemFontOfSize:11];
@@ -2741,7 +2742,7 @@ static void sw_cellLayout(id self,SEL _cmd){
             CGRect ar=[anc278 convertRect:anc278.bounds toView:content];
             CGFloat tw=[attr278 sizeWithAttributes:@{NSFontAttributeName:role278.font}].width;
             role278.frame=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-13)/2.0, tw+16, 13);
-            role278.hidden=NO; role278.userInteractionEnabled=NO;
+            role278.hidden=NO; role278.userInteractionEnabled=NO; [content bringSubviewToFront:role278];
           } else { role278.hidden=YES; }
         }
         /* EXP238: attr 统一在 decorate 构建+缓存, layout 不再做 DFS */
