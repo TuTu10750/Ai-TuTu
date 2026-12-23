@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY275"
+#define SWTAG @"076ALBUMCITY276"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2070,10 +2070,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
             UIView *anchorView=bodyPill?:kg?:emojiPill; // EXP273: 与锚点同一容器
             int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
             if(attrLeft ? YES : (anchorView!=nil)){
-              UIView *capHost = nil; UIView *vwalk=anchorView;
-              while(vwalk && vwalk!=cell && vwalk!=content){ if(vwalk.backgroundColor && CGColorGetAlpha(vwalk.backgroundColor.CGColor)>0.02){ capHost=vwalk; break; } vwalk=vwalk.superview; }
-              if(!capHost) capHost = anchorView? anchorView.superview : content;
-              capHost.clipsToBounds = NO;
+              UIView *capHost = content; // 回到顶层, 自带底色拼接
               if(!role || role.superview!=capHost){ [role removeFromSuperview];
                 role=[[UILabel alloc] init]; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
                 [capHost addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -2081,18 +2078,21 @@ static void SWDecorateCellInner(UIView *cell,id user){
               role.font = [UIFont systemFontOfSize:11];
               role.textColor = bpL? bpL.textColor : [UIColor secondaryLabelColor];
               if(!role.textColor) role.textColor=[UIColor secondaryLabelColor];
-              role.backgroundColor=[UIColor clearColor]; role.clipsToBounds=NO; role.layer.cornerRadius=0; role.layer.maskedCorners=0; role.layer.mask=nil;
+              { UIColor *cb=nil; UIView *vw=anchorView;
+                while(vw && vw!=cell && vw!=content){ if(vw.backgroundColor && CGColorGetAlpha(vw.backgroundColor.CGColor)>0.02){ cb=vw.backgroundColor; break; } vw=vw.superview; }
+                role.backgroundColor = cb? cb : [UIColor colorWithWhite:0.953 alpha:1.0];
+                role.clipsToBounds=YES; role.layer.cornerRadius=6.5; role.layer.maskedCorners=kCALayerMaxXMinYCorner|kCALayerMaxXMaxYCorner; role.layer.mask=nil; }
               role.textAlignment=NSTextAlignmentLeft;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
               if(!attrLeft && anchorView){ CGRect ar=anchorView.frame; // 同一容器坐标系, 无需转换
-                CGFloat h=13;
-                fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+1, tw+2, h); }
+                CGFloat h=13; role.layer.cornerRadius=6.5;
+                fr=CGRectMake(CGRectGetMaxX(ar)+3, ar.origin.y+(ar.size.height-h)/2.0, tw+12, h); }
               else { role.layer.cornerRadius=8; fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.userInteractionEnabled=NO; role.hidden=NO; role.text=attr; role.frame=fr;
               { // 扩宽宿主容器, 让属性真的"长在"原生胶囊里
-                UIView *cv=capHost;
+                UIView *cv=nil; // EXP276: 不再改宿主容器
                 if(cv){ static NSMutableSet *done=nil; if(!done) done=[NSMutableSet new];
                   NSString *k=[NSString stringWithFormat:@"%p|%lld",cv,(long long)objc_getAssociatedObject(cell,@"swAttrSig238")];
                   BOOL need=![done containsObject:k];
