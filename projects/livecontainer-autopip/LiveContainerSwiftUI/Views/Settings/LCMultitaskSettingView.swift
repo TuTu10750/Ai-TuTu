@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LCMultitaskSettingView: View {
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -39,6 +40,11 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCBeautyChin", store: LCUtils.appGroupUserDefault) var beautyChin: Double = 0.2
     @AppStorage("LCBeautyFilter", store: LCUtils.appGroupUserDefault) var beautyFilter: Double = 0.3
     @AppStorage("LCBeautyBgBlur", store: LCUtils.appGroupUserDefault) var beautyBgBlur: Double = 0.0
+    @AppStorage("LCVCamEnabled", store: LCUtils.appGroupUserDefault) var vcamEnabled = false
+    @AppStorage("LCVCamMode", store: LCUtils.appGroupUserDefault) var vcamMode = 0
+    @AppStorage("LCVCamFileName", store: LCUtils.appGroupUserDefault) var vcamFileName = ""
+    @State private var showVCamImporter = false
+    @State private var vcamImportMsg = ""
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
     private func pipTierAspect(_ tier: Int) -> Double {
@@ -86,6 +92,32 @@ struct LCMultitaskSettingView: View {
             Slider(value: value, in: 0...1, step: 0.05)
             Text(String(format: "%.0f", value.wrappedValue * 100))
                 .foregroundColor(.secondary).font(.caption).frame(width: 32)
+        }
+    }
+    // 虚拟视频文件拷进 AppGroup 共享容器（客体 TweakLoader 读 vcam-video.<ext>）。
+    private func vcamGroupURL() -> URL? {
+        guard let cls = NSClassFromString("LCSharedUtils") as? NSObject.Type else { return nil }
+        let sel = Selector(("appGroupID"))
+        guard cls.responds(to: sel),
+              let gid = cls.perform(sel)?.takeUnretainedValue() as? String else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: gid)
+    }
+    private func vcamImport(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let group = vcamGroupURL() else { vcamImportMsg = "共享容器不可用"; return }
+        let ext = url.pathExtension.isEmpty ? "mp4" : url.pathExtension
+        let dest = group.appendingPathComponent("vcam-video.\(ext)")
+        do {
+            for old in (try? FileManager.default.contentsOfDirectory(atPath: group.path)) ?? []
+            where old.hasPrefix("vcam-video.") {
+                try? FileManager.default.removeItem(at: group.appendingPathComponent(old))
+            }
+            try FileManager.default.copyItem(at: url, to: dest)
+            vcamFileName = url.lastPathComponent
+            vcamImportMsg = "已导入 \(url.lastPathComponent)"
+        } catch {
+            vcamImportMsg = "导入失败：\(error.localizedDescription)"
         }
     }
     var body: some View {
@@ -233,6 +265,25 @@ struct LCMultitaskSettingView: View {
                         beautySlider("自然滤镜", $beautyFilter)
                         beautySlider("背景虚化", $beautyBgBlur)
                     }.disabled(!beautyEnabled)
+                    Toggle(isOn: $vcamEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("虚拟视频（实验）")
+                            Text("默认关闭。单应用模式用本地视频顶替摄像头画面（微信/Blued 通话），循环播放；美颜开时作用在虚拟画面上。多任务泵模式未做。先选视频再开开关。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Picker(selection: $vcamMode) {
+                        Text("填满裁边").tag(0)
+                        Text("完整黑边").tag(1)
+                        Text("拉伸铺满").tag(2)
+                    } label: { Text("虚拟视频缩放") }
+                    .disabled(!vcamEnabled)
+                    Button(vcamFileName.isEmpty ? "选择虚拟视频文件" : "更换虚拟视频（当前：\(vcamFileName)）") {
+                        showVCamImporter = true
+                    }
+                    if !vcamImportMsg.isEmpty {
+                        Text(vcamImportMsg).font(.footnote).foregroundColor(.gray)
+                    }
                     Toggle(isOn: $pipZoomAuto) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画摇杆自动铺满")
@@ -353,6 +404,10 @@ struct LCMultitaskSettingView: View {
             if defaults.object(forKey: "LCPiPWindowH") == nil { pipWindowH = 1.0 }
             pipWindowW = min(max(pipWindowW, 0.40), 2.50)
             pipWindowH = min(max(pipWindowH, 0.40), 2.50)
+        }
+        .fileImporter(isPresented: $showVCamImporter,
+                      allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]) { result in
+            if case .success(let url) = result { vcamImport(url) }
         }
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)

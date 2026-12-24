@@ -840,7 +840,8 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 
 static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcUserDefaults; }
 static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyEnabled"]; }
-static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn(); }
+static BOOL LCVCamOn(void) { return [LCBeautyDefaults() boolForKey:@"LCVCamEnabled"]; }
+static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn() || LCVCamOn(); }
 static double LCBeautyParam(NSString *k) {
     double v = [LCBeautyDefaults() doubleForKey:k];
     return v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -858,6 +859,7 @@ static void LCBeautyLog(NSString *fmt, ...) {
     [d setObject:log forKey:@"LCMicProbeGuestLog"];
 }
 
+static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
 @interface LCBeautyProxy : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
 @property (nonatomic, weak) id<AVCaptureVideoDataOutputSampleBufferDelegate> target;
 @property (nonatomic, strong) CIContext *ctx;
@@ -866,6 +868,12 @@ static void LCBeautyLog(NSString *fmt, ...) {
 @property (nonatomic) NSTimeInterval lastFaceAt;
 @property (nonatomic, strong) NSArray *lastFaces;
 @property (nonatomic) BOOL loggedFrame;
+@property (nonatomic, strong) AVAssetReader *vcamReader;
+@property (nonatomic, strong) AVAssetReaderTrackOutput *vcamOutput;
+@property (nonatomic, copy) NSString *vcamPath;
+@property (nonatomic) OSType vcamFmt;
+@property (nonatomic) NSUInteger vcamLoops;
+@property (nonatomic) BOOL vcamLogged;
 @end
 
 @implementation LCBeautyProxy
@@ -930,6 +938,108 @@ static void LCBeautyLog(NSString *fmt, ...) {
     return img;
 }
 
+// ===== LCVCam 虚拟视频 E1+E2（2026-12-24）=====
+// 单应用帧回调换帧：AVAssetReader 读 AppGroup 共享容器 vcam-video.<ext>，
+// 按原帧像素格式解码、只取像素、用原帧 PTS/duration 重打包（process 尾部统一），
+// 播完重建 reader 循环；fill/fit/stretch 三档缩放对齐原帧尺寸。
+// 美颜开时作用在文件帧上（虚拟帧先换、美颜后加工）。多任务泵模式未做（E4）。
+- (NSString *)vcamFilePath {
+    NSString *name = [LCBeautyDefaults() stringForKey:@"LCVCamFileName"];
+    NSString *group = [NSUserDefaults lcAppGroupPath];
+    if (!name.length || !group.length) return nil;
+    NSString *ext = name.pathExtension.length ? name.pathExtension : @"mp4";
+    return [group stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"vcam-video.%@", ext]];
+}
+- (BOOL)vcamRebuildReaderForFormat:(OSType)fmt {
+    NSString *path = self.vcamPath ?: [self vcamFilePath];
+    if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        if (!self.vcamLogged) { self.vcamLogged = YES;
+            LCBeautyLog(@"vcam no file path=%@", path ?: @"-"); }
+        return NO;
+    }
+    self.vcamPath = path;
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
+    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (!track) { LCBeautyLog(@"vcam no video track %@", path.lastPathComponent); return NO; }
+    NSError *err = nil;
+    AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&err];
+    if (!reader) { LCBeautyLog(@"vcam reader err %@", err.localizedDescription); return NO; }
+    OSType outFmt = (fmt == kCVPixelFormatType_32BGRA ||
+                     fmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                     fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+        ? fmt : kCVPixelFormatType_32BGRA;
+    AVAssetReaderTrackOutput *output = [[AVAssetReaderTrackOutput alloc]
+        initWithTrack:track outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey: @(outFmt)}];
+    output.alwaysCopiesSampleData = NO;
+    if (![reader canAddOutput:output]) return NO;
+    [reader addOutput:output];
+    if (![reader startReading]) {
+        LCBeautyLog(@"vcam startReading fail %@", reader.error.localizedDescription);
+        return NO;
+    }
+    self.vcamReader = reader;
+    self.vcamOutput = output;
+    self.vcamFmt = fmt;
+    if (!self.vcamLogged) { self.vcamLogged = YES;
+        LCBeautyLog(@"vcam reader %@ fmt=%c%c%c%c track=%.0fx%.0f",
+            path.lastPathComponent, (char)(outFmt >> 24), (char)(outFmt >> 16),
+            (char)(outFmt >> 8), (char)outFmt,
+            track.naturalSize.width, track.naturalSize.height); }
+    return YES;
+}
+- (CIImage *)vcamNextImageWidth:(size_t)w height:(size_t)h format:(OSType)fmt {
+    NSString *path = [self vcamFilePath];
+    if (!path) return nil;
+    if (!self.vcamReader || self.vcamFmt != fmt || ![self.vcamPath isEqualToString:path]) {
+        self.vcamReader = nil; self.vcamOutput = nil; self.vcamPath = path;
+        if (![self vcamRebuildReaderForFormat:fmt]) return nil;
+    }
+    CMSampleBufferRef fsb = [self.vcamOutput copyNextSampleBuffer];
+    if (!fsb) { // 播完：重建 reader 循环
+        self.vcamLoops++;
+        LCBeautyLog(@"vcam loop %lu", (unsigned long)self.vcamLoops);
+        if (![self vcamRebuildReaderForFormat:fmt]) return nil;
+        fsb = [self.vcamOutput copyNextSampleBuffer];
+        if (!fsb) return nil;
+    }
+    CVPixelBufferRef fpb = CMSampleBufferGetImageBuffer(fsb);
+    CIImage *img = fpb ? [CIImage imageWithCVPixelBuffer:fpb] : nil;
+    if (!img) { CFRelease(fsb); return nil; }
+    // 文件方向摆正（preferredTransform），再按三档对齐原帧尺寸
+    AVAssetTrack *track = self.vcamOutput.track;
+    CGAffineTransform pt = track.preferredTransform;
+    if (!CGAffineTransformIsIdentity(pt)) {
+        img = [img imageByApplyingTransform:pt];
+        img = [img imageByApplyingTransform:
+            CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
+    }
+    CGRect src = img.extent;
+    if (src.size.width < 1 || src.size.height < 1) { CFRelease(fsb); return nil; }
+    NSInteger mode = [LCBeautyDefaults() integerForKey:@"LCVCamMode"]; // 0 fill 1 fit 2 stretch
+    CGFloat sx = (CGFloat)w / src.size.width, sy = (CGFloat)h / src.size.height;
+    CIImage *out = nil;
+    if (mode == 2) {
+        out = [img imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy)];
+    } else {
+        CGFloat scale = (mode == 1) ? MIN(sx, sy) : MAX(sx, sy);
+        CIImage *scaled = [img imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+        CGFloat dx = ((CGFloat)w - scaled.extent.size.width) / 2 - scaled.extent.origin.x;
+        CGFloat dy = ((CGFloat)h - scaled.extent.size.height) / 2 - scaled.extent.origin.y;
+        scaled = [scaled imageByApplyingTransform:CGAffineTransformMakeTranslation(dx, dy)];
+        if (mode == 1) { // fit 黑边
+            CIImage *black = [[CIImage imageWithColor:[CIColor blackColor]]
+                imageByCroppingToRect:CGRectMake(0, 0, w, h)];
+            out = [scaled imageByCompositingOverImage:black];
+        } else {
+            out = scaled;
+        }
+    }
+    out = [out imageByCroppingToRect:CGRectMake(0, 0, w, h)];
+    CFRelease(fsb);
+    return out;
+}
+
 - (CMSampleBufferRef)process:(CMSampleBufferRef)sb {
     CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
     if (!pb) return sb;
@@ -941,12 +1051,17 @@ static void LCBeautyLog(NSString *fmt, ...) {
             (char)(fmt >> 24), (char)(fmt >> 16), (char)(fmt >> 8), (char)fmt, w, h,
             LCBeautyOn(), [LCBeautyDefaults() boolForKey:@"LCBeautyMirror"]);
     }
-    if (!LCBeautyOn()) return sb;
+    BOOL beauty = LCBeautyOn(), vcam = LCVCamOn();
+    if (!beauty && !vcam) return sb;
     @try {
-        CIImage *img = [CIImage imageWithCVPixelBuffer:pb];
-        double smooth = LCBeautyParam(@"LCBeautySmooth"), white = LCBeautyParam(@"LCBeautyWhiten");
-        double rosy = LCBeautyParam(@"LCBeautyRosy"), sharp = LCBeautyParam(@"LCBeautySharpen");
-        double filterAmt = LCBeautyParam(@"LCBeautyFilter");
+        CIImage *img = nil;
+        if (vcam) img = [self vcamNextImageWidth:w height:h format:fmt];
+        if (!img) { if (!beauty) return sb; img = [CIImage imageWithCVPixelBuffer:pb]; }
+        double smooth = beauty ? LCBeautyParam(@"LCBeautySmooth") : 0;
+        double white = beauty ? LCBeautyParam(@"LCBeautyWhiten") : 0;
+        double rosy = beauty ? LCBeautyParam(@"LCBeautyRosy") : 0;
+        double sharp = beauty ? LCBeautyParam(@"LCBeautySharpen") : 0;
+        double filterAmt = beauty ? LCBeautyParam(@"LCBeautyFilter") : 0;
         if (smooth > 0.01) { // 高反差磨皮：原图 - 高通细节 * 强度
             CIImage *blur = [img imageByApplyingFilter:@"CIGaussianBlur"
                 withInputParameters:@{kCIInputRadiusKey: @(2.0 + smooth * 6.0)}];
@@ -972,9 +1087,11 @@ static void LCBeautyLog(NSString *fmt, ...) {
                 withInputParameters:@{@"inputBiasVector":
                     [CIVector vectorWithX:rosy * 0.04 Y:0 Z:-rosy * 0.02 W:0]}];
         }
-        double slim = LCBeautyParam(@"LCBeautySlim"), eye = LCBeautyParam(@"LCBeautyEye");
-        double nose = LCBeautyParam(@"LCBeautyNose"), chin = LCBeautyParam(@"LCBeautyChin");
-        double head = LCBeautyParam(@"LCBeautyHead");
+        double slim = beauty ? LCBeautyParam(@"LCBeautySlim") : 0;
+        double eye = beauty ? LCBeautyParam(@"LCBeautyEye") : 0;
+        double nose = beauty ? LCBeautyParam(@"LCBeautyNose") : 0;
+        double chin = beauty ? LCBeautyParam(@"LCBeautyChin") : 0;
+        double head = beauty ? LCBeautyParam(@"LCBeautyHead") : 0;
         if (slim > 0.01 || eye > 0.01 || nose > 0.01 || chin > 0.01 || head > 0.01) {
             NSTimeInterval now = CACurrentMediaTime();
             if (now - self.lastFaceAt > 0.1) { // 点位 10Hz 更新，不堵帧
@@ -988,7 +1105,7 @@ static void LCBeautyLog(NSString *fmt, ...) {
                 slim:slim + head * 0.5 eye:eye nose:nose chin:chin];
             if (warped) img = warped;
         }
-        double bgBlur = LCBeautyParam(@"LCBeautyBgBlur");
+        double bgBlur = beauty ? LCBeautyParam(@"LCBeautyBgBlur") : 0;
         if (bgBlur > 0.01 && self.segReq) {
             VNImageRequestHandler *req = [[VNImageRequestHandler alloc]
                 initWithCVPixelBuffer:pb options:@{}];
@@ -1022,6 +1139,7 @@ static void LCBeautyLog(NSString *fmt, ...) {
         CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, out, desc, &timing, &outSb);
         if (desc) CFRelease(desc);
         CVPixelBufferRelease(out);
+        if (outSb && vcam) LCVCamPreviewEnqueue(outSb);
         return outSb ?: sb;
     } @catch (NSException *e) {
         LCBeautyLog(@"process exception %@", e.reason);
@@ -1042,6 +1160,45 @@ static void LCBeautyLog(NSString *fmt, ...) {
         [self.target captureOutput:output didDropSampleBuffer:sb fromConnection:conn];
 }
 @end
+
+
+// 预览同步：PreviewLayer 直出形态叠黑遮罩 + AVSampleBufferDisplayLayer，
+// 同一路虚拟帧 enqueue；客体自渲染形态预览同源自动一致，叠层无害（同画面）。
+static NSMutableArray *LCVCamPreviewLayers = nil;
+static NSLock *LCVCamPreviewLock = nil;
+static void LCVCamPreviewRegister(AVCaptureVideoPreviewLayer *layer) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        LCVCamPreviewLayers = [NSMutableArray array];
+        LCVCamPreviewLock = [NSLock new];
+    });
+    AVSampleBufferDisplayLayer *disp = [AVSampleBufferDisplayLayer layer];
+    disp.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    disp.backgroundColor = [UIColor blackColor].CGColor;
+    disp.hidden = YES;
+    disp.name = @"LCVCamPreview";
+    [layer addSublayer:disp];
+    [LCVCamPreviewLock lock];
+    [LCVCamPreviewLayers addObject:[NSValue valueWithNonretainedObject:disp]];
+    [LCVCamPreviewLock unlock];
+    LCBeautyLog(@"vcam preview overlay added");
+}
+static void LCVCamPreviewEnqueue(CMSampleBufferRef sb) {
+    if (!LCVCamPreviewLayers) return;
+    [LCVCamPreviewLock lock];
+    NSArray *vals = [LCVCamPreviewLayers copy];
+    [LCVCamPreviewLock unlock];
+    for (NSValue *v in vals) {
+        AVSampleBufferDisplayLayer *disp = v.nonretainedObjectValue;
+        if (!disp || !disp.superlayer) continue;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            disp.frame = disp.superlayer.bounds;
+            disp.hidden = !LCVCamOn();
+        });
+        if (disp.status == AVQueuedSampleBufferRenderingStatusFailed) [disp flush];
+        [disp enqueueSampleBuffer:sb];
+    }
+}
 
 static NSMutableDictionary *LCBeautyProxies = nil;
 @interface AVCaptureVideoDataOutput (LCBeauty)
@@ -1071,7 +1228,9 @@ static NSMutableDictionary *LCBeautyProxies = nil;
 - (instancetype)lc_initWithSession:(AVCaptureSession *)s {
     LCBeautyLog(@"previewLayer init session=%@ outputs=%lu", NSStringFromClass([s class]),
         (unsigned long)s.outputs.count);
-    return [self lc_initWithSession:s];
+    AVCaptureVideoPreviewLayer *layer = [self lc_initWithSession:s];
+    if (layer) LCVCamPreviewRegister(layer);
+    return layer;
 }
 @end
 
