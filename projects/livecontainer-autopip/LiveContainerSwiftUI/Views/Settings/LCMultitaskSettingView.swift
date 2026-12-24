@@ -31,6 +31,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMicRelay", store: LCUtils.appGroupUserDefault) var micRelay = false
     @AppStorage("LCBeautyEnabled", store: LCUtils.appGroupUserDefault) var beautyEnabled = false
     @AppStorage("LCBeautyMirror", store: LCUtils.appGroupUserDefault) var beautyMirror = false
+    @AppStorage("LCBeautyBall", store: LCUtils.appGroupUserDefault) var beautyBall = false
     @AppStorage("LCBeautySmooth", store: LCUtils.appGroupUserDefault) var beautySmooth: Double = 0.5
     @AppStorage("LCBeautyWhiten", store: LCUtils.appGroupUserDefault) var beautyWhiten: Double = 0.4
     @AppStorage("LCBeautyRosy", store: LCUtils.appGroupUserDefault) var beautyRosy: Double = 0.3
@@ -294,6 +295,13 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $beautyMirror) { Text("镜头镜像") }
                         .disabled(!beautyEnabled)
+                    Toggle(isOn: $beautyBall) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("美颜悬浮球")
+                            Text("默认关闭。打开后客体 App 内浮一个悬浮球，点开就能调美颜参数，不用回设置页；关掉球消失。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
                     Group {
                         Text("美肤").font(.footnote).foregroundColor(.gray)
                         beautySlider("磨皮", $beautySmooth)
