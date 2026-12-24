@@ -48,7 +48,7 @@ static CFTimeInterval LCGuestLastRenew = 0;
 static NSUserDefaults *LCSharedDefaultsCached(void) {
     static NSUserDefaults *defaults;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ defaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID]; });
+    dispatch_once(&once, ^{ defaults = NSUserDefaults.lcSharedDefaults; }); // 与美颜客体同一存储，appGroupID 在扩展侧解析不到致 diag/mic 全零行
     return defaults;
 }
 static BOOL LCKeepAliveEnabled(void) {
@@ -126,10 +126,9 @@ static void LCMicProbeLog(NSString *format, ...) {
     va_end(args);
     NSLog(@"[LCMicProbe] %@", msg);
     {   // 统一探针日志：直写 AppGroup guest-probe.log，宿主合并
-        NSURL *g = [[NSFileManager defaultManager]
-            containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
-        if (g) {
-            NSString *path = [g.path stringByAppendingPathComponent:@"guest-probe.log"];
+        NSString *gp = [NSUserDefaults lcAppGroupPath];
+        if (gp.length) {
+            NSString *path = [gp stringByAppendingPathComponent:@"guest-probe.log"];
             NSFileManager *fm = [NSFileManager defaultManager];
             if ([[fm attributesOfItemAtPath:path error:nil] fileSize] > 512 * 1024)
                 [fm removeItemAtPath:path error:nil];
@@ -176,10 +175,9 @@ static LCMicRingHeader *LCMicRingHdr = NULL;
 static float *LCMicRingData = NULL;
 static BOOL LCMicRingOpen(void) {
     if (LCMicRingHdr) return YES;
-    NSURL *g = [[NSFileManager defaultManager]
-        containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
-    if (!g) return NO;
-    NSString *path = [g.path stringByAppendingPathComponent:@"mic-relay-ring.bin"];
+    NSString *gp = [NSUserDefaults lcAppGroupPath];
+    if (!gp.length) return NO;
+    NSString *path = [gp stringByAppendingPathComponent:@"mic-relay-ring.bin"];
     int fd = open(path.fileSystemRepresentation, O_RDONLY);
     if (fd < 0) return NO;
     struct stat st;
@@ -1066,10 +1064,9 @@ static void LCInstallMicProbe(void) {
         }
         // 无条件留痕：开关读不到时日志本身也要能证明装过、读到什么。
         {
-            NSURL *g = [[NSFileManager defaultManager]
-                containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
-            if (g) {
-                NSString *path = [g.path stringByAppendingPathComponent:@"guest-probe.log"];
+            NSString *gp = [NSUserDefaults lcAppGroupPath];
+            if (gp.length) {
+                NSString *path = [gp stringByAppendingPathComponent:@"guest-probe.log"];
                 if (![[NSFileManager defaultManager] fileExistsAtPath:path])
                     [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
                 NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
@@ -1514,6 +1511,7 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
     // The host may not be able to look us up by pid, so it flips a shared flag and
     // posts a Darwin notification; we start pushing frames on our own connection.
     LCInstallMicProbe(); // 探针/转发开关逐次判断，关时直通
+    LCWriteKeepAliveDiag(@"plugin-main"); // 入口无条件留痕，分清没执行还是 suite 写不进
     LCInstallMirrorObserver();
     LCStartFlagPolling();
 

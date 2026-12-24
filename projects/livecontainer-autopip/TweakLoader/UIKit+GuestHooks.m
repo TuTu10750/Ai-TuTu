@@ -1009,10 +1009,8 @@ static NSLock *LCVCamLock = nil;
     NSError *err = nil;
     AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&err];
     if (!reader) { LCBeautyLog(@"vcam reader err %@", err.localizedDescription); return NO; }
-    OSType outFmt = (fmt == kCVPixelFormatType_32BGRA ||
-                     fmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
-                     fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
-        ? fmt : kCVPixelFormatType_32BGRA;
+    (void)fmt; // 恒 BGRA 解码：双输出 420f/420v 交替曾让共享 reader 每帧重建狂刷 loop
+    OSType outFmt = kCVPixelFormatType_32BGRA;
     AVAssetReaderTrackOutput *output = [[AVAssetReaderTrackOutput alloc]
         initWithTrack:track outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey: @(outFmt)}];
     output.alwaysCopiesSampleData = NO;
@@ -1041,7 +1039,7 @@ static NSLock *LCVCamLock = nil;
 - (CIImage *)vcamNextImageLockedWidth:(size_t)w height:(size_t)h format:(OSType)fmt {
     NSString *path = [self vcamFilePath];
     if (!path) return LCVCamLastGood;
-    if (!LCVCamSharedReader || LCVCamSharedFmt != fmt || ![LCVCamSharedPath isEqualToString:path]) {
+    if (!LCVCamSharedReader || ![LCVCamSharedPath isEqualToString:path]) {
         LCVCamSharedReader = nil; LCVCamSharedOutput = nil; LCVCamSharedPath = path;
         if (![self vcamRebuildReaderForFormat:fmt]) return LCVCamLastGood;
     }
@@ -1109,27 +1107,29 @@ static NSLock *LCVCamLock = nil;
     @try {
         CIImage *img = nil;
         if (vcam) img = [self vcamNextImageWidth:w height:h format:fmt];
+        else img = [CIImage imageWithCVPixelBuffer:pb]; // 美颜单独开也要加工原帧（旧码 img=nil 直通，美颜永不生效）
         if (!img) return sb; // 虚拟帧取不到直通原帧，绝不加工出白帧
         double smooth = beauty ? LCBeautyParam(@"LCBeautySmooth") : 0;
         double white = beauty ? LCBeautyParam(@"LCBeautyWhiten") : 0;
         double rosy = beauty ? LCBeautyParam(@"LCBeautyRosy") : 0;
         double sharp = beauty ? LCBeautyParam(@"LCBeautySharpen") : 0;
         double filterAmt = beauty ? LCBeautyParam(@"LCBeautyFilter") : 0;
-        if (smooth > 0.01) { // 高反差磨皮：原图 - 高通细节 * 强度
+        if (smooth > 0.01) { // 磨皮=原图与模糊图混合：out=img*(1-k)+blur*k，旧公式加0.5偏置整帧洗白
+            double k = smooth * 0.65;
             CIImage *blur = [img imageByApplyingFilter:@"CIGaussianBlur"
                 withInputParameters:@{kCIInputRadiusKey: @(2.0 + smooth * 6.0)}];
             blur = [blur imageByCroppingToRect:img.extent];
-            CIFilter *hp = [CIFilter filterWithName:@"CIAdditionCompositing"];
-            [hp setValue:img forKey:kCIInputImageKey];
-            CIImage *neg = [blur imageByApplyingFilter:@"CIColorInvert"];
-            neg = [neg imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
-                @"inputRVector": [CIVector vectorWithX:smooth * 0.85 Y:0 Z:0 W:0],
-                @"inputGVector": [CIVector vectorWithX:0 Y:smooth * 0.85 Z:0 W:0],
-                @"inputBVector": [CIVector vectorWithX:0 Y:0 Z:smooth * 0.85 W:0],
-                @"inputBiasVector": [CIVector vectorWithX:(1 - smooth * 0.85) / 2
-                    Y:(1 - smooth * 0.85) / 2 Z:(1 - smooth * 0.85) / 2 W:0]}];
-            [hp setValue:neg forKey:kCIInputBackgroundImageKey];
-            if (hp.outputImage) img = [hp.outputImage imageByCroppingToRect:img.extent];
+            CIImage *a = [img imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                @"inputRVector": [CIVector vectorWithX:1-k Y:0 Z:0 W:0],
+                @"inputGVector": [CIVector vectorWithX:0 Y:1-k Z:0 W:0],
+                @"inputBVector": [CIVector vectorWithX:0 Y:0 Z:1-k W:0]}];
+            CIImage *b = [blur imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                @"inputRVector": [CIVector vectorWithX:k Y:0 Z:0 W:0],
+                @"inputGVector": [CIVector vectorWithX:0 Y:k Z:0 W:0],
+                @"inputBVector": [CIVector vectorWithX:0 Y:0 Z:k W:0]}];
+            CIImage *mixed = [a imageByApplyingFilter:@"CIAdditionCompositing"
+                withInputParameters:@{kCIInputBackgroundImageKey: b}];
+            if (mixed) img = [mixed imageByCroppingToRect:img.extent];
         }
         if (white > 0.01 || rosy > 0.01 || filterAmt > 0.01) {
             img = [img imageByApplyingFilter:@"CIColorControls" withInputParameters:@{
@@ -1204,6 +1204,25 @@ static NSLock *LCVCamLock = nil;
         [self.ctx render:img toCVPixelBuffer:out bounds:CGRectMake(0, 0, w, h) colorSpace:nil];
         if (!self.vcamLogged) {
             self.vcamLogged = YES;
+            { // 中心像素采样：白屏定层（Y=235/UV=128 或 BGRA 全255 即帧本身白）
+                CVPixelBufferLockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
+                NSString *px = @"-";
+                if (CVPixelBufferIsPlanar(out)) {
+                    uint8_t *y = CVPixelBufferGetBaseAddressOfPlane(out, 0);
+                    uint8_t *uv = CVPixelBufferGetBaseAddressOfPlane(out, 1);
+                    size_t yr = CVPixelBufferGetBytesPerRowOfPlane(out, 0);
+                    size_t ur = CVPixelBufferGetBytesPerRowOfPlane(out, 1);
+                    if (y && uv) px = [NSString stringWithFormat:@"Y=%u UV=%u,%u",
+                        y[(h/2)*yr + w/2], uv[(h/4)*ur + (w/2 & ~1)], uv[(h/4)*ur + (w/2 & ~1) + 1]];
+                } else {
+                    uint8_t *b = CVPixelBufferGetBaseAddress(out);
+                    size_t r = CVPixelBufferGetBytesPerRow(out);
+                    if (b) { uint8_t *c = b + (h/2)*r + (w/2)*4;
+                        px = [NSString stringWithFormat:@"BGRA=%u,%u,%u,%u", c[0], c[1], c[2], c[3]]; }
+                }
+                CVPixelBufferUnlockBaseAddress(out, kCVPixelBufferLock_ReadOnly);
+                LCBeautyLog(@"frame px %@ beauty=%d vcam=%d", px, beauty, vcam);
+            }
             LCBeautyLog(@"frame out fmt=%c%c%c%c %zux%zu attach=%d beauty=%d vcam=%d",
                 (char)(CVPixelBufferGetPixelFormatType(out) >> 24),
                 (char)(CVPixelBufferGetPixelFormatType(out) >> 16),
