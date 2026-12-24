@@ -14,6 +14,7 @@
 #include "../../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
 #import <mach/mach.h>
 #import <AVFoundation/AVFoundation.h>
+static void LCPiPLog(NSString *format, ...);
 
 #pragma mark - Diagnostics
 // Written to Documents/LC-AutoPiP.log so the file can be pulled out through Files.app
@@ -86,7 +87,25 @@ static CGFloat LCPiPAspectTierValue(NSInteger tier) {
 // 与内容拉伸摇杆（LCPiPZoomX/Y）是两回事：这个改系统窗口形状，那个改内容缩放。
 // 档位 Picker 选中时同步宽高值；滑杆手动调后以滑杆为准（存值即事实源）。
 // 无存值时按当前档位比例初始化（宽=比例、高=1.00，宽版宽>1）。
+// 污染迁移（2026-12-24）：旧杠杆公式跨轮复利叠加、两轴各自钳到 2.50，
+// wh=2.50x2.50 把比例钳成 1:1 方窗（baseline 308x308、两边黑边）。
+// 双顶格只可能是旧公式污染（档位同步写的是宽=比例/高=1.00），一次性迁回档位比例。
+static void LCPiPMigratePollutedLever(void) {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if ([defaults boolForKey:@"LCPiPLeverRatioMathMigrated"]) return;
+    [defaults setBool:YES forKey:@"LCPiPLeverRatioMathMigrated"];
+    if (![defaults objectForKey:@"LCPiPWindowW"] || ![defaults objectForKey:@"LCPiPWindowH"]) return;
+    double w = [defaults doubleForKey:@"LCPiPWindowW"];
+    double h = [defaults doubleForKey:@"LCPiPWindowH"];
+    if (w >= 2.49 && h >= 2.49) {
+        double tier = LCPiPAspectTierValue(LCPiPAspectTier());
+        [defaults setDouble:tier forKey:@"LCPiPWindowW"];
+        [defaults setDouble:1.0 forKey:@"LCPiPWindowH"];
+        LCPiPLog(@"lever migrate polluted wh=%.2fx%.2f -> tier wh=%.2fx1.00", w, h, tier);
+    }
+}
 static double LCPiPWindowAxisSetting(NSString *key, double fallback) {
+    LCPiPMigratePollutedLever();
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
     double value = [defaults objectForKey:key] ? [defaults doubleForKey:key] : fallback;
     if (!(value >= 0.40)) value = 0.40;
@@ -758,8 +777,20 @@ static PiPManager* sharedInstance = nil;
     double baseH = self.leverAnchorH > 0.01 ? self.leverAnchorH : LCPiPWindowHSetting();
     // 以开窗杠杆为锚按峰值/baseline 等比放大，避免每 tick 复利叠加：
     // 用 lockWantSize 记录已同步峰值面积，同一峰值不重复写。
-    double leverW = MIN(MAX(baseW * peak.width / self.lockBaselineSize.width, 0.40), 2.50);
-    double leverH = MIN(MAX(baseH * peak.height / self.lockBaselineSize.height, 0.40), 2.50);
+    // 只按 peak 比例写 wh：比例恒等于 peak 宽高比，量级按面积比放大；
+    // 触顶/触底时两轴等比缩放，绝不单轴钳位（旧公式两轴先后顶到 2.50，
+    // 比例被钳成 1:1 方窗黑边）。440x481/baseline332x363、锚 1.40x1.53
+    // -> wh=1.86x2.03，比例 0.915 不变；再捏大触顶也只等比压回 2.29x2.50。
+    double peakAspect = peak.width / peak.height;
+    double magnitude = sqrt(baseW * baseH) *
+        sqrt((peak.width * peak.height) /
+             (self.lockBaselineSize.width * self.lockBaselineSize.height));
+    double leverW = magnitude * sqrt(peakAspect);
+    double leverH = magnitude / sqrt(peakAspect);
+    double leverMax = MAX(leverW, leverH);
+    if (leverMax > 2.50) { leverW *= 2.50 / leverMax; leverH *= 2.50 / leverMax; }
+    double leverMin = MIN(leverW, leverH);
+    if (leverMin < 0.40) { leverW *= 0.40 / leverMin; leverH *= 0.40 / leverMin; }
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
     [defaults setDouble:leverW forKey:@"LCPiPWindowW"];
     [defaults setDouble:leverH forKey:@"LCPiPWindowH"];
