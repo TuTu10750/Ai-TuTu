@@ -25,6 +25,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPWindowH", store: LCUtils.appGroupUserDefault) var pipWindowH: Double = 1.0
     @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
     @AppStorage("LCKeepAlive", store: LCUtils.appGroupUserDefault) var keepAlive = true
+    @AppStorage("LCMicProbe", store: LCUtils.appGroupUserDefault) var micProbe = false
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
     private func pipTierAspect(_ tier: Int) -> Double {
@@ -175,6 +176,13 @@ struct LCMultitaskSettingView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("后台保活（实验）")
                             Text("默认开启。不挂画中画也低频续命，挂机画面继续跑、Blued 后台能收信息；息屏自动降载省内存。不压低手机音量、不会自动起画中画。代价是更耗电，且系统内存紧时仍可能被杀，这是概率改善不是保证常驻。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Toggle(isOn: $micProbe) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("麦克风代录探针（实验）")
+                            Text("默认关闭。打开后宿主开始录音验证采集（橙点亮），客体微信/Blued 按语音或通话时记录走哪条录音路，只记日志不替换，还不能真正发语音。测完关掉。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }

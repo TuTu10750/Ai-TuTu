@@ -12,6 +12,9 @@
 #include <stdio.h>
 #import <mach/mach.h>
 #import <malloc/malloc.h>
+#import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <objc/runtime.h>
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
@@ -71,6 +74,209 @@ static void LCWriteKeepAliveDiag(NSString *event) {
     [defaults setObject:@(hostConnection != NULL) forKey:@"LCKeepAliveGuestHostConnection"];
     [defaults setObject:@(LCGuestMirrorTimer != NULL) forKey:@"LCKeepAliveGuestTimerStarted"];
     [defaults synchronize];
+}
+
+// 麦克风代录 E0 探针（2026-12-24 爸爸：多任务微信/Blued语音+通话都要）：
+// 只记录不替换。开关 LCMicProbe 默认关；关时探针不装、已装也直通原实现。
+// 日志写共享 defaults LCMicProbeGuestLog（环形200条），宿主 PiPManager 轮询
+// 转打进 LC-AutoPiP.log 的 mic guest 行。定层目标：微信/Blued 各走
+// AVAudioRecorder / AudioQueue / AudioUnit(VoiceProcessing) / AVAudioEngine 哪条，
+// 以及 AVAudioSession category 与错误码，决定 E2/E3 shim 替换点。
+static BOOL LCMicProbeEnabled(void) {
+    return [LCSharedDefaultsCached() boolForKey:@"LCMicProbe"];
+}
+static void LCMicProbeLog(NSString *format, ...) {
+    if (!LCMicProbeEnabled()) return;
+    va_list args; va_start(args, format);
+    NSString *msg = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"[LCMicProbe] %@", msg);
+    @synchronized ([NSUserDefaults class]) {
+        NSUserDefaults *d = LCSharedDefaultsCached();
+        NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
+        [log addObject:[NSString stringWithFormat:@"pid=%d bundle=%@ %@",
+                        getpid(), [NSBundle mainBundle].bundleIdentifier ?: @"-", msg]];
+        while (log.count > 200) [log removeObjectAtIndex:0];
+        [d setObject:log forKey:@"LCMicProbeGuestLog"];
+        [d synchronize];
+    }
+}
+static NSString *LCMicFourCC(OSType t) {
+    char c[5] = {(char)(t >> 24), (char)(t >> 16), (char)(t >> 8), (char)t, 0};
+    for (int i = 0; i < 4; i++) if (c[i] < 32 || c[i] > 126) c[i] = '.';
+    return [NSString stringWithUTF8String:c];
+}
+// C 层 interpose：AudioQueue/AudioUnit 无 ObjC 入口，只能在扩展主二进制
+// __DATA,__interpose 截。开关关时直通原函数，零行为改变。
+typedef OSStatus (*LCAQNewInputFn)(const AudioStreamBasicDescription *, AudioQueueInputCallback, void *, CFRunLoopRef, CFStringRef, UInt32, AudioQueueRef *);
+typedef OSStatus (*LCAQStartFn)(AudioQueueRef, const AudioTimeStamp *);
+typedef OSStatus (*LCACINewFn)(AudioComponent, AudioComponentInstance *);
+typedef OSStatus (*LCAUInitFn)(AudioUnit);
+typedef OSStatus (*LCAUSetPropFn)(AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement, const void *, UInt32);
+static OSStatus LCMicAQNewInput(const AudioStreamBasicDescription *fmt, AudioQueueInputCallback cb, void *ud, CFRunLoopRef rl, CFStringRef mode, UInt32 flags, AudioQueueRef *out) {
+    LCAQNewInputFn orig = (LCAQNewInputFn)dlsym(RTLD_NEXT, "AudioQueueNewInput");
+    OSStatus st = orig(fmt, cb, ud, rl, mode, flags, out);
+    if (fmt) LCMicProbeLog(@"AudioQueueNewInput sr=%.0f fmt=%@ ch=%u bits=%u -> %d",
+                           fmt->mSampleRate, LCMicFourCC(fmt->mFormatID),
+                           (unsigned)fmt->mChannelsPerFrame, (unsigned)fmt->mBitsPerChannel, (int)st);
+    return st;
+}
+static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
+    LCAQStartFn orig = (LCAQStartFn)dlsym(RTLD_NEXT, "AudioQueueStart");
+    OSStatus st = orig(q, ts);
+    LCMicProbeLog(@"AudioQueueStart -> %d", (int)st);
+    return st;
+}
+static OSStatus LCMicACINew(AudioComponent comp, AudioComponentInstance *out) {
+    LCACINewFn orig = (LCACINewFn)dlsym(RTLD_NEXT, "AudioComponentInstanceNew");
+    OSStatus st = orig(comp, out);
+    AudioComponentDescription desc = {0};
+    if (comp) AudioComponentGetDescription(comp, &desc);
+    LCMicProbeLog(@"AudioComponentInstanceNew type=%@ subtype=%@ manu=%@ -> %d",
+                  LCMicFourCC(desc.componentType), LCMicFourCC(desc.componentSubType),
+                  LCMicFourCC(desc.componentManufacturer), (int)st);
+    return st;
+}
+static OSStatus LCMicAUInitialize(AudioUnit unit) {
+    LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioUnitInitialize");
+    OSStatus st = orig(unit);
+    LCMicProbeLog(@"AudioUnitInitialize -> %d", (int)st);
+    return st;
+}
+static OSStatus LCMicAUStart(AudioUnit unit) {
+    LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioOutputUnitStart");
+    OSStatus st = orig(unit);
+    LCMicProbeLog(@"AudioOutputUnitStart -> %d", (int)st);
+    return st;
+}
+static OSStatus LCMicAUSetProperty(AudioUnit unit, AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement elem, const void *data, UInt32 size) {
+    LCAUSetPropFn orig = (LCAUSetPropFn)dlsym(RTLD_NEXT, "AudioUnitSetProperty");
+    OSStatus st = orig(unit, prop, scope, elem, data, size);
+    // 只记录音相关属性：EnableIO=2003 StreamFormat=8 SetRenderCallback=23
+    // SetInputCallback=2005 CurrentDevice=2000，通话 VoiceProcessing 靠这几项定层。
+    if (prop == 2003 || prop == 8 || prop == 23 || prop == 2005 || prop == 2000) {
+        LCMicProbeLog(@"AudioUnitSetProperty prop=%u scope=%u elem=%u size=%u -> %d",
+                      (unsigned)prop, (unsigned)scope, (unsigned)elem, (unsigned)size, (int)st);
+    }
+    return st;
+}
+#define LC_MIC_INTERPOSE(repl, orig) \
+    __attribute__((used)) static struct { const void *repl; const void *orig; } \
+    _lc_mic_interpose_##orig __attribute__((section("__DATA,__interpose"))) = \
+    { (const void *)(repl), (const void *)(orig) };
+LC_MIC_INTERPOSE(LCMicAQNewInput, AudioQueueNewInput)
+LC_MIC_INTERPOSE(LCMicAQStart, AudioQueueStart)
+LC_MIC_INTERPOSE(LCMicACINew, AudioComponentInstanceNew)
+LC_MIC_INTERPOSE(LCMicAUInitialize, AudioUnitInitialize)
+LC_MIC_INTERPOSE(LCMicAUStart, AudioOutputUnitStart)
+LC_MIC_INTERPOSE(LCMicAUSetProperty, AudioUnitSetProperty)
+
+static void LCMicSwizzle(Class cls, SEL sel, IMP imp) {
+    Method m = class_getInstanceMethod(cls, sel);
+    if (m) method_setImplementation(m, imp);
+}
+// ObjC 层 swizzle：原 IMP 存静态表，探针只包一层打日志。
+static BOOL (*lcOrigSetCategory)(id, SEL, AVAudioSessionCategory, NSError **);
+static BOOL (*lcOrigSetCategoryMode)(id, SEL, AVAudioSessionCategory, AVAudioSessionMode, AVAudioSessionCategoryOptions, NSError **);
+static BOOL (*lcOrigSetActive)(id, SEL, BOOL, NSError **);
+static BOOL (*lcOrigSetActiveOpts)(id, SEL, BOOL, AVAudioSessionSetActiveOptions, NSError **);
+static void (*lcOrigReqPerm)(id, SEL, void (^)(BOOL));
+static id (*lcOrigRecorderInit)(id, SEL, NSURL *, NSDictionary *, NSError **);
+static BOOL (*lcOrigRecorderRecord)(id, SEL);
+static BOOL (*lcOrigRecorderRecordFor)(id, SEL, NSTimeInterval);
+static void (*lcOrigRecorderStop)(id, SEL);
+static BOOL (*lcOrigEngineStart)(id, SEL, NSError **);
+static BOOL LCMicSetCategory(id self, SEL _cmd, AVAudioSessionCategory cat, NSError **err) {
+    BOOL ok = lcOrigSetCategory(self, _cmd, cat, err);
+    LCMicProbeLog(@"AVAudioSession setCategory=%@ -> %d err=%ld", cat, ok,
+                  err && *err ? (long)(*err).code : 0L);
+    return ok;
+}
+static BOOL LCMicSetCategoryMode(id self, SEL _cmd, AVAudioSessionCategory cat, AVAudioSessionMode mode, AVAudioSessionCategoryOptions opts, NSError **err) {
+    BOOL ok = lcOrigSetCategoryMode(self, _cmd, cat, mode, opts, err);
+    LCMicProbeLog(@"AVAudioSession setCategory=%@ mode=%@ opts=%lu -> %d err=%ld", cat, mode,
+                  (unsigned long)opts, ok, err && *err ? (long)(*err).code : 0L);
+    return ok;
+}
+static BOOL LCMicSetActive(id self, SEL _cmd, BOOL active, NSError **err) {
+    BOOL ok = lcOrigSetActive(self, _cmd, active, err);
+    LCMicProbeLog(@"AVAudioSession setActive=%d cat=%@ -> %d err=%ld", active,
+                  ((AVAudioSession *)self).category, ok, err && *err ? (long)(*err).code : 0L);
+    return ok;
+}
+static BOOL LCMicSetActiveOpts(id self, SEL _cmd, BOOL active, AVAudioSessionSetActiveOptions opts, NSError **err) {
+    BOOL ok = lcOrigSetActiveOpts(self, _cmd, active, opts, err);
+    LCMicProbeLog(@"AVAudioSession setActive=%d opts=%lu cat=%@ -> %d err=%ld", active,
+                  (unsigned long)opts, ((AVAudioSession *)self).category, ok,
+                  err && *err ? (long)(*err).code : 0L);
+    return ok;
+}
+static void LCMicReqPerm(id self, SEL _cmd, void (^handler)(BOOL)) {
+    LCMicProbeLog(@"AVAudioSession requestRecordPermission status=%ld",
+                  (long)((AVAudioSession *)self).recordPermission);
+    lcOrigReqPerm(self, _cmd, ^(BOOL granted) {
+        LCMicProbeLog(@"AVAudioSession recordPermission granted=%d", granted);
+        if (handler) handler(granted);
+    });
+}
+static id LCMicRecorderInit(id self, SEL _cmd, NSURL *url, NSDictionary *settings, NSError **err) {
+    id rec = lcOrigRecorderInit(self, _cmd, url, settings, err);
+    LCMicProbeLog(@"AVAudioRecorder init settings=%@ -> %@ err=%ld", settings,
+                  rec ? @"ok" : @"nil", err && *err ? (long)(*err).code : 0L);
+    return rec;
+}
+static BOOL LCMicRecorderRecord(id self, SEL _cmd) {
+    BOOL ok = lcOrigRecorderRecord(self, _cmd);
+    LCMicProbeLog(@"AVAudioRecorder record -> %d recording=%d", ok,
+                  ((AVAudioRecorder *)self).isRecording);
+    return ok;
+}
+static BOOL LCMicRecorderRecordFor(id self, SEL _cmd, NSTimeInterval dur) {
+    BOOL ok = lcOrigRecorderRecordFor(self, _cmd, dur);
+    LCMicProbeLog(@"AVAudioRecorder recordForDuration=%.1f -> %d recording=%d", dur, ok,
+                  ((AVAudioRecorder *)self).isRecording);
+    return ok;
+}
+static void LCMicRecorderStop(id self, SEL _cmd) {
+    LCMicProbeLog(@"AVAudioRecorder stop recording=%d t=%.2f",
+                  ((AVAudioRecorder *)self).isRecording, ((AVAudioRecorder *)self).currentTime);
+    lcOrigRecorderStop(self, _cmd);
+}
+static BOOL LCMicEngineStart(id self, SEL _cmd, NSError **err) {
+    BOOL ok = lcOrigEngineStart(self, _cmd, err);
+    AVAudioFormat *fmt = [((AVAudioEngine *)self).inputNode outputFormatForBus:0];
+    LCMicProbeLog(@"AVAudioEngine start -> %d err=%ld input sr=%.0f ch=%u", ok,
+                  err && *err ? (long)(*err).code : 0L, fmt.sampleRate, (unsigned)fmt.channelCount);
+    return ok;
+}
+static void LCInstallMicProbe(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class sess = [AVAudioSession class];
+        lcOrigSetCategory = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(setCategory:error:)));
+        LCMicSwizzle(sess, @selector(setCategory:error:), (IMP)LCMicSetCategory);
+        lcOrigSetCategoryMode = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(setCategory:mode:options:error:)));
+        LCMicSwizzle(sess, @selector(setCategory:mode:options:error:), (IMP)LCMicSetCategoryMode);
+        lcOrigSetActive = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(setActive:error:)));
+        LCMicSwizzle(sess, @selector(setActive:error:), (IMP)LCMicSetActive);
+        lcOrigSetActiveOpts = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(setActive:withOptions:error:)));
+        LCMicSwizzle(sess, @selector(setActive:withOptions:error:), (IMP)LCMicSetActiveOpts);
+        lcOrigReqPerm = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(requestRecordPermission:)));
+        LCMicSwizzle(sess, @selector(requestRecordPermission:), (IMP)LCMicReqPerm);
+        Class rec = [AVAudioRecorder class];
+        lcOrigRecorderInit = (void *)method_getImplementation(class_getInstanceMethod(rec, @selector(initWithURL:settings:error:)));
+        LCMicSwizzle(rec, @selector(initWithURL:settings:error:), (IMP)LCMicRecorderInit);
+        lcOrigRecorderRecord = (void *)method_getImplementation(class_getInstanceMethod(rec, @selector(record)));
+        LCMicSwizzle(rec, @selector(record), (IMP)LCMicRecorderRecord);
+        lcOrigRecorderRecordFor = (void *)method_getImplementation(class_getInstanceMethod(rec, @selector(recordForDuration:)));
+        LCMicSwizzle(rec, @selector(recordForDuration:), (IMP)LCMicRecorderRecordFor);
+        lcOrigRecorderStop = (void *)method_getImplementation(class_getInstanceMethod(rec, @selector(stop)));
+        LCMicSwizzle(rec, @selector(stop), (IMP)LCMicRecorderStop);
+        Class eng = [AVAudioEngine class];
+        lcOrigEngineStart = (void *)method_getImplementation(class_getInstanceMethod(eng, @selector(startAndReturnError:)));
+        LCMicSwizzle(eng, @selector(startAndReturnError:), (IMP)LCMicEngineStart);
+        LCMicProbeLog(@"mic probe installed");
+    });
 }
 
 // LiveProcess is an app extension target, where +sharedApplication is marked
@@ -439,6 +645,7 @@ static void LCStartFlagPolling(void) {
             // hostConnection 空、还是 timer 没起来。
             LCWriteKeepAliveDiag(@"flag-poll-first");
         }
+        if (LCMicProbeEnabled()) LCInstallMicProbe();
         NSUserDefaults *defaults = LCSharedDefaultsCached();
         BOOL on = [defaults boolForKey:@"LCMirrorSession"] || LCKeepAliveEnabled();
         BOOL active = [defaults boolForKey:@"LCMirrorActive"];
@@ -499,6 +706,7 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
 
     // The host may not be able to look us up by pid, so it flips a shared flag and
     // posts a Darwin notification; we start pushing frames on our own connection.
+    if (LCMicProbeEnabled()) LCInstallMicProbe();
     LCInstallMirrorObserver();
     LCStartFlagPolling();
 

@@ -111,3 +111,5 @@ AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsS
 - 2026-12-23 杠杆实时同步：捏大过程 tick 实时写宽/高杠杆（范围扩 0.40-2.50）并按峰值比例重报 preferred，不等松手；日志 lever sync。真机日志 armed peak=440x481 多次无 attempt，松手检测未触发。preferred 只定比例，待真机验 got 是否停峰值。
 
 - 定版：放到最大自动锁定不自动变小，参数以画中画捏出为准锁死；设置杠杆只读显示+解锁/重置按钮，不手动拉。
+
+- 麦克风代录 E0+E1 探针（2026-12-24）：开关 LCMicProbe 默认关（多任务设置「麦克风代录探针」）。客体 LivePlugIn 只记录不替换：AVAudioSession category/激活/权限、AVAudioRecorder、AVAudioEngine、AudioQueueNewInput/Start、AudioComponentInstanceNew（type/subtype，VoiceProcessing 定层）、AudioUnitInitialize/Start/SetProperty，日志经共享 defaults 转打 LC-AutoPiP.log 的 mic guest 行。宿主 PiPManager 主进程 AVAudioEngine 采集，PCM 写 AppGroup mic-probe-ring.pcm 环形 4MB，每 2s 打 mic host capture sr/rms/peak/bytes；关开关停录恢复 Playback。真机测：开探针→多任务开微信按住语音、再视频通话说话，Blued 同样各一次→拉 LC-AutoPiP.log 看 mic guest/mic host 行。E2 语音消息 shim、E3 通话 shim 未做。

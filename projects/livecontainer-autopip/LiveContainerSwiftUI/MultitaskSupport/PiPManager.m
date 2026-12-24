@@ -13,6 +13,7 @@
 #include "../../LiveContainer/LCSharedUtils.h"
 #include "../../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
 #import <mach/mach.h>
+#import <AVFoundation/AVFoundation.h>
 
 #pragma mark - Diagnostics
 // Written to Documents/LC-AutoPiP.log so the file can be pulled out through Files.app
@@ -214,6 +215,123 @@ static void LCPiPLog(NSString *format, ...) {
     });
 }
 
+
+// 麦克风代录 E1 宿主采集验证（2026-12-24）：开关 LCMicProbe 默认关。
+// 开时宿主主进程 AVAudioEngine 录音，PCM(float32 单声道) 写 AppGroup
+// mic-probe-ring.pcm 环形文件（4MB 绕写），每 2s 打采样率/声道/电平/字节数；
+// 同时把客体探针日志 LCMicProbeGuestLog 转打进本日志 mic guest 行。
+// 这是采集源验证，不转发、不替换客体录音；关开关停录并恢复 PiP Playback 会话。
+static AVAudioEngine *LCMicHostEngine = nil;
+static unsigned long long LCMicHostBytes = 0;
+static double LCMicHostRMS = 0, LCMicHostPeak = 0;
+static NSArray<NSString *> *LCMicGuestLogSeen = nil;
+static void LCMicHostDrainGuestLog(void) {
+    NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
+    NSArray<NSString *> *log = [d arrayForKey:@"LCMicProbeGuestLog"] ?: @[];
+    NSUInteger start = 0;
+    if (LCMicGuestLogSeen.count && log.count) {
+        // 客体环形截断会移位：找已见尾巴在新数组中的位置，之后才是新行。
+        NSString *tail = LCMicGuestLogSeen.lastObject;
+        NSUInteger idx = [log indexOfObject:tail];
+        start = (idx == NSNotFound) ? 0 : idx + 1;
+    }
+    for (NSUInteger i = start; i < log.count; i++) {
+        LCPiPLog(@"mic guest %@", log[i]);
+    }
+    LCMicGuestLogSeen = log;
+}
+static NSString *LCMicRingPath(void) {
+    NSURL *group = [[NSFileManager defaultManager]
+        containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+    return group ? [group.path stringByAppendingPathComponent:@"mic-probe-ring.pcm"] : nil;
+}
+static void LCMicHostStopCapture(void) {
+    if (!LCMicHostEngine) return;
+    [LCMicHostEngine.inputNode removeTapOnBus:0];
+    [LCMicHostEngine stop];
+    LCMicHostEngine = nil;
+    NSError *err = nil;
+    AVAudioSession *sess = [AVAudioSession sharedInstance];
+    [sess setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback
+              options:AVAudioSessionCategoryOptionMixWithOthers error:&err];
+    [sess setActive:YES error:&err];
+    LCPiPLog(@"mic host capture stopped bytes=%llu", LCMicHostBytes);
+}
+static void LCMicHostStartCapture(void) {
+    if (LCMicHostEngine) return;
+    AVAudioSession *sess = [AVAudioSession sharedInstance];
+    [sess requestRecordPermission:^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"]) return;
+            if (!granted) { LCPiPLog(@"mic host capture permission denied"); return; }
+            NSError *err = nil;
+            [sess setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault
+                      options:AVAudioSessionCategoryOptionMixWithOthers |
+                              AVAudioSessionCategoryOptionDefaultToSpeaker error:&err];
+            [sess setActive:YES error:&err];
+            if (err) { LCPiPLog(@"mic host session err=%ld %@", (long)err.code, err.localizedDescription); return; }
+            AVAudioEngine *engine = [AVAudioEngine new];
+            AVAudioInputNode *input = engine.inputNode;
+            AVAudioFormat *fmt = [input outputFormatForBus:0];
+            NSString *ring = LCMicRingPath();
+            [input installTapOnBus:0 bufferSize:4096 format:nil
+                             block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
+                float *ch = buf.floatChannelData ? buf.floatChannelData[0] : NULL;
+                if (!ch || buf.frameLength == 0) return;
+                double sum = 0, peak = 0;
+                for (AVAudioFrameCount i = 0; i < buf.frameLength; i++) {
+                    double v = ch[i]; sum += v * v; if (fabs(v) > peak) peak = fabs(v);
+                }
+                LCMicHostRMS = sqrt(sum / buf.frameLength);
+                LCMicHostPeak = peak;
+                if (ring) {
+                    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:ring];
+                    if (!fh) {
+                        [[NSFileManager defaultManager] createFileAtPath:ring contents:nil attributes:nil];
+                        fh = [NSFileHandle fileHandleForWritingAtPath:ring];
+                    }
+                    if (fh) {
+                        @try {
+                            [fh seekToFileOffset:(LCMicHostBytes % (4 * 1024 * 1024))];
+                            [fh writeData:[NSData dataWithBytes:ch length:buf.frameLength * sizeof(float)]];
+                        } @catch (__unused NSException *e) {}
+                        [fh closeFile];
+                    }
+                }
+                LCMicHostBytes += buf.frameLength * sizeof(float);
+            }];
+            if (![engine startAndReturnError:&err]) {
+                LCPiPLog(@"mic host engine start err=%ld %@", (long)err.code, err.localizedDescription);
+                return;
+            }
+            LCMicHostEngine = engine;
+            LCPiPLog(@"mic host capture started sr=%.0f ch=%u ring=%@",
+                     fmt.sampleRate, (unsigned)fmt.channelCount, ring ?: @"-");
+        });
+    }];
+}
+static void LCMicHostPoll(void) {
+    BOOL on = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"];
+    if (on) {
+        LCMicHostDrainGuestLog();
+        if (!LCMicHostEngine) LCMicHostStartCapture();
+        else LCPiPLog(@"mic host capture sr=%.0f rms=%.4f peak=%.4f bytes=%llu",
+                      [LCMicHostEngine.inputNode outputFormatForBus:0].sampleRate,
+                      LCMicHostRMS, LCMicHostPeak, LCMicHostBytes);
+    } else if (LCMicHostEngine) {
+        LCMicHostStopCapture();
+    }
+}
+static void LCMicHostStartPolling(void) {
+    static dispatch_source_t timer = NULL;
+    if (timer) return;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                              2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    dispatch_source_set_event_handler(timer, ^{ LCMicHostPoll(); });
+    dispatch_resume(timer);
+}
+
 static char kAutoPiPPossibleContext;
 static char kAutoPiPBoundsContext;
 
@@ -357,6 +475,7 @@ static PiPManager* sharedInstance = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataUnavailable) name:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    LCMicHostStartPolling();
     return self;
 }
 
