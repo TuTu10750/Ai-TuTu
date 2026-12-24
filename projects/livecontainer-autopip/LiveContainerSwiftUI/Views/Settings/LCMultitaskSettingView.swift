@@ -26,6 +26,19 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
     @AppStorage("LCKeepAlive", store: LCUtils.appGroupUserDefault) var keepAlive = true
     @AppStorage("LCMicProbe", store: LCUtils.appGroupUserDefault) var micProbe = false
+    @AppStorage("LCBeautyEnabled", store: LCUtils.appGroupUserDefault) var beautyEnabled = false
+    @AppStorage("LCBeautyMirror", store: LCUtils.appGroupUserDefault) var beautyMirror = false
+    @AppStorage("LCBeautySmooth", store: LCUtils.appGroupUserDefault) var beautySmooth: Double = 0.5
+    @AppStorage("LCBeautyWhiten", store: LCUtils.appGroupUserDefault) var beautyWhiten: Double = 0.4
+    @AppStorage("LCBeautyRosy", store: LCUtils.appGroupUserDefault) var beautyRosy: Double = 0.3
+    @AppStorage("LCBeautySharpen", store: LCUtils.appGroupUserDefault) var beautySharpen: Double = 0.3
+    @AppStorage("LCBeautyEye", store: LCUtils.appGroupUserDefault) var beautyEye: Double = 0.3
+    @AppStorage("LCBeautyNose", store: LCUtils.appGroupUserDefault) var beautyNose: Double = 0.2
+    @AppStorage("LCBeautySlim", store: LCUtils.appGroupUserDefault) var beautySlim: Double = 0.3
+    @AppStorage("LCBeautyHead", store: LCUtils.appGroupUserDefault) var beautyHead: Double = 0.2
+    @AppStorage("LCBeautyChin", store: LCUtils.appGroupUserDefault) var beautyChin: Double = 0.2
+    @AppStorage("LCBeautyFilter", store: LCUtils.appGroupUserDefault) var beautyFilter: Double = 0.3
+    @AppStorage("LCBeautyBgBlur", store: LCUtils.appGroupUserDefault) var beautyBgBlur: Double = 0.0
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
     private func pipTierAspect(_ tier: Int) -> Double {
@@ -67,6 +80,14 @@ struct LCMultitaskSettingView: View {
     @State private var pipDiagnostics = ""
     @State private var showPiPDiagnostics = false
     
+    @ViewBuilder private func beautySlider(_ name: String, _ value: Binding<Double>) -> some View {
+        HStack {
+            Text(name).frame(width: 72, alignment: .leading)
+            Slider(value: value, in: 0...1, step: 0.05)
+            Text(String(format: "%.0f", value.wrappedValue * 100))
+                .foregroundColor(.secondary).font(.caption).frame(width: 32)
+        }
+    }
     var body: some View {
         List {
             Section {
@@ -186,6 +207,32 @@ struct LCMultitaskSettingView: View {
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
+                    Toggle(isOn: $beautyEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("全局美颜（实验）")
+                            Text("默认关闭。单应用模式打开客体后视频通话/直播生效；多任务模式系统不给扩展摄像头，要等代采。参数照美颜相机分组，拖动即存，下次开摄像头生效。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Toggle(isOn: $beautyMirror) { Text("镜头镜像") }
+                        .disabled(!beautyEnabled)
+                    Group {
+                        Text("美肤").font(.footnote).foregroundColor(.gray)
+                        beautySlider("磨皮", $beautySmooth)
+                        beautySlider("美白", $beautyWhiten)
+                        beautySlider("红润", $beautyRosy)
+                        beautySlider("锐化", $beautySharpen)
+                        Text("五官").font(.footnote).foregroundColor(.gray)
+                        beautySlider("大眼", $beautyEye)
+                        beautySlider("瘦鼻", $beautyNose)
+                        Text("脸型").font(.footnote).foregroundColor(.gray)
+                        beautySlider("瘦脸", $beautySlim)
+                        beautySlider("小头", $beautyHead)
+                        beautySlider("下巴", $beautyChin)
+                        Text("高级").font(.footnote).foregroundColor(.gray)
+                        beautySlider("自然滤镜", $beautyFilter)
+                        beautySlider("背景虚化", $beautyBgBlur)
+                    }.disabled(!beautyEnabled)
                     Toggle(isOn: $pipZoomAuto) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画摇杆自动铺满")

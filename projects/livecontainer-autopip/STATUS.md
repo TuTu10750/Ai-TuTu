@@ -113,3 +113,5 @@ AB1 preferred只设一次真机仍167x363，变量排除。本轮恢复controlsS
 - 定版：放到最大自动锁定不自动变小，参数以画中画捏出为准锁死；设置杠杆只读显示+解锁/重置按钮，不手动拉。
 
 - 麦克风代录 E0+E1 探针（2026-12-24）：开关 LCMicProbe 默认关（多任务设置「麦克风代录探针」）。客体 LivePlugIn 只记录不替换：AVAudioSession category/激活/权限、AVAudioRecorder、AVAudioEngine、AudioQueueNewInput/Start、AudioComponentInstanceNew（type/subtype，VoiceProcessing 定层）、AudioUnitInitialize/Start/SetProperty，日志经共享 defaults 转打 LC-AutoPiP.log 的 mic guest 行。宿主 PiPManager 主进程 AVAudioEngine 采集，PCM 写 AppGroup mic-probe-ring.pcm 环形 4MB，每 2s 打 mic host capture sr/rms/peak/bytes；关开关停录恢复 Playback。真机测：开探针→多任务开微信按住语音、再视频通话说话，Blued 同样各一次→拉 LC-AutoPiP.log 看 mic guest/mic host 行。E2 语音消息 shim、E3 通话 shim 未做。
+
+- 全局美颜 E0+E1（2026-12-24）：美颜相机全套分组（美肤磨皮/美白/红润/锐化、五官大眼/瘦鼻、脸型瘦脸/小头/下巴、高级自然滤镜/背景虚化）+镜头镜像，开关 LCBeautyEnabled/LCBeautyMirror 默认关，参数 LCBeauty* 0-1。E0 探针共用 LCMicProbe 开关记录 output/delegate/帧格式/预览路，日志 beauty 行经共享 defaults 转打。E1 单应用 hook AVCaptureVideoDataOutput delegate 代理帧回调：CI 高反差磨皮（MetalPetal/YUCI 同算法 CI 等价链，未引新依赖）+美白红润锐化，Vision 76 点 10Hz warp 瘦脸大眼瘦鼻下巴，人像分割背景虚化，镜像翻转；处理失败直通原帧。多任务扩展无摄像头，等代采骨架复用。真机测：设置开全局美颜→单应用模式开微信视频通话看对方画面与本地预览、调滑杆、开镜像确认左右、切前后摄；探针开时拉 LC-AutoPiP.log 看 beauty 行。

@@ -825,3 +825,263 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     }
 }
 @end
+
+// ===== LCBeauty 全局美颜（美颜相机全套 E0+E1，2026-12-24）=====
+// E0 探针：与麦克风探针共用 LCMicProbe 开关，记录 output/delegate/帧格式/预览路。
+// E1 单应用：hook AVCaptureVideoDataOutput delegate，帧回调内 CI 高反差磨皮
+// （YUCI/MetalPetal 同算法的 CI 等价链，项目未引 MetalPetal 依赖故不整引）
+// +美白/红润/锐化，Vision 76 点 warp 瘦脸/大眼/瘦鼻/下巴，镜头镜像，
+// 人像分割背景虚化。参数 LCBeauty* 存 appGroup，设置页四组滑杆，默认全关。
+// 多任务扩展进程无摄像头，本层只在单应用（宿主进程）生效；多任务等代采骨架。
+#import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
+#import <Vision/Vision.h>
+#import <CoreMedia/CoreMedia.h>
+
+static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcUserDefaults; }
+static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyEnabled"]; }
+static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn(); }
+static double LCBeautyParam(NSString *k) {
+    double v = [LCBeautyDefaults() doubleForKey:k];
+    return v < 0 ? 0 : (v > 1 ? 1 : v);
+}
+static void LCBeautyLog(NSString *fmt, ...) {
+    if (!LCBeautyProbeOn()) return;
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSLog(@"[LCBeauty] %@", msg);
+    NSUserDefaults *d = LCBeautyDefaults();
+    NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
+    [log addObject:[NSString stringWithFormat:@"beauty %@", msg]];
+    while (log.count > 200) [log removeObjectAtIndex:0];
+    [d setObject:log forKey:@"LCMicProbeGuestLog"];
+}
+
+@interface LCBeautyProxy : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
+@property (nonatomic, weak) id<AVCaptureVideoDataOutputSampleBufferDelegate> target;
+@property (nonatomic, strong) CIContext *ctx;
+@property (nonatomic, strong) VNDetectFaceLandmarksRequest *faceReq;
+@property (nonatomic, strong) VNGeneratePersonSegmentationRequest *segReq;
+@property (nonatomic) NSTimeInterval lastFaceAt;
+@property (nonatomic, strong) NSArray *lastFaces;
+@property (nonatomic) BOOL loggedFrame;
+@end
+
+@implementation LCBeautyProxy
+- (instancetype)init {
+    if ((self = [super init])) {
+        _ctx = [CIContext contextWithOptions:@{kCIContextWorkingColorSpace: [NSNull null]}];
+        _faceReq = [VNDetectFaceLandmarksRequest new];
+        if (@available(iOS 15.0, *)) {
+            _segReq = [VNGeneratePersonSegmentationRequest new];
+            _segReq.qualityLevel = VNGeneratePersonSegmentationRequestQualityLevelBalanced;
+            _segReq.outputPixelFormat = kCVPixelFormatType_OneComponent8;
+        }
+    }
+    return self;
+}
+- (id)forwardingTargetForSelector:(SEL)s { return self.target; }
+- (BOOL)respondsToSelector:(SEL)s {
+    return [super respondsToSelector:s] || [self.target respondsToSelector:s];
+}
+
+- (CIImage *)warpImage:(CIImage *)img faces:(NSArray<VNFaceObservation *> *)faces
+                  slim:(double)slim eye:(double)eye nose:(double)nose chin:(double)chin {
+    if (!faces.count || (slim <= 0.01 && eye <= 0.01 && nose <= 0.01 && chin <= 0.01)) return img;
+    static CIWarpKernel *kernel = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *src = @"kernel vec2 warp(sampler src, vec2 c, float rx, float ry, float slim, vec2 el, vec2 er, float eye, vec2 nc, float nose, vec2 chinP, float chin) {"
+            " vec2 p = destCoord(); vec2 d = p - c;"
+            " float nx = d.x / max(rx, 1.0); float ny = d.y / max(ry, 1.0);"
+            " float fall = clamp(1.0 - (nx*nx + ny*ny), 0.0, 1.0);"
+            " p.x += d.x * slim * 0.18 * fall;"
+            " vec2 dl = p - el; float fl = clamp(1.0 - dot(dl,dl) / (rx*rx*0.09), 0.0, 1.0); p -= dl * eye * 0.25 * fl;"
+            " vec2 dr = p - er; float fr = clamp(1.0 - dot(dr,dr) / (rx*rx*0.09), 0.0, 1.0); p -= dr * eye * 0.25 * fr;"
+            " vec2 dn = p - nc; float fn = clamp(1.0 - dot(dn,dn) / (rx*rx*0.04), 0.0, 1.0); p.x += dn.x * nose * 0.15 * fn;"
+            " vec2 dc = p - chinP; float fc = clamp(1.0 - dot(dc,dc) / (rx*rx*0.16), 0.0, 1.0); p.y += chin * ry * 0.06 * fc;"
+            " return p; }";
+        kernel = [CIWarpKernel kernelWithString:src];
+    });
+    if (!kernel) return img;
+    CGRect ext = img.extent;
+    for (VNFaceObservation *face in faces) {
+        CGRect bb = VNImageRectForNormalizedRect(face.boundingBox, ext.size.width, ext.size.height);
+        CGPoint c = CGPointMake(CGRectGetMidX(bb), CGRectGetMidY(bb));
+        CGPoint el = c, er = c, nc = c, chinP = CGPointMake(c.x, CGRectGetMinY(bb));
+        VNFaceLandmarks2D *lm = face.landmarks;
+        if (lm.leftEye.pointCount) { CGPoint p = [lm.leftEye normalizedPoints][0];
+            el = CGPointMake(ext.size.width * p.x, ext.size.height * p.y); }
+        if (lm.rightEye.pointCount) { CGPoint p = [lm.rightEye normalizedPoints][0];
+            er = CGPointMake(ext.size.width * p.x, ext.size.height * p.y); }
+        if (lm.nose.pointCount) { CGPoint p = [lm.nose normalizedPoints][lm.nose.pointCount / 2];
+            nc = CGPointMake(ext.size.width * p.x, ext.size.height * p.y); }
+        if (lm.faceContour.pointCount) { CGPoint p = [lm.faceContour normalizedPoints][lm.faceContour.pointCount / 2];
+            chinP = CGPointMake(ext.size.width * p.x, ext.size.height * p.y); }
+        img = [kernel applyWithExtent:ext roiCallback:^CGRect(int i, CGRect r) { return CGRectInset(r, -64, -64); }
+            inputImage:img arguments:@[[CIVector vectorWithCGPoint:c],
+                @(bb.size.width / 2), @(bb.size.height / 2), @(slim),
+                [CIVector vectorWithCGPoint:el], [CIVector vectorWithCGPoint:er], @(eye),
+                [CIVector vectorWithCGPoint:nc], @(nose),
+                [CIVector vectorWithCGPoint:chinP], @(chin)]];
+        if (!img) return nil;
+    }
+    return img;
+}
+
+- (CMSampleBufferRef)process:(CMSampleBufferRef)sb {
+    CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sb);
+    if (!pb) return sb;
+    OSType fmt = CVPixelBufferGetPixelFormatType(pb);
+    size_t w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb);
+    if (!self.loggedFrame) {
+        self.loggedFrame = YES;
+        LCBeautyLog(@"frame fmt=%c%c%c%c %zux%zu beauty=%d mirror=%d",
+            (char)(fmt >> 24), (char)(fmt >> 16), (char)(fmt >> 8), (char)fmt, w, h,
+            LCBeautyOn(), [LCBeautyDefaults() boolForKey:@"LCBeautyMirror"]);
+    }
+    if (!LCBeautyOn()) return sb;
+    @try {
+        CIImage *img = [CIImage imageWithCVPixelBuffer:pb];
+        double smooth = LCBeautyParam(@"LCBeautySmooth"), white = LCBeautyParam(@"LCBeautyWhiten");
+        double rosy = LCBeautyParam(@"LCBeautyRosy"), sharp = LCBeautyParam(@"LCBeautySharpen");
+        double filterAmt = LCBeautyParam(@"LCBeautyFilter");
+        if (smooth > 0.01) { // 高反差磨皮：原图 - 高通细节 * 强度
+            CIImage *blur = [img imageByApplyingFilter:@"CIGaussianBlur"
+                withInputParameters:@{kCIInputRadiusKey: @(2.0 + smooth * 6.0)}];
+            blur = [blur imageByCroppingToRect:img.extent];
+            CIFilter *hp = [CIFilter filterWithName:@"CIAdditionCompositing"];
+            [hp setValue:img forKey:kCIInputImageKey];
+            CIImage *neg = [blur imageByApplyingFilter:@"CIColorInvert"];
+            neg = [neg imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                @"inputRVector": [CIVector vectorWithX:smooth * 0.85 Y:0 Z:0 W:0],
+                @"inputGVector": [CIVector vectorWithX:0 Y:smooth * 0.85 Z:0 W:0],
+                @"inputBVector": [CIVector vectorWithX:0 Y:0 Z:smooth * 0.85 W:0],
+                @"inputBiasVector": [CIVector vectorWithX:(1 - smooth * 0.85) / 2
+                    Y:(1 - smooth * 0.85) / 2 Z:(1 - smooth * 0.85) / 2 W:0]}];
+            [hp setValue:neg forKey:kCIInputBackgroundImageKey];
+            if (hp.outputImage) img = [hp.outputImage imageByCroppingToRect:img.extent];
+        }
+        if (white > 0.01 || rosy > 0.01 || filterAmt > 0.01) {
+            img = [img imageByApplyingFilter:@"CIColorControls" withInputParameters:@{
+                kCIInputBrightnessKey: @(white * 0.12 + filterAmt * 0.04),
+                kCIInputSaturationKey: @(1.0 + rosy * 0.25 + filterAmt * 0.15),
+                kCIInputContrastKey: @(1.0 + filterAmt * 0.08)}];
+            if (rosy > 0.01) img = [img imageByApplyingFilter:@"CIColorMatrix"
+                withInputParameters:@{@"inputBiasVector":
+                    [CIVector vectorWithX:rosy * 0.04 Y:0 Z:-rosy * 0.02 W:0]}];
+        }
+        double slim = LCBeautyParam(@"LCBeautySlim"), eye = LCBeautyParam(@"LCBeautyEye");
+        double nose = LCBeautyParam(@"LCBeautyNose"), chin = LCBeautyParam(@"LCBeautyChin");
+        double head = LCBeautyParam(@"LCBeautyHead");
+        if (slim > 0.01 || eye > 0.01 || nose > 0.01 || chin > 0.01 || head > 0.01) {
+            NSTimeInterval now = CACurrentMediaTime();
+            if (now - self.lastFaceAt > 0.1) { // 点位 10Hz 更新，不堵帧
+                self.lastFaceAt = now;
+                VNImageRequestHandler *req = [[VNImageRequestHandler alloc]
+                    initWithCVPixelBuffer:pb options:@{}];
+                if ([req performRequests:@[self.faceReq] error:nil])
+                    self.lastFaces = self.faceReq.results;
+            }
+            CIImage *warped = [self warpImage:img faces:self.lastFaces
+                slim:slim + head * 0.5 eye:eye nose:nose chin:chin];
+            if (warped) img = warped;
+        }
+        double bgBlur = LCBeautyParam(@"LCBeautyBgBlur");
+        if (bgBlur > 0.01 && self.segReq) {
+            VNImageRequestHandler *req = [[VNImageRequestHandler alloc]
+                initWithCVPixelBuffer:pb options:@{}];
+            if ([req performRequests:@[self.segReq] error:nil] && self.segReq.results.count) {
+                CVPixelBufferRef maskPb = self.segReq.results.firstObject.pixelBuffer;
+                CIImage *mask = [[CIImage imageWithCVPixelBuffer:maskPb]
+                    imageByApplyingTransform:CGAffineTransformMakeScale(
+                        img.extent.size.width / CVPixelBufferGetWidth(maskPb),
+                        img.extent.size.height / CVPixelBufferGetHeight(maskPb))];
+                CIImage *blurred = [[img imageByApplyingFilter:@"CIGaussianBlur"
+                    withInputParameters:@{kCIInputRadiusKey: @(bgBlur * 24.0)}]
+                    imageByCroppingToRect:img.extent];
+                img = [img imageByApplyingFilter:@"CIBlendWithMask" withInputParameters:@{
+                    kCIInputBackgroundImageKey: blurred, kCIInputMaskImageKey: mask}];
+            }
+        }
+        if (sharp > 0.01) img = [img imageByApplyingFilter:@"CISharpenLuminance"
+            withInputParameters:@{kCIInputSharpnessKey: @(sharp * 1.2)}];
+        if ([LCBeautyDefaults() boolForKey:@"LCBeautyMirror"]) {
+            img = [img imageByApplyingTransform:CGAffineTransformMake(-1, 0, 0, 1, img.extent.size.width, 0)];
+        }
+        CVPixelBufferRef out = NULL;
+        NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
+        if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, fmt,
+                (__bridge CFDictionaryRef)attrs, &out) != kCVReturnSuccess || !out) return sb;
+        [self.ctx render:img toCVPixelBuffer:out];
+        CMVideoFormatDescriptionRef desc = NULL;
+        CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, out, &desc);
+        CMSampleTimingInfo timing; CMSampleBufferGetSampleTimingInfo(sb, 0, &timing);
+        CMSampleBufferRef outSb = NULL;
+        CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, out, desc, &timing, &outSb);
+        if (desc) CFRelease(desc);
+        CVPixelBufferRelease(out);
+        return outSb ?: sb;
+    } @catch (NSException *e) {
+        LCBeautyLog(@"process exception %@", e.reason);
+        return sb;
+    }
+}
+
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sb
+       fromConnection:(AVCaptureConnection *)conn {
+    CMSampleBufferRef out = [self process:sb];
+    if ([self.target respondsToSelector:@selector(captureOutput:didOutputSampleBuffer:fromConnection:)])
+        [self.target captureOutput:output didOutputSampleBuffer:out fromConnection:conn];
+    if (out != sb) CFRelease(out);
+}
+- (void)captureOutput:(AVCaptureOutput *)output didDropSampleBuffer:(CMSampleBufferRef)sb
+       fromConnection:(AVCaptureConnection *)conn {
+    if ([self.target respondsToSelector:@selector(captureOutput:didDropSampleBuffer:fromConnection:)])
+        [self.target captureOutput:output didDropSampleBuffer:sb fromConnection:conn];
+}
+@end
+
+static NSMutableDictionary *LCBeautyProxies = nil;
+@interface AVCaptureVideoDataOutput (LCBeauty)
+- (void)lc_setSampleBufferDelegate:(id<AVCaptureVideoDataOutputSampleBufferDelegate>)d queue:(dispatch_queue_t)q;
+@end
+@implementation AVCaptureVideoDataOutput (LCBeauty)
+- (void)lc_setSampleBufferDelegate:(id<AVCaptureVideoDataOutputSampleBufferDelegate>)d queue:(dispatch_queue_t)q {
+    if (d && ![d isKindOfClass:LCBeautyProxy.class] && LCBeautyProbeOn()) {
+        LCBeautyLog(@"output=%@ delegate=%@ settings=%@ liveProcess=%d",
+            NSStringFromClass(self.class), NSStringFromClass([d class]),
+            self.videoSettings, NSUserDefaults.isLiveProcess);
+        LCBeautyProxy *proxy = [LCBeautyProxy new];
+        proxy.target = d;
+        if (!LCBeautyProxies) LCBeautyProxies = [NSMutableDictionary dictionary];
+        LCBeautyProxies[[NSValue valueWithNonretainedObject:self]] = proxy;
+        [self lc_setSampleBufferDelegate:proxy queue:q];
+        return;
+    }
+    [self lc_setSampleBufferDelegate:d queue:q];
+}
+@end
+
+@interface AVCaptureVideoPreviewLayer (LCBeauty)
+- (instancetype)lc_initWithSession:(AVCaptureSession *)s;
+@end
+@implementation AVCaptureVideoPreviewLayer (LCBeauty)
+- (instancetype)lc_initWithSession:(AVCaptureSession *)s {
+    LCBeautyLog(@"previewLayer init session=%@ outputs=%lu", NSStringFromClass([s class]),
+        (unsigned long)s.outputs.count);
+    return [self lc_initWithSession:s];
+}
+@end
+
+__attribute__((constructor))
+static void LCBeautyInit(void) {
+    if (!NSUserDefaults.lcGuestAppId) return;
+    swizzle(AVCaptureVideoDataOutput.class,
+        @selector(setSampleBufferDelegate:queue:),
+        @selector(lc_setSampleBufferDelegate:queue:));
+    swizzle(AVCaptureVideoPreviewLayer.class,
+        @selector(initWithSession:), @selector(lc_initWithSession:));
+    LCBeautyLog(@"beauty hooks installed liveProcess=%d", NSUserDefaults.isLiveProcess);
+}
