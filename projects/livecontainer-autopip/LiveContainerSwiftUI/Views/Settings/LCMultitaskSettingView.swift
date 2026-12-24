@@ -45,8 +45,28 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCVCamMode", store: LCUtils.appGroupUserDefault) var vcamMode = 0
     @AppStorage("LCVCamFileName", store: LCUtils.appGroupUserDefault) var vcamFileName = ""
     @State private var showVCamImporter = false
-    @State private var vcamPhotoItem: PhotosPickerItem? = nil
     @State private var vcamImportMsg = ""
+
+    // 相册视频数据导入（PhotosPicker 仅 iOS 16+，由下方可用性子视图回调；低版本走文件选择）。
+    private func vcamImportPhotoData(_ data: Data?) {
+        guard let data, let group = vcamGroupURL() else {
+            vcamImportMsg = "相册视频读取失败"
+            return
+        }
+        let dest = group.appendingPathComponent("vcam-video.mp4")
+        if let olds = try? FileManager.default.contentsOfDirectory(atPath: group.path) {
+            for old in olds where old.hasPrefix("vcam-video.") && old != "vcam-video.mp4" {
+                try? FileManager.default.removeItem(at: group.appendingPathComponent(old))
+            }
+        }
+        do {
+            try data.write(to: dest)
+            vcamFileName = "相册视频"
+            vcamImportMsg = "已从相册导入虚拟视频"
+        } catch {
+            vcamImportMsg = "相册导入失败：\(error.localizedDescription)"
+        }
+    }
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
     private func pipTierAspect(_ tier: Int) -> Double {
@@ -280,8 +300,10 @@ struct LCMultitaskSettingView: View {
                         Text("拉伸铺满").tag(2)
                     } label: { Text("虚拟视频缩放") }
                     .disabled(!vcamEnabled)
-                    PhotosPicker(selection: $vcamPhotoItem, matching: .videos) {
-                        Text(vcamFileName.isEmpty ? "从相册选择虚拟视频" : "从相册更换虚拟视频（当前：\(vcamFileName)）")
+                    if #available(iOS 16.0, *) {
+                        VCamPhotosPickerButton(fileName: vcamFileName) { data in
+                            vcamImportPhotoData(data)
+                        }
                     }
                     Button("从文件选择虚拟视频") { showVCamImporter = true }
                     if !vcamImportMsg.isEmpty {
@@ -408,31 +430,6 @@ struct LCMultitaskSettingView: View {
             pipWindowW = min(max(pipWindowW, 0.40), 2.50)
             pipWindowH = min(max(pipWindowH, 0.40), 2.50)
         }
-        .onChange(of: vcamPhotoItem) { item in
-            guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let group = vcamGroupURL() {
-                    let dest = group.appendingPathComponent("vcam-video.mp4")
-                    if let olds = try? FileManager.default.contentsOfDirectory(atPath: group.path) {
-                        for old in olds where old.hasPrefix("vcam-video.") && old != "vcam-video.mp4" {
-                            try? FileManager.default.removeItem(at: group.appendingPathComponent(old))
-                        }
-                    }
-                    do {
-                        try data.write(to: dest)
-                        await MainActor.run {
-                            vcamFileName = "相册视频"
-                            vcamImportMsg = "已从相册导入虚拟视频"
-                        }
-                    } catch {
-                        await MainActor.run { vcamImportMsg = "相册导入失败：\(error.localizedDescription)" }
-                    }
-                } else {
-                    await MainActor.run { vcamImportMsg = "相册视频读取失败" }
-                }
-            }
-        }
         .fileImporter(isPresented: $showVCamImporter,
                       allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]) { result in
             if case .success(let url) = result { vcamImport(url) }
@@ -443,6 +440,28 @@ struct LCMultitaskSettingView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(pipDiagnostics)
+        }
+    }
+}
+
+// PhotosPicker / PhotosPickerItem 仅 iOS 16+ 可用；部署目标低于 16，
+// 故抽成可用性子视图，主视图用 if #available 分支，低版本隐藏相册选择、保留文件选择。
+@available(iOS 16.0, *)
+private struct VCamPhotosPickerButton: View {
+    let fileName: String
+    let onImport: (Data?) -> Void
+    @State private var item: PhotosPickerItem? = nil
+
+    var body: some View {
+        PhotosPicker(selection: $item, matching: .videos) {
+            Text(fileName.isEmpty ? "从相册选择虚拟视频" : "从相册更换虚拟视频（当前：\(fileName)）")
+        }
+        .onChange(of: item) { newItem in
+            guard let newItem else { return }
+            Task {
+                let data = try? await newItem.loadTransferable(type: Data.self)
+                await MainActor.run { onImport(data) }
+            }
         }
     }
 }
