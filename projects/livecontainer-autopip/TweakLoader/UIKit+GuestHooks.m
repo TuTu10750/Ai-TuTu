@@ -845,7 +845,15 @@ static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyE
 static BOOL LCVCamOn(void) { return [LCBeautyDefaults() boolForKey:@"LCVCamEnabled"]; }
 static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn() || LCVCamOn(); }
 static double LCBeautyParam(NSString *k) {
-    double v = [LCBeautyDefaults() doubleForKey:k];
+    NSUserDefaults *d = LCBeautyDefaults();
+    if (![d objectForKey:k]) { // 温和默认（美颜相机逻辑 2026-12-25）
+        NSDictionary *def = @{@"LCBeautySmooth":@0.35,@"LCBeautyWhiten":@0.25,
+            @"LCBeautyRosy":@0.15,@"LCBeautySharpen":@0.12,@"LCBeautyEye":@0.25,
+            @"LCBeautyNose":@0.10,@"LCBeautySlim":@0.18,@"LCBeautyHead":@0.10,
+            @"LCBeautyChin":@0.10,@"LCBeautyFilter":@0.0,@"LCBeautyBgBlur":@0.0};
+        return [def[k] doubleValue];
+    }
+    double v = [d doubleForKey:k];
     return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 // 统一探针日志（2026-12-24）：客体直写 AppGroup 共享文件 guest-probe.log，
@@ -1155,33 +1163,76 @@ static NSLock *LCVCamLock = nil;
         double rosy = beauty ? LCBeautyParam(@"LCBeautyRosy") : 0;
         double sharp = beauty ? LCBeautyParam(@"LCBeautySharpen") : 0;
         double filterAmt = beauty ? LCBeautyParam(@"LCBeautyFilter") : 0;
-        if (smooth > 0.01) { // 磨皮=原图与模糊图混合：out=img*(1-k)+blur*k，旧公式加0.5偏置整帧洗白
-            double k = smooth * 0.65;
-            CIImage *blur = [img imageByApplyingFilter:@"CIGaussianBlur"
-                withInputParameters:@{kCIInputRadiusKey: @(2.0 + smooth * 6.0)}];
-            blur = [blur imageByCroppingToRect:img.extent];
-            CIImage *a = [img imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
-                @"inputRVector": [CIVector vectorWithX:1-k Y:0 Z:0 W:0],
-                @"inputGVector": [CIVector vectorWithX:0 Y:1-k Z:0 W:0],
-                @"inputBVector": [CIVector vectorWithX:0 Y:0 Z:1-k W:0]}];
-            CIImage *b = [blur imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
-                @"inputRVector": [CIVector vectorWithX:k Y:0 Z:0 W:0],
-                @"inputGVector": [CIVector vectorWithX:0 Y:k Z:0 W:0],
-                @"inputBVector": [CIVector vectorWithX:0 Y:0 Z:k W:0]}];
-            CIImage *mixed = [a imageByApplyingFilter:@"CIAdditionCompositing"
-                withInputParameters:@{kCIInputBackgroundImageKey: b}];
-            if (mixed) img = [mixed imageByCroppingToRect:img.extent];
-        }
-        if (white > 0.01 || rosy > 0.01 || filterAmt > 0.01) {
-            img = [img imageByApplyingFilter:@"CIColorControls" withInputParameters:@{
-                kCIInputBrightnessKey: @(white * 0.14 + filterAmt * 0.06),
-                kCIInputSaturationKey: @(1.0 + rosy * 0.65 + filterAmt * 0.38),
-                kCIInputContrastKey: @(1.0 + filterAmt * 0.20)}];
-            if (rosy > 0.01 || filterAmt > 0.01) img = [img imageByApplyingFilter:@"CIColorMatrix"
-                withInputParameters:@{@"inputBiasVector":
-                    [CIVector vectorWithX:rosy * 0.09 + filterAmt * 0.03 Y:0 Z:-rosy * 0.05 - filterAmt * 0.02 W:0]}];
-        }
         NSError *verr = nil;
+        // 正规美颜链（GPUPixel/YUCI 对照 2026-12-25）：先检脸，无脸直通美颜段；
+        // 磨皮/美白只在皮肤 mask 内合成，禁止全图叠黄红滤镜。
+        if (beauty && !vcam) {
+            NSTimeInterval nowF = CACurrentMediaTime();
+            if (nowF - self.lastFaceAt > 0.1) {
+                self.lastFaceAt = nowF;
+                VNImageRequestHandler *req = [[VNImageRequestHandler alloc]
+                    initWithCVPixelBuffer:pb orientation:orient options:@{}];
+                if ([req performRequests:@[self.faceReq] error:&verr])
+                    self.lastFaces = self.faceReq.results;
+            }
+        }
+        VNFaceObservation *face0 = (!vcam && self.lastFaces.count) ? self.lastFaces.firstObject : nil;
+        if (beauty && face0 && (smooth > 0.01 || white > 0.01 || rosy > 0.01)) {
+            CGRect ext0 = img.extent;
+            CGRect bb = face0.boundingBox; // Vision 归一化左下原点
+            CGRect faceRect = CGRectMake(ext0.origin.x + bb.origin.x * ext0.size.width,
+                                         ext0.origin.y + bb.origin.y * ext0.size.height,
+                                         bb.size.width * ext0.size.width,
+                                         bb.size.height * ext0.size.height);
+            // 皮肤 mask：脸椭圆（向内缩）羽化；眼眉唇区靠高反差细节保留不磨糊
+            CIImage *mask = [[CIImage imageWithColor:[CIColor colorWithRed:1 green:1 blue:1]]
+                imageByCroppingToRect:CGRectInset(faceRect,
+                    faceRect.size.width * 0.08, faceRect.size.height * 0.06)];
+            mask = [[mask imageByApplyingFilter:@"CIGaussianBlur"
+                withInputParameters:@{kCIInputRadiusKey: @(MAX(4.0, faceRect.size.width * 0.03))}]
+                imageByCroppingToRect:ext0];
+            CIImage *cand = img;
+            if (smooth > 0.01) { // 高反差频率分离：候选=模糊+细节*(1-0.55k)，保留毛孔
+                double radius = MAX(2.0, faceRect.size.width * 0.018) * (0.5 + smooth);
+                CIImage *blur = [[cand imageByApplyingFilter:@"CIGaussianBlur"
+                    withInputParameters:@{kCIInputRadiusKey: @(radius)}]
+                    imageByCroppingToRect:ext0];
+                double keep = 1.0 - 0.55 * smooth;
+                // cand = blur + (img-blur)*keep  via color matrices + addition
+                CIImage *detail = [cand imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                    @"inputRVector":[CIVector vectorWithX:keep Y:0 Z:0 W:0],
+                    @"inputGVector":[CIVector vectorWithX:0 Y:keep Z:0 W:0],
+                    @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:keep W:0]}];
+                CIImage *blurPart = [blur imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                    @"inputRVector":[CIVector vectorWithX:1-keep Y:0 Z:0 W:0],
+                    @"inputGVector":[CIVector vectorWithX:0 Y:1-keep Z:0 W:0],
+                    @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:1-keep W:0]}];
+                cand = [[detail imageByApplyingFilter:@"CIAdditionCompositing"
+                    withInputParameters:@{kCIInputBackgroundImageKey: blurPart}]
+                    imageByCroppingToRect:ext0];
+            }
+            if (white > 0.01 || rosy > 0.01) { // 美白曲线只抬中间调+去黄压红，不动全图
+                double wht = MIN(white, 0.7);
+                cand = [cand imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
+                    @"inputPoint0":[CIVector vectorWithX:0 Y:0],
+                    @"inputPoint1":[CIVector vectorWithX:0.25 Y:0.25 + 0.03 * wht],
+                    @"inputPoint2":[CIVector vectorWithX:0.5 Y:0.5 + 0.06 * wht],
+                    @"inputPoint3":[CIVector vectorWithX:0.75 Y:0.75 + 0.04 * wht],
+                    @"inputPoint4":[CIVector vectorWithX:1 Y:1]}];
+                cand = [cand imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                    @"inputRVector":[CIVector vectorWithX:1.0 - 0.03 * wht + 0.02 * rosy Y:0 Z:0 W:0],
+                    @"inputGVector":[CIVector vectorWithX:0 Y:1.0 Z:0 W:0],
+                    @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:1.0 + 0.04 * wht - 0.02 * rosy W:0]}];
+                cand = [cand imageByApplyingFilter:@"CIColorControls" withInputParameters:@{
+                    kCIInputSaturationKey: @(1.0 - 0.05 * wht + 0.08 * rosy),
+                    kCIInputBrightnessKey: @0, kCIInputContrastKey: @1}];
+            }
+            img = [[cand imageByApplyingFilter:@"CIBlendWithMask" withInputParameters:@{
+                kCIInputBackgroundImageKey: img, kCIInputMaskImageKey: mask}]
+                imageByCroppingToRect:ext0];
+        }
+        (void)filterAmt; // 自然滤镜不再全图叠色，保留滑杆兼容
+
         double slim = beauty ? LCBeautyParam(@"LCBeautySlim") : 0;
         double eye = beauty ? LCBeautyParam(@"LCBeautyEye") : 0;
         double nose = beauty ? LCBeautyParam(@"LCBeautyNose") : 0;
@@ -1226,9 +1277,9 @@ static NSLock *LCVCamLock = nil;
         }
         if (sharp > 0.01) {
             img = [img imageByApplyingFilter:@"CIUnsharpMask" withInputParameters:@{
-                kCIInputRadiusKey: @(2.5), kCIInputIntensityKey: @(sharp * 1.6)}];
+                kCIInputRadiusKey: @(2.5), kCIInputIntensityKey: @(sharp * 0.6)}];
             img = [img imageByApplyingFilter:@"CISharpenLuminance"
-                withInputParameters:@{kCIInputSharpnessKey: @(sharp * 1.8)}];
+                withInputParameters:@{kCIInputSharpnessKey: @(sharp * 0.5)}];
         }
         { NSTimeInterval now3 = CACurrentMediaTime();
           if (now3 - self.lastParamLogAt > 2.0) { self.lastParamLogAt = now3;
@@ -1446,6 +1497,12 @@ static UIWindow *LCBeautyKeyWindow(void) {
     UILabel *val = [LCBeautyPanel viewWithTag:1000 + sl.tag];
     if (val) val.text = [NSString stringWithFormat:@"%.0f", sl.value * 100];
 }
+- (void)sliderTouchDown:(UISlider *)sl { // 按住拖动隐藏面板看效果
+    [UIView animateWithDuration:0.18 animations:^{ LCBeautyPanel.alpha = 0.0; }];
+}
+- (void)sliderTouchUp:(UISlider *)sl { // 松开恢复
+    [UIView animateWithDuration:0.18 animations:^{ LCBeautyPanel.alpha = 1.0; }];
+}
 - (void)switchChanged:(UISwitch *)sw {
     NSString *k = sw.tag == 2000 ? @"LCBeautyEnabled" : @"LCBeautyMirror";
     [LCBeautyDefaults() setBool:sw.on forKey:k]; [LCBeautyDefaults() synchronize];
@@ -1453,8 +1510,15 @@ static UIWindow *LCBeautyKeyWindow(void) {
 }
 - (UIView *)buildPanel {
     UIView *panel = [UIView new];
-    panel.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.92];
-    panel.layer.cornerRadius = 16; panel.clipsToBounds = YES;
+    panel.backgroundColor = [UIColor clearColor];
+    panel.layer.cornerRadius = 22; panel.clipsToBounds = YES;
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    glass.alpha = 0.82; // 液态透明毛玻璃
+    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [panel addSubview:glass];
+    panel.layer.borderWidth = 0.5;
+    panel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
     UIScrollView *scroll = [UIScrollView new];
     scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [panel addSubview:scroll];
@@ -1482,6 +1546,9 @@ static UIWindow *LCBeautyKeyWindow(void) {
         sl.minimumValue = 0; sl.maximumValue = 1; sl.tag = i;
         sl.value = LCBeautyParam(keys[i]);
         [sl addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+        [sl addTarget:self action:@selector(sliderTouchDown:) forControlEvents:UIControlEventTouchDown];
+        [sl addTarget:self action:@selector(sliderTouchUp:) forControlEvents:
+            UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
         [scroll addSubview:sl];
         UILabel *val = [[UILabel alloc] initWithFrame:CGRectMake(W - 42, y, 34, 24)];
         val.tag = 1000 + i; val.textColor = UIColor.whiteColor;
@@ -1744,14 +1811,22 @@ static void LCMicFakeQueueFill(LCMicFakeQueue *fq) {
         float *mono = malloc(frames * sizeof(float));
         LCMicRingRead(&fq->readPos, mono, frames, outSR);
         uint8_t *dst = (uint8_t *)buf->mAudioData;
+        memset(dst, 0, buf->mAudioDataBytesCapacity); // 未覆盖格式绝不交付未初始化内存
+        BOOL bigEndian = (fq->fmt.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0;
+        BOOL planar = (fq->fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 && ch > 1;
+        NSUInteger sampleBytes = bytesPerFrame / ch;
         for (NSUInteger i = 0; i < frames; i++) {
             for (NSUInteger c = 0; c < ch; c++) {
-                uint8_t *p = dst + i * bytesPerFrame + c * (bytesPerFrame / ch);
+                uint8_t *p = planar ? dst + (c * frames + i) * sampleBytes
+                                    : dst + i * bytesPerFrame + c * sampleBytes;
                 if (isFloat && bits == 32) {
-                    float v = mono[i]; memcpy(p, &v, 4);
+                    float v = mono[i]; uint32_t u; memcpy(&u,&v,4);
+                    if (bigEndian) u = CFSwapInt32HostToBig(u); memcpy(p, &u, 4);
                 } else if (bits == 16) {
                     float v = MAX(-1.0f, MIN(1.0f, mono[i]));
-                    int16_t s16 = (int16_t)(v * 32767.0f); memcpy(p, &s16, 2);
+                    int16_t s16 = (int16_t)(v * 32767.0f);
+                    if (bigEndian) s16 = (int16_t)CFSwapInt16HostToBig((uint16_t)s16);
+                    memcpy(p, &s16, 2);
                 } else if (bits == 8) {
                     float v = MAX(-1.0f, MIN(1.0f, mono[i]));
                     p[0] = (uint8_t)((v + 1.0f) * 127.5f);
@@ -2348,15 +2423,20 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
         buf.frameLength = frames;
         float *tmp = malloc(frames * sizeof(float));
         LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
-        for (AVAudioChannelCount c = 0; c < fmt.channelCount; c++) {
-            if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
-                memcpy(buf.floatChannelData[c], tmp, frames * sizeof(float));
-            else if (fmt.commonFormat == AVAudioPCMFormatInt16 && buf.int16ChannelData)
-                for (AVAudioFrameCount i = 0; i < frames; i++)
-                    buf.int16ChannelData[c][i] = (int16_t)MAX(-32768, MIN(32767, tmp[i] * 32767));
-            else if (fmt.commonFormat == AVAudioPCMFormatInt32 && buf.int32ChannelData)
-                for (AVAudioFrameCount i = 0; i < frames; i++)
-                    buf.int32ChannelData[c][i] = (int32_t)(tmp[i] * 2147483647.0);
+        NSUInteger chN = fmt.channelCount ?: 1;
+        for (AVAudioChannelCount c = 0; c < chN; c++) {
+            for (AVAudioFrameCount i = 0; i < frames; i++) {
+                NSUInteger idx = fmt.isInterleaved ? (i * chN + c) : i;
+                float v = MAX(-1.0f, MIN(1.0f, tmp[i]));
+                if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
+                    buf.floatChannelData[fmt.isInterleaved ? 0 : c][idx] = v;
+                else if (fmt.commonFormat == AVAudioPCMFormatFloat64 && buf.float64ChannelData)
+                    buf.float64ChannelData[fmt.isInterleaved ? 0 : c][idx] = v;
+                else if (fmt.commonFormat == AVAudioPCMFormatInt16 && buf.int16ChannelData)
+                    buf.int16ChannelData[fmt.isInterleaved ? 0 : c][idx] = (int16_t)(v * 32767);
+                else if (fmt.commonFormat == AVAudioPCMFormatInt32 && buf.int32ChannelData)
+                    buf.int32ChannelData[fmt.isInterleaved ? 0 : c][idx] = (int32_t)(v * 2147483647.0);
+            }
         }
         free(tmp);
         static uint64_t fed = 0; fed += frames;

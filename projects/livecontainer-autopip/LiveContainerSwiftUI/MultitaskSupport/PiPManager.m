@@ -363,8 +363,15 @@ static void LCMicHostStartCapture(void) {
             AVAudioEngine *engine = [AVAudioEngine new];
             AVAudioInputNode *input = engine.inputNode;
             AVAudioFormat *fmt = [input outputFormatForBus:0];
-            LCMicHostRingOpen(fmt.sampleRate);
-            [input installTapOnBus:0 bufferSize:4096 format:nil
+            // 固定环格式 float32/单声道/非交错/48k：tap 指定 format 由引擎转换，
+            // 不再假设硬件缓冲布局（交错立体声直读=杂音根因 2026-12-25）。
+            AVAudioFormat *tapFmt = [[AVAudioFormat alloc]
+                initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:48000
+                channels:1 interleaved:NO];
+            LCMicHostRingOpen(48000);
+            LCPiPLog(@"mic host tap hw sr=%.0f ch=%u interleaved=%d common=%ld -> ring 48000 mono float32",
+                     fmt.sampleRate, (unsigned)fmt.channelCount, fmt.isInterleaved, (long)fmt.commonFormat);
+            [input installTapOnBus:0 bufferSize:4096 format:tapFmt
                              block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
                 float *ch = buf.floatChannelData ? buf.floatChannelData[0] : NULL;
                 if (!ch || buf.frameLength == 0) return;

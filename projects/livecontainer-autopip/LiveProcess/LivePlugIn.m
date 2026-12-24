@@ -291,14 +291,22 @@ static void LCMicFakeQueueFill(LCMicFakeQueue *fq) {
         float *mono = malloc(frames * sizeof(float));
         LCMicRingRead(&fq->readPos, mono, frames, outSR);
         uint8_t *dst = (uint8_t *)buf->mAudioData;
+        memset(dst, 0, buf->mAudioDataBytesCapacity); // 未覆盖格式绝不交付未初始化内存
+        BOOL bigEndian = (fq->fmt.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0;
+        BOOL planar = (fq->fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 && ch > 1;
+        NSUInteger sampleBytes = bytesPerFrame / ch;
         for (NSUInteger i = 0; i < frames; i++) {
             for (NSUInteger c = 0; c < ch; c++) {
-                uint8_t *p = dst + i * bytesPerFrame + c * (bytesPerFrame / ch);
+                uint8_t *p = planar ? dst + (c * frames + i) * sampleBytes
+                                    : dst + i * bytesPerFrame + c * sampleBytes;
                 if (isFloat && bits == 32) {
-                    float v = mono[i]; memcpy(p, &v, 4);
+                    float v = mono[i]; uint32_t u; memcpy(&u,&v,4);
+                    if (bigEndian) u = CFSwapInt32HostToBig(u); memcpy(p, &u, 4);
                 } else if (bits == 16) {
                     float v = MAX(-1.0f, MIN(1.0f, mono[i]));
-                    int16_t s16 = (int16_t)(v * 32767.0f); memcpy(p, &s16, 2);
+                    int16_t s16 = (int16_t)(v * 32767.0f);
+                    if (bigEndian) s16 = (int16_t)CFSwapInt16HostToBig((uint16_t)s16);
+                    memcpy(p, &s16, 2);
                 } else if (bits == 8) {
                     float v = MAX(-1.0f, MIN(1.0f, mono[i]));
                     p[0] = (uint8_t)((v + 1.0f) * 127.5f);
@@ -895,15 +903,20 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
         buf.frameLength = frames;
         float *tmp = malloc(frames * sizeof(float));
         LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
-        for (AVAudioChannelCount c = 0; c < fmt.channelCount; c++) {
-            if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
-                memcpy(buf.floatChannelData[c], tmp, frames * sizeof(float));
-            else if (fmt.commonFormat == AVAudioPCMFormatInt16 && buf.int16ChannelData)
-                for (AVAudioFrameCount i = 0; i < frames; i++)
-                    buf.int16ChannelData[c][i] = (int16_t)MAX(-32768, MIN(32767, tmp[i] * 32767));
-            else if (fmt.commonFormat == AVAudioPCMFormatInt32 && buf.int32ChannelData)
-                for (AVAudioFrameCount i = 0; i < frames; i++)
-                    buf.int32ChannelData[c][i] = (int32_t)(tmp[i] * 2147483647.0);
+        NSUInteger chN = fmt.channelCount ?: 1;
+        for (AVAudioChannelCount c = 0; c < chN; c++) {
+            for (AVAudioFrameCount i = 0; i < frames; i++) {
+                NSUInteger idx = fmt.isInterleaved ? (i * chN + c) : i;
+                float v = MAX(-1.0f, MIN(1.0f, tmp[i]));
+                if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
+                    buf.floatChannelData[fmt.isInterleaved ? 0 : c][idx] = v;
+                else if (fmt.commonFormat == AVAudioPCMFormatFloat64 && buf.float64ChannelData)
+                    buf.float64ChannelData[fmt.isInterleaved ? 0 : c][idx] = v;
+                else if (fmt.commonFormat == AVAudioPCMFormatInt16 && buf.int16ChannelData)
+                    buf.int16ChannelData[fmt.isInterleaved ? 0 : c][idx] = (int16_t)(v * 32767);
+                else if (fmt.commonFormat == AVAudioPCMFormatInt32 && buf.int32ChannelData)
+                    buf.int32ChannelData[fmt.isInterleaved ? 0 : c][idx] = (int32_t)(v * 2147483647.0);
+            }
         }
         free(tmp);
         static uint64_t fed = 0; fed += frames;
