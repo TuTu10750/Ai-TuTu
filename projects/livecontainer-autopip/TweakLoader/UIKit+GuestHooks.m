@@ -1301,6 +1301,133 @@ static NSMutableDictionary *LCBeautyProxies = nil;
 }
 @end
 
+
+// ===== 美颜悬浮球（2026-12-24）：LCBeautyBall 开后客体内浮球，点开面板调参，
+// 实时写共享 key，帧处理逐帧读 LCBeautyParam 即时生效；关开关球消失。=====
+static UIButton *LCBeautyBallBtn = nil;
+static UIView *LCBeautyPanel = nil;
+static BOOL LCBeautyBallOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyBall"]; }
+static UIWindow *LCBeautyKeyWindow(void) {
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+        if (![sc isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) if (w.isKeyWindow) return w;
+    }
+    return UIApplication.sharedApplication.windows.firstObject;
+}
+@interface LCBeautyBallCtl : NSObject
+@end
+@implementation LCBeautyBallCtl
++ (instancetype)shared { static LCBeautyBallCtl *c; static dispatch_once_t t; dispatch_once(&t, ^{ c = [self new]; }); return c; }
+- (void)drag:(UIPanGestureRecognizer *)gr {
+    UIView *v = gr.view; CGPoint p = [gr translationInView:v.superview];
+    v.center = CGPointMake(v.center.x + p.x, v.center.y + p.y);
+    [gr setTranslation:CGPointZero inView:v.superview];
+    if (LCBeautyPanel && !LCBeautyPanel.hidden) [self layoutPanel];
+}
+- (void)layoutPanel {
+    UIWindow *w = LCBeautyKeyWindow(); if (!w || !LCBeautyPanel) return;
+    CGFloat pw = MIN(300, w.bounds.size.width - 24), ph = MIN(460, w.bounds.size.height - 120);
+    CGFloat x = MIN(MAX(12, LCBeautyBallBtn.center.x - pw / 2), w.bounds.size.width - pw - 12);
+    CGFloat y = LCBeautyBallBtn.center.y + 36;
+    if (y + ph > w.bounds.size.height - 12) y = MAX(12, LCBeautyBallBtn.center.y - ph - 36);
+    LCBeautyPanel.frame = CGRectMake(x, y, pw, ph);
+}
+- (void)sliderChanged:(UISlider *)sl {
+    NSArray *keys = @[@"LCBeautySmooth",@"LCBeautyWhiten",@"LCBeautyRosy",@"LCBeautySharpen",
+        @"LCBeautyEye",@"LCBeautyNose",@"LCBeautySlim",@"LCBeautyHead",@"LCBeautyChin",
+        @"LCBeautyFilter",@"LCBeautyBgBlur"];
+    if (sl.tag < 0 || sl.tag >= (NSInteger)keys.count) return;
+    [LCBeautyDefaults() setDouble:sl.value forKey:keys[sl.tag]];
+    UILabel *val = [LCBeautyPanel viewWithTag:1000 + sl.tag];
+    if (val) val.text = [NSString stringWithFormat:@"%.0f", sl.value * 100];
+}
+- (void)switchChanged:(UISwitch *)sw {
+    NSString *k = sw.tag == 2000 ? @"LCBeautyEnabled" : @"LCBeautyMirror";
+    [LCBeautyDefaults() setBool:sw.on forKey:k];
+    LCBeautyLog(@"ball %@=%d", k, sw.on);
+}
+- (UIView *)buildPanel {
+    UIView *panel = [UIView new];
+    panel.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.92];
+    panel.layer.cornerRadius = 16; panel.clipsToBounds = YES;
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [panel addSubview:scroll];
+    NSArray *names = @[@"磨皮",@"美白",@"红润",@"锐化",@"大眼",@"瘦鼻",@"瘦脸",@"小头",@"下巴",@"自然滤镜",@"背景虚化"];
+    NSArray *keys = @[@"LCBeautySmooth",@"LCBeautyWhiten",@"LCBeautyRosy",@"LCBeautySharpen",
+        @"LCBeautyEye",@"LCBeautyNose",@"LCBeautySlim",@"LCBeautyHead",@"LCBeautyChin",
+        @"LCBeautyFilter",@"LCBeautyBgBlur"];
+    CGFloat y = 10, W = 300;
+    for (NSInteger i = 0; i < 2; i++) {
+        UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(14, y, 160, 28)];
+        lab.text = i == 0 ? @"全局美颜" : @"镜头镜像";
+        lab.textColor = UIColor.whiteColor; lab.font = [UIFont systemFontOfSize:14];
+        [scroll addSubview:lab];
+        UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(W - 66, y, 52, 28)];
+        sw.tag = 2000 + i;
+        sw.on = [LCBeautyDefaults() boolForKey:i == 0 ? @"LCBeautyEnabled" : @"LCBeautyMirror"];
+        [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+        [scroll addSubview:sw]; y += 38;
+    }
+    for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
+        UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(14, y, 64, 24)];
+        lab.text = names[i]; lab.textColor = UIColor.whiteColor;
+        lab.font = [UIFont systemFontOfSize:13]; [scroll addSubview:lab];
+        UISlider *sl = [[UISlider alloc] initWithFrame:CGRectMake(80, y, W - 126, 24)];
+        sl.minimumValue = 0; sl.maximumValue = 1; sl.tag = i;
+        sl.value = LCBeautyParam(keys[i]);
+        [sl addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+        [scroll addSubview:sl];
+        UILabel *val = [[UILabel alloc] initWithFrame:CGRectMake(W - 42, y, 34, 24)];
+        val.tag = 1000 + i; val.textColor = UIColor.whiteColor;
+        val.font = [UIFont systemFontOfSize:12]; val.textAlignment = NSTextAlignmentRight;
+        val.text = [NSString stringWithFormat:@"%.0f", sl.value * 100];
+        [scroll addSubview:val]; y += 34;
+    }
+    scroll.contentSize = CGSizeMake(W, y + 8);
+    return panel;
+}
+- (void)tapBall {
+    UIWindow *w = LCBeautyKeyWindow(); if (!w) return;
+    if (!LCBeautyPanel) { LCBeautyPanel = [self buildPanel]; }
+    if (LCBeautyPanel.hidden || !LCBeautyPanel.superview) {
+        // 每次打开重建，滑杆值与设置页最新值对齐
+        [LCBeautyPanel removeFromSuperview]; LCBeautyPanel = [self buildPanel];
+        [w addSubview:LCBeautyPanel]; LCBeautyPanel.hidden = NO; [self layoutPanel];
+    } else LCBeautyPanel.hidden = YES;
+}
+- (void)poll {
+    if (!LCBeautyBallOn()) {
+        [LCBeautyBallBtn removeFromSuperview]; LCBeautyBallBtn = nil;
+        [LCBeautyPanel removeFromSuperview]; LCBeautyPanel = nil;
+        return;
+    }
+    UIWindow *w = LCBeautyKeyWindow(); if (!w) return;
+    if (!LCBeautyBallBtn) {
+        LCBeautyBallBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+        LCBeautyBallBtn.frame = CGRectMake(w.bounds.size.width - 72, w.bounds.size.height * 0.4, 56, 56);
+        LCBeautyBallBtn.backgroundColor = [UIColor colorWithRed:0.95 green:0.35 blue:0.55 alpha:0.92];
+        LCBeautyBallBtn.layer.cornerRadius = 28;
+        [LCBeautyBallBtn setTitle:@"美颜" forState:UIControlStateNormal];
+        LCBeautyBallBtn.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        [LCBeautyBallBtn addTarget:self action:@selector(tapBall) forControlEvents:UIControlEventTouchUpInside];
+        [LCBeautyBallBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+            initWithTarget:self action:@selector(drag:)]];
+        LCBeautyLog(@"ball shown");
+    }
+    if (LCBeautyBallBtn.superview != w) [w addSubview:LCBeautyBallBtn];
+    [w bringSubviewToFront:LCBeautyBallBtn];
+    if (LCBeautyPanel && !LCBeautyPanel.hidden) [w bringSubviewToFront:LCBeautyPanel];
+}
+@end
+static void LCBeautyBallStart(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(__unused NSTimer *t) {
+            [LCBeautyBallCtl.shared poll];
+        }];
+    });
+}
+
 __attribute__((constructor))
 static void LCBeautyInit(void) {
     if (!NSUserDefaults.lcGuestAppId) return;
@@ -1314,4 +1441,5 @@ static void LCBeautyInit(void) {
         [LCBeautyDefaults() boolForKey:@"LCMicProbe"],
         [LCBeautyDefaults() boolForKey:@"LCBeautyMirror"],
         LCGuestAppGroupID() ?: @"-", [NSUserDefaults lcAppGroupPath] ?: @"-");
+    LCBeautyBallStart();
 }
