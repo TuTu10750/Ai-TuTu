@@ -7,6 +7,7 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotosUI
 
 struct LCMultitaskSettingView: View {
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -44,6 +45,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCVCamMode", store: LCUtils.appGroupUserDefault) var vcamMode = 0
     @AppStorage("LCVCamFileName", store: LCUtils.appGroupUserDefault) var vcamFileName = ""
     @State private var showVCamImporter = false
+    @State private var vcamPhotoItem: PhotosPickerItem? = nil
     @State private var vcamImportMsg = ""
 
     // 档位 -> 窗口宽/高滑杆同步值（宽=比例、高=1.00，宽版宽>1）。
@@ -278,9 +280,10 @@ struct LCMultitaskSettingView: View {
                         Text("拉伸铺满").tag(2)
                     } label: { Text("虚拟视频缩放") }
                     .disabled(!vcamEnabled)
-                    Button(vcamFileName.isEmpty ? "选择虚拟视频文件" : "更换虚拟视频（当前：\(vcamFileName)）") {
-                        showVCamImporter = true
+                    PhotosPicker(selection: $vcamPhotoItem, matching: .videos) {
+                        Text(vcamFileName.isEmpty ? "从相册选择虚拟视频" : "从相册更换虚拟视频（当前：\(vcamFileName)）")
                     }
+                    Button("从文件选择虚拟视频") { showVCamImporter = true }
                     if !vcamImportMsg.isEmpty {
                         Text(vcamImportMsg).font(.footnote).foregroundColor(.gray)
                     }
@@ -404,6 +407,31 @@ struct LCMultitaskSettingView: View {
             if defaults.object(forKey: "LCPiPWindowH") == nil { pipWindowH = 1.0 }
             pipWindowW = min(max(pipWindowW, 0.40), 2.50)
             pipWindowH = min(max(pipWindowH, 0.40), 2.50)
+        }
+        .onChange(of: vcamPhotoItem) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let group = vcamGroupURL() {
+                    let dest = group.appendingPathComponent("vcam-video.mp4")
+                    if let olds = try? FileManager.default.contentsOfDirectory(atPath: group.path) {
+                        for old in olds where old.hasPrefix("vcam-video.") && old != "vcam-video.mp4" {
+                            try? FileManager.default.removeItem(at: group.appendingPathComponent(old))
+                        }
+                    }
+                    do {
+                        try data.write(to: dest)
+                        await MainActor.run {
+                            vcamFileName = "相册视频"
+                            vcamImportMsg = "已从相册导入虚拟视频"
+                        }
+                    } catch {
+                        await MainActor.run { vcamImportMsg = "相册导入失败：\(error.localizedDescription)" }
+                    }
+                } else {
+                    await MainActor.run { vcamImportMsg = "相册视频读取失败" }
+                }
+            }
         }
         .fileImporter(isPresented: $showVCamImporter,
                       allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]) { result in

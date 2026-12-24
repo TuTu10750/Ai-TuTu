@@ -71,6 +71,22 @@ static void LCWriteKeepAliveDiag(NSString *event) {
     // suite 核对：客体与宿主同为 initWithSuiteName:LCSharedUtils.appGroupID，
     // 实际值写出来与宿主 logKeepAliveDiag 的 suite= 对照，不一致即 group 解析选错。
     [defaults setObject:LCSharedUtils.appGroupID ?: @"-" forKey:@"LCKeepAliveGuestSuite"];
+    {
+        NSString *gid = LCSharedUtils.appGroupID ?: @"";
+        NSString *alt = nil;
+        if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
+            alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
+        else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
+            alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
+        if (alt.length) {
+            NSUserDefaults *d2 = [[NSUserDefaults alloc] initWithSuiteName:alt];
+            for (NSString *k in @[@"LCKeepAliveDiagPid",@"LCKeepAliveDiagMB",@"LCKeepAliveDiagAt",
+                                  @"LCKeepAliveDiagEvent",@"LCKeepAliveGuestSuite",
+                                  @"LCKeepAliveGuestHostConnection",@"LCKeepAliveGuestTimer"])
+                if ([defaults objectForKey:k]) [d2 setObject:[defaults objectForKey:k] forKey:k];
+            [d2 synchronize];
+        }
+    }
     [defaults setObject:@(hostConnection != NULL) forKey:@"LCKeepAliveGuestHostConnection"];
     [defaults setObject:@(LCGuestMirrorTimer != NULL) forKey:@"LCKeepAliveGuestTimerStarted"];
     [defaults synchronize];

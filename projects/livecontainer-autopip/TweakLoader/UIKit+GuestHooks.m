@@ -838,7 +838,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 #import <Vision/Vision.h>
 #import <CoreMedia/CoreMedia.h>
 
-static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcUserDefaults; }
+static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcSharedDefaults; }
 static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyEnabled"]; }
 static BOOL LCVCamOn(void) { return [LCBeautyDefaults() boolForKey:@"LCVCamEnabled"]; }
 static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn() || LCVCamOn(); }
@@ -1242,5 +1242,14 @@ static void LCBeautyInit(void) {
         @selector(lc_setSampleBufferDelegate:queue:));
     swizzle(AVCaptureVideoPreviewLayer.class,
         @selector(initWithSession:), @selector(lc_initWithSession:));
-    LCBeautyLog(@"beauty hooks installed liveProcess=%d", NSUserDefaults.isLiveProcess);
+    {
+        NSUserDefaults *d = LCBeautyDefaults();
+        NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
+        [log addObject:[NSString stringWithFormat:@"beauty hooks installed liveProcess=%d beauty=%d vcam=%d probe=%d guest=%@",
+            NSUserDefaults.isLiveProcess, LCBeautyOn(), LCVCamOn(),
+            [d boolForKey:@"LCMicProbe"], NSUserDefaults.lcGuestAppId ?: @"-"]];
+        while (log.count > 200) [log removeObjectAtIndex:0];
+        [d setObject:log forKey:@"LCMicProbeGuestLog"];
+        [d synchronize];
+    }
 }
