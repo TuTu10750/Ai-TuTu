@@ -837,6 +837,8 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 #import <CoreImage/CoreImage.h>
 #import <Vision/Vision.h>
 #import <CoreMedia/CoreMedia.h>
+#include <math.h>
+#include <unistd.h>
 
 static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcSharedDefaults; }
 static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyEnabled"]; }
@@ -846,12 +848,35 @@ static double LCBeautyParam(NSString *k) {
     double v = [LCBeautyDefaults() doubleForKey:k];
     return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
+// 统一探针日志（2026-12-24）：客体直写 AppGroup 共享文件 guest-probe.log，
+// 宿主 PiPManager 按偏移合并进 LC-AutoPiP.log；defaults 转打保留作兜底。
+// 开关值/安装无条件留痕，不再被探针开关门控吞掉。
+static void LCGuestProbeAppend(NSString *line) {
+    @synchronized ([NSUserDefaults class]) {
+        NSString *group = [NSUserDefaults lcAppGroupPath];
+        if (!group.length) return;
+        NSString *path = [group stringByAppendingPathComponent:@"guest-probe.log"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *attr = [fm attributesOfItemAtPath:path error:nil];
+        if ([attr fileSize] > 512 * 1024) [fm removeItemAtPath:path error:nil];
+        if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) return;
+        @try {
+            [fh seekToEndOfFile];
+            NSString *full = [NSString stringWithFormat:@"[guest pid=%d %@] %@\n",
+                getpid(), NSUserDefaults.lcGuestAppId ?: @"-", line];
+            [fh writeData:[full dataUsingEncoding:NSUTF8StringEncoding]];
+        } @catch (__unused NSException *e) {}
+        [fh closeFile];
+    }
+}
 static void LCBeautyLog(NSString *fmt, ...) {
-    if (!LCBeautyProbeOn()) return;
     va_list ap; va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
     NSLog(@"[LCBeauty] %@", msg);
+    LCGuestProbeAppend([NSString stringWithFormat:@"beauty %@", msg]);
     NSUserDefaults *d = LCBeautyDefaults();
     NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
     [log addObject:[NSString stringWithFormat:@"beauty %@", msg]];
@@ -1137,11 +1162,38 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
         if ([LCBeautyDefaults() boolForKey:@"LCBeautyMirror"]) {
             img = [img imageByApplyingTransform:CGAffineTransformMake(-1, 0, 0, 1, img.extent.size.width, 0)];
         }
+        // 白画面守卫：extent 异常/非有限直通原帧；输出同格式同尺寸，
+        // 拷贝源帧色彩附件（YCbCrMatrix/Primaries/Transfer），缺附件时
+        // YUV 被按错色彩空间解读正是白/灰画面常见根因。
+        CGRect ext = img.extent;
+        if (CGRectIsEmpty(ext) || CGRectIsInfinite(ext) ||
+            !isfinite(ext.size.width) || !isfinite(ext.size.height)) {
+            LCBeautyLog(@"frame guard extent invalid %@ -> passthrough", NSStringFromCGRect(ext));
+            return sb;
+        }
+        img = [[img imageByApplyingTransform:CGAffineTransformMakeTranslation(-ext.origin.x, -ext.origin.y)]
+               imageByCroppingToRect:CGRectMake(0, 0, w, h)];
         CVPixelBufferRef out = NULL;
         NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}};
         if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, fmt,
-                (__bridge CFDictionaryRef)attrs, &out) != kCVReturnSuccess || !out) return sb;
-        [self.ctx render:img toCVPixelBuffer:out];
+                (__bridge CFDictionaryRef)attrs, &out) != kCVReturnSuccess || !out) {
+            LCBeautyLog(@"frame guard create fail fmt=%c%c%c%c %zux%zu -> passthrough",
+                (char)(fmt >> 24), (char)(fmt >> 16), (char)(fmt >> 8), (char)fmt, w, h);
+            return sb;
+        }
+        CFDictionaryRef attach = CVBufferCopyAttachments(pb, kCVAttachmentMode_ShouldPropagate);
+        if (attach) { CVBufferSetAttachments(out, attach, kCVAttachmentMode_ShouldPropagate); CFRelease(attach); }
+        [self.ctx render:img toCVPixelBuffer:out bounds:CGRectMake(0, 0, w, h) colorSpace:nil];
+        if (!self.vcamLogged) {
+            self.vcamLogged = YES;
+            LCBeautyLog(@"frame out fmt=%c%c%c%c %zux%zu attach=%d beauty=%d vcam=%d",
+                (char)(CVPixelBufferGetPixelFormatType(out) >> 24),
+                (char)(CVPixelBufferGetPixelFormatType(out) >> 16),
+                (char)(CVPixelBufferGetPixelFormatType(out) >> 8),
+                (char)CVPixelBufferGetPixelFormatType(out),
+                CVPixelBufferGetWidth(out), CVPixelBufferGetHeight(out),
+                attach != NULL, beauty, vcam);
+        }
         CMVideoFormatDescriptionRef desc = NULL;
         CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, out, &desc);
         CMSampleTimingInfo timing; CMSampleBufferGetSampleTimingInfo(sb, 0, &timing);
@@ -1257,14 +1309,9 @@ static void LCBeautyInit(void) {
         @selector(lc_setSampleBufferDelegate:queue:));
     swizzle(AVCaptureVideoPreviewLayer.class,
         @selector(initWithSession:), @selector(lc_initWithSession:));
-    {
-        NSUserDefaults *d = LCBeautyDefaults();
-        NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
-        [log addObject:[NSString stringWithFormat:@"beauty hooks installed liveProcess=%d beauty=%d vcam=%d probe=%d guest=%@",
-            NSUserDefaults.isLiveProcess, LCBeautyOn(), LCVCamOn(),
-            [d boolForKey:@"LCMicProbe"], NSUserDefaults.lcGuestAppId ?: @"-"]];
-        while (log.count > 200) [log removeObjectAtIndex:0];
-        [d setObject:log forKey:@"LCMicProbeGuestLog"];
-        [d synchronize];
-    }
+    LCBeautyLog(@"hooks installed liveProcess=%d beauty=%d vcam=%d probe=%d mirror=%d suite=%@ groupPath=%@",
+        NSUserDefaults.isLiveProcess, LCBeautyOn(), LCVCamOn(),
+        [LCBeautyDefaults() boolForKey:@"LCMicProbe"],
+        [LCBeautyDefaults() boolForKey:@"LCBeautyMirror"],
+        LCGuestAppGroupID() ?: @"-", [NSUserDefaults lcAppGroupPath] ?: @"-");
 }

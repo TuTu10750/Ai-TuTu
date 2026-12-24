@@ -107,6 +107,26 @@ static void LCMicProbeLog(NSString *format, ...) {
     NSString *msg = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSLog(@"[LCMicProbe] %@", msg);
+    {   // 统一探针日志：直写 AppGroup guest-probe.log，宿主合并
+        NSURL *g = [[NSFileManager defaultManager]
+            containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+        if (g) {
+            NSString *path = [g.path stringByAppendingPathComponent:@"guest-probe.log"];
+            NSFileManager *fm = [NSFileManager defaultManager];
+            if ([[fm attributesOfItemAtPath:path error:nil] fileSize] > 512 * 1024)
+                [fm removeItemAtPath:path error:nil];
+            if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (fh) {
+                @try {
+                    [fh seekToEndOfFile];
+                    [fh writeData:[[NSString stringWithFormat:@"[guest pid=%d mic] %@\n", getpid(), msg]
+                        dataUsingEncoding:NSUTF8StringEncoding]];
+                } @catch (__unused NSException *e) {}
+                [fh closeFile];
+            }
+        }
+    }
     @synchronized ([NSUserDefaults class]) {
         NSUserDefaults *d = LCSharedDefaultsCached();
         NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];

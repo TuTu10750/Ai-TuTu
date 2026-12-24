@@ -244,7 +244,30 @@ static AVAudioEngine *LCMicHostEngine = nil;
 static unsigned long long LCMicHostBytes = 0;
 static double LCMicHostRMS = 0, LCMicHostPeak = 0;
 static NSArray<NSString *> *LCMicGuestLogSeen = nil;
+static unsigned long long LCGuestProbeOffset = 0;
+static void LCMicHostDrainGuestFile(void) {
+    NSURL *group = [[NSFileManager defaultManager]
+        containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+    if (!group) return;
+    NSString *path = [group.path stringByAppendingPathComponent:@"guest-probe.log"];
+    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    unsigned long long size = [attr fileSize];
+    if (size < LCGuestProbeOffset) LCGuestProbeOffset = 0; // 客体截断重写
+    if (size == LCGuestProbeOffset) return;
+    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!fh) return;
+    @try {
+        [fh seekToFileOffset:LCGuestProbeOffset];
+        NSData *data = [fh readDataToEndOfFile];
+        LCGuestProbeOffset = size;
+        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        for (NSString *line in [text componentsSeparatedByString:@"\n"])
+            if (line.length) LCPiPLog(@"guest %@", line);
+    } @catch (__unused NSException *e) {}
+    [fh closeFile];
+}
 static void LCMicHostDrainGuestLog(void) {
+    LCMicHostDrainGuestFile();
     NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
     NSArray<NSString *> *log = [d arrayForKey:@"LCMicProbeGuestLog"] ?: @[];
     NSUInteger start = 0;
@@ -331,8 +354,8 @@ static void LCMicHostStartCapture(void) {
 }
 static void LCMicHostPoll(void) {
     BOOL on = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"];
+    LCMicHostDrainGuestLog(); // 统一日志无条件合并，探针关也留痕
     if (on) {
-        LCMicHostDrainGuestLog();
         if (!LCMicHostEngine) LCMicHostStartCapture();
         else LCPiPLog(@"mic host capture sr=%.0f rms=%.4f peak=%.4f bytes=%llu",
                       [LCMicHostEngine.inputNode outputFormatForBus:0].sampleRate,
