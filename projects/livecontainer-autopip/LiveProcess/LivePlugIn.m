@@ -104,9 +104,21 @@ static void LCWriteKeepAliveDiag(NSString *event) {
 // AVAudioRecorder / AudioQueue / AudioUnit(VoiceProcessing) / AVAudioEngine 哪条，
 // 以及 AVAudioSession category 与错误码，决定 E2/E3 shim 替换点。
 static BOOL LCMicRelayEnabled(void);
-static BOOL LCMicProbeEnabled(void) {
-    return [LCSharedDefaultsCached() boolForKey:@"LCMicProbe"];
+static BOOL LCMicSwitch(NSString *key) {
+    if ([LCSharedDefaultsCached() boolForKey:key]) return YES;
+    // 设置页写 LCUtils.appGroupUserDefault、美颜客体读 lcSharedDefaults 都通，
+    // LivePlugIn 读 LCSharedUtils.appGroupID 却零行（2026-12-24 日志实锤）：
+    // SideStore/AltStore 候选 suite 任一为真即开，不再单 suite 猜。
+    NSString *gid = LCSharedUtils.appGroupID ?: @"";
+    NSString *alt = nil;
+    if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
+        alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
+    else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
+        alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
+    if (alt.length && [[[NSUserDefaults alloc] initWithSuiteName:alt] boolForKey:key]) return YES;
+    return NO;
 }
+static BOOL LCMicProbeEnabled(void) { return LCMicSwitch(@"LCMicProbe"); }
 static void LCMicProbeLog(NSString *format, ...) {
     if (!LCMicProbeEnabled() && !LCMicRelayEnabled()) return;
     va_list args; va_start(args, format);
@@ -153,9 +165,7 @@ static NSString *LCMicFourCC(OSType t) {
 // 客体假麦克风从环里读：AVAudioRecorder 收集后按客体 settings 编码写回它的文件，
 // AudioQueue 输入队列用假队列按回调喂 PCM。先通语音消息；通话 VoiceProcessing
 // 本轮只探针记录 API（见下方 AudioUnit 日志），不替换。关开关全部直通原实现。
-static BOOL LCMicRelayEnabled(void) {
-    return [LCSharedDefaultsCached() boolForKey:@"LCMicRelay"];
-}
+static BOOL LCMicRelayEnabled(void) { return LCMicSwitch(@"LCMicRelay"); }
 #define LC_MIC_RING_MAGIC 0x4C43524Du
 typedef struct {
     uint32_t magic; uint32_t version; double sampleRate;
@@ -844,11 +854,155 @@ static AVAudioSessionRecordPermission LCMicRecordPermission(id self, SEL _cmd) {
     return lcOrigRecordPermission(self, _cmd);
 }
 static BOOL LCMicEngineStart(id self, SEL _cmd, NSError **err) {
-    BOOL ok = lcOrigEngineStart(self, _cmd, err);
+    BOOL ok = LCMicRelayEnabled() ? YES : lcOrigEngineStart(self, _cmd, err);
+    if (LCMicRelayEnabled()) {
+        if (err) *err = nil;
+        @synchronized (LCMicEngineTaps()) {
+            for (NSMutableDictionary *st in LCMicEngineTaps().allValues) LCMicEngineTapStart(st);
+        }
+    }
     AVAudioFormat *fmt = [((AVAudioEngine *)self).inputNode outputFormatForBus:0];
     LCMicProbeLog(@"AVAudioEngine start -> %d err=%ld input sr=%.0f ch=%u", ok,
                   err && *err ? (long)(*err).code : 0L, fmt.sampleRate, (unsigned)fmt.channelCount);
     return ok;
+}
+
+// AVAudioEngine inputNode tap 假喂（2026-12-24：Blued 录音 recorder/AudioQueue
+// 零行，走别的 API）：installTap 记下回调，engine start 时定时从宿主环喂
+// AVAudioPCMBuffer；真 start 失败也假报成功。removeTap/stop 停喂。
+static NSMutableDictionary *LCMicEngineTaps(void) {
+    static NSMutableDictionary *d; static dispatch_once_t o;
+    dispatch_once(&o, ^{ d = [NSMutableDictionary dictionary]; }); return d;
+}
+static void (*lcOrigInstallTap)(id, SEL, AVAudioNodeBus, AVAudioFrameCount, AVAudioFormat *, AVAudioNodeTapBlock);
+static void (*lcOrigRemoveTap)(id, SEL, AVAudioNodeBus);
+static void (*lcOrigEngineStop)(id, SEL);
+static void (*lcOrigEnginePrepare)(id, SEL);
+static id (*lcOrigEngineInputNode)(id, SEL);
+static void LCMicEngineTapStart(NSMutableDictionary *st) {
+    if (st[@"timer"]) return;
+    AVAudioFormat *fmt = st[@"format"];
+    AVAudioFrameCount frames = [st[@"frames"] unsignedIntValue] ?: 4096;
+    if (!fmt || fmt.sampleRate <= 0) return;
+    dispatch_queue_t q = dispatch_queue_create("com.kdt.lc.mic.engine", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    uint64_t iv = (uint64_t)(NSEC_PER_SEC * frames / fmt.sampleRate);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), iv, iv / 4);
+    __block double readPos = (double)LCMicRingWriteFrame();
+    AVAudioNodeTapBlock block = st[@"block"];
+    dispatch_source_set_event_handler(t, ^{
+        AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
+        buf.frameLength = frames;
+        float *tmp = malloc(frames * sizeof(float));
+        LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
+        for (AVAudioChannelCount c = 0; c < fmt.channelCount; c++) {
+            if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
+                memcpy(buf.floatChannelData[c], tmp, frames * sizeof(float));
+            else if (fmt.commonFormat == AVAudioPCMFormatInt16 && buf.int16ChannelData)
+                for (AVAudioFrameCount i = 0; i < frames; i++)
+                    buf.int16ChannelData[c][i] = (int16_t)MAX(-32768, MIN(32767, tmp[i] * 32767));
+            else if (fmt.commonFormat == AVAudioPCMFormatInt32 && buf.int32ChannelData)
+                for (AVAudioFrameCount i = 0; i < frames; i++)
+                    buf.int32ChannelData[c][i] = (int32_t)(tmp[i] * 2147483647.0);
+        }
+        free(tmp);
+        static uint64_t fed = 0; fed += frames;
+        if (fed % (frames * 50) < frames)
+            LCMicProbeLog(@"mic relay engine tap fedFrames=%llu sr=%.0f", fed, fmt.sampleRate);
+        if (block) block(buf, [AVAudioTime timeWithSampleTime:(AVAudioFramePosition)fed atRate:fmt.sampleRate]);
+    });
+    st[@"timer"] = t;
+    dispatch_resume(t);
+    LCMicProbeLog(@"mic relay engine tap start sr=%.0f ch=%u frames=%u", fmt.sampleRate, (unsigned)fmt.channelCount, (unsigned)frames);
+}
+static void LCMicInstallTap(id self, SEL _cmd, AVAudioNodeBus bus, AVAudioFrameCount size, AVAudioFormat *fmt, AVAudioNodeTapBlock block) {
+    LCMicProbeLog(@"AVAudioEngine installTap node=%@ bus=%lu frames=%u sr=%.0f ch=%u relay=%d",
+        NSStringFromClass([self class]), (unsigned long)bus, (unsigned)size,
+        fmt ? fmt.sampleRate : 0, fmt ? (unsigned)fmt.channelCount : 0, LCMicRelayEnabled());
+    if (!LCMicRelayEnabled()) { lcOrigInstallTap(self, _cmd, bus, size, fmt, block); return; }
+    AVAudioFormat *useFmt = fmt ?: [(AVAudioNode *)self outputFormatForBus:bus];
+    if (!useFmt || useFmt.sampleRate <= 0)
+        useFmt = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+            sampleRate:LCMicRingSampleRate() channels:1 interleaved:NO];
+    NSMutableDictionary *st = [@{@"format": useFmt, @"frames": @(size ?: 4096),
+        @"block": [block copy]} mutableCopy];
+    @synchronized (LCMicEngineTaps()) { LCMicEngineTaps()[[NSValue valueWithNonretainedObject:self]] = st; }
+    // 不装真 tap（扩展无麦必失败/静音），engine start 时假喂；未 start 也先喂，
+    // 客体常 installTap 后才 start，start 里会再确保 timer 在跑。
+}
+static void LCMicRemoveTap(id self, SEL _cmd, AVAudioNodeBus bus) {
+    LCMicProbeLog(@"AVAudioEngine removeTap node=%@ bus=%lu", NSStringFromClass([self class]), (unsigned long)bus);
+    @synchronized (LCMicEngineTaps()) {
+        NSMutableDictionary *st = LCMicEngineTaps()[[NSValue valueWithNonretainedObject:self]];
+        if (st[@"timer"]) dispatch_source_cancel(st[@"timer"]);
+        [LCMicEngineTaps() removeObjectForKey:[NSValue valueWithNonretainedObject:self]];
+    }
+    if (!LCMicRelayEnabled()) lcOrigRemoveTap(self, _cmd, bus);
+}
+static void LCMicEngineStop(id self, SEL _cmd) {
+    LCMicProbeLog(@"AVAudioEngine stop relay=%d", LCMicRelayEnabled());
+    @synchronized (LCMicEngineTaps()) {
+        for (NSMutableDictionary *st in LCMicEngineTaps().allValues)
+            if (st[@"timer"]) dispatch_source_cancel(st[@"timer"]);
+        [LCMicEngineTaps() removeAllObjects];
+    }
+    lcOrigEngineStop(self, _cmd);
+}
+static void LCMicEnginePrepare(id self, SEL _cmd) {
+    LCMicProbeLog(@"AVAudioEngine prepare relay=%d", LCMicRelayEnabled());
+    if (!LCMicRelayEnabled()) lcOrigEnginePrepare(self, _cmd);
+}
+static id LCMicEngineInputNode(id self, SEL _cmd) {
+    id node = lcOrigEngineInputNode(self, _cmd);
+    LCMicProbeLog(@"AVAudioEngine inputNode=%@ relay=%d", NSStringFromClass([node class]), LCMicRelayEnabled());
+    return node;
+}
+// AVCaptureAudioDataOutput 探针+假喂：RTC 类客体走 capture 音频输出时，
+// delegate 记下，relay 开时定时喂宿主 PCM 的 CMSampleBuffer。
+static void (*lcOrigCaptureAudioDelegate)(id, SEL, id, dispatch_queue_t);
+static void LCMicCaptureAudioDelegate(id self, SEL _cmd, id delegate, dispatch_queue_t queue) {
+    LCMicProbeLog(@"AVCaptureAudioDataOutput setDelegate=%@ relay=%d",
+        delegate ? NSStringFromClass([delegate class]) : @"nil", LCMicRelayEnabled());
+    lcOrigCaptureAudioDelegate(self, _cmd, delegate, queue);
+    if (!LCMicRelayEnabled() || !delegate) return;
+    static dispatch_source_t timer = NULL;
+    if (timer) dispatch_source_cancel(timer);
+    dispatch_queue_t q = queue ?: dispatch_queue_create("com.kdt.lc.mic.capture", DISPATCH_QUEUE_SERIAL);
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC * 2);
+    __weak id weakDelegate = delegate; __weak id weakSelf = self;
+    __block double readPos = (double)LCMicRingWriteFrame();
+    __block int64_t ptsFrames = 0;
+    dispatch_source_set_event_handler(timer, ^{
+        if (!LCMicRelayEnabled() || !weakDelegate) return;
+        const int frames = 960; double sr = LCMicRingSampleRate();
+        float *tmp = malloc(frames * sizeof(float));
+        LCMicRingRead(&readPos, tmp, frames, sr);
+        int16_t *pcm = malloc(frames * sizeof(int16_t));
+        for (int i = 0; i < frames; i++) pcm[i] = (int16_t)MAX(-32768, MIN(32767, tmp[i] * 32767));
+        free(tmp);
+        AudioStreamBasicDescription asbd = {0};
+        asbd.mSampleRate = sr; asbd.mFormatID = kAudioFormatLinearPCM;
+        asbd.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        asbd.mBitsPerChannel = 16; asbd.mChannelsPerFrame = 1;
+        asbd.mFramesPerPacket = 1; asbd.mBytesPerFrame = 2; asbd.mBytesPerPacket = 2;
+        CMAudioFormatDescriptionRef desc = NULL;
+        if (CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &asbd, 0, NULL, 0, NULL, NULL, &desc) != noErr) { free(pcm); return; }
+        CMBlockBufferRef bb = NULL;
+        CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, pcm, frames * 2,
+            kCFAllocatorDefault, NULL, 0, frames * 2, kCMBlockBufferAssureMemoryNowFlag, &bb);
+        CMSampleBufferRef sb = NULL;
+        CMSampleTimingInfo timing = {CMTimeMake(1, (int32_t)sr), CMTimeMake(ptsFrames, (int32_t)sr), kCMTimeInvalid};
+        CMSampleBufferCreateReady(kCFAllocatorDefault, bb, desc, frames, 1, &timing, 0, NULL, &sb);
+        ptsFrames += frames;
+        if (sb && [weakDelegate respondsToSelector:@selector(captureOutput:didOutputSampleBuffer:fromConnection:)])
+            [weakDelegate captureOutput:weakSelf didOutputSampleBuffer:sb fromConnection:nil];
+        if (sb) CFRelease(sb);
+        if (bb) CFRelease(bb);
+        CFRelease(desc);
+    });
+    dispatch_resume(timer);
+    LCMicProbeLog(@"mic relay capture audio feed start sr=%.0f", LCMicRingSampleRate());
 }
 static void LCInstallMicProbe(void) {
     static dispatch_once_t once;
@@ -892,7 +1046,41 @@ static void LCInstallMicProbe(void) {
         Class eng = [AVAudioEngine class];
         lcOrigEngineStart = (void *)method_getImplementation(class_getInstanceMethod(eng, @selector(startAndReturnError:)));
         LCMicSwizzle(eng, @selector(startAndReturnError:), (IMP)LCMicEngineStart);
-        LCMicProbeLog(@"mic probe/relay installed probe=%d relay=%d", LCMicProbeEnabled(), LCMicRelayEnabled());
+        Class node = [AVAudioNode class];
+        lcOrigInstallTap = (void *)method_getImplementation(class_getInstanceMethod(node, @selector(installTapOnBus:bufferSize:format:block:)));
+        LCMicSwizzle(node, @selector(installTapOnBus:bufferSize:format:block:), (IMP)LCMicInstallTap);
+        lcOrigRemoveTap = (void *)method_getImplementation(class_getInstanceMethod(node, @selector(removeTapOnBus:)));
+        LCMicSwizzle(node, @selector(removeTapOnBus:), (IMP)LCMicRemoveTap);
+        lcOrigEngineStop = (void *)method_getImplementation(class_getInstanceMethod(eng, @selector(stop)));
+        LCMicSwizzle(eng, @selector(stop), (IMP)LCMicEngineStop);
+        lcOrigEnginePrepare = (void *)method_getImplementation(class_getInstanceMethod(eng, @selector(prepare)));
+        LCMicSwizzle(eng, @selector(prepare), (IMP)LCMicEnginePrepare);
+        lcOrigEngineInputNode = (void *)method_getImplementation(class_getInstanceMethod(eng, @selector(inputNode)));
+        LCMicSwizzle(eng, @selector(inputNode), (IMP)LCMicEngineInputNode);
+        Class capAudio = NSClassFromString(@"AVCaptureAudioDataOutput");
+        if (capAudio) {
+            lcOrigCaptureAudioDelegate = (void *)method_getImplementation(class_getInstanceMethod(capAudio, @selector(setSampleBufferDelegate:queue:)));
+            LCMicSwizzle(capAudio, @selector(setSampleBufferDelegate:queue:), (IMP)LCMicCaptureAudioDelegate);
+        }
+        // 无条件留痕：开关读不到时日志本身也要能证明装过、读到什么。
+        {
+            NSURL *g = [[NSFileManager defaultManager]
+                containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+            if (g) {
+                NSString *path = [g.path stringByAppendingPathComponent:@"guest-probe.log"];
+                if (![[NSFileManager defaultManager] fileExistsAtPath:path])
+                    [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+                NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+                if (fh) { @try { [fh seekToEndOfFile];
+                    [fh writeData:[[NSString stringWithFormat:
+                        @"[guest pid=%d mic] mic probe/relay installed probe=%d relay=%d suite=%@\n",
+                        getpid(), LCMicProbeEnabled(), LCMicRelayEnabled(),
+                        LCSharedUtils.appGroupID ?: @"-"] dataUsingEncoding:NSUTF8StringEncoding]];
+                } @catch (__unused NSException *e) {} [fh closeFile]; }
+            }
+        }
+        LCMicProbeLog(@"mic probe/relay installed probe=%d relay=%d suite=%@",
+            LCMicProbeEnabled(), LCMicRelayEnabled(), LCSharedUtils.appGroupID ?: @"-");
     });
 }
 

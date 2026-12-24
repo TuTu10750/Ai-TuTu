@@ -986,14 +986,23 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
     }
     return nil;
 }
+// 共享 reader 状态：Blued 反复重建 output/delegate、proxy 跟着新建，
+// 实例级 reader 每 2 秒从头重建（2026-12-24 日志实锤）帧永远在开头/白。
+// 改类级共享，只在播完 EOF 或换文件/格式时重建。
+static AVAssetReader *LCVCamSharedReader = nil;
+static AVAssetReaderTrackOutput *LCVCamSharedOutput = nil;
+static NSString *LCVCamSharedPath = nil;
+static OSType LCVCamSharedFmt = 0;
+static CIImage *LCVCamLastGood = nil;
+static NSLock *LCVCamLock = nil;
 - (BOOL)vcamRebuildReaderForFormat:(OSType)fmt {
-    NSString *path = self.vcamPath ?: [self vcamFilePath];
+    NSString *path = LCVCamSharedPath ?: [self vcamFilePath];
     if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
         if (!self.vcamLogged) { self.vcamLogged = YES;
             LCBeautyLog(@"vcam no file path=%@", path ?: @"-"); }
         return NO;
     }
-    self.vcamPath = path;
+    LCVCamSharedPath = path; self.vcamPath = path;
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
     if (!track) { LCBeautyLog(@"vcam no video track %@", path.lastPathComponent); return NO; }
@@ -1013,10 +1022,9 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
         LCBeautyLog(@"vcam startReading fail %@", reader.error.localizedDescription);
         return NO;
     }
-    self.vcamReader = reader;
-    self.vcamOutput = output;
-    self.vcamFmt = fmt;
-    if (!self.vcamLogged) { self.vcamLogged = YES;
+    LCVCamSharedReader = reader; LCVCamSharedOutput = output; LCVCamSharedFmt = fmt;
+    self.vcamReader = reader; self.vcamOutput = output; self.vcamFmt = fmt;
+    {
         LCBeautyLog(@"vcam reader %@ fmt=%c%c%c%c track=%.0fx%.0f",
             path.lastPathComponent, (char)(outFmt >> 24), (char)(outFmt >> 16),
             (char)(outFmt >> 8), (char)outFmt,
@@ -1024,19 +1032,28 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
     return YES;
 }
 - (CIImage *)vcamNextImageWidth:(size_t)w height:(size_t)h format:(OSType)fmt {
+    if (!LCVCamLock) LCVCamLock = [NSLock new];
+    [LCVCamLock lock];
+    CIImage *result = [self vcamNextImageLockedWidth:w height:h format:fmt];
+    [LCVCamLock unlock];
+    return result;
+}
+- (CIImage *)vcamNextImageLockedWidth:(size_t)w height:(size_t)h format:(OSType)fmt {
     NSString *path = [self vcamFilePath];
-    if (!path) return nil;
-    if (!self.vcamReader || self.vcamFmt != fmt || ![self.vcamPath isEqualToString:path]) {
-        self.vcamReader = nil; self.vcamOutput = nil; self.vcamPath = path;
-        if (![self vcamRebuildReaderForFormat:fmt]) return nil;
+    if (!path) return LCVCamLastGood;
+    if (!LCVCamSharedReader || LCVCamSharedFmt != fmt || ![LCVCamSharedPath isEqualToString:path]) {
+        LCVCamSharedReader = nil; LCVCamSharedOutput = nil; LCVCamSharedPath = path;
+        if (![self vcamRebuildReaderForFormat:fmt]) return LCVCamLastGood;
     }
-    CMSampleBufferRef fsb = [self.vcamOutput copyNextSampleBuffer];
-    if (!fsb) { // 播完：重建 reader 循环
+    self.vcamOutput = LCVCamSharedOutput;
+    CMSampleBufferRef fsb = [LCVCamSharedOutput copyNextSampleBuffer];
+    if (!fsb) { // 播完才重建 reader 循环；重建/取帧失败用上一好帧，不白
         self.vcamLoops++;
         LCBeautyLog(@"vcam loop %lu", (unsigned long)self.vcamLoops);
-        if (![self vcamRebuildReaderForFormat:fmt]) return nil;
-        fsb = [self.vcamOutput copyNextSampleBuffer];
-        if (!fsb) return nil;
+        if (![self vcamRebuildReaderForFormat:fmt]) return LCVCamLastGood;
+        self.vcamOutput = LCVCamSharedOutput;
+        fsb = [LCVCamSharedOutput copyNextSampleBuffer];
+        if (!fsb) return LCVCamLastGood;
     }
     CVPixelBufferRef fpb = CMSampleBufferGetImageBuffer(fsb);
     CIImage *img = fpb ? [CIImage imageWithCVPixelBuffer:fpb] : nil;
@@ -1072,7 +1089,8 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
     }
     out = [out imageByCroppingToRect:CGRectMake(0, 0, w, h)];
     CFRelease(fsb);
-    return out;
+    if (out && !CGRectIsEmpty(out.extent)) LCVCamLastGood = out;
+    return out ?: LCVCamLastGood;
 }
 
 - (CMSampleBufferRef)process:(CMSampleBufferRef)sb {
@@ -1091,7 +1109,7 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
     @try {
         CIImage *img = nil;
         if (vcam) img = [self vcamNextImageWidth:w height:h format:fmt];
-        if (!img) { if (!beauty) return sb; img = [CIImage imageWithCVPixelBuffer:pb]; }
+        if (!img) return sb; // 虚拟帧取不到直通原帧，绝不加工出白帧
         double smooth = beauty ? LCBeautyParam(@"LCBeautySmooth") : 0;
         double white = beauty ? LCBeautyParam(@"LCBeautyWhiten") : 0;
         double rosy = beauty ? LCBeautyParam(@"LCBeautyRosy") : 0;
