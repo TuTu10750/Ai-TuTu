@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     defaults:
       run:
         working-directory: projects/livecontainer-autopip
