@@ -279,6 +279,10 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval lockStableSince;
 @property(nonatomic) double leverAnchorW;
 @property(nonatomic) double leverAnchorH;
+@property(nonatomic) CFTimeInterval lockLastPollLogAt;
+@property(nonatomic) CGFloat lockLastPollLogArea;
+@property(nonatomic) CGFloat lockLastSyncArea;
+@property(nonatomic) CFTimeInterval lockLastSyncAt;
 @end
 
 
@@ -451,15 +455,30 @@ static PiPManager* sharedInstance = nil;
 
 - (void)logKeepAliveDiag:(NSString *)event {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    // guestPids 枚举 decorated 客窗，不依赖 autoItems（关 PiP 后 autoItems=nil，
+    // 旧日志 guestPids=- 是假空，PaJiPaJi 被杀也看不出谁在）。pid:running 标注存活。
     NSMutableString *pids = [NSMutableString string];
-    for (LCPiPWindowItem *item in self.autoItems) {
-        [pids appendFormat:@"%d,", item.decorated.appSceneVC.pid];
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    NSArray<DecoratedAppSceneViewController *> *windows = [self decoratedWindowsInHost];
+    for (DecoratedAppSceneViewController *decorated in windows) {
+        AppSceneViewController *svc = decorated.appSceneVC;
+        if (!svc || [seen containsObject:@(svc.pid)]) continue;
+        [seen addObject:@(svc.pid)];
+        [pids appendFormat:@"%d:%d,", svc.pid, svc.isAppRunning];
     }
-    LCPiPLog(@"keepalive %@ hostPid=%d hostMB=%.0f guestPids=%@ guestDiagPid=%ld guestMB=%.0f guestEvent=%@ lowPower=%d mirrorOn=%d active=%d",
+    // suite 核对：宿主 lcSharedDefaults 与客体 LCSharedDefaultsCached 同为
+    // initWithSuiteName:LCSharedUtils.appGroupID；两边各打实际 suite 名，
+    // guestDiagPid=0 时先看 suite 是否一致（扩展侧 group 解析可能选错 store）。
+    LCPiPLog(@"keepalive %@ hostPid=%d hostMB=%.0f guestPids=%@ guestWindows=%lu guestDiagPid=%ld guestMB=%.0f guestEvent=%@ suite=%@ guestSuite=%@ guestHostConn=%@ guestTimer=%@ lowPower=%d mirrorOn=%d active=%d",
              event, getpid(), LCHostFootprintMB(), pids.length ? pids : @"-",
+             (unsigned long)windows.count,
              (long)[defaults integerForKey:@"LCKeepAliveGuestPID"],
              [defaults doubleForKey:@"LCKeepAliveGuestFootprintMB"],
              [defaults stringForKey:@"LCKeepAliveDiagEvent"] ?: @"-",
+             LCSharedUtils.appGroupID ?: @"-",
+             [defaults stringForKey:@"LCKeepAliveGuestSuite"] ?: @"-",
+             [defaults objectForKey:@"LCKeepAliveGuestHostConnection"] ?: @"-",
+             [defaults objectForKey:@"LCKeepAliveGuestTimerStarted"] ?: @"-",
              [defaults boolForKey:@"LCMirrorLowPower"],
              [defaults boolForKey:@"LCMirrorOn"], [defaults boolForKey:@"LCMirrorActive"]);
 }
@@ -586,14 +605,18 @@ static PiPManager* sharedInstance = nil;
     self.lockStableSince = 0;
     self.leverAnchorW = 0;
     self.leverAnchorH = 0;
+    self.lockLastPollLogAt = 0;
+    self.lockLastPollLogArea = 0;
+    self.lockLastSyncArea = 0;
+    self.lockLastSyncAt = 0;
 }
 
 // 锁定捏大实验轮询（captureAutoPiPFrames 15fps 调用）：
-// got = PiP 内容 VC bounds（系统实际窗口）。baseline 只取开窗后稳定最大档：
-// 首次稳定记 baseline，之后只允许稳定且面积更大时上调，缩小绝不下调
-// （2026-12-23 真机：332x363 被缩小档 250x273/190x208 覆盖，峰值 327x357
-// 还没固定最大档大就误 armed，无 attempt，证明不了锁不住）。
-// peak 必须超过 baseline 面积 12% 才 armed；回落到 peak 面积 92% 以下
+// got = PiP 内容 VC bounds（系统实际窗口）。baseline 只取开窗首次稳定值，
+// 不再上调（2026-12-24：上调分支会把捏大途中的稳定值吞成新 baseline，
+// leverSync 永远等不到 armed，日志只有 baseline/armed 无 lever sync）。
+// got 面积超过 baseline 3% 即 armed 且连续 leverSync，不等 armed 门槛；
+// 回落到 peak 面积 92% 以下
 // 首帧判定松手弹回，立刻按 peak 比例重报 preferred（长边 1099）并保持。
 // 系统不跟时 1s 后微调 want 重报，最多 3 次，之后只记日志不死循环。
 
@@ -604,6 +627,14 @@ static PiPManager* sharedInstance = nil;
 // 杠杆数值变大不等于系统给绝对尺寸，真机看 got 是否停在峰值。
 - (void)leverSyncPinchPeak:(CGSize)peak got:(CGSize)got {
     if (self.lockBaselineSize.width < 2 || self.lockBaselineSize.height < 2) return;
+    // 连续 sync 但同峰值 0.5s 内不重复写/打日志，防 KVO+tick 双路刷爆日志；
+    // 峰值一变立刻 sync，捏大跟随不打折。
+    CFTimeInterval syncNow = CACurrentMediaTime();
+    CGFloat peakArea = peak.width * peak.height;
+    if (fabs(peakArea - self.lockLastSyncArea) < 1.0 &&
+        syncNow - self.lockLastSyncAt < 0.5) return;
+    self.lockLastSyncArea = peakArea;
+    self.lockLastSyncAt = syncNow;
     double baseW = self.leverAnchorW > 0.01 ? self.leverAnchorW : LCPiPWindowWSetting();
     double baseH = self.leverAnchorH > 0.01 ? self.leverAnchorH : LCPiPWindowHSetting();
     // 以开窗杠杆为锚按峰值/baseline 等比放大，避免每 tick 复利叠加：
@@ -656,33 +687,37 @@ static PiPManager* sharedInstance = nil;
     }
     CGFloat baseArea = self.lockBaselineSize.width * self.lockBaselineSize.height;
     CGFloat peakArea = self.lockPeakSize.width * self.lockPeakSize.height;
+    CGFloat areaRatio = baseArea > 0 ? gotArea / baseArea : 0;
+    // 采样日志：每秒一条，或面积变化超过 2% 立即一条，捏大过程看得见 got 走法。
+    if (now - self.lockLastPollLogAt >= 1.0 ||
+        (self.lockLastPollLogArea > 0 &&
+         fabs(gotArea - self.lockLastPollLogArea) / self.lockLastPollLogArea > 0.02)) {
+        self.lockLastPollLogAt = now;
+        self.lockLastPollLogArea = gotArea;
+        LCPiPLog(@"lock poll got=%.0fx%.0f areaRatio=%.3f armed=%d baseline=%.0fx%.0f peak=%.0fx%.0f",
+                 got.width, got.height, areaRatio, self.lockArmed,
+                 self.lockBaselineSize.width, self.lockBaselineSize.height,
+                 self.lockPeakSize.width, self.lockPeakSize.height);
+    }
 
-    if (!self.lockArmed) {
-        if (gotArea > baseArea * 1.12) {
+    // 门槛降到 3% 且不等 armed：只要 got 大过 baseline 就连续 leverSync，
+    // 捏大第一帧起杠杆就跟随，不再被 baseline 上调/armed 门槛吞掉。
+    if (gotArea > baseArea * 1.03) {
+        if (!self.lockArmed) {
             self.lockArmed = YES;
-            self.lockPeakSize = got;
-            self.lockFallbackPolls = 0;
-            LCPiPLog(@"lock armed peak=%.0fx%.0f baseline=%.0fx%.0f got=%.0fx%.0f",
+            LCPiPLog(@"lock armed peak=%.0fx%.0f baseline=%.0fx%.0f got=%.0fx%.0f areaRatio=%.3f",
                      got.width, got.height, self.lockBaselineSize.width, self.lockBaselineSize.height,
-                     got.width, got.height);
-            [self leverSyncPinchPeak:got got:got];
-        } else if (stable && now - self.lockStableSince > 0.5 &&
-                   gotArea > baseArea * 1.05) {
-            // baseline 只升不降：开窗小档后停到固定最大档才上调；
-            // 缩小档绝不覆盖最大档，否则峰值还没最大档大就误 armed。
-            self.lockBaselineSize = got;
-            LCPiPLog(@"lock baseline update got=%.0fx%.0f", got.width, got.height);
+                     got.width, got.height, areaRatio);
         }
-        return;
-    }
-
-    if (gotArea > peakArea * 1.01) {
-        self.lockPeakSize = got;
-        peakArea = gotArea;
+        if (gotArea > peakArea) {
+            self.lockPeakSize = got;
+            peakArea = gotArea;
+        }
         self.lockFallbackPolls = 0;
-        [self leverSyncPinchPeak:got got:got];
+        [self leverSyncPinchPeak:self.lockPeakSize got:got];
         return;
     }
+    if (!self.lockArmed) return;
     if (gotArea > peakArea) { self.lockPeakSize = got; peakArea = gotArea; }
     if (gotArea >= peakArea * 0.92) { self.lockFallbackPolls = 0; return; }
 
@@ -1580,7 +1615,11 @@ static PiPManager* sharedInstance = nil;
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
     if (self.autoPipMode) {
-        LCPiPLog(@"didStop (auto)");
+        LCPiPLog(@"didStop (auto) lock peak=%.0fx%.0f baseline=%.0fx%.0f lever=%.2fx%.2f armed=%d attempts=%ld",
+                 self.lockPeakSize.width, self.lockPeakSize.height,
+                 self.lockBaselineSize.width, self.lockBaselineSize.height,
+                 LCPiPWindowWSetting(), LCPiPWindowHSetting(),
+                 self.lockArmed, (long)self.lockAttempts);
         [self restoreAutoPiP];
         [self notifyAutoPiPState];
         return;
@@ -1630,6 +1669,8 @@ static PiPManager* sharedInstance = nil;
     if (context == &kAutoPiPBoundsContext) {
         if (self.autoPipMode) {
             [self applyAutoContainerScale];
+            // bounds 一变立刻 poll，不等 10fps tick，捏大峰值不漏采。
+            [self pollLockPinchSize];
             return;
         }
         // 单 App 路：同一定死完整不裁的等比 fit + 居中。

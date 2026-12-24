@@ -35,6 +35,7 @@ static NSUInteger LCGuestMirrorTick = 0;
 // 亮屏 PiP 12fps（原 18fps 截图+JPEG 是内存/CPU 大头，降载减 jetsam 概率）。
 // 诚实边界：概率改善，不保证常驻；iOS 无公开 API 保证扩展后台不被杀。
 static BOOL LCGuestLowPower = NO;
+static xpc_connection_t hostConnection;
 static CFTimeInterval LCGuestLastRenew = 0;
 static NSUserDefaults *LCSharedDefaultsCached(void) {
     static NSUserDefaults *defaults;
@@ -64,6 +65,11 @@ static void LCWriteKeepAliveDiag(NSString *event) {
     [defaults setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"LCKeepAliveDiagAt"];
     [defaults setObject:event ?: @"" forKey:@"LCKeepAliveDiagEvent"];
     [defaults setBool:LCGuestLowPower forKey:@"LCKeepAliveLowPower"];
+    // suite 核对：客体与宿主同为 initWithSuiteName:LCSharedUtils.appGroupID，
+    // 实际值写出来与宿主 logKeepAliveDiag 的 suite= 对照，不一致即 group 解析选错。
+    [defaults setObject:LCSharedUtils.appGroupID ?: @"-" forKey:@"LCKeepAliveGuestSuite"];
+    [defaults setObject:@(hostConnection != NULL) forKey:@"LCKeepAliveGuestHostConnection"];
+    [defaults setObject:@(LCGuestMirrorTimer != NULL) forKey:@"LCKeepAliveGuestTimerStarted"];
     [defaults synchronize];
 }
 
@@ -212,7 +218,6 @@ static void LCStopGuestMirror(void) {
 
 @implementation LivePlugInHandler
 static NSDictionary *retrievedAppInfo;
-static xpc_connection_t hostConnection;
 
 + (NSDictionary *)retrievedAppInfo {
     return retrievedAppInfo;
@@ -427,6 +432,13 @@ static void LCStartFlagPolling(void) {
     flagTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
     dispatch_source_set_timer(flagTimer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
     dispatch_source_set_event_handler(flagTimer, ^{
+        static BOOL flagDiagWritten = NO;
+        if (!flagDiagWritten) {
+            flagDiagWritten = YES;
+            // 首次轮询就写 diag：guestDiagPid=0 时分清是 observer 没装、
+            // hostConnection 空、还是 timer 没起来。
+            LCWriteKeepAliveDiag(@"flag-poll-first");
+        }
         NSUserDefaults *defaults = LCSharedDefaultsCached();
         BOOL on = [defaults boolForKey:@"LCMirrorSession"] || LCKeepAliveEnabled();
         BOOL active = [defaults boolForKey:@"LCMirrorActive"];
@@ -469,6 +481,9 @@ static void LCInstallMirrorObserver(void) {
     if (([defaults boolForKey:@"LCMirrorSession"] || LCKeepAliveEnabled()) && hostConnection) {
         LCStartGuestMirror(hostConnection);
     }
+    // 装 observer 当场写首次 diag（不等 renew）：hostConnection 空否、
+    // timer 启动否、suite 实际值都在 LCKeepAliveGuest* 键里，宿主日志对照。
+    LCWriteKeepAliveDiag(@"install-observer");
 }
 
 extern NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]);
