@@ -853,6 +853,8 @@ static AVAudioSessionRecordPermission LCMicRecordPermission(id self, SEL _cmd) {
     if (LCMicRelayEnabled()) return AVAudioSessionRecordPermissionGranted;
     return lcOrigRecordPermission(self, _cmd);
 }
+static NSMutableDictionary *LCMicEngineTaps(void);
+static void LCMicEngineTapStart(NSMutableDictionary *st);
 static BOOL LCMicEngineStart(id self, SEL _cmd, NSError **err) {
     BOOL ok = LCMicRelayEnabled() ? YES : lcOrigEngineStart(self, _cmd, err);
     if (LCMicRelayEnabled()) {
@@ -926,14 +928,14 @@ static void LCMicInstallTap(id self, SEL _cmd, AVAudioNodeBus bus, AVAudioFrameC
             sampleRate:LCMicRingSampleRate() channels:1 interleaved:NO];
     NSMutableDictionary *st = [@{@"format": useFmt, @"frames": @(size ?: 4096),
         @"block": [block copy]} mutableCopy];
-    @synchronized (LCMicEngineTaps()) { LCMicEngineTaps()[[NSValue valueWithNonretainedObject:self]] = st; }
+    @synchronized (LCMicEngineTaps()) { [LCMicEngineTaps() setObject:st forKey:[NSValue valueWithNonretainedObject:self]]; }
     // 不装真 tap（扩展无麦必失败/静音），engine start 时假喂；未 start 也先喂，
     // 客体常 installTap 后才 start，start 里会再确保 timer 在跑。
 }
 static void LCMicRemoveTap(id self, SEL _cmd, AVAudioNodeBus bus) {
     LCMicProbeLog(@"AVAudioEngine removeTap node=%@ bus=%lu", NSStringFromClass([self class]), (unsigned long)bus);
     @synchronized (LCMicEngineTaps()) {
-        NSMutableDictionary *st = LCMicEngineTaps()[[NSValue valueWithNonretainedObject:self]];
+        NSMutableDictionary *st = [LCMicEngineTaps() objectForKey:[NSValue valueWithNonretainedObject:self]];
         if (st[@"timer"]) dispatch_source_cancel(st[@"timer"]);
         [LCMicEngineTaps() removeObjectForKey:[NSValue valueWithNonretainedObject:self]];
     }
