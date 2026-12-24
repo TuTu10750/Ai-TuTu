@@ -49,7 +49,7 @@ struct LCMultitaskSettingView: View {
 
     // 相册视频数据导入（PhotosPicker 仅 iOS 16+，由下方可用性子视图回调；低版本走文件选择）。
     private func vcamImportPhotoData(_ data: Data?) {
-        guard let data, let group = vcamGroupURL() else {
+        guard let data, !data.isEmpty, let group = vcamGroupURL() else {
             vcamImportMsg = "相册视频读取失败"
             return
         }
@@ -60,9 +60,12 @@ struct LCMultitaskSettingView: View {
             }
         }
         do {
-            try data.write(to: dest)
-            vcamFileName = "相册视频"
-            vcamImportMsg = "已从相册导入虚拟视频"
+            try data.write(to: dest, options: .atomic)
+            // 与客体读取对齐：LCVCamFileName 存真实文件名 vcam-video.mp4，
+            // 客体按扩展名拼 vcam-video.<ext>；导入即开开关，避免选了没生效。
+            vcamFileName = "vcam-video.mp4"
+            vcamEnabled = true
+            vcamImportMsg = "已从相册导入虚拟视频（开关已开）"
         } catch {
             vcamImportMsg = "相册导入失败：\(error.localizedDescription)"
         }
@@ -136,11 +139,24 @@ struct LCMultitaskSettingView: View {
                 try? FileManager.default.removeItem(at: group.appendingPathComponent(old))
             }
             try FileManager.default.copyItem(at: url, to: dest)
-            vcamFileName = url.lastPathComponent
-            vcamImportMsg = "已导入 \(url.lastPathComponent)"
+            vcamFileName = "vcam-video.\(ext)"
+            vcamEnabled = true
+            vcamImportMsg = "已导入 \(url.lastPathComponent)（开关已开）"
         } catch {
             vcamImportMsg = "导入失败：\(error.localizedDescription)"
         }
+    }
+    // 清除已选虚拟视频：删共享容器文件 + 清 key + 关开关，恢复真摄像头。
+    private func vcamClear() {
+        if let group = vcamGroupURL(),
+           let olds = try? FileManager.default.contentsOfDirectory(atPath: group.path) {
+            for old in olds where old.hasPrefix("vcam-video.") {
+                try? FileManager.default.removeItem(at: group.appendingPathComponent(old))
+            }
+        }
+        vcamFileName = ""
+        vcamEnabled = false
+        vcamImportMsg = "已清除虚拟视频，恢复原样"
     }
     var body: some View {
         List {
@@ -306,6 +322,9 @@ struct LCMultitaskSettingView: View {
                         }
                     }
                     Button("从文件选择虚拟视频") { showVCamImporter = true }
+                    if !vcamFileName.isEmpty {
+                        Button("清除已选视频（恢复原样）", role: .destructive) { vcamClear() }
+                    }
                     if !vcamImportMsg.isEmpty {
                         Text(vcamImportMsg).font(.footnote).foregroundColor(.gray)
                     }

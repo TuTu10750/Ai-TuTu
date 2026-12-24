@@ -946,10 +946,20 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
 - (NSString *)vcamFilePath {
     NSString *name = [LCBeautyDefaults() stringForKey:@"LCVCamFileName"];
     NSString *group = [NSUserDefaults lcAppGroupPath];
-    if (!name.length || !group.length) return nil;
-    NSString *ext = name.pathExtension.length ? name.pathExtension : @"mp4";
-    return [group stringByAppendingPathComponent:
-        [NSString stringWithFormat:@"vcam-video.%@", ext]];
+    if (!group.length) return nil;
+    // 首选 key 对齐的 vcam-video.<ext>；key 为空/旧值无扩展名时扫共享容器
+    // 任意 vcam-video.* 兜底，避免相册导入写了文件客体却找不到。
+    if (name.length) {
+        NSString *ext = name.pathExtension.length ? name.pathExtension : @"mp4";
+        NSString *p = [group stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"vcam-video.%@", ext]];
+        if ([NSFileManager.defaultManager fileExistsAtPath:p]) return p;
+    }
+    for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:group error:nil] ?: @[]) {
+        if ([f hasPrefix:@"vcam-video."])
+            return [group stringByAppendingPathComponent:f];
+    }
+    return nil;
 }
 - (BOOL)vcamRebuildReaderForFormat:(OSType)fmt {
     NSString *path = self.vcamPath ?: [self vcamFilePath];
@@ -1174,7 +1184,7 @@ static void LCVCamPreviewRegister(AVCaptureVideoPreviewLayer *layer) {
     });
     AVSampleBufferDisplayLayer *disp = [AVSampleBufferDisplayLayer layer];
     disp.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    disp.backgroundColor = [UIColor blackColor].CGColor;
+    disp.backgroundColor = [UIColor clearColor].CGColor; // 未出帧不遮挡真预览，防白/黑屏
     disp.hidden = YES;
     disp.name = @"LCVCamPreview";
     [layer addSublayer:disp];
@@ -1191,12 +1201,17 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb) {
     for (NSValue *v in vals) {
         AVSampleBufferDisplayLayer *disp = v.nonretainedObjectValue;
         if (!disp || !disp.superlayer) continue;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            disp.frame = disp.superlayer.bounds;
-            disp.hidden = !LCVCamOn();
-        });
+        if (!LCVCamOn()) {
+            dispatch_async(dispatch_get_main_queue(), ^{ disp.hidden = YES; [disp flush]; });
+            continue;
+        }
         if (disp.status == AVQueuedSampleBufferRenderingStatusFailed) [disp flush];
         [disp enqueueSampleBuffer:sb];
+        // 首帧成功入队后才显示叠层；无文件/未出帧时保持隐藏，真预览原样。
+        dispatch_async(dispatch_get_main_queue(), ^{
+            disp.frame = disp.superlayer.bounds;
+            disp.hidden = NO;
+        });
     }
 }
 
@@ -1206,7 +1221,7 @@ static NSMutableDictionary *LCBeautyProxies = nil;
 @end
 @implementation AVCaptureVideoDataOutput (LCBeauty)
 - (void)lc_setSampleBufferDelegate:(id<AVCaptureVideoDataOutputSampleBufferDelegate>)d queue:(dispatch_queue_t)q {
-    if (d && ![d isKindOfClass:LCBeautyProxy.class] && LCBeautyProbeOn()) {
+    if (d && ![d isKindOfClass:LCBeautyProxy.class]) { // 恒装代理，开关逐帧判断，运行中开美颜/虚拟视频即生效
         LCBeautyLog(@"output=%@ delegate=%@ settings=%@ liveProcess=%d",
             NSStringFromClass(self.class), NSStringFromClass([d class]),
             self.videoSettings, NSUserDefaults.isLiveProcess);
