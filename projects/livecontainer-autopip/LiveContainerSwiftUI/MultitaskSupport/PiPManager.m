@@ -14,6 +14,10 @@
 #include "../../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
 #import <mach/mach.h>
 #import <AVFoundation/AVFoundation.h>
+#import <sys/mman.h>
+#import <fcntl.h>
+#import <unistd.h>
+#import <math.h>
 static void LCPiPLog(NSString *format, ...);
 
 #pragma mark - Diagnostics
@@ -235,11 +239,60 @@ static void LCPiPLog(NSString *format, ...) {
 }
 
 
-// 麦克风代录 E1 宿主采集验证（2026-12-24）：开关 LCMicProbe 默认关。
-// 开时宿主主进程 AVAudioEngine 录音，PCM(float32 单声道) 写 AppGroup
-// mic-probe-ring.pcm 环形文件（4MB 绕写），每 2s 打采样率/声道/电平/字节数；
-// 同时把客体探针日志 LCMicProbeGuestLog 转打进本日志 mic guest 行。
-// 这是采集源验证，不转发、不替换客体录音；关开关停录并恢复 PiP Playback 会话。
+// 麦克风代录（2026-12-24 爸爸优先音频）：探针 LCMicProbe / 转发 LCMicRelay
+// 任一开（都默认关），宿主主进程 AVAudioEngine 录音，PCM(float32 单声道) 写
+// AppGroup 共享环形文件 mic-relay-ring.bin（头带单调 writeFrame，客体 mmap 读），
+// 每 2s 打采样率/电平/字节数；客体假麦克风（LivePlugIn）从环里喂语音消息。
+// 关开关停录并恢复 PiP Playback 会话。
+#define LC_MIC_RING_MAGIC 0x4C43524Du
+#define LC_MIC_RING_CAPACITY (48000 * 30)
+typedef struct {
+    uint32_t magic; uint32_t version; double sampleRate;
+    uint32_t channels; uint32_t capacityFrames; uint64_t writeFrame;
+    int32_t hostPid; uint32_t reserved; double startedAt;
+} LCMicRingHeader;
+static LCMicRingHeader *LCMicHostRingHdr = NULL;
+static float *LCMicHostRingData = NULL;
+static size_t LCMicHostRingMapLen = 0;
+static BOOL LCMicHostRelayOrProbeOn(void) {
+    NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
+    return [d boolForKey:@"LCMicProbe"] || [d boolForKey:@"LCMicRelay"];
+}
+static BOOL LCMicHostRingOpen(double sampleRate) {
+    if (LCMicHostRingHdr) return YES;
+    NSURL *group = [[NSFileManager defaultManager]
+        containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+    if (!group) return NO;
+    NSString *path = [group.path stringByAppendingPathComponent:@"mic-relay-ring.bin"];
+    size_t len = sizeof(LCMicRingHeader) + LC_MIC_RING_CAPACITY * sizeof(float);
+    int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT, 0644);
+    if (fd < 0) return NO;
+    if (ftruncate(fd, (off_t)len) != 0) { close(fd); return NO; }
+    void *map = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) return NO;
+    LCMicHostRingHdr = (LCMicRingHeader *)map;
+    LCMicHostRingData = (float *)((char *)map + sizeof(LCMicRingHeader));
+    LCMicHostRingMapLen = len;
+    memset(LCMicHostRingData, 0, LC_MIC_RING_CAPACITY * sizeof(float));
+    LCMicHostRingHdr->version = 1;
+    LCMicHostRingHdr->sampleRate = sampleRate > 0 ? sampleRate : 48000.0;
+    LCMicHostRingHdr->channels = 1;
+    LCMicHostRingHdr->capacityFrames = LC_MIC_RING_CAPACITY;
+    LCMicHostRingHdr->hostPid = getpid();
+    LCMicHostRingHdr->startedAt = [[NSDate date] timeIntervalSince1970];
+    __atomic_store_n(&LCMicHostRingHdr->writeFrame, 0, __ATOMIC_RELEASE);
+    LCMicHostRingHdr->magic = LC_MIC_RING_MAGIC; // magic 最后写，客体见 magic 即头完整
+    LCPiPLog(@"mic host relay ring ready sr=%.0f cap=%d path=%@", sampleRate, LC_MIC_RING_CAPACITY, path);
+    return YES;
+}
+static void LCMicHostRingWrite(const float *samples, NSUInteger frames) {
+    if (!LCMicHostRingHdr || !samples || frames == 0) return;
+    uint64_t write = __atomic_load_n(&LCMicHostRingHdr->writeFrame, __ATOMIC_ACQUIRE);
+    for (NSUInteger i = 0; i < frames; i++)
+        LCMicHostRingData[(write + i) % LC_MIC_RING_CAPACITY] = samples[i];
+    __atomic_store_n(&LCMicHostRingHdr->writeFrame, write + frames, __ATOMIC_RELEASE);
+}
 static AVAudioEngine *LCMicHostEngine = nil;
 static unsigned long long LCMicHostBytes = 0;
 static double LCMicHostRMS = 0, LCMicHostPeak = 0;
@@ -282,11 +335,6 @@ static void LCMicHostDrainGuestLog(void) {
     }
     LCMicGuestLogSeen = log;
 }
-static NSString *LCMicRingPath(void) {
-    NSURL *group = [[NSFileManager defaultManager]
-        containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
-    return group ? [group.path stringByAppendingPathComponent:@"mic-probe-ring.pcm"] : nil;
-}
 static void LCMicHostStopCapture(void) {
     if (!LCMicHostEngine) return;
     [LCMicHostEngine.inputNode removeTapOnBus:0];
@@ -304,7 +352,7 @@ static void LCMicHostStartCapture(void) {
     AVAudioSession *sess = [AVAudioSession sharedInstance];
     [sess requestRecordPermission:^(BOOL granted) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (![NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"]) return;
+            if (!LCMicHostRelayOrProbeOn()) return;
             if (!granted) { LCPiPLog(@"mic host capture permission denied"); return; }
             NSError *err = nil;
             [sess setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault
@@ -315,7 +363,7 @@ static void LCMicHostStartCapture(void) {
             AVAudioEngine *engine = [AVAudioEngine new];
             AVAudioInputNode *input = engine.inputNode;
             AVAudioFormat *fmt = [input outputFormatForBus:0];
-            NSString *ring = LCMicRingPath();
+            LCMicHostRingOpen(fmt.sampleRate);
             [input installTapOnBus:0 bufferSize:4096 format:nil
                              block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
                 float *ch = buf.floatChannelData ? buf.floatChannelData[0] : NULL;
@@ -326,20 +374,7 @@ static void LCMicHostStartCapture(void) {
                 }
                 LCMicHostRMS = sqrt(sum / buf.frameLength);
                 LCMicHostPeak = peak;
-                if (ring) {
-                    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:ring];
-                    if (!fh) {
-                        [[NSFileManager defaultManager] createFileAtPath:ring contents:nil attributes:nil];
-                        fh = [NSFileHandle fileHandleForWritingAtPath:ring];
-                    }
-                    if (fh) {
-                        @try {
-                            [fh seekToFileOffset:(LCMicHostBytes % (4 * 1024 * 1024))];
-                            [fh writeData:[NSData dataWithBytes:ch length:buf.frameLength * sizeof(float)]];
-                        } @catch (__unused NSException *e) {}
-                        [fh closeFile];
-                    }
-                }
+                LCMicHostRingWrite(ch, buf.frameLength);
                 LCMicHostBytes += buf.frameLength * sizeof(float);
             }];
             if (![engine startAndReturnError:&err]) {
@@ -347,13 +382,15 @@ static void LCMicHostStartCapture(void) {
                 return;
             }
             LCMicHostEngine = engine;
-            LCPiPLog(@"mic host capture started sr=%.0f ch=%u ring=%@",
-                     fmt.sampleRate, (unsigned)fmt.channelCount, ring ?: @"-");
+            LCPiPLog(@"mic host capture started sr=%.0f ch=%u relay=%d probe=%d",
+                     fmt.sampleRate, (unsigned)fmt.channelCount,
+                     [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicRelay"],
+                     [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"]);
         });
     }];
 }
 static void LCMicHostPoll(void) {
-    BOOL on = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"];
+    BOOL on = LCMicHostRelayOrProbeOn();
     LCMicHostDrainGuestLog(); // 统一日志无条件合并，探针关也留痕
     if (on) {
         if (!LCMicHostEngine) LCMicHostStartCapture();

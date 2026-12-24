@@ -28,9 +28,9 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
     @AppStorage("LCKeepAlive", store: LCUtils.appGroupUserDefault) var keepAlive = true
     @AppStorage("LCMicProbe", store: LCUtils.appGroupUserDefault) var micProbe = false
+    @AppStorage("LCMicRelay", store: LCUtils.appGroupUserDefault) var micRelay = false
     @AppStorage("LCBeautyEnabled", store: LCUtils.appGroupUserDefault) var beautyEnabled = false
     @AppStorage("LCBeautyMirror", store: LCUtils.appGroupUserDefault) var beautyMirror = false
-    @AppStorage("LCBeautyBall", store: LCUtils.appGroupUserDefault) var beautyBall = false
     @AppStorage("LCBeautySmooth", store: LCUtils.appGroupUserDefault) var beautySmooth: Double = 0.5
     @AppStorage("LCBeautyWhiten", store: LCUtils.appGroupUserDefault) var beautyWhiten: Double = 0.4
     @AppStorage("LCBeautyRosy", store: LCUtils.appGroupUserDefault) var beautyRosy: Double = 0.3
@@ -274,7 +274,14 @@ struct LCMultitaskSettingView: View {
                     Toggle(isOn: $micProbe) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("麦克风代录探针（实验）")
-                            Text("默认关闭。打开后宿主开始录音验证采集（橙点亮），客体微信/Blued 按语音或通话时记录走哪条录音路，只记日志不替换，还不能真正发语音。测完关掉。")
+                            Text("默认关闭。打开后宿主开始录音验证采集（橙点亮），客体微信/Blued 按语音或通话时记录走哪条录音路，只记日志不替换。真正发语音开下面麦克风转发。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Toggle(isOn: $micRelay) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("麦克风转发（实验）")
+                            Text("默认关闭。打开后宿主录音（橙点亮）转发给多任务客体，先通 Blued 语音消息；通话本轮只记日志定层，还不能保证通话有声。测完关掉。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
@@ -287,13 +294,6 @@ struct LCMultitaskSettingView: View {
                     }
                     Toggle(isOn: $beautyMirror) { Text("镜头镜像") }
                         .disabled(!beautyEnabled)
-                    Toggle(isOn: $beautyBall) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("美颜悬浮球")
-                            Text("默认关闭。打开后客体 App 内浮一个可拖动的美颜球，点开就能调全部参数，拖动实时生效；关掉球消失。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
                     Group {
                         Text("美肤").font(.footnote).foregroundColor(.gray)
                         beautySlider("磨皮", $beautySmooth)
