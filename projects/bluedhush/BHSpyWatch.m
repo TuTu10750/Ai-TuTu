@@ -13,12 +13,30 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY283"
+#define SWTAG @"076ALBUMCITY284"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v284 %@ tag=076ALBUMCITY284",w); } // EXP284 unsampled probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
+// ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
+static NSString * const SWTag284 = @"076ALBUMCITY284";
+static BOOL SW284NativeOn(void){ return BHSwitchEnabled(@"BHSwitch_284_native_strip"); }
+static BOOL SW284FastOn(void){ return BHSwitchEnabled(@"BHSwitch_284_fast_fetch"); }
+static BOOL SW284GlassOn(void){ return BHSwitchEnabled(@"BHSwitch_284_glass_tag"); }
+static BOOL SW284RoleFixOn(void){ return BHSwitchEnabled(@"BHSwitch_284_tag_fix"); }
+static NSMutableDictionary *g283ReadyCount=nil;   // uid -> number of thumbnails actually ready (no placeholder)
+static NSMutableDictionary *g283ContentBottom=nil; // uid -> measured host content bottom (points)
+static NSMutableDictionary *g284ThumbImage=nil;   // thumb URL -> UIImage (only successfully loaded)
+static NSMutableSet *g284ThumbBusy=nil;           // thumb URL in flight
+static NSMutableDictionary *g284ThumbFail=nil;    // thumb URL -> failures
+static NSUInteger g284ThumbLoaded=0,g284ThumbSkipped=0;
+static void SW284SkinInfo(UIView *root);
+static void SW284LayoutStrip(UIView *cell);
+static void SW284EnsureThumb(long long uid,NSString *url);
+static UIImage *SW284CachedImage(NSString *url);
+static void SW283AttachStripLegacy(UIView *cell,long long uid,NSArray *urls);
 #define SW283_THUMB 54.0
 #define SW283_TOP 5.0
 #define SW283_GAP 6.0
@@ -545,7 +563,7 @@ static void SW194FetchAlbumPriority(long long uid,BOOL front){
         }
         return;
     }
-    if(g194Inflight>=2){
+    if(g194Inflight>=(SW284FastOn()?4:2)){
         if(front){ [g194Queue insertObject:@(uid) atIndex:0]; }
         else { [g194Queue addObject:@(uid)]; }
         [g194Queued addObject:@(uid)];
@@ -599,9 +617,10 @@ static void SW194FetchAlbumPriority(long long uid,BOOL front){
 }
 static void SW194FetchAlbum(long long uid){ SW194FetchAlbumPriority(uid,NO); }
 static void SW194Pump(void){
-    if(!g194Queue||!g194Queue.count||g194Inflight>=2) return;
+    int maxN=SW284FastOn()?4:2;
+    if(!g194Queue||!g194Queue.count||g194Inflight>=maxN) return;
     NSMutableArray *jobs=[NSMutableArray array];
-    while(g194Queue.count&&g194Inflight<2){
+    while(g194Queue.count&&g194Inflight<maxN){
         NSNumber *n=g194Queue.firstObject; [g194Queue removeObjectAtIndex:0];
         if(g194Queued) [g194Queued removeObject:n];
         [jobs addObject:n];
@@ -1544,6 +1563,7 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     BOOL isNew=!gAlbumCache[@(uid)];
     uniq=merged;
     gAlbumCache[@(uid)]=uniq; SWPicsV2Put(uid,uniq); SW163MarkDirty(); // EXP163/EXP181 persist
+    if(g283ReadyCount) [g283ReadyCount removeObjectForKey:@(uid)];
     if(!g283CacheSrc) g283CacheSrc=[NSMutableDictionary dictionary];
     g283CacheSrc[@(uid)]=src?:@"unknown";
     if(g283StripFail) [g283StripFail removeObject:@(uid)];
@@ -1692,9 +1712,21 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             long long u=[uid longLongValue];
             BOOL hasPics=uid && [(NSArray*)(gAlbumCache[@(u)]?:@[]) count]>0;
             BOOL failed=g283StripFail&&[g283StripFail containsObject:@(u)];
-            if(hasPics&&!failed){
-                h+=SW283_STRIP_H;
-                static int n283=0; if(n283++<12) SWLog([NSString stringWithFormat:@"[Album283] height row=%ld uidHash=%@ base=%.0f add=%.0f",(long)((NSIndexPath*)ip).row,SW283Hash(u),h-SW283_STRIP_H,SW283_STRIP_H]);
+            BOOL native=SW284NativeOn();
+            NSInteger ready=native?([g283ReadyCount[@(u)] integerValue]):(hasPics?1:0);
+            BOOL show=native?(ready>0):hasPics;
+            if(show&&!failed){
+                CGFloat extra=SW283_STRIP_H;
+                if(native){
+                    CGFloat bottom=[[g283ContentBottom objectForKey:@(u)] doubleValue];
+                    if(bottom<=0) bottom=SW283_BASE_H;
+                    CGFloat need=MAX(SW283_BASE_H,bottom+1.0)+SW283_STRIP_H;
+                    extra=MAX(0.0,need-h);
+                }
+                if(extra>0){
+                    h+=extra;
+                    static int n283=0; if(n283++<12) SWLog284([NSString stringWithFormat:@"height row=%ld uid=%@ base=%.0f add=%.0f ready=%ld native=%d",(long)((NSIndexPath*)ip).row,SW283Hash(u),h-extra,extra,(long)ready,native?1:0]);
+                }
             }
         }
     }@catch(NSException *e){}
@@ -1784,6 +1816,7 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
         SWInstallRowHeight160(mf283);
         SW170InstallCellForRow(mf283);
         SWLog(@"[Album283] install done (TB-20261225-01 rowheight+queue+probe) target=BDNearbyMakeFriendsSubPageController");
+        SWLog284([NSString stringWithFormat:@"install done TB-20261225-02 native=%d fast=%d glass=%d tagfix=%d",SW284NativeOn()?1:0,SW284FastOn()?1:0,SW284GlassOn()?1:0,SW284RoleFixOn()?1:0]);
         __block NSUInteger lastCount=0;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
             NSUInteger c=gAlbumCache.count;
@@ -2105,8 +2138,280 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
     SW170CleanSignature(cell,content); // EXP170 empty signature segments/separators
     busy=NO;
 }
-// ===== EXP283: single strip builder (original HushNAStripView geometry) =====
+// ===== EXP284: native strip helpers (thumb-ready only, no placeholder) =====
+static UIImage *SW284CachedImage(NSString *url){
+    if(!url.length) return nil;
+    if(!g284ThumbImage) g284ThumbImage=[NSMutableDictionary dictionary];
+    UIImage *cached=g284ThumbImage[url];
+    if(cached) return cached;
+    Class c=NSClassFromString(@"SDImageCache");
+    if(c){
+        id cache=nil; SEL ss=NSSelectorFromString(@"sharedImageCache");
+        if([c respondsToSelector:ss]) cache=((id(*)(id,SEL))objc_msgSend)(c,ss);
+        for(NSString *seln in @[@"imageFromCacheForKey:",@"imageFromMemoryCacheForKey:",@"imageFromDiskCacheForKey:"]){
+            SEL s=NSSelectorFromString(seln);
+            if(cache&&[cache respondsToSelector:s]){
+                id im=((id(*)(id,SEL,id))objc_msgSend)(cache,s,url);
+                if([im isKindOfClass:[UIImage class]]){ g284ThumbImage[url]=im; return (UIImage*)im; }
+            }
+        }
+    }
+    return nil;
+}
+static NSInteger SW284ReadyCount(long long uid){
+    NSArray *urls=gAlbumCache[@(uid)]; if(!urls.count) return 0;
+    NSInteger n=0;
+    for(NSString *u in urls){ if([SW284CachedImage(u) isKindOfClass:[UIImage class]]) n++; }
+    if(!g283ReadyCount) g283ReadyCount=[NSMutableDictionary dictionary];
+    g283ReadyCount[@(uid)]=@(n);
+    return n;
+}
+static void SW284EnsureThumb(long long uid,NSString *url){
+    if(!uid||!url.length) return;
+    if(!g284ThumbBusy) g284ThumbBusy=[NSMutableSet set];
+    if(!g284ThumbImage) g284ThumbImage=[NSMutableDictionary dictionary];
+    if(g284ThumbImage[url]) return;
+    if([g284ThumbBusy containsObject:url]) return;
+    if(SW284CachedImage(url)) return;
+    [g284ThumbBusy addObject:url];
+    Class mgrCls=NSClassFromString(@"SDWebImageManager");
+    id mgr=nil; SEL sm=NSSelectorFromString(@"sharedManager");
+    if(mgrCls&&[mgrCls respondsToSelector:sm]) mgr=((id(*)(id,SEL))objc_msgSend)(mgrCls,sm);
+    SEL load=NSSelectorFromString(@"loadImageWithURL:options:progress:completed:");
+    if(!mgr||![mgr respondsToSelector:load]){
+        [g284ThumbBusy removeObject:url];
+        g284ThumbSkipped++;
+        SWLog284([NSString stringWithFormat:@"thumb-skip no-manager uid=%@",SW283Hash(uid)]);
+        return;
+    }
+    void (^done)(UIImage*,NSData*,NSError*,NSInteger,BOOL,NSURL*) = ^(UIImage *image,NSData *data,NSError *error,NSInteger cacheType,BOOL finished,NSURL *imageURL){
+        dispatch_async(dispatch_get_main_queue(),^{
+            [g284ThumbBusy removeObject:url];
+            if(image){
+                g284ThumbImage[url]=image; g284ThumbLoaded++;
+                if(!g283ReadyCount) g283ReadyCount=[NSMutableDictionary dictionary];
+                g283ReadyCount[@(uid)]=@(SW284ReadyCount(uid));
+                SWLog284([NSString stringWithFormat:@"thumb-ok uid=%@ n=%lu cache=%ld",SW283Hash(uid),(unsigned long)g284ThumbLoaded,(long)cacheType]);
+                @try{ SWRefreshUid162(uid); }@catch(NSException *e){}
+            }else{
+                if(!g284ThumbFail) g284ThumbFail=[NSMutableDictionary dictionary];
+                int n=[g284ThumbFail[url] intValue]+1; g284ThumbFail[url]=@(n);
+                SWLog284([NSString stringWithFormat:@"thumb-fail uid=%@ n=%d err=%@",SW283Hash(uid),n,error.domain?:@"nil"]);
+            }
+        });
+    };
+    @try{
+        ((id(*)(id,SEL,id,NSUInteger,id,id))objc_msgSend)(mgr,load,[NSURL URLWithString:url],(NSUInteger)0,nil,done);
+    }@catch(NSException *e){ [g284ThumbBusy removeObject:url]; g284ThumbSkipped++; }
+}
+static CGFloat SW284ContentBottom(UIView *cell,UIView *content){
+    CGFloat maxB=0;
+    for(UIView *v in content.subviews){
+        if(v.tag==12701||v.tag==12703||v.tag==13001) continue;
+        if(v.hidden||v.alpha<0.02) continue;
+        CGRect r=[v convertRect:v.bounds toView:content];
+        if(r.size.height<=0.5||r.size.width<2) continue;
+        if(r.size.height>=content.bounds.size.height-2&&r.size.width>=content.bounds.size.width-2) continue;
+        if([v isKindOfClass:[UIButton class]]&&r.size.height>40) continue;
+        if(r.origin.y<0||r.size.height>60) continue;
+        maxB=MAX(maxB,CGRectGetMaxY(r));
+    }
+    return maxB>0?maxB:SW283_BASE_H;
+}
+static void SW284LayoutStrip(UIView *cell){
+    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163StripOn()) return;
+    @try{
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        UIView *strip=[content viewWithTag:12701]; if(!strip) return;
+        long long uid=[objc_getAssociatedObject(cell,@"swUid163") longLongValue];
+        if(!uid) uid=[objc_getAssociatedObject(strip,@"swUid284") longLongValue];
+        if(!uid) return;
+        CGFloat bottom=SW284ContentBottom(cell,content);
+        if(!g283ContentBottom) g283ContentBottom=[NSMutableDictionary dictionary];
+        g283ContentBottom[@(uid)]=@(bottom);
+        CGFloat y=MAX(SW283_BASE_H,bottom+1.0);
+        CGRect f=strip.frame; if(fabs(f.origin.y-y)>0.5){ f.origin.y=y; strip.frame=f; }
+    }@catch(NSException *e){}
+}
+static void SW284Sweep(UIView *capsule){
+    CGFloat w=capsule.bounds.size.width,h=capsule.bounds.size.height;
+    if(w<8||h<8) return;
+    UIView *clip=[[UIView alloc] initWithFrame:capsule.bounds]; clip.tag=88013;
+    clip.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    clip.clipsToBounds=YES; clip.userInteractionEnabled=NO;
+    UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(-w*0.55,0,w*0.55,h)];
+    bar.userInteractionEnabled=NO;
+    CAGradientLayer *g=[CAGradientLayer layer]; g.frame=bar.bounds;
+    g.colors=@[(__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor,
+               (__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.16].CGColor,
+               (__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor];
+    g.startPoint=CGPointMake(0,0); g.endPoint=CGPointMake(1,0.3);
+    [bar.layer addSublayer:g];
+    [clip addSubview:bar];
+    [capsule insertSubview:clip atIndex:2];
+    [UIView animateWithDuration:0.55 delay:0.05 options:UIViewAnimationOptionCurveLinear animations:^{
+        bar.frame=CGRectMake(w,0,w*0.55,h);
+    } completion:^(BOOL finished){ [clip removeFromSuperview]; }];
+    SWLog284([NSString stringWithFormat:@"sweep capsule w=%.0f h=%.0f",w,h]);
+}
+static void SW284SweepVisible(UIView *root){
+    if(!root) return;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        if(v.tag==88011) SW284Sweep(v.superview?v.superview:v);
+        for(UIView *c in v.subviews) [stack addObject:c];
+    }
+}
+static void SW284SkinCapsule(UIView *v){
+    if(!v||[v viewWithTag:88011]) return;
+    CGFloat h=v.bounds.size.height; if(h<10||h>22) return;
+    UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
+    @try{ [bg getRed:&rr green:&gg blue:&bb alpha:&aa]; }@catch(id e){}
+    BOOL grayCapsule=(aa>0.02&&aa<0.35&&rr<0.5&&gg<0.5&&bb<0.5);
+    if(!grayCapsule) return;
+    CGFloat r=v.layer.cornerRadius; if(r<=0) r=4.0;
+    objc_setAssociatedObject(v,@"sw284OrigBg",bg?:[UIColor clearColor],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    v.backgroundColor=[UIColor clearColor];
+    UIView *blue=[[UIView alloc] initWithFrame:v.bounds];
+    blue.tag=88011; blue.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    blue.backgroundColor=[UIColor colorWithRed:0.62 green:0.74 blue:0.95 alpha:0.55];
+    blue.layer.cornerRadius=r; blue.layer.cornerCurve=kCACornerCurveContinuous;
+    blue.layer.borderWidth=1.2; blue.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
+    blue.userInteractionEnabled=NO; [v insertSubview:blue atIndex:0];
+    NSString *gm=nil; UIView *glass=BHVLocMakeGlass(r,&gm); glass.tag=88012;
+    glass.frame=v.bounds; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    glass.userInteractionEnabled=NO; [v insertSubview:glass atIndex:1];
+    for(CALayer *l in glass.layer.sublayers){ l.frame=glass.bounds; }
+    SWLog284([NSString stringWithFormat:@"glass-skin w=%.0f h=%.0f r=%.0f mode=%@",v.bounds.size.width,h,r,gm?:@"?"]);
+    SW284Sweep(v);
+}
+static void SW284SkinInfo(UIView *root){
+    if(!root) return;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    int seen=0,fnd=0;
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject]; seen++;
+        if([NSStringFromClass([v class]) isEqualToString:@"BDNearbyListPublicUserInfoView"]){
+            NSMutableArray *q=[NSMutableArray arrayWithArray:[v.subviews copy]];
+            while(q.count){ UIView *c=q.lastObject; [q removeLastObject]; fnd++; SW284SkinCapsule(c); [q addObjectsFromArray:[c.subviews copy]]; }
+            continue;
+        }
+        for(UIView *c in v.subviews) [stack addObject:c];
+    }
+    static int sn=0; if(sn++<8) SWLog284([NSString stringWithFormat:@"info-scan seen=%d capsules=%d",seen,fnd]);
+}
+static void SW284UnskinInfo(UIView *root){
+    if(!root) return;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        UIView *blue=nil;
+        for(UIView *c in v.subviews){ if(c.tag==88011){ blue=c; break; } }
+        if(blue){
+            id obg=objc_getAssociatedObject(v,@"sw284OrigBg");
+            if([obg isKindOfClass:[UIColor class]]) v.backgroundColor=(UIColor*)obg;
+            [[v viewWithTag:88013] removeFromSuperview];
+            [[v viewWithTag:88012] removeFromSuperview];
+            [blue removeFromSuperview];
+            objc_setAssociatedObject(v,@"sw284OrigBg",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        for(UIView *c in [v.subviews copy]) [stack addObject:c];
+    }
+}
+static BOOL SW284HostAlreadyShowsRole(UIView *cell,NSString *attr){
+    if(!attr.length) return NO;
+    BOOL numeric=YES;
+    for(NSUInteger i=0;i<attr.length;i++){ unichar c=[attr characterAtIndex:i]; if(!((c>='0'&&c<='9')||c=='.'||c=='/')){ numeric=NO; break; } }
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:cell];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        BOOL ours=NO;
+        for(UIView *p=v;p;p=p.superview){ if(p.tag==12701||p.tag==12703||p.tag==13001){ ours=YES; break; } if(p==cell) break; }
+        if(ours) continue;
+        if([v isKindOfClass:[UILabel class]]&&!v.hidden&&v.alpha>0.02){
+            CGRect lr=[v convertRect:v.bounds toView:cell];
+            if(lr.origin.y<28||lr.origin.y>82) continue;
+            NSString *t=[((UILabel*)v).text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if(t.length&&([t isEqualToString:attr]||(!numeric&&[t containsString:attr]))){
+                SWLog284([NSString stringWithFormat:@"role-skip host-shows attr=%@ label=%@",attr,t]);
+                return YES;
+            }
+        }
+        for(UIView *c in v.subviews) [stack addObject:c];
+    }
+    return NO;
+}
 static void SW283AttachStrip(UIView *cell,long long uid,NSArray *urls){
+    @try{ if(SW284GlassOn()) SW284SkinInfo(cell); else SW284UnskinInfo(cell); }@catch(NSException *e){}
+    if(!SW284NativeOn()){ SW283AttachStripLegacy(cell,uid,urls); return; }
+    @try{
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        UIView *old=[content viewWithTag:12701];
+        if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163StripOn()){
+            if(old) [old removeFromSuperview];
+            g283StripSkip++; SWLog284([NSString stringWithFormat:@"strip-skip reason=switch-off uid=%@ cellH=%.0f",SW283Hash(uid),cell.bounds.size.height]); return;
+        }
+        if(!urls.count){
+            if(old) [old removeFromSuperview];
+            g283StripSkip++; SWLog284([NSString stringWithFormat:@"strip-skip reason=no-urls uid=%@ cellH=%.0f",SW283Hash(uid),cell.bounds.size.height]); return;
+        }
+        g283CacheHit++;
+        { static int ch284=0; if(ch284++<20||(ch284%20)==0) SWLog284([NSString stringWithFormat:@"[Album283] cache-hit n=%lu uid=%@ urls=%lu src=%@",(unsigned long)g283CacheHit,SW283Hash(uid),(unsigned long)urls.count,SW283Src(uid)]); }
+        if(!g283ReadyCount) g283ReadyCount=[NSMutableDictionary dictionary];
+        NSMutableArray *ready=[NSMutableArray array];
+        for(NSString *u in urls){
+            UIImage *im=SW284CachedImage(u);
+            if(im) [ready addObject:u];
+            else SW284EnsureThumb(uid,u);
+        }
+        g283ReadyCount[@(uid)]=@(ready.count);
+        if(!ready.count){
+            if(old) [old removeFromSuperview];
+            g283StripSkip++; SWLog284([NSString stringWithFormat:@"strip-skip reason=no-ready uid=%@ cache=%lu fast=%d",SW283Hash(uid),(unsigned long)urls.count,SW284FastOn()]); return;
+        }
+        CGFloat bottom=SW284ContentBottom(cell,content);
+        if(!g283ContentBottom) g283ContentBottom=[NSMutableDictionary dictionary];
+        g283ContentBottom[@(uid)]=@(bottom);
+        CGFloat y=MAX(SW283_BASE_H,bottom+1.0);
+        CGFloat cellH=cell.bounds.size.height;
+        NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)ready.count,ready.firstObject];
+        if(old&&[objc_getAssociatedObject(old,@"swStripKey284") isEqualToString:key]&&cellH-y>=SW283_STRIP_H-0.5){
+            old.frame=CGRectMake(87,y,cell.bounds.size.width-95,SW283_STRIP_H);
+            objc_setAssociatedObject(old,@"swUid284",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            g283StripShow++; SWLog284([NSString stringWithFormat:@"strip-show uid=%@ ready=%lu cellH=%.0f y=%.0f reuse=1",SW283Hash(uid),(unsigned long)ready.count,cellH,y]); return;
+        }
+        if(old) [old removeFromSuperview];
+        if(cellH-y<SW283_STRIP_H-0.5){
+            g283StripSkip++;
+            if(cellH>=SW283_BASE_H+SW283_STRIP_H-1.5){ if(!g283StripFail) g283StripFail=[NSMutableSet set]; [g283StripFail addObject:@(uid)]; }
+            SWLog284([NSString stringWithFormat:@"strip-skip reason=no-room uid=%@ cellH=%.0f y=%.0f ready=%lu",SW283Hash(uid),cellH,y,(unsigned long)ready.count]); return;
+        }
+        if(!g186StripOk) g186StripOk=[NSMutableSet set];
+        BOOL firstOk=![g186StripOk containsObject:@(uid)]; [g186StripOk addObject:@(uid)]; if(g190Reclaimed) [g190Reclaimed removeObject:@(uid)];
+        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,y,cell.bounds.size.width-95,SW283_STRIP_H)];
+        strip.tag=12701; strip.showsHorizontalScrollIndicator=NO; strip.clipsToBounds=YES; strip.backgroundColor=[UIColor clearColor];
+        CGFloat x=0;
+        for(NSString *u in [ready subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,ready.count))]){
+            UIImage *im=SW284CachedImage(u);
+            UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,SW283_TOP,SW283_THUMB,SW283_THUMB)];
+            iv.image=im; iv.layer.cornerRadius=SW283_RADIUS; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
+            iv.backgroundColor=[UIColor clearColor]; iv.userInteractionEnabled=YES;
+            objc_setAssociatedObject(iv,@"swURL",SWOrigURL173(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(iv,@"swURLs173",ready,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swThumbTap:)]];
+            [strip addSubview:iv]; x+=SW283_STEP;
+        }
+        strip.contentSize=CGSizeMake(MAX(0,x-SW283_GAP+12),SW283_STRIP_H);
+        objc_setAssociatedObject(strip,@"swStripKey284",key,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(strip,@"swUid284",@(uid),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [content addSubview:strip];
+        g283StripShow++; SWLog284([NSString stringWithFormat:@"strip-show uid=%@ ready=%lu total=%lu cellH=%.0f y=%.0f first=%d",SW283Hash(uid),(unsigned long)ready.count,(unsigned long)urls.count,cellH,y,firstOk?1:0]);
+        if(firstOk) SWLog([NSString stringWithFormat:@"v186 strip-ok uidHash=%04llx n=%lu tag=076ALBUMCITY186",(uid&0xffff),(unsigned long)g186StripOk.count]);
+        SW166Badge(cell,uid);
+    }@catch(NSException *e){ SWLog284([NSString stringWithFormat:@"strip-exception uid=%@ %@",SW283Hash(uid),e.name]); }
+}
+// ===== EXP283: legacy strip builder (previous form, A/B fallback) =====
+static void SW283AttachStripLegacy(UIView *cell,long long uid,NSArray *urls){
     @try{
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         UIView *old=[content viewWithTag:12701];
@@ -2148,7 +2453,7 @@ static void SW283AttachStrip(UIView *cell,long long uid,NSArray *urls){
         BOOL firstOk=![g186StripOk containsObject:@(uid)];
         [g186StripOk addObject:@(uid)]; if(g190Reclaimed) [g190Reclaimed removeObject:@(uid)];
         UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,y,cell.bounds.size.width-95,SW283_STRIP_H)];
-        strip.tag=12701; strip.showsHorizontalScrollIndicator=NO; strip.clipsToBounds=YES;
+        strip.tag=12701; strip.showsHorizontalScrollIndicator=NO; strip.clipsToBounds=YES; strip.backgroundColor=[UIColor clearColor];
         CGFloat x=0;
         for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
             UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,SW283_TOP,SW283_THUMB,SW283_THUMB)];
@@ -2231,7 +2536,15 @@ static void SWDecorateCellInner(UIView *cell,id user){
           UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
           NSString *sig=[NSString stringWithFormat:@"%lld|%.0f|%.0f|%@",uid,content.bounds.size.width,content.bounds.size.height,attr];
           BOOL already=[sig isEqual:objc_getAssociatedObject(cell,@"swAttrSig238")];
+          BOOL skipRole=!already && SW284RoleFixOn() && SW284HostAlreadyShowsRole(cell,attr);
           if(!already){
+            if(skipRole){
+              if(role) role.hidden=YES;
+              objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              { long long _u=SWUid(user); if(_u>0&&attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; } }
+              SWLog284([NSString stringWithFormat:@"role-skip attr=%@ uid=%@",attr,SW283Hash(uid)]);
+            } else {
             UILabel *kg=nil; UIView *emojiPill=nil; UIView *bodyPill=nil;
             NSMutableArray *nums266=[NSMutableArray array];
             NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
@@ -2251,14 +2564,15 @@ static void SWDecorateCellInner(UIView *cell,id user){
               if(!role || role.superview!=capHost){ [role removeFromSuperview];
                 role=[[UILabel alloc] init]; role.tag=13001; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
                 [capHost addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+              objc_setAssociatedObject(cell,@"swRoleHost284",capHost,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               role.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
               role.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
               role.backgroundColor=[UIColor clearColor]; role.clipsToBounds=NO; role.layer.cornerRadius=0; role.layer.maskedCorners=0; role.layer.mask=nil;
               role.textAlignment=NSTextAlignmentLeft;
               CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
               CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
-              if(!attrLeft && anchorView){ CGRect ar=anchorView.frame;
-                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16); }
+              if(!attrLeft && anchorView){ CGRect ar=[anchorView convertRect:anchorView.bounds toView:capHost];
+                fr=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16); }
               else { fr=CGRectMake(8,2,w,16); }
               if(fr.size.width>260) fr.size.width=260;
               role.tag=0x4855524F; role.userInteractionEnabled=NO; role.hidden=NO;
@@ -2289,7 +2603,8 @@ static void SWDecorateCellInner(UIView *cell,id user){
               objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
               static int n238=0; if(n238++<30) SWLog([NSString stringWithFormat:@"v238 roleLab '%@' x=%.0f y=%.0f w=%.0f anchor=%@",attr,fr.origin.x,fr.origin.y,w,anchorView?NSStringFromClass([anchorView class]):@"nil"]);
             }
-          } else if(role){ role.hidden=NO; role.userInteractionEnabled=NO; }
+            } // EXP284 close native-role else
+          } else if(role){ role.hidden=(SW284RoleFixOn()&&SW284HostAlreadyShowsRole(cell,attr))?YES:NO; role.userInteractionEnabled=NO; }
         } else {
           UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES;
           objc_setAssociatedObject(cell,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2589,7 +2904,7 @@ static void SW283Summary(void){
             }
             [stack addObjectsFromArray:v.subviews];
         }
-        SWLog([NSString stringWithFormat:@"[Album283] summary visible=%d cacheHit=%lu fetchReq=%lu fetchOk=%lu stripShow=%lu stripSkip=%lu",visible,(unsigned long)g283CacheHit,(unsigned long)g283FetchReq,(unsigned long)g283FetchOk,(unsigned long)g283StripShow,(unsigned long)g283StripSkip]);
+        SWLog284([NSString stringWithFormat:@"[Album283] summary visible=%d cacheHit=%lu fetchReq=%lu fetchOk=%lu stripShow=%lu stripSkip=%lu thumbs=%lu",visible,(unsigned long)g283CacheHit,(unsigned long)g283FetchReq,(unsigned long)g283FetchOk,(unsigned long)g283StripShow,(unsigned long)g283StripSkip,(unsigned long)g284ThumbLoaded]);
     }@catch(NSException *e){}
 }
 static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
@@ -2602,6 +2917,7 @@ static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
         dispatch_get_main_queue(),^{ SW171ProactiveVisible(); }); // EXP171 fetch on entry, no profile visit needed
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SW283Summary(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(8.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SW283Summary(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(SW284GlassOn()&&gNearbyVC) SW284SweepVisible(gNearbyVC.view); });
     if(gPanelWanted && !gPanel){ BHSpyWatchPanelShow(); } // 回到身边页才恢复面板
 }
 static void (*gOrigNearbyWillDisappear)(id,SEL,BOOL)=NULL;
@@ -2646,6 +2962,7 @@ static void sw_prepareReuse(id self,SEL _cmd){
     @try{
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        UIView *oldStrip284=[content viewWithTag:12701]; if(oldStrip284) [oldStrip284 removeFromSuperview]; // EXP284 no residual strip on reuse
         NSString *attr=objc_getAssociatedObject(cell,@"swAttr253");
         UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
         UIView *anc=objc_getAssociatedObject(cell,@"swAnchorView253");
@@ -2857,16 +3174,26 @@ static void sw_cellLayout(id self,SEL _cmd){
         NSString *attr278=objc_getAssociatedObject(cell,@"swAttr253");
         UILabel *role278=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
         UIView *anc278=objc_getAssociatedObject(cell,@"swAnchorView253");
+        UIView *roleHost=objc_getAssociatedObject(cell,@"swRoleHost284");
         if(role278){
           if(attr278.length && anc278 && BHSwitchEnabled(BHKeyShowAttr)){
-            CGRect ar=[anc278 convertRect:anc278.bounds toView:content];
+            UIView *host=roleHost&&role278.superview==roleHost?roleHost:content;
+            CGRect ar=[anc278 convertRect:anc278.bounds toView:host];
             CGFloat tw=[attr278 sizeWithAttributes:@{NSFontAttributeName:role278.font}].width;
             role278.frame=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16);
-            role278.hidden=NO; role278.userInteractionEnabled=NO; [content bringSubviewToFront:role278];
+            role278.hidden=NO; role278.userInteractionEnabled=NO; [host bringSubviewToFront:role278];
           } else { role278.hidden=YES; }
         }
         /* EXP238: attr 统一在 decorate 构建+缓存, layout 不再做 DFS */
+        SW284LayoutStrip(cell); // EXP284 native strip follows host content bottom every layout (no addSubview here)
     }@catch(NSException *e){}
+}
+static void (*gOrigInfoSetUser284)(id,SEL,id)=NULL;
+static void sw_infoSetUser284(id self,SEL _cmd,id user){
+    if(gOrigInfoSetUser284) gOrigInfoSetUser284(self,_cmd,user);
+    __weak UIView *wv=(UIView*)self;
+    dispatch_async(dispatch_get_main_queue(),^{ if(wv){ if(SW284GlassOn()) SW284SkinInfo(wv); else SW284UnskinInfo(wv); } });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.06*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if(wv){ if(SW284GlassOn()) SW284SkinInfo(wv); else SW284UnskinInfo(wv); } });
 }
 static BOOL SWHookOwn(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *label){
     // only hook if the class itself implements it; replacing an inherited
@@ -2897,6 +3224,7 @@ void BHSpyWatchInstall(void){
         BHSwitchEnabled(BHKeySpyDetect),BHSwitchEnabled(BHKeyStalk)]);
     SWHook([UIViewController class],@"presentViewController:animated:completion:",(IMP)sw_present,(IMP*)&gOrigPresent,@"vc.present");
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"setUser:",(IMP)sw_setUser,(IMP*)&gOrigSetUser,@"nearbyCell.setUser:");
+    SWHook(objc_getClass("BDNearbyListPublicUserInfoView"),@"setUser:",(IMP)sw_infoSetUser284,(IMP*)&gOrigInfoSetUser284,@"infoView.setUser284");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"prepareForReuse",(IMP)sw_prepareReuse,(IMP*)&gOrigPrepareReuse,@"nearbyCell.prepareForReuse");
     SWHookOwn(objc_getClass("BDNearbyListTableViewCell"),@"layoutSubviews",(IMP)sw_cellLayout,(IMP*)&gOrigCellLayout,@"nearbyCell.layoutSubviews");
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"didMoveToWindow",(IMP)sw_cellWindow,(IMP*)&gOrigCellWindow,@"nearbyCell.didMoveToWindow");
