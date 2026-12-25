@@ -227,6 +227,19 @@ static void ca_updatePrivateAlbum(id self, SEL _cmd, id uid, id photos, BOOL has
         BHLog(@"[BHCityAlbum] album tag=076ALBUMCITY10 n=%lu uid=***%@ islock=%d->1 isAccessOpen=%d->0 picNums=%d",
               gCA_album, tail, islock, isAccessOpen, picNums);
     }
+    {
+        extern void BHListAlbumStore(NSString*, NSArray*);
+        NSMutableArray *_lu = [NSMutableArray array];
+        if ([photos isKindOfClass:[NSArray class]]) {
+            for (id _a in (NSArray*)photos) {
+                if ([_a respondsToSelector:@selector(url)]) {
+                    id _u = [_a performSelector:@selector(url)];
+                    if ([_u isKindOfClass:[NSString class]] && [(NSString*)_u length]) [_lu addObject:_u];
+                }
+            }
+        }
+        if (_lu.count) BHListAlbumStore(us, _lu);
+    }
     // 076ALBUMCITY10 §1：按原版方向 —— islock 强制 1、isAccessOpen 强制 0
     if (gOrigAlbum) gOrigAlbum(self, _cmd, uid, photos, hasMore, 1, 0, picNums);
 }

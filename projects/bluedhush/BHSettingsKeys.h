@@ -39,3 +39,7 @@
 #define BHKeyStalk             @"BHSwitch_stalk"            // EXP127 瞅你咋滴！名单壳（原版 switch_stalk，默认关）
 #define BHKeyShowAttr          @"BHSwitch_show_attr"        // EXP127 显示对方属性（原版 switch_spoof_lite，默认关）
 #define BHKeyNearbyAlbum       @"BHSwitch_nearby_album"     // EXP127 身边列表显示相册（原版 switch_nearby_album，默认关）
+#define BHKeyRevealPrivacy    @"BHSwitch_reveal_privacy"   // EXP285 破在线/位置保密(默认关)
+#define BHKeyForceVerify      @"BHSwitch_force_verify"     // EXP286 头像本人认证强行通过(默认关)
+#define BHKeyListAlbum        @"BHSwitch_list_album"       // EXP287 列表相册(上锁相册缓存填列表,默认关)
+#define BHKeyFlashFree        @"BHSwitch_flash_free"    // EXP284 闪照次数解锁(默认关)

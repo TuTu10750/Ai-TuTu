@@ -598,7 +598,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyLocalSVIP, @"short": @"SVIP" },
                @{ @"key": BHKeyPrivilegeAll, @"short": @"全开" },
                @{ @"key": BHKeyReadReceipt, @"short": @"悄悄查看" },     // 076ALBUMCITY31
-               @{ @"key": BHKeySecretViewAll, @"short": @"悄悄看全部" }  // 076ALBUMCITY31
+               @{ @"key": BHKeySecretViewAll, @"short": @"悄悄看全部" },
+               @{ @"key": BHKeyFlashFree, @"short": @"闪照" }  // 076ALBUMCITY31
            ] },
         @{ @"name": @"相册", @"full": @"相册", @"icon": @"photo",
            @"items": @[
@@ -618,7 +619,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": @"BHSwitch_163_album_fetch", @"short": @"取图" },   // EXP163 A/B default on
                @{ @"key": @"BHSwitch_163_album_strip", @"short": @"相册条" }, // EXP163 A/B default on
                @{ @"key": @"BHSwitch_163_album_height", @"short": @"行高" },  // EXP163 A/B default on
-               @{ @"key": @"BHSwitch_167_album_dual", @"short": @"双源" }  // EXP178 A/B default OFF
+               @{ @"key": @"BHSwitch_167_album_dual", @"short": @"双源" },
+               @{ @"key": BHKeyListAlbum, @"short": @"相册动态" }  // EXP178 A/B default OFF
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         // 076ALBUMCITY13：独立「定位」球（点「虚拟」= 开关并在开启时弹设点框）
@@ -632,7 +634,9 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": BHKeyTouchTrail, @"short": @"轨迹" },
                @{ @"key": BHKeyShowAttr, @"short": @"属性" },   // EXP127 显示对方属性
                @{ @"key": @"BHSwitch_attr_right", @"short": @"属性左上" }, // EXP232 属性位置切换
-               @{ @"key": BHKeyFlexDebug, @"short": @"调试" }   // REV22：FLEX 调试球开关（默认关）
+               @{ @"key": BHKeyFlexDebug, @"short": @"调试" },
+               @{ @"key": BHKeyRevealPrivacy, @"short": @"破保密" },
+               @{ @"key": BHKeyForceVerify, @"short": @"强认证" }   // REV22：FLEX 调试球开关（默认关）
            ] },
         @{ @"name": @"筛选", @"full": @"筛选", @"icon": @"slider.horizontal.3",
            @"items": @[

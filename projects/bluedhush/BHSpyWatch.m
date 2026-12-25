@@ -31,6 +31,7 @@ static void SWSD(NSString *k,id v){ [[NSUserDefaults standardUserDefaults] setOb
 static NSInteger SWI(NSString *k,NSInteger d){ id v=SWD(k); return v?[[NSUserDefaults standardUserDefaults] integerForKey:k]:d; }
 // EXP163 A/B switches inside album feature (panel 相册 group, default ON:
 // BHSwitchEnabled nil->YES). fetch/strip/rowHeight separately killable.
+static BOOL SWLegacyAlbumOn(void){ return BHSwitchEnabled(BHKeyNearbyAlbum) && !BHSwitchEnabled(BHKeyListAlbum); }
 static BOOL SW163FetchOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_fetch"); }
 static BOOL SW163StripOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_strip"); }
 static BOOL SW163HeightOn(void){ return BHSwitchEnabled(@"BHSwitch_163_album_height"); }
@@ -502,7 +503,7 @@ static int g194Inflight=0;
 static NSMutableSet *g194Probing=nil;
 static void SW194FetchAlbum(long long uid){
     if(!uid) return;
-    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return;
+    if(!SWLegacyAlbumOn()||!SW163FetchOn()) return;
     if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0) return;
     if(!g194Probing) g194Probing=[NSMutableSet set];
     if([g194Probing containsObject:@(uid)]) return;
@@ -549,7 +550,7 @@ static void SW193WalkAlbum(id o,int depth,NSMutableArray *out){
 }
 static void __attribute__((unused)) SW193FetchProfileAlbum(long long uid){
     if(!uid) return;
-    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return;
+    if(!SWLegacyAlbumOn()||!SW163FetchOn()) return;
     if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0) return;
     if(!g193Probing) g193Probing=[NSMutableSet set];
     if([g193Probing containsObject:@(uid)]) return;
@@ -1308,7 +1309,7 @@ static void SWRefreshUid162(long long uid); static void SWRefreshUid167Now(long 
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page);
 static void __attribute__((unused)) SWFetchAlbum(long long uid){ SWFetchAlbumPage(uid,1); }
 static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
-    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return; // EXP163 fetch switch
+    if(!uid||(!SWLegacyAlbumOn()&&!BHSwitchEnabled(BHKeyListAlbum))||!SW163FetchOn()) return; // EXP163 fetch switch (list-album allows public fetch)
     if(!SW167DualOn()){ // EXP178 orig 1:1: list album = photowall public source only, no BDHomeAlbumManager privacy chain
         if(page!=1||SW166PwDone(uid)) return;
         if(SW165PhotowallFetch(uid)) return;
@@ -1379,7 +1380,7 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
 static NSString * const SWTag160 = @"076ALBUMCITY160";
 static NSMutableDictionary *gRowUid160=nil;
 static void __attribute__((unused)) SWRefreshVisible160(void){ // EXP162: superseded by SWRefreshUid162 (orig matching-row only), kept undeleted
-    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    if(!SWLegacyAlbumOn()||!gNearbyVC) return;
     NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view]; int refreshed=0;
     while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject];
         if([v isKindOfClass:[UITableView class]]){
@@ -1455,7 +1456,8 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     NSMutableArray *merged=[NSMutableArray arrayWithArray:gAlbumCache[@(uid)]?:@[]]; // EXP166 two sources merge dedupe
     for(NSString *u in uniq) if(![merged containsObject:u]) [merged addObject:u];
     if(merged.count>6) merged=[[merged subarrayWithRange:NSMakeRange(0,6)] mutableCopy]; // EXP165 orig u<=6
-    if([gAlbumCache[@(uid)] isEqualToArray:merged]) return; // EXP162: same photos re-sniffed, no churn
+    if([gAlbumCache[@(uid)] isEqualToArray:merged]){ extern void BHListAlbumStore(NSString*,NSArray*); BHListAlbumStore([NSString stringWithFormat:@"%lld",uid],merged); return; } // EXP162 same photos -> ensure new module has them
+    { extern void BHListAlbumStore(NSString*,NSArray*); BHListAlbumStore([NSString stringWithFormat:@"%lld",uid],merged); }
     BOOL isNew=!gAlbumCache[@(uid)];
     uniq=merged;
     gAlbumCache[@(uid)]=uniq; SWPicsV2Put(uid,uniq); SW163MarkDirty(); // EXP163/EXP181 persist
@@ -1579,7 +1581,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
     double (*orig)(id,SEL,id,id)=v?(double(*)(id,SEL,id,id))[v pointerValue]:NULL;
     double h=orig?orig(self,_cmd,tv,ip):80;
     @try{
-        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&SW163HeightOn()&&gRowUid160){ // EXP163 height switch
+        if(SWLegacyAlbumOn()&&SW163HeightOn()&&gRowUid160){ // EXP163 height switch
             NSNumber *uid=gRowUid160[@(((NSIndexPath*)ip).row)];
             // EXP167 align orig row-height rule (dad-confirmed orig log
             // 12:09:41): orig height 80, add height ONLY on cache-cell
@@ -2035,7 +2037,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
     // EXP130 reuse cleanup first: chip/strip live in contentView, dynamic pill restored
     for(UIView *v in [cell.subviews copy]) if(v.tag==12701||v.tag==12702||v.tag==12801||v.tag==12901) [v removeFromSuperview];
     for(UIView *v in [content.subviews copy])
-        if((v.tag==12701&&!BHSwitchEnabled(BHKeyNearbyAlbum))||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
+        if((v.tag==12701&&!SWLegacyAlbumOn())||(v.tag==12901&&!BHSwitchEnabled(BHKeyShowAttr)))
             [v removeFromSuperview]; // EXP162: strip/chip preserved for idempotent reuse below
     objc_setAssociatedObject(cell,@"swAttr",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [cell layoutIfNeeded]; // anchor only after host layout settles
@@ -2050,87 +2052,60 @@ static void SWDecorateCellInner(UIView *cell,id user){
     SWHideEmojiPills(cell,content); // EXP133 image/text emoji pill
     if(BHSwitchEnabled(BHKeyShowAttr)){
       @try{
+        UIView *oldCap=objc_getAssociatedObject(cell,@"swHideCap285"); if(oldCap) ((UIView*)oldCap).hidden=NO;
+        objc_setAssociatedObject(cell,@"swHideCap285",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSString *attr=SWAttrOf(user);
-        if(attr){
-          { static int d280=0; if(d280++<3){ NSMutableString *dmp=[NSMutableString string]; NSMutableArray *q=[NSMutableArray arrayWithObject:content]; int cnt=0;
-              while(q.count && cnt<80){ UIView *v=[q objectAtIndex:0]; [q removeObjectAtIndex:0]; cnt++;
-                CGRect r=[v convertRect:v.bounds toView:content];
-                NSString *cls=NSStringFromClass([v class]); NSString *tx=@"";
-                if([v isKindOfClass:[UILabel class]]) tx=[(UILabel*)v text]?:@"";
-                [dmp appendFormat:@"|%@(%.0f,%.0f,%.0f,%.0f)%@",cls,r.origin.x,r.origin.y,r.size.width,r.size.height,tx.length?[NSString stringWithFormat:@"[%@]",tx]:@""];
-                [q addObjectsFromArray:v.subviews]; }
-              SWLog([NSString stringWithFormat:@"v280 tree uid=%lld %@",uid,dmp]); } }
-          UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
-          NSString *sig=[NSString stringWithFormat:@"%lld|%.0f|%.0f|%@",uid,content.bounds.size.width,content.bounds.size.height,attr];
-          BOOL already=[sig isEqual:objc_getAssociatedObject(cell,@"swAttrSig238")];
-          if(!already){
-            UILabel *kg=nil; UIView *emojiPill=nil; UIView *bodyPill=nil;
-            NSMutableArray *nums266=[NSMutableArray array];
-            NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
-            NSMutableArray *st=[NSMutableArray arrayWithObject:content];
-            while(st.count){ UIView *v=st.lastObject; [st removeLastObject];
-              if([v isKindOfClass:[UILabel class]]){ UILabel *lb=(UILabel*)v; NSString *t=[lb.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                if(t.length&&[[t uppercaseString] isEqualToString:@"KG"]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width>4) kg=lb; }
-                if(t.length&&[bodySet containsObject:t]){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) bodyPill=lb; }
-                if(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ CGRect r=[lb convertRect:lb.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44) [nums266 addObject:lb]; } }
-              else if([v isKindOfClass:[UIImageView class]]&&v!=content){ CGRect r=[v convertRect:v.bounds toView:content]; if(r.origin.y>=28&&r.origin.y<=44&&r.size.width<40&&r.size.height<40&&r.size.width>6&&r.origin.x>=150) emojiPill=v; }
-              [st addObjectsFromArray:v.subviews]; }
-            UIView *anchorView=kg?:bodyPill?:emojiPill; // EXP277: 放在信息行(KG)后面
-            int attrLeft=BHSwitchEnabled(@"BHSwitch_attr_right")?1:0;
-            if(attrLeft ? YES : (anchorView!=nil)){
-              UIView *capHost = anchorView?anchorView.superview:content; // 放进宿主同容器
-              { UIView *dup=[content viewWithTag:13001]; if(dup && dup!=(UIView*)role) [dup removeFromSuperview]; }
-              if(!role || role.superview!=capHost){ [role removeFromSuperview];
-                role=[[UILabel alloc] init]; role.tag=13001; role.userInteractionEnabled=NO; role.backgroundColor=[UIColor clearColor];
-                [capHost addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-              role.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
-              role.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
-              role.backgroundColor=[UIColor clearColor]; role.clipsToBounds=NO; role.layer.cornerRadius=0; role.layer.maskedCorners=0; role.layer.mask=nil;
-              role.textAlignment=NSTextAlignmentLeft;
-              CGFloat tw=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
-              CGFloat w=MAX(22,tw+11); CGRect fr; // 实测: 文字+11
-              if(!attrLeft && anchorView){ CGRect ar=anchorView.frame;
-                fr=CGRectMake(CGRectGetMaxX(ar)+2, ar.origin.y+(ar.size.height-16)/2.0, tw+2, 16); }
-              else { fr=CGRectMake(8,2,w,16); }
-              if(fr.size.width>260) fr.size.width=260;
-              role.tag=0x4855524F; role.userInteractionEnabled=NO; role.hidden=NO;
-              role.backgroundColor=[UIColor clearColor]; role.layer.cornerRadius=0; role.layer.maskedCorners=0; role.layer.mask=nil;
-              role.attributedText=[[NSAttributedString alloc] initWithString:attr attributes:@{NSFontAttributeName:role.font,NSForegroundColorAttributeName:role.textColor}];
-              role.frame=fr;
-              { // 扩宽宿主容器, 让属性真的"长在"原生胶囊里
-                UIView *cv=nil; // EXP276: 不再改宿主容器
-                if(cv){ static NSMutableSet *done=nil; if(!done) done=[NSMutableSet new];
-                  NSString *k=[NSString stringWithFormat:@"%p|%lld",cv,(long long)objc_getAssociatedObject(cell,@"swAttrSig238")];
-                  BOOL need=![done containsObject:k];
-                  if(need){ [done addObject:k];
-                    BOOL hit=NO;
-                    for(NSLayoutConstraint *c in cv.constraints){ if(c.firstItem==cv && c.firstAttribute==NSLayoutAttributeWidth){ c.constant += (tw+16); hit=YES; break; } }
-                    if(!hit){ for(NSLayoutConstraint *c in cv.superview.constraints){ if((c.firstItem==cv&&c.firstAttribute==NSLayoutAttributeWidth)){ c.constant += (tw+16); hit=YES; break; } } }
-                    if(!hit){ CGRect f=cv.frame; f.size.width += (tw+16); cv.frame=f; }
-                    static int cl=0; if(cl++<30) SWLog([NSString stringWithFormat:@"v275 widen cv=%@ hit=%d tw=%.0f capW=%.0f labX=%.0f labW=%.0f",NSStringFromClass([cv class]),(int)hit,tw,cv.bounds.size.width,fr.origin.x,fr.size.width]);
-                  } } }
-              objc_setAssociatedObject(cell,@"swAttrSig238",sig,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              objc_setAssociatedObject(cell,@"swAttr253",attr,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              { long long _u2=SWUid(user); if(_u2>0&&nums266.count>=2){ if(!gInfoByUid266) gInfoByUid266=[NSMutableDictionary new];
-                  NSArray *ss=[nums266 sortedArrayUsingComparator:^NSComparisonResult(UILabel *a,UILabel *b){ CGFloat xa=[a convertRect:a.bounds toView:content].origin.x, xb=[b convertRect:b.bounds toView:content].origin.x; return xa<xb?NSOrderedAscending:NSOrderedDescending; }];
-                  NSMutableDictionary *d=[NSMutableDictionary dictionary];
-                  if(ss.count>=3){ d[@"age"]=((UILabel*)ss[0]).text; d[@"height"]=((UILabel*)ss[1]).text; d[@"weight"]=((UILabel*)ss[2]).text; }
-                  else { d[@"height"]=((UILabel*)ss[0]).text; d[@"weight"]=((UILabel*)ss[1]).text; }
-                  gInfoByUid266[[NSString stringWithFormat:@"%lld",_u2]]=d; } }
-              { long long _u=SWUid(user); if(_u>0&&attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; } } // EXP259 inline cache
-              objc_setAssociatedObject(cell,@"swAnchorView253",anchorView,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              static int n238=0; if(n238++<30) SWLog([NSString stringWithFormat:@"v238 roleLab '%@' x=%.0f y=%.0f w=%.0f anchor=%@",attr,fr.origin.x,fr.origin.y,w,anchorView?NSStringFromClass([anchorView class]):@"nil"]);
-            }
-          } else if(role){ role.hidden=NO; role.userInteractionEnabled=NO; }
-        } else {
-          UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES;
-          objc_setAssociatedObject(cell,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+        NSMutableArray *labs=[NSMutableArray array];
+        { NSMutableArray *st=[NSMutableArray arrayWithObject:content]; while(st.count){ UIView *v=[st lastObject]; [st removeLastObject]; if([v isKindOfClass:[UILabel class]]) [labs addObject:v]; [st addObjectsFromArray:v.subviews]; } }
+        NSMutableArray *numLabs=[NSMutableArray array]; UILabel *bodyLab=nil; CGFloat minX=1e9,rowY=36; UIView *cap=nil;
+        for(UILabel *l in labs){
+          NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+          if(!t.length) continue;
+          if([t containsString:@"动态"]||[t containsString:@"广告"]||[t isEqualToString:@"·"]) continue;
+          CGRect r=[l convertRect:l.bounds toView:content];
+          if(r.origin.y<22||r.origin.y>54) continue;
+          BOOL numeric=(t.length>=1&&t.length<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0);
+          if(numeric || [bodySet containsObject:t]){
+            if(numeric) [numLabs addObject:l]; else bodyLab=l;
+            if(r.origin.x<minX){ minX=r.origin.x; rowY=r.origin.y; }
+            if(!cap){ UIView *sv=l.superview; if(sv&&sv!=content&&sv.bounds.size.height<=44&&sv.bounds.size.width>=20) cap=sv; }
+          }
         }
-      }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
+        if(numLabs.count>=2){
+          NSArray *ss=[numLabs sortedArrayUsingComparator:^NSComparisonResult(UILabel*a,UILabel*b){ CGFloat xa=[a convertRect:a.bounds toView:content].origin.x, xb=[b convertRect:b.bounds toView:content].origin.x; return xa<xb?NSOrderedAscending:NSOrderedDescending; }];
+          NSMutableArray *parts=[NSMutableArray array];
+          [parts addObject:[NSString stringWithFormat:@"%@岁",((UILabel*)ss[0]).text]];
+          if(ss.count>=3){ [parts addObject:[NSString stringWithFormat:@"%@cm",((UILabel*)ss[1]).text]]; [parts addObject:[NSString stringWithFormat:@"%@kg",((UILabel*)ss[2]).text]]; }
+          if(bodyLab&&bodyLab.text.length) [parts addObject:bodyLab.text];
+          if(attr.length) [parts addObject:attr];
+          if(cap){ cap.hidden=YES; objc_setAssociatedObject(cell,@"swHideCap285",cap,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+          UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
+          { UIView *dup=[content viewWithTag:13001]; if(dup && dup!=(UIView*)role) [dup removeFromSuperview]; }
+          if(!role || role.superview!=content){ [role removeFromSuperview];
+            role=[UILabel new]; role.tag=13001; role.userInteractionEnabled=NO; role.textAlignment=NSTextAlignmentCenter;
+            role.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; role.textColor=[UIColor colorWithWhite:0.33 alpha:1];
+            role.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90]; role.layer.cornerRadius=7; role.layer.cornerCurve=kCACornerCurveContinuous; role.clipsToBounds=YES;
+            role.layer.borderWidth=1.0; role.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
+            [content addSubview:role]; objc_setAssociatedObject(cell,@"roleLab",role,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          }
+          role.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+          NSString *joined=[parts componentsJoinedByString:@" · "];
+          role.text=joined; role.hidden=NO;
+          CGFloat tw=[joined sizeWithAttributes:@{NSFontAttributeName:role.font}].width;
+          CGFloat avail=content.bounds.size.width-minX-8; CGFloat w=MIN(tw+12, MAX(60,avail));
+          role.frame=CGRectMake(minX, rowY-1, w, 18); for(CALayer *L in [role.layer.sublayers copy]) if([L.name isEqualToString:@"glassSheen284"]||[L.name isEqualToString:@"glassBase284"]) [L removeFromSuperlayer]; { CAGradientLayer *bs=[CAGradientLayer layer]; bs.name=@"glassBase284"; bs.frame=role.bounds; bs.cornerRadius=7; bs.colors=@[(id)[UIColor colorWithWhite:1.0 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1.0 alpha:0.12].CGColor]; bs.locations=@[@0.0,@1.0]; bs.startPoint=CGPointMake(0,0); bs.endPoint=CGPointMake(0,1); [role.layer insertSublayer:bs atIndex:0]; } { CAGradientLayer *sh=[CAGradientLayer layer]; sh.name=@"glassSheen284"; sh.frame=CGRectMake(-w*0.5,0,w*0.5,18); sh.colors=@[(id)[UIColor colorWithWhite:1 alpha:0.0].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.0].CGColor]; sh.locations=@[@0.0,@0.5,@1.0]; sh.startPoint=CGPointMake(0,0); sh.endPoint=CGPointMake(1,0); [role.layer addSublayer:sh]; CABasicAnimation *an=[CABasicAnimation animationWithKeyPath:@"position.x"]; an.fromValue=@(-w*0.25); an.toValue=@(w*1.25); an.duration=2.4; an.repeatCount=HUGE_VALF; an.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]; [sh addAnimation:an forKey:@"sweep"]; sh.position=CGPointMake(w*1.25,9); } [content bringSubviewToFront:role]; { UILabel *sig=nil; CGFloat bl=0; NSMutableArray *sq=[NSMutableArray arrayWithObject:content]; while(sq.count){ UIView *v=[sq lastObject];[sq removeLastObject]; if(v!=role && [v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v; NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(t.length>=4 && l.font.pointSize<14){ BOOL numeric=YES; for(NSUInteger i=0;i<t.length;i++){ unichar c=[t characterAtIndex:i]; if(!(c>='0'&&c<='9')){ numeric=NO; break; } } if(!numeric && t.length>bl){ bl=t.length; sig=l; } } } [sq addObjectsFromArray:v.subviews]; } if(sig){ sig.hidden=NO; sig.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; sig.textColor=[UIColor colorWithWhite:0.35 alpha:1]; sig.backgroundColor=[UIColor clearColor]; sig.layer.shadowColor=[UIColor colorWithWhite:1.0 alpha:1].CGColor; sig.layer.shadowOpacity=0.9; sig.layer.shadowRadius=2; sig.layer.shadowOffset=CGSizeMake(0,0.5); } }
+          static int n285=0; if(n285++<20) SWLog([NSString stringWithFormat:@"v285 chip '%@' x=%.0f y=%.0f cap=%@",joined,minX,rowY,cap?NSStringFromClass([cap class]):@"nil"]);
+          { long long _u=SWUid(user); if(_u>0){ if(attr.length){ if(!gRoleByUid259) gRoleByUid259=[NSMutableDictionary new]; gRoleByUid259[[NSString stringWithFormat:@"%lld",_u]]=attr; }
+              NSMutableDictionary *d=[NSMutableDictionary dictionary];
+              if(ss.count>=3){ d[@"age"]=((UILabel*)ss[0]).text; d[@"height"]=((UILabel*)ss[1]).text; d[@"weight"]=((UILabel*)ss[2]).text; }
+              if(!gInfoByUid266) gInfoByUid266=[NSMutableDictionary new]; gInfoByUid266[[NSString stringWithFormat:@"%lld",_u]]=d; } }
+        } else { UILabel *r0=(UILabel*)objc_getAssociatedObject(cell,@"roleLab"); if(r0) r0.hidden=YES; }
+      }@catch(NSException *e){ BHLog(@"[BHSpy] v285 exc %@", e.reason); }
     }
     // album strip under signature (overlay bottom of cell)
-    if(BHSwitchEnabled(BHKeyNearbyAlbum)){
-        { static int e196=0; if(e196++<6) SWLog([NSString stringWithFormat:@"v196 cell uid=%lld userCls=%@ albumOn=%d tag=076ALBUMCITY196",uid,user?NSStringFromClass([user class]):@"nil",BHSwitchEnabled(BHKeyNearbyAlbum)]); }
+    if(SWLegacyAlbumOn()){
+        { static int e196=0; if(e196++<6) SWLog([NSString stringWithFormat:@"v196 cell uid=%lld userCls=%@ albumOn=%d tag=076ALBUMCITY196",uid,user?NSStringFromClass([user class]):@"nil",SWLegacyAlbumOn()]); }
         SWAlbumCell160(cell,uid);
         NSArray *urls=(uid&&SW163StripOn()&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil; // EXP163 strip switch
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
@@ -2208,7 +2183,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
 static void sw_setUser(id self,SEL _cmd,id user){
     { static int n176=0; if(n176++<5) SWLog(@"entry BDNearbyListTableViewCell.setUser:"); } // EXP176 sampled
     if(gOrigSetUser) gOrigSetUser(self,_cmd,user);
-    @try{ if(user) SWDecorateCell((UIView*)self,user); }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"decorate exception %@",e.name]); }
+    @try{ if(user){ objc_setAssociatedObject(self,@"swUser285",user,OBJC_ASSOCIATION_RETAIN_NONATOMIC); SWDecorateCell((UIView*)self,user);} }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"decorate exception %@",e.name]); }
 }
 
 // ---------- visitor page ----------
@@ -2458,7 +2433,7 @@ static void sw_nearbyLayout(id self,SEL _cmd){
 }
 static void SWSwitchWatch(void){ // attr/album toggle -> reload visible list now
     static int lastAttr=-1,lastAlbum=-1;
-    int a=BHSwitchEnabled(BHKeyShowAttr)?1:0, b=BHSwitchEnabled(BHKeyNearbyAlbum)?1:0;
+    int a=BHSwitchEnabled(BHKeyShowAttr)?1:0, b=SWLegacyAlbumOn()?1:0;
     if(lastAttr<0){ lastAttr=a; lastAlbum=b; return; }
     if(a==lastAttr&&b==lastAlbum) return;
     lastAttr=a; lastAlbum=b;
@@ -2482,28 +2457,25 @@ static BOOL SWHook(Class cls,NSString *selName,IMP repl,IMP *orig,NSString *labe
 }
 static void (*gOrigPrepareReuse)(id,SEL)=NULL;
 static void sw_prepareReuse(id self,SEL _cmd){
-    static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.prepareForReuse");
     if(gOrigPrepareReuse) gOrigPrepareReuse(self,_cmd);
     @try{
-        UIView *cell=(UIView*)self;
-        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        NSString *attr=objc_getAssociatedObject(cell,@"swAttr253");
-        UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
-        UIView *anc=objc_getAssociatedObject(cell,@"swAnchorView253");
-        if(role && anc && attr.length && BHSwitchEnabled(BHKeyShowAttr) && role.superview==content){
-            CGRect ar=[anc convertRect:anc.bounds toView:content];
-            CGFloat h=MAX(14,MIN(26,ar.size.height));
-            CGFloat w=[attr sizeWithAttributes:@{NSFontAttributeName:role.font}].width+12;
-            role.layer.cornerRadius=h/2.0;
-            role.text=attr; role.hidden=NO;
-            role.frame=CGRectMake(CGRectGetMaxX(ar)+6, ar.origin.y+(ar.size.height-h)/2.0, w, h);
-        }
+      UIView *cell=(UIView*)self;
+      UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+      UIView *old=objc_getAssociatedObject(cell,@"swHideCap285"); if(old) ((UIView*)old).hidden=NO;
+      objc_setAssociatedObject(cell,@"swHideCap285",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      if(BHSwitchEnabled(BHKeyShowAttr)){
+        NSMutableArray *q=[NSMutableArray arrayWithObject:content];
+        while(q.count){ UIView *v=[q lastObject]; [q removeLastObject];
+          if([v isKindOfClass:[UILabel class]]||[v isKindOfClass:[UIImageView class]]){ [q addObjectsFromArray:v.subviews]; continue; }
+          CGFloat hh=v.bounds.size.height; UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; @try{[bg getRed:&rr green:&gg blue:&bb alpha:&aa];}@catch(id e){}
+          if(aa>0.02&&aa<0.25&&rr<0.3&&gg<0.3&&bb<0.3&&hh>=10&&hh<=22&&v.bounds.size.width>=20){ v.hidden=YES; objc_setAssociatedObject(cell,@"swHideCap285",v,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+          [q addObjectsFromArray:v.subviews]; }
+      }
     }@catch(NSException *e){}
     objc_setAssociatedObject(self,@"swAttrSig238",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     { UILabel *r=(UILabel*)objc_getAssociatedObject(self,@"roleLab"); if(r) r.hidden=YES; }
 }
 
-// ===== EXP255: 用户主页头部「角色/属性」标签 (对应原版 _HushApplyRoleToHomeHeader) =====
 static IMP gOrigHomeUpdate=NULL;      // -updateWithUserInfo:isCacheData:
 static IMP gOrigHomeLayout=NULL;      // -layoutSubviews
 static void SWHomeRoleDraw(UIView *hdr){
@@ -2535,8 +2507,7 @@ static void SWHomeRoleDraw(UIView *hdr){
             while(st.count){ UIView *v=[st lastObject]; [st removeLastObject];
               if([v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v;
                 NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                CGRect r=[l convertRect:l.bounds toView:hdr];
-                if(t.length && r.origin.y < ((UIView*)hdr).bounds.size.height*0.5 && ![hints containsObject:t] && l.font.pointSize>bsz){ bsz=l.font.pointSize; best=l; } }
+                if(t.length && ![hints containsObject:t] && l.font.pointSize>bsz){ bsz=l.font.pointSize; best=l; } }
               [st addObjectsFromArray:v.subviews]; }
             if(best){ nick=best; static int nb2=0; if(nb2++<10) SWLog([NSString stringWithFormat:@"v271 home nick pick '%@' w=%.0f",best.text,bsz]); }
         }
@@ -2610,9 +2581,40 @@ static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
 }
 static void sw_homeLayout(id self,SEL _cmd){
     if(gOrigHomeLayout) ((void(*)(id,SEL))gOrigHomeLayout)(self,_cmd);
-    { static int hl=0; if(hl++<10) SWLog([NSString stringWithFormat:@"v261 home layout hit cls=%@",NSStringFromClass([self class])]); }
-    SWHomeRoleDraw((UIView*)self); // 仅重定位, 不建视图(已存在才动)
+    SWHomeRoleDraw((UIView*)self);
+    @try{
+      UIView *hdr=(UIView*)self;
+      NSString *at=objc_getAssociatedObject(self,(__bridge const void*)@"swHomeAttr255");
+      if(!at.length){ long long hu=SWUid((id)self); if(hu>0&&gRoleByUid259) at=gRoleByUid259[[NSString stringWithFormat:@"%lld",hu]]; }
+      UILabel *chip=(UILabel*)objc_getAssociatedObject(self,(__bridge const void*)@"swHomeChip283");
+      if(!chip){ chip=[UILabel new]; chip.userInteractionEnabled=NO; chip.textAlignment=NSTextAlignmentCenter; chip.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; chip.textColor=[UIColor colorWithWhite:0.33 alpha:1]; chip.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90]; chip.layer.cornerRadius=7; chip.layer.cornerCurve=kCACornerCurveContinuous; chip.clipsToBounds=YES; chip.layer.borderWidth=1.0; chip.layer.borderColor=[UIColor colorWithWhite:1.0 alpha:0.85].CGColor; [hdr addSubview:chip]; objc_setAssociatedObject(self,(__bridge const void*)@"swHomeChip283",chip,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+      NSSet *hints=[NSSet setWithObjects:@"编辑",@"关注",@"粉丝",@"获赞",@"动态",@"相册",@"更多",@"设置",@"关注我",nil];
+      NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+      UIView *tagScroll=nil; { NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; NSString *cn=NSStringFromClass([v class]); if([cn rangeOfString:@"PersonInfoTagScrollView"].location!=NSNotFound){ tagScroll=v; break; } [q addObjectsFromArray:v.subviews]; } }
+      CGFloat baseY=-9999; if(tagScroll){ CGRect rr=[tagScroll convertRect:tagScroll.bounds toView:hdr]; baseY=rr.origin.y+rr.size.height/2.0; }
+      NSMutableArray *cand=[NSMutableArray array]; { NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; if(v!=chip && [v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v; NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(t.length && ![hints containsObject:t]){ BOOL ok=NO; NSString *sl=[t stringByReplacingOccurrencesOfString:@"cm" withString:@""]; sl=[sl stringByReplacingOccurrencesOfString:@"CM" withString:@""]; sl=[sl stringByReplacingOccurrencesOfString:@"kg" withString:@""]; sl=[sl stringByReplacingOccurrencesOfString:@"KG" withString:@""]; sl=[sl stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]; if(sl.length && [[sl stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0) ok=YES; if([bodySet containsObject:t]) ok=YES; if([t rangeOfString:@"在线"].location!=NSNotFound||[t rangeOfString:@"离线"].location!=NSNotFound||[t rangeOfString:@"活跃"].location!=NSNotFound||[t rangeOfString:@"分钟"].location!=NSNotFound||[t rangeOfString:@"小时"].location!=NSNotFound||[t rangeOfString:@"刚刚"].location!=NSNotFound||[t rangeOfString:@"km"].location!=NSNotFound||[t rangeOfString:@"KM"].location!=NSNotFound||[t rangeOfString:@"公里"].location!=NSNotFound||[t rangeOfString:@"市"].location!=NSNotFound||[t rangeOfString:@"区"].location!=NSNotFound||[t rangeOfString:@"路"].location!=NSNotFound||[t rangeOfString:@"街"].location!=NSNotFound||[t rangeOfString:@"省"].location!=NSNotFound) ok=YES; if(ok){ if(baseY<-5000){ [cand addObject:l]; } else { CGRect rr=[l convertRect:l.bounds toView:hdr]; CGFloat cy=rr.origin.y+rr.size.height/2.0; CGFloat d=cy-baseY; if(d<0)d=-d; if(d<=24) [cand addObject:l]; } } } } [q addObjectsFromArray:v.subviews]; } }
+      [cand sortUsingComparator:^NSComparisonResult(UILabel*a,UILabel*b){ CGFloat xa=[a convertRect:a.bounds toView:hdr].origin.x; CGFloat xb=[b convertRect:b.bounds toView:hdr].origin.x; return xa<xb?NSOrderedAscending:(xa>xb?NSOrderedDescending:NSOrderedSame); }];
+      NSMutableArray *parts=[NSMutableArray array]; NSMutableArray *hid=[NSMutableArray array]; NSString *last=nil;
+      for(UILabel *l in cand){ NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(!t.length||[t isEqualToString:last]) continue; last=t; [parts addObject:t]; [hid addObject:l]; }
+      if(at.length) [parts addObject:at];
+      if(parts.count==0){ chip.hidden=YES; }
+      else {
+        for(UILabel *l in hid) l.hidden=YES;
+        for(UILabel *l in hid){ UIView *sv=l.superview; if(sv){ for(UIView *x in sv.subviews){ if([x isKindOfClass:[UIImageView class]] && x.bounds.size.width<=16) x.hidden=YES; } } }
+        chip.hidden=NO; chip.text=[parts componentsJoinedByString:@" · "];
+        UILabel *f0=(UILabel*)hid[0]; CGRect fr=[f0 convertRect:f0.bounds toView:hdr];
+        CGFloat tw=[chip.text sizeWithAttributes:@{NSFontAttributeName:chip.font}].width; CGFloat w=tw+14; CGFloat maxw=hdr.bounds.size.width-fr.origin.x-8; if(w>maxw) w=maxw; if(w<80) w=80;
+        chip.frame=CGRectMake(fr.origin.x, fr.origin.y-1, w, 18);
+        for(CALayer *L in [chip.layer.sublayers copy]) if([L.name isEqualToString:@"glassBase284"]||[L.name isEqualToString:@"glassSheen284"]) [L removeFromSuperlayer];
+        CAGradientLayer *base=[CAGradientLayer layer]; base.frame=chip.bounds; base.cornerRadius=7; base.name=@"glassBase284"; base.colors=@[(id)[UIColor colorWithWhite:1 alpha:0.60].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.12].CGColor]; base.startPoint=CGPointMake(0,0); base.endPoint=CGPointMake(0,1); [chip.layer insertSublayer:base atIndex:0];
+        CAGradientLayer *sh=[CAGradientLayer layer]; sh.name=@"glassSheen284"; sh.frame=CGRectMake(-w*0.5,0,w*0.5,18); sh.colors=@[(id)[UIColor colorWithWhite:1 alpha:0].CGColor,(id)[UIColor colorWithWhite:1 alpha:0.55].CGColor,(id)[UIColor colorWithWhite:1 alpha:0].CGColor]; sh.startPoint=CGPointMake(0,0); sh.endPoint=CGPointMake(1,0); sh.locations=@[@0.0,@0.5,@1.0]; [chip.layer addSublayer:sh]; CABasicAnimation *an=[CABasicAnimation animationWithKeyPath:@"position.x"]; an.fromValue=@(-w*0.25); an.toValue=@(w*1.25); an.duration=2.4; an.repeatCount=HUGE_VALF; an.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear]; [sh addAnimation:an forKey:@"sweep"]; sh.position=CGPointMake(w*1.25,9);
+        [hdr bringSubviewToFront:chip];
+        { UILabel *sig=nil; CGFloat bl=0; NSMutableArray *q=[NSMutableArray arrayWithObject:hdr]; while(q.count){ UIView *v=[q lastObject];[q removeLastObject]; if(v!=chip && [v isKindOfClass:[UILabel class]]){ UILabel *l=(UILabel*)v; NSString *t=[l.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]; if(t.length>=4 && ![hints containsObject:t] && l.font.pointSize<14){ BOOL numeric=YES; for(NSUInteger i=0;i<t.length;i++){ unichar c=[t characterAtIndex:i]; if(!(c>='0'&&c<='9')){ numeric=NO; break; } } if(!numeric && t.length>bl){ bl=t.length; sig=l; } } } [q addObjectsFromArray:v.subviews]; } if(sig){ sig.hidden=NO; sig.font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular]; sig.textColor=[UIColor colorWithWhite:0.35 alpha:1]; sig.backgroundColor=[UIColor clearColor]; sig.layer.shadowColor=[UIColor colorWithWhite:1.0 alpha:1].CGColor; sig.layer.shadowOpacity=0.9; sig.layer.shadowRadius=2; sig.layer.shadowOffset=CGSizeMake(0,0.5); CGRect sr=[sig convertRect:sig.bounds toView:hdr]; if(sr.origin.y < chip.frame.origin.y+chip.frame.size.height+2){ CGPoint np=[hdr convertPoint:CGPointMake(sr.origin.x, chip.frame.origin.y+chip.frame.size.height+2) toView:sig.superview]; CGRect f=sig.frame; f.origin.y=np.y; if(f.size.height<12) f.size.height=14; sig.frame=f; } } }
+        static int hh=0; if(hh++<12) SWLog([NSString stringWithFormat:@"v294 home rowband '%@' x=%.0f y=%.0f",chip.text,fr.origin.x,fr.origin.y]);
+      }
+    }@catch(id e){}
 }
+
 static void (*gOrigCellLayout)(id,SEL)=NULL;
 // ===== EXP266: 聊天页顶部「资料行」(1:1 原版 ProfileIntel：纯文本) =====
 static IMP gOrigChatSetupTitle=NULL;
@@ -2652,15 +2654,16 @@ static void SWChatLineDraw(id vc){
         if(info[@"age"]) [txt appendFormat:@"%@%@岁",(txt.length?@" · ":@""),info[@"age"]];
         if(info[@"height"]||info[@"weight"]){ [txt appendString:txt.length?@" / ":@""]; if(info[@"height"]) [txt appendFormat:@"%@cm",info[@"height"]]; if(info[@"weight"]) [txt appendFormat:@"%@%@kg",(info[@"height"]?@" ":@""),info[@"weight"]]; }
         NSDateFormatter *df=[NSDateFormatter new]; df.dateFormat=@"yyyy-MM-dd HH:mm";
-        [txt appendFormat:@" / %@",[df stringFromDate:[NSDate date]]];
+        [txt appendFormat:@" / %@",[df stringFromDate:[NSDate date]]]; [txt replaceOccurrencesOfString:@" / " withString:@"\n" options:0 range:NSMakeRange(0,txt.length)];
         UILabel *lab=(UILabel*)objc_getAssociatedObject(vc,(__bridge const void*)@"chatLine266");
-        if(!lab){ lab=[UILabel new]; lab.userInteractionEnabled=NO; lab.numberOfLines=1; lab.backgroundColor=[UIColor clearColor];
-            lab.textColor=[UIColor secondaryLabelColor]; lab.font=[UIFont systemFontOfSize:10];
+        if(!lab){ lab=[UILabel new]; lab.userInteractionEnabled=NO; lab.numberOfLines=3; lab.backgroundColor=[UIColor clearColor];
+            lab.textColor=[UIColor colorWithRed:0.757 green:0.231 blue:1.0 alpha:1.0]; lab.font=[UIFont systemFontOfSize:10]; lab.textAlignment=NSTextAlignmentCenter;
             [root addSubview:lab]; objc_setAssociatedObject(vc,(__bridge const void*)@"chatLine266",lab,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
         lab.text=txt;
-        CGRect tr=titleLab?[titleLab convertRect:titleLab.bounds toView:root]:CGRectMake(12,44,200,20);
-        CGFloat w=[txt sizeWithAttributes:@{NSFontAttributeName:lab.font}].width+2;
-        lab.frame=CGRectMake(tr.origin.x, CGRectGetMaxY(tr)+2, w, 14);
+        CGRect tr=titleLab?[titleLab convertRect:titleLab.bounds toView:root]:CGRectMake(12,44,200,20); (void)tr;
+        CGFloat w=[txt sizeWithAttributes:@{NSFontAttributeName:lab.font}].width+2; (void)w;
+        CGFloat W2=((UIViewController*)vc).view.bounds.size.width; CGFloat boxW=W2-120; if(boxW<160) boxW=W2-60; lab.frame=CGRectMake((W2-boxW)/2.0, 46, boxW, 44);
+        lab.hidden=NO; [root bringSubviewToFront:lab];
         static int s1=0; if(s1++<8) SWLog([NSString stringWithFormat:@"v266 chatline '%@' x=%.0f y=%.0f",txt,lab.frame.origin.x,lab.frame.origin.y]);
     }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"v267 chat exc %@",e.reason]); }
 }
@@ -2685,8 +2688,19 @@ static void sw_chatDidAppear(id self,SEL _cmd,BOOL anim){
 static IMP gOrigCellWindow=NULL;
 static void sw_cellWindow(id self,SEL _cmd){
     if(gOrigCellWindow) ((void(*)(id,SEL))gOrigCellWindow)(self,_cmd);
-    // EXP282: 创建只在 decorate 一处; 这里不再扫描/建视图(此前两处并存导致叠加/错位/时有时无)
+    @try{
+      if(BHSwitchEnabled(BHKeyShowAttr) && ((UIView*)self).window){
+        UIView *content=[(UIView*)self respondsToSelector:@selector(contentView)]?[(UITableViewCell*)self contentView]:(UIView*)self;
+        NSMutableArray *q=[NSMutableArray arrayWithObject:content];
+        while(q.count){ UIView *v=[q lastObject]; [q removeLastObject];
+          if([v isKindOfClass:[UILabel class]]||[v isKindOfClass:[UIImageView class]]){ [q addObjectsFromArray:v.subviews]; continue; }
+          CGFloat hh=v.bounds.size.height; UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0; @try{[bg getRed:&rr green:&gg blue:&bb alpha:&aa];}@catch(id e){}
+          if(aa>0.02&&aa<0.25&&rr<0.3&&gg<0.3&&bb<0.3&&hh>=10&&hh<=22&&v.bounds.size.width>=20){ v.hidden=YES; }
+          [q addObjectsFromArray:v.subviews]; }
+      }
+    }@catch(NSException *e){}
 }
+
 static void sw_cellLayout(id self,SEL _cmd){
     static int n=0; if(n++<5) SWLog(@"entry BDNearbyListTableViewCell.layoutSubviews");
     if(gOrigCellLayout) gOrigCellLayout(self,_cmd);
@@ -2734,7 +2748,7 @@ void BHSpyWatchInstall(void){
     SWLog(@"entry BHSpyWatchInstall");
     SWPicsV2Load(); // EXP181
     SWLog([NSString stringWithFormat:@"switch state attr=%d album=%d spy=%d stalk=%d",
-        BHSwitchEnabled(BHKeyShowAttr),BHSwitchEnabled(BHKeyNearbyAlbum),
+        BHSwitchEnabled(BHKeyShowAttr),SWLegacyAlbumOn(),
         BHSwitchEnabled(BHKeySpyDetect),BHSwitchEnabled(BHKeyStalk)]);
     SWHook([UIViewController class],@"presentViewController:animated:completion:",(IMP)sw_present,(IMP*)&gOrigPresent,@"vc.present");
     SWHook(objc_getClass("BDNearbyListTableViewCell"),@"setUser:",(IMP)sw_setUser,(IMP*)&gOrigSetUser,@"nearbyCell.setUser:");
@@ -2865,7 +2879,7 @@ static void SWSniffWalk161(id o,long long ctxUid,int depth){
 static id (*gOrigJSON161)(id,SEL,id,NSUInteger,NSError**)=NULL;
 static id sw_json161(id self,SEL _cmd,id data,NSUInteger opt,NSError **err){
     id r=gOrigJSON161(self,_cmd,data,opt,err);
-    if(r&&!gSniffBusy161&&SW163FetchOn()&&BHSwitchEnabled(BHKeyNearbyAlbum)&&[data isKindOfClass:[NSData class]]&&[(NSData*)data length]<8000000){
+    if(r&&!gSniffBusy161&&SW163FetchOn()&&(SWLegacyAlbumOn()||BHSwitchEnabled(BHKeyListAlbum))&&[data isKindOfClass:[NSData class]]&&[(NSData*)data length]<8000000){
         gSniffBusy161=YES;
         @try{
             NSData *d=data;
@@ -3107,7 +3121,7 @@ static void SWAlbumDrain162(void){
 static NSMutableSet *g167RefreshPending=nil;
 static BOOL g175RefreshScheduled=NO;
 static void SWRefreshUid162(long long uid){
-    if(!uid||!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    if(!uid||!SWLegacyAlbumOn()||!gNearbyVC) return;
     // EXP167 defer out of host layout/setUser reentry; EXP175 coalesce
     // ALL pending uids into ONE begin/endUpdates (per-uid refresh burst
     // at list load = repeated table height recalc crash suspect).
@@ -3118,7 +3132,7 @@ static void SWRefreshUid162(long long uid){
         dispatch_get_main_queue(),^{ g175RefreshScheduled=NO; SWRefreshUid167Now(uid); });
 }
 static void SWRefreshUid167Now(long long uid){
-    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!gNearbyVC) return;
+    if(!SWLegacyAlbumOn()||!gNearbyVC) return;
     NSSet *batch=g167RefreshPending?[g167RefreshPending copy]:[NSSet set];
     [g167RefreshPending removeAllObjects];
     if(!batch.count&&uid) batch=[NSSet setWithObject:@(uid)];
@@ -3508,7 +3522,7 @@ static void SW166Badge(UIView *cell,long long uid){
     @try{
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         UILabel *badge=(UILabel*)[content viewWithTag:12703];
-        if(!uid||!SW166Locked(uid)||!BHSwitchEnabled(BHKeyNearbyAlbum)){
+        if(!uid||!SW166Locked(uid)||!SWLegacyAlbumOn()){
             if(badge) [badge removeFromSuperview]; return; }
         if(cell.bounds.size.height<164) return; // height not landed; refresh re-decorates
         BOOL hasStrip=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
@@ -3820,7 +3834,7 @@ static NSString * const SWTag171 = @"076ALBUMCITY171";
 static NSMutableSet *g171PwCleared=nil;
 static void SW171ProactiveVisible(void){
     static int pe195=0; if(pe195++<3) SWLog([NSString stringWithFormat:@"v195 proactive enter vc=%d win=%d tag=076ALBUMCITY195",gNearbyVC?1:0,(gNearbyVC&&gNearbyVC.view.window)?1:0]);
-    if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()||!gNearbyVC||!gNearbyVC.view.window) return;
+    if((!SWLegacyAlbumOn()&&!BHSwitchEnabled(BHKeyListAlbum))||!SW163FetchOn()||!gNearbyVC||!gNearbyVC.view.window) return;
     static NSTimeInterval last171=0; NSTimeInterval now171=[[NSDate date] timeIntervalSince1970];
     if(now171-last171<2.0) return; last171=now171;
     @try{

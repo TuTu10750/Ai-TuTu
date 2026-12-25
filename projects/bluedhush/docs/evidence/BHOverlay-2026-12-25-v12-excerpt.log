@@ -1,0 +1,73 @@
+=== v12 list album evidence (2026-12-25 16:14-16:18) ===
+367:[2026-12-25 16:14:53] [BHSpy] v140 hook nearby.heightForRow no-method cls=BDNearbyBViewController tag=076ALBUMCITY282
+624:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyListTableViewCell.setUser: ok
+625:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyListCardCell.setUser: ok
+626:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyGridView.setUser: ok
+627:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyList_live_style2_TableViewCell.setUser: ok
+628:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyTopFixView.tableView:cellForRowAtIndexPath: ok
+629:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyBViewController.viewDidAppear: ok
+630:[2026-12-25 16:14:54] [BHListAlbum] hook BDNearbyBViewController.viewDidLayoutSubviews ok
+631:[2026-12-25 16:14:54] [BHListAlbum] install done (v12 public-merge/real-delegate-height) gateOn=1
+692:[2026-12-25 16:14:55] [BHListAlbum] hfr hook cls=BDNearbyMenu added=1
+698:[2026-12-25 16:14:55] [BHSpy] v140 v171 proactive visible fetch=0 seen=0 base=1 inflight=0 queue=0 tag=076ALBUMCITY171 tag=076ALBUMCITY282
+735:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=116071451 cache=0 cls=BDNearbyListTableViewCell
+742:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=121065278 cache=0 cls=BDNearbyListTableViewCell
+749:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=88066045 cache=0 cls=BDNearbyListTableViewCell
+756:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=117779392 cache=0 cls=BDNearbyListTableViewCell
+763:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=103837762 cache=0 cls=BDNearbyListTableViewCell
+765:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=7966138 cache=0 cls=BDNearbyListTableViewCell
+767:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=80138555 cache=0 cls=BDNearbyListTableViewCell
+769:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=63371364 cache=0 cls=BDNearbyListTableViewCell
+771:[2026-12-25 16:14:55] [BHListAlbum] setUser uid=3266665 cache=0 cls=BDNearbyListTableViewCell
+844:[2026-12-25 16:14:58] [BHSpy] v140 v171 proactive visible fetch=0 seen=0 base=1 inflight=0 queue=0 tag=076ALBUMCITY171 tag=076ALBUMCITY282
+895:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=107666950 cache=0 cls=BDNearbyListTableViewCell
+897:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=675168 cache=0 cls=BDNearbyListTableViewCell
+899:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=114501 cache=0 cls=BDNearbyListTableViewCell
+901:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=108469359 cache=0 cls=BDNearbyListTableViewCell
+903:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=118082039 cache=0 cls=BDNearbyListTableViewCell
+905:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=94652499 cache=0 cls=BDNearbyListTableViewCell
+907:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=7638006 cache=0 cls=BDNearbyListTableViewCell
+909:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=115668138 cache=0 cls=BDNearbyListTableViewCell
+911:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=120933305 cache=0 cls=BDNearbyListTableViewCell
+1013:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=107666950 cache=0 cls=BDNearbyListTableViewCell
+1018:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=675168 cache=0 cls=BDNearbyListTableViewCell
+1019:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=114501 cache=0 cls=BDNearbyListTableViewCell
+1020:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=108469359 cache=0 cls=BDNearbyListTableViewCell
+1021:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=118082039 cache=0 cls=BDNearbyListTableViewCell
+1022:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=94652499 cache=0 cls=BDNearbyListTableViewCell
+1023:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=7638006 cache=0 cls=BDNearbyListTableViewCell
+1024:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=115668138 cache=0 cls=BDNearbyListTableViewCell
+1025:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=120933305 cache=0 cls=BDNearbyListTableViewCell
+1037:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=4980122 cache=0 cls=BDNearbyListTableViewCell
+1040:[2026-12-25 16:14:58] [BHListAlbum] setUser uid=5039557 cache=0 cls=BDNearbyListTableViewCell
+1047:[2026-12-25 16:14:59] [BHListAlbum] setUser uid=108012484 cache=0 cls=BDNearbyListTableViewCell
+1048:[2026-12-25 16:14:59] [BHListAlbum] setUser uid=18943220 cache=0 cls=BDNearbyListTableViewCell
+1049:[2026-12-25 16:14:59] [BHListAlbum] setUser uid=442685 cache=0 cls=BDNearbyListTableViewCell
+1050:[2026-12-25 16:15:00] [BHListAlbum] setUser uid=114919085 cache=0 cls=BDNearbyListTableViewCell
+1052:[2026-12-25 16:15:00] [BHListAlbum] setUser uid=107255691 cache=0 cls=BDNearbyListTableViewCell
+1053:[2026-12-25 16:15:00] [BHListAlbum] setUser uid=11362980 cache=0 cls=BDNearbyListTableViewCell
+1061:[2026-12-25 16:15:00] [BHListAlbum] setUser uid=5202355 cache=0 cls=BDNearbyListTableViewCell
+1063:[2026-12-25 16:15:00] [BHListAlbum] setUser uid=108469359 cache=0 cls=BDNearbyListTableViewCell
+1064:[2026-12-25 16:15:01] [BHListAlbum] setUser uid=114501 cache=0 cls=BDNearbyListTableViewCell
+1067:[2026-12-25 16:15:01] [BHListAlbum] setUser uid=675168 cache=0 cls=BDNearbyListTableViewCell
+1069:[2026-12-25 16:15:01] [BHListAlbum] setUser uid=107666950 cache=0 cls=BDNearbyListTableViewCell
+1116:[2026-12-25 16:15:03] [BHListAlbum] store uid=675168 n=1
+1117:[2026-12-25 16:15:03] [BHCityAlbum] album tag=076ALBUMCITY10 n=1 uid=***5168 islock=1->1 isAccessOpen=0->0 picNums=1
+1223:[2026-12-25 16:15:07] [BHListAlbum] hfr hook cls=BDNearbyTopFixView added=1
+1225:[2026-12-25 16:15:07] [BHListAlbum] reload idle ok tries=1
+1242:[2026-12-25 16:15:10] [BHCityAlbum] album tag=076ALBUMCITY10 n=2 uid=***6950 islock=1->1 isAccessOpen=0->0 picNums=0
+1292:[2026-12-25 16:15:11] [BHListAlbum] reload idle ok tries=1
+1310:[2026-12-25 16:15:13] [BHListAlbum] store uid=114501 n=1
+1311:[2026-12-25 16:15:13] [BHCityAlbum] album tag=076ALBUMCITY10 n=3 uid=***4501 islock=0->1 isAccessOpen=0->0 picNums=1
+1354:[2026-12-25 16:15:15] [BHListAlbum] reload idle ok tries=1
+1374:[2026-12-25 16:15:18] [BHListAlbum] strip wait uid=114501 hostH=80
+1375:[2026-12-25 16:15:18] [BHListAlbum] strip wait uid=675168 hostH=80
+1413:[2026-12-25 16:15:23] [BHListAlbum] store uid=120780036 n=5
+1414:[2026-12-25 16:15:23] [BHCityAlbum] album tag=076ALBUMCITY10 n=4 uid=***0036 islock=0->1 isAccessOpen=0->0 picNums=5
+1495:[2026-12-25 16:15:25] [BHListAlbum] reload idle ok tries=1
+1553:[2026-12-25 16:15:43] [BHListAlbum] strip wait uid=120780036 hostH=80
+1609:[2026-12-25 16:15:50] [BHListAlbum] strip wait uid=114501 hostH=80
+1610:[2026-12-25 16:15:50] [BHListAlbum] strip wait uid=675168 hostH=80
+2092:[2026-12-25 16:15:56] [BHListAlbum] reload idle ok tries=1
+2194:[2026-12-25 16:18:41] [BHListAlbum] store uid=8292006 n=4
+2225:[2026-12-25 16:18:42] [BHListAlbum] reload idle ok tries=1

@@ -7,6 +7,10 @@
 #import <UIKit/UIKit.h>
 #import "BHVLocPanel.h"
 #import "BHSecret.h"
+#import "BHFlashFree.h"
+#import "BHPrivacyReveal.h"
+#import "BHForceVerify.h"
+#import "BHListAlbum.h"
 #import "BHTarget.h"
 #import "BHSpyWatch.h"
 
@@ -1706,10 +1710,11 @@ void BHPhotoHiQualityInstall(void) {
         BHVirtualLocationInstall();   // 076ALBUMCITY13
         BHVLocPanelInstall();         // 076ALBUMCITY14
         BHVLocBarInstall();           // 076ALBUMCITY14
-        BHSecretInstall();            // 076ALBUMCITY31 悄悄看
+        BHSecretInstall(); BHFlashFreeInstall(); BHPrivacyRevealInstall(); BHForceVerifyInstall();            // 076ALBUMCITY31 悄悄看
         BHTrackResultInstall();       // 076ALBUMCITY116 追踪两面板主页按钮
         BHTargetInstall();            // 076ALBUMCITY33 寻找目标
         BHSpyWatchInstall();          // EXP127 你瞅啥/瞅你咋滴/属性/列表相册（链在 target/track 钩后）
+        BHListAlbumInstall();          // EXP288 最后包住宿主 setUser，避免被 BHSpyWatch 覆盖
         BHLog(@"[BHBoot] v67 essential installs done elapsed=%.0fms deferredAfterActive=1", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
     }); }); }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),
