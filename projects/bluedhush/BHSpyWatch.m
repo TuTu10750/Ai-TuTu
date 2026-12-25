@@ -2545,6 +2545,7 @@ static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
     cap.backgroundColor=[UIColor colorWithRed:243.0/255.0 green:246.0/255.0 blue:255.0/255.0 alpha:1.0];
     cap.layer.cornerRadius=4; cap.layer.cornerCurve=kCACornerCurveContinuous;
     if(SW284GlassOn()){
+        g285GlassSkin++;
         NSString *gm=nil; UIView *glass=BHVLocMakeGlass(4,&gm); glass.tag=88012;
         glass.frame=cap.bounds; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         glass.userInteractionEnabled=NO; [cap addSubview:glass];
