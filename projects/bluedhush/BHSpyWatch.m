@@ -2434,7 +2434,7 @@ static void SW285SkinRow(UIView *info){
     UIView *row=[info viewWithTag:88010];
     if(!row){
         row=[[UIView alloc] initWithFrame:unionRect]; row.tag=88010; row.userInteractionEnabled=NO;
-        row.backgroundColor=[UIColor colorWithRed:0.62 green:0.74 blue:0.95 alpha:0.55];
+        row.backgroundColor=[UIColor colorWithRed:243.0/255.0 green:246.0/255.0 blue:255.0/255.0 alpha:0.88];
         row.layer.cornerRadius=4; row.layer.cornerCurve=kCACornerCurveContinuous;
         row.layer.borderWidth=1.2; row.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.95].CGColor;
         [info insertSubview:row atIndex:0];
