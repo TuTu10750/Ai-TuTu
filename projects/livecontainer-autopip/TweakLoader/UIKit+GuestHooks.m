@@ -2012,8 +2012,8 @@ static BOOL LCMicRecorderEncode(id rec) {
     if (!fileSettings[AVFormatIDKey]) fileSettings[AVFormatIDKey] = @(kAudioFormatMPEG4AAC);
     if (!fileSettings[AVSampleRateKey]) fileSettings[AVSampleRateKey] = @(hostSR);
     if (!fileSettings[AVNumberOfChannelsKey]) fileSettings[AVNumberOfChannelsKey] = @1;
-    if (!fileSettings[AVEncoderAudioQualityKey] && settings[AVEncoderQualityKey])
-        fileSettings[AVEncoderAudioQualityKey] = settings[AVEncoderQualityKey];
+    if (!fileSettings[AVEncoderAudioQualityKey] && settings[@"AVEncoderQualityKey"])
+        fileSettings[AVEncoderAudioQualityKey] = settings[@"AVEncoderQualityKey"];
     if ([fileSettings[AVFormatIDKey] unsignedIntValue] == kAudioFormatLinearPCM) {
         if (!fileSettings[AVLinearPCMBitDepthKey]) fileSettings[AVLinearPCMBitDepthKey] = @16;
         if (!fileSettings[AVLinearPCMIsFloatKey]) fileSettings[AVLinearPCMIsFloatKey] = @NO;
