@@ -53,7 +53,7 @@ static NSMutableDictionary *g283StripFailTime=nil; // EXP285: no-room fail times
 static NSMutableSet *g283RefreshAsked=nil; // uid -> already asked one coalesced height refresh
 static NSString *SW283Hash(long long uid){ return [NSString stringWithFormat:@"%04llx",(unsigned long long)(uid&0xffff)]; }
 static NSString *SW283Src(long long uid){ return g283CacheSrc[@(uid)]?:@"unknown"; }
-static void SW283ResetPageCounters(void){ g283FetchReq=0; g283FetchOk=0; g283FetchFail=0; g283CacheHit=0; g283StripShow=0; g283StripSkip=0; g284ThumbLoaded=0; g285GlassSkin=0; g285GlassMiss=0; g285Sweep=0; }
+static void SW283ResetPageCounters(void){ g283FetchReq=0; g283FetchOk=0; g283FetchFail=0; g283CacheHit=0; g283StripShow=0; g283StripSkip=0; g284ThumbLoaded=0; g285GlassSkin=0; g285GlassMiss=0; g285Sweep=0; if(g283RefreshAsked) [g283RefreshAsked removeAllObjects]; if(g283StripFail) [g283StripFail removeAllObjects]; if(g283StripFailTime) [g283StripFailTime removeAllObjects]; }
 static void SW283Summary(void);
 static void SW283AttachStrip(UIView *cell,long long uid,NSArray *urls);
 static void SW194FetchAlbumPriority(long long uid,BOOL front);
