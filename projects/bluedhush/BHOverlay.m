@@ -622,7 +622,8 @@ static CGFloat BHBreatScaleForPhase(CGFloat phase) {
                @{ @"key": @"BHSwitch_284_native_strip", @"short": @"原生条" }, // EXP284 相册条原生化
                @{ @"key": @"BHSwitch_284_fast_fetch", @"short": @"提速" },     // EXP284 缩略图优先
                @{ @"key": @"BHSwitch_284_glass_tag", @"short": @"玻璃标签" },  // EXP284 列表标签玻璃+扫光
-               @{ @"key": @"BHSwitch_284_tag_fix", @"short": @"标签修" }       // EXP284 宿主已显示跳过
+               @{ @"key": @"BHSwitch_284_tag_fix", @"short": @"标签修" },       // EXP284 宿主已显示跳过
+               @{ @"key": @"BHSwitch_285_attr_merge", @"short": @"属性段" }    // EXP285 属性融入分段
            ] },
         // 069：第 5 个分类球「增强」，只放操作轨迹开关
         // 076ALBUMCITY13：独立「定位」球（点「虚拟」= 开关并在开启时弹设点框）
