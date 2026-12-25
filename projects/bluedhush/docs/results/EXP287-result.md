@@ -1,6 +1,6 @@
 # EXP287 结果（对应 TB-20261225-05）
 
-- 分支 `exp287-capsule-glass-album` @ `d729b84d`；三件套 SHA：deb `f461fb7d4e81bc22a3d61bdde8fcf8d0416b43188895933c1d201843b5d753b9` / dylib `c035e1165e57a6cf41b200180f2dd70dd25629e480b33ac8bbd6ea9ba42f6690` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
+- 分支 `exp287-capsule-glass-album` @ `01247e2a`；三件套 SHA：deb `06fa0900c9dcb96a50baac11843e0d7da789e1ca6e8963e3706868bf94225e7a` / dylib `5d436751bac0a827d45b373f6104df87434f31c1b4fa75ac40b1fddbeb8764cf` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 - delivery_check：过（三件套齐全、命名 BluedHush.deb/.dylib/.plist、dylib 内最高 tag `076ALBUMCITY287`、SHA 与上述一致）
 
 ## 做了什么（逐件）
@@ -23,11 +23,11 @@
 - `inline-capsule`、`role-seg`、`glass-row`、`glass-skin/glass-miss`、`[Album283] summary`；summary 字段 `visible/cacheHit/fetchReq/fetchOk/stripShow/stripSkip/thumbs/glassHit/glassMiss/sweep`。
 
 ## 四层计数（EXP286 真机基线 → EXP287 本轮待验）
-- **EXP286 真机基线（设备 BHOverlay.log 20:43）**：
-  - `[Album283] summary` 20:43:43：`visible=11 cacheHit=3 fetchReq=2 fetchOk=2 stripShow=0 stripSkip=14 thumbs=0 glassHit=8 glassMiss=2689 sweep=75`
-  - 20:43:32：`visible=15 cacheHit=2 fetchReq=0 fetchOk=0 stripShow=0 stripSkip=7 thumbs=0 glassHit=1 glassMiss=1296 sweep=68`
-  - 全日志：`fetch-req=3`、`fetch-resp=2`、`cache-hit=16`、`strip-show=0`、`strip-skip=63`（`no-room=16`、`no-urls=47`、`switch-off=0`、`no-ready=0`）、`role-seg=30`、`glass-skin=108`、`glass-miss=12`
-- **EXP287 本轮计数**：代码已埋同格式探针，待爸爸真机运行后回写；本轮 result 未把旧基线冒充新计数（TB-05 §0③ 明确要求）。
+- **EXP286 真机本轮计数（设备 BHOverlay.log 22:52，tag=076ALBUMCITY284）**：
+  - `[Album283] summary` 22:52:24：`visible=13 cacheHit=16 fetchReq=9 fetchOk=10 stripShow=0 stripSkip=38 thumbs=0 glassHit=4 glassMiss=0 sweep=34`
+  - 该次 run `strip-skip` 全量 59 次：`no-room=22`、`no-urls=37`、`switch-off=0`、`no-ready=0`；`cache-hit=16`、`strip-show=0`
+  - 日志 `glass-row x=0 y=1 w=338 h=56 segs=6/7/8` 证明当时玻璃联合 frame 高 56（超过胶囊 15），即 EXP286 灾难版根因。
+- **EXP287 本轮计数**：设备当前最新 `BHOverlay.log` 是 22:52:38（tag 284）；EXP287 部署后尚未产生新 run（App 没进入身边页），不能把旧数字冒充本轮。代码已埋同格式 summary/glass/role 探针，爸爸首次进身边页即会写 `tag=076ALBUMCITY287` 的本轮四层计数；届时主线程可按 `[Album283] summary` 原样回写。
 
 ## 证据
 - 两张真机截图 OCR/像素对账：图2正确规格 `29岁 · 176cm · 70kg · 其他` / `26岁 · 170cm · 85kg · 0.5` / `26岁 · 183cm · 60kg · 精壮 · 0.75` 等为单颗点分隔胶囊；图1 EXP286 是整行蓝块+属性飘远+行距乱。采样图2胶囊底色约 RGB(243,246,255)，图1蓝块约 RGB(220,228,244)，本轮把胶囊底色改用前者、玻璃只做信息行。

@@ -16,13 +16,13 @@
 - 构建机 `sg-sgp08.altare.global:32641`，`/root/Ai-TuTu/projects/bluedhush`，`THEOS=/root/theos`
 - 命令 `make package -j1 ARCHS=arm64 _THEOS_DARWIN_CAN_USE_MODULES=0`
 - 产物：
-  - `BluedHush.dylib` 2,598,576 B，SHA256 `c035e1165e57a6cf41b200180f2dd70dd25629e480b33ac8bbd6ea9ba42f6690`
-  - `BluedHush.deb` 1,237,830 B，SHA256 `f461fb7d4e81bc22a3d61bdde8fcf8d0416b43188895933c1d201843b5d753b9`
+  - `BluedHush.dylib` 2,598,640 B，SHA256 `5d436751bac0a827d45b373f6104df87434f31c1b4fa75ac40b1fddbeb8764cf`
+  - `BluedHush.deb` 1,237,914 B，SHA256 `06fa0900c9dcb96a50baac11843e0d7da789e1ca6e8963e3706868bf94225e7a`
   - `BluedHush.plist` 76 B，SHA256 `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 
 ## EXP286 真机计数基线（用于本轮定位）
-- 设备 `BHOverlay.log` 20:43（EXP285/EXP286 相关）：`visible=11 cacheHit=3 fetchReq=2 fetchOk=2 stripShow=0 stripSkip=14 thumbs=0`；`strip-skip` 全日志 63 次（`no-room=16`、`no-urls=47`、`switch-off=0`、`no-ready=0`），`cache-hit=16`、`strip-show=0`。说明取图/缓存层有货，卡在建条 no-room 与负缓存；本轮修量测/同源/负缓存。
-- EXP287 真机新计数待爸爸测试后按同格式回写（任务书要求四层计数）。
+- 设备 `BHOverlay.log` 22:52（tag 284）：`[Album283] summary visible=13 cacheHit=16 fetchReq=9 fetchOk=10 stripShow=0 stripSkip=38 thumbs=0 glassHit=4 glassMiss=0 sweep=34`；该次 `strip-skip` 59 次（`no-room=22`、`no-urls=37`）；`glass-row x=0 y=1 w=338 h=56 segs=6/7/8` 证明玻璃扫到整行（h56 > 胶囊15）。
+- EXP287 真机新计数待首次进身边页后按同格式回写（代码已埋 tag 287 summary/glass/role 探针）。
 
 ## 真机待验（TB-05 §3）
 1. 信息行一颗浅蓝灰胶囊，点分隔「年龄岁 · 身高cm · 体重kg · 身材 · 属性」，宽度随文字、左对齐。
