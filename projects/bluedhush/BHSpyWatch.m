@@ -13,10 +13,29 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY282"
+#define SWTAG @"076ALBUMCITY283"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
+// ===== EXP283 (TB-20261225-01): list album strip fix =====
+static NSString * const SWTag283 = @"076ALBUMCITY283";
+#define SW283_THUMB 54.0
+#define SW283_TOP 5.0
+#define SW283_GAP 6.0
+#define SW283_STEP 60.0
+#define SW283_RADIUS 8.0
+#define SW283_STRIP_H 64.0   // OriginalHush HushNAStripView own height (54 + top5 + bottom5, binary 0x4050 fmov 64.0)
+#define SW283_BASE_H 80.0    // host nearby base row height observed in device logs
+static NSUInteger g283FetchReq=0,g283FetchOk=0,g283FetchFail=0,g283CacheHit=0,g283StripShow=0,g283StripSkip=0;
+static NSMutableDictionary *g283CacheSrc=nil; // uid -> pics_v2|model|sniff|album194...
+static NSMutableSet *g283StripFail=nil; // uid -> strip build failed while room existed (reserve rollback)
+static NSMutableSet *g283RefreshAsked=nil; // uid -> already asked one coalesced height refresh
+static NSString *SW283Hash(long long uid){ return [NSString stringWithFormat:@"%04llx",(unsigned long long)(uid&0xffff)]; }
+static NSString *SW283Src(long long uid){ return g283CacheSrc[@(uid)]?:@"unknown"; }
+static void SW283ResetPageCounters(void){ g283FetchReq=0; g283FetchOk=0; g283FetchFail=0; g283CacheHit=0; g283StripShow=0; g283StripSkip=0; }
+static void SW283Summary(void);
+static void SW283AttachStrip(UIView *cell,long long uid,NSArray *urls);
+static void SW194FetchAlbumPriority(long long uid,BOOL front);
 static void SW180CaptureReq(NSURLRequest *req); // EXP180 host photowall template
 static NSMutableURLRequest *SW180CloneReq(long long uid); // EXP180
 static CGFloat SW180StripY(UIView *cell,long long uid); // EXP180 signature-aware strip Y
@@ -147,6 +166,7 @@ static NSString *SWAttrOf(id user){
     return nil;
 }
 static NSMutableDictionary *gAlbumCache=nil; // uid -> [url]
+static NSMutableSet *gAlbumEmpty=nil; // uid -> true empty (negative cache); declared early for EXP283 SW194 queue
 static NSMutableSet *g186StripOk=nil;
 static NSMutableSet *g188Declared=nil;
 static NSMutableSet *g190Reclaimed=nil; // EXP190: 有图但超时无条 -> 回收行高(治误预留空白) // EXP188: 模型已声明有相册(预判信号, 提前预留) // EXP186: 条真上过的 uid（行高只认这个，防误判撑高）
@@ -171,7 +191,7 @@ static NSArray *SWAlbumURLs(id user){
                 NSMutableArray *uniq=[NSMutableArray array];
                 for(NSString *u in urls) if(![uniq containsObject:u]) [uniq addObject:u];
                 static int mn=0; if(mn++<10) SWLog([NSString stringWithFormat:@"album model key=%@ n=%lu urls=%lu",k,(unsigned long)[(NSArray*)v count],(unsigned long)uniq.count]);
-                if(uniq.count){ if(uid){ if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary]; gAlbumCache[@(uid)]=uniq; } return uniq; }
+                if(uniq.count){ if(uid){ if(!gAlbumCache) gAlbumCache=[NSMutableDictionary dictionary]; gAlbumCache[@(uid)]=uniq; if(!g283CacheSrc) g283CacheSrc=[NSMutableDictionary dictionary]; g283CacheSrc[@(uid)]=@"model"; } return uniq; }
             }
         }@catch(NSException *e){}
     }
@@ -500,33 +520,97 @@ static void SW193WalkAlbum(id o,int depth,NSMutableArray *out);
 // 而 HomeDataProvider getUserInformationWithUID 返回 UserInformation(_album=arr0) 不含相册 -> 不可用(193 实测 empty)。
 static int g194Inflight=0;
 static NSMutableSet *g194Probing=nil;
-static void SW194FetchAlbum(long long uid){
+static NSMutableArray *g194Queue=nil;      // EXP283: waiting uids, never drop
+static NSMutableSet *g194Queued=nil;       // EXP283: dedupe queue
+static NSMutableDictionary *g194Retry=nil; // EXP283: uid -> attempts (max 3, 4s*attempt backoff)
+static void SW194Pump(void);
+static void SW194Finish(long long uid){
+    if(![NSThread isMainThread]){ dispatch_async(dispatch_get_main_queue(), ^{ SW194Finish(uid); }); return; }
+    g194Inflight=MAX(0,g194Inflight-1);
+    if(g194Probing) [g194Probing removeObject:@(uid)];
+    SW194Pump();
+}
+static void SW194FetchAlbumPriority(long long uid,BOOL front){
     if(!uid) return;
     if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163FetchOn()) return;
     if([(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0) return;
+    if(gAlbumEmpty&&[gAlbumEmpty containsObject:@(uid)]) return;
     if(!g194Probing) g194Probing=[NSMutableSet set];
     if([g194Probing containsObject:@(uid)]) return;
-    if(g194Inflight>=2) return;
+    if(!g194Queue) g194Queue=[NSMutableArray array];
+    if(!g194Queued) g194Queued=[NSMutableSet set];
+    if([g194Queued containsObject:@(uid)]){
+        if(front){ // visible row jumps the queue
+            for(NSUInteger qi=0;qi<g194Queue.count;qi++) if([g194Queue[qi] longLongValue]==uid){ id it=g194Queue[qi]; [g194Queue removeObjectAtIndex:qi]; [g194Queue insertObject:it atIndex:0]; break; }
+        }
+        return;
+    }
+    if(g194Inflight>=2){
+        if(front){ [g194Queue insertObject:@(uid) atIndex:0]; }
+        else { [g194Queue addObject:@(uid)]; }
+        [g194Queued addObject:@(uid)];
+        SWLog([NSString stringWithFormat:@"[Album283] fetch-req n=%lu uidHash=%@ src=album194 state=queue queue=%lu inflight=%d",(unsigned long)g283FetchReq,SW283Hash(uid),(unsigned long)g194Queue.count,g194Inflight]);
+        return;
+    }
     Class c=objc_getClass("UserHTTPRequest");
     id req=c?((id(*)(id,SEL))objc_msgSend)(c,NSSelectorFromString(@"sharedInstance")):nil;
     SEL sel=NSSelectorFromString(@"getUserInfoWithUserid:fromSourse:isLiving:isVip:success:failure:");
-    if(!req||![req respondsToSelector:sel]){ static int nn=0; if(nn++<3) SWLog(@"v194 album-api no selector"); return; }
+    if(!req||![req respondsToSelector:sel]){
+        g283FetchFail++;
+        static int nn=0; if(nn++<3) SWLog(@"v194 album-api no selector");
+        SWLog([NSString stringWithFormat:@"[Album283] fetch-resp n=%lu uidHash=%@ urls=0 empty=- failCls=no-selector",(unsigned long)g283FetchFail,SW283Hash(uid)]);
+        return;
+    }
     g194Inflight++; [g194Probing addObject:@(uid)];
+    g283FetchReq++;
+    SWLog([NSString stringWithFormat:@"[Album283] fetch-req n=%lu uidHash=%@ src=album194 queue=%lu inflight=%d",(unsigned long)g283FetchReq,SW283Hash(uid),(unsigned long)g194Queue.count,g194Inflight]);
     id ok=^(id obj){
         @try{
             NSMutableArray *u=[NSMutableArray array]; if(obj) SW193WalkAlbum(obj,0,u);
             NSMutableArray *uniq=[NSMutableArray array];
             for(NSString *x in u) if(![uniq containsObject:x]) [uniq addObject:x];
+            g283FetchOk++;
+            SWLog([NSString stringWithFormat:@"[Album283] fetch-resp n=%lu uidHash=%@ urls=%lu empty=%d failCls=-",(unsigned long)g283FetchOk,SW283Hash(uid),(unsigned long)uniq.count,(int)(uniq.count==0)]);
             if(uniq.count){ SWAlbumStore160(uid,uniq,@"album194");
                 SWLog([NSString stringWithFormat:@"v194 album-api uidHash=%04llx urls=%lu cls=%@ tag=076ALBUMCITY194",(uid&0xffff),(unsigned long)uniq.count,NSStringFromClass([obj class])]); }
-            else { static int ne=0; if(ne++<8) SWLog([NSString stringWithFormat:@"v194 album-api empty uidHash=%04llx cls=%@ tag=076ALBUMCITY194",(uid&0xffff),obj?NSStringFromClass([obj class]):@"nil"]); }
-        }@catch(NSException *e){}
-        g194Inflight=MAX(0,g194Inflight-1); [g194Probing removeObject:@(uid)];
+            else { // truly empty from host detail API -> negative cache (open profile later merges & clears)
+                if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
+                [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); SW163MarkDirty();
+                static int ne=0; if(ne++<8) SWLog([NSString stringWithFormat:@"v194 album-api empty uidHash=%04llx cls=%@ tag=076ALBUMCITY194",(uid&0xffff),obj?NSStringFromClass([obj class]):@"nil"]); }
+            if(g194Retry) [g194Retry removeObjectForKey:@(uid)];
+        }@catch(NSException *e){ g283FetchFail++; }
+        SW194Finish(uid);
     };
-    id no=^(id err){ g194Inflight=MAX(0,g194Inflight-1); [g194Probing removeObject:@(uid)];
-        static int nf=0; if(nf++<5) SWLog([NSString stringWithFormat:@"v194 album-api fail cls=%@ tag=076ALBUMCITY194",err?NSStringFromClass([err class]):@"nil"]); };
+    id no=^(id err){
+        g283FetchFail++;
+        NSString *fc=err?NSStringFromClass([err class]):@"nil";
+        SWLog([NSString stringWithFormat:@"[Album283] fetch-resp n=%lu uidHash=%@ urls=0 empty=- failCls=%@",(unsigned long)g283FetchFail,SW283Hash(uid),fc]);
+        static int nf=0; if(nf++<5) SWLog([NSString stringWithFormat:@"v194 album-api fail cls=%@ tag=076ALBUMCITY194",fc]);
+        if(!g194Retry) g194Retry=[NSMutableDictionary dictionary];
+        int n=[[g194Retry objectForKey:@(uid)] intValue]+1; g194Retry[@(uid)]=@(n);
+        if(n<=3){
+            SWLog([NSString stringWithFormat:@"[Album283] fetch-retry n=%d uidHash=%@ delay=%d",n,SW283Hash(uid),4*n]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(4.0*n*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SW194FetchAlbumPriority(uid,NO); });
+        }
+        SW194Finish(uid);
+    };
     @try{ ((void(*)(id,SEL,id,id,BOOL,int,id,id))objc_msgSend)(req,sel,[NSString stringWithFormat:@"%lld",uid],@"online",NO,0,ok,no); }
-    @catch(NSException *e){ g194Inflight=MAX(0,g194Inflight-1); [g194Probing removeObject:@(uid)]; SWLog([NSString stringWithFormat:@"v194 album-api exc %@",e.name]); }
+    @catch(NSException *e){ g283FetchFail++; SWLog([NSString stringWithFormat:@"[Album283] fetch-resp n=%lu uidHash=%@ urls=0 empty=- failCls=exc-%@",(unsigned long)g283FetchFail,SW283Hash(uid),e.name]); SW194Finish(uid); }
+}
+static void SW194FetchAlbum(long long uid){ SW194FetchAlbumPriority(uid,NO); }
+static void SW194Pump(void){
+    if(!g194Queue||!g194Queue.count||g194Inflight>=2) return;
+    NSMutableArray *jobs=[NSMutableArray array];
+    while(g194Queue.count&&g194Inflight<2){
+        NSNumber *n=g194Queue.firstObject; [g194Queue removeObjectAtIndex:0];
+        if(g194Queued) [g194Queued removeObject:n];
+        [jobs addObject:n];
+        g194Inflight++; // reserve slot; actual function may fail early, then finish
+    }
+    for(NSNumber *n in jobs){
+        g194Inflight--; // hand slot to SW194FetchAlbumPriority; it increments if it sends
+        SW194FetchAlbumPriority([n longLongValue],NO);
+    }
 }
 
 // ===== EXP193: 后台逐个"访问用户"取相册(走宿主签名接口, 修 -1005) =====
@@ -1254,7 +1338,7 @@ static void SWAttachLongPress(UIView *view,NSString *uid,NSString *name,NSString
 // _photos_count=0, no url arrays). Host fetch path from objc_meta:
 // +[BDHomeAlbumManager fecthAllPhotosWithPage:userId:success:failure:]
 // (host typo fecth). Fetch per visible user, throttled, cache +/-.
-static NSMutableSet *gAlbumPending=nil, *gAlbumEmpty=nil;
+static NSMutableSet *gAlbumPending=nil;
 static NSInteger gAlbumInflight=0;
 static BOOL SWIsURLStr(NSString *v){
     if(![v isKindOfClass:[NSString class]]||v.length<8) return NO;
@@ -1312,7 +1396,8 @@ static void __attribute__((unused)) SWFetchAlbumPage(long long uid,int page){
     if(!SW167DualOn()){ // EXP178 orig 1:1: list album = photowall public source only, no BDHomeAlbumManager privacy chain
         if(page!=1||SW166PwDone(uid)) return;
         if(SW165PhotowallFetch(uid)) return;
-        return; // base not captured yet: capture-retrigger retries, never privacy fallback
+        SW194FetchAlbumPriority(uid,NO); // EXP283: photowall dead/no-template must fall through to host signed user-detail API (main line), not dead-end
+        return;
     }
     if(page==1&&SW167DualOn()&&!SW166PwDone(uid)){
         if(SW165PhotowallFetch(uid)) return; // EXP167 dual A/B
@@ -1459,6 +1544,9 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     BOOL isNew=!gAlbumCache[@(uid)];
     uniq=merged;
     gAlbumCache[@(uid)]=uniq; SWPicsV2Put(uid,uniq); SW163MarkDirty(); // EXP163/EXP181 persist
+    if(!g283CacheSrc) g283CacheSrc=[NSMutableDictionary dictionary];
+    g283CacheSrc[@(uid)]=src?:@"unknown";
+    if(g283StripFail) [g283StripFail removeObject:@(uid)];
     [gAlbumEmpty removeObject:@(uid)]; if(g164TrueEmpty) [g164TrueEmpty removeObject:@(uid)]; // EXP166 pics exist: not empty
     SWLog([NSString stringWithFormat:@"AlbumPics record uidHash=%04llx photos=%lu src=%@",(uid&0xffff),(unsigned long)uniq.count,src]);
     (void)isNew; dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); // EXP166 refresh on merge change too
@@ -1579,7 +1667,7 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
     double (*orig)(id,SEL,id,id)=v?(double(*)(id,SEL,id,id))[v pointerValue]:NULL;
     double h=orig?orig(self,_cmd,tv,ip):80;
     @try{
-        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&SW163HeightOn()&&gRowUid160){ // EXP163 height switch
+        if(BHSwitchEnabled(BHKeyNearbyAlbum)&&SW163HeightOn()&&SW163StripOn()&&gRowUid160){ // EXP163 height switch (EXP283: strip must be on or no reserve)
             NSNumber *uid=gRowUid160[@(((NSIndexPath*)ip).row)];
             // EXP167 align orig row-height rule (dad-confirmed orig log
             // 12:09:41): orig height 80, add height ONLY on cache-cell
@@ -1594,12 +1682,20 @@ static double sw_rowHeight160(id self,SEL _cmd,id tv,id ip){
             // original compact height; ONLY cache-hit (pics) or locked
             // rows reserve +88 for the strip under the signature.
             // (EXP173 uniform +88 superseded, code kept in history.)
-            // EXP197: 行高一律不干预(原高) —— 有图但条未画出时预留会顶位致排序错乱/空白
-            if(0){
-                // EXP185: 原版参考图量测 无相册行≈240px(80pt)，有相册行 458/475px => +72~78pt；统一取 72pt，行距均匀
-                if(BHSwitchEnabled(@"BHSwitch_185_row_uniform")) h+=72.0;
-                else h+=(SW180SigKnown([uid longLongValue])&&!SW180HasSig([uid longLongValue]))?64.0:88.0; // legacy
-                static int n=0; if(n++<5) SWLog([NSString stringWithFormat:@"NearbyAlbum rowHeight row=%ld +72 tag=076ALBUMCITY185",(long)((NSIndexPath*)ip).row]); }
+            // EXP283 (TB-20261225-01): restore the correct half of EXP195 —
+            // ONLY rows with real cached pics reserve the strip height. No pics,
+            // not fetched yet, or negative cache => original compact height.
+            // EXP196 crash root: rows with cache did not build a strip yet still
+            // reserved. This round reserves and builds under the same condition;
+            // if strip build fails (strip-skip) the uid is added to g283StripFail
+            // and the next height query returns base height again (rollback).
+            long long u=[uid longLongValue];
+            BOOL hasPics=uid && [(NSArray*)(gAlbumCache[@(u)]?:@[]) count]>0;
+            BOOL failed=g283StripFail&&[g283StripFail containsObject:@(u)];
+            if(hasPics&&!failed){
+                h+=SW283_STRIP_H;
+                static int n283=0; if(n283++<12) SWLog([NSString stringWithFormat:@"[Album283] height row=%ld uidHash=%@ base=%.0f add=%.0f",(long)((NSIndexPath*)ip).row,SW283Hash(u),h-SW283_STRIP_H,SW283_STRIP_H]);
+            }
         }
     }@catch(NSException *e){}
     return h;
@@ -1656,7 +1752,9 @@ static void SWAlbumCell160(UIView *cell,long long uid){
         UIView *sup=cell.superview; while(sup&&![sup isKindOfClass:[UITableView class]]) sup=sup.superview;
         if(sup){
             UITableView *tv=(UITableView*)sup;
-            if(tv.delegate){ SWInstallRowHeight160([tv.delegate class]); SW170InstallCellForRow([tv.delegate class]); } // EXP170
+            NSString *dn=tv.delegate?NSStringFromClass([tv.delegate class]):nil;
+            if(dn&&[dn containsString:@"Nearby"]&&![dn containsString:@"Menu"]&&![dn containsString:@"TopFix"]){
+                SWInstallRowHeight160([tv.delegate class]); SW170InstallCellForRow([tv.delegate class]); } // EXP283: only the real nearby list table, never BDNearbyMenu / TopFix header table
             NSIndexPath *ip=[tv indexPathForCell:(UITableViewCell*)cell];
             if(ip&&uid){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary]; gRowUid160[@(ip.row)]=@(uid); }
         }
@@ -1671,7 +1769,7 @@ static void SWAlbumCell160(UIView *cell,long long uid){
             // marked before dispatch and any throw (e.g. captured-headers
             // dict mutated by host while enumerated) was swallowed by this
             // function's @try, so the uid was never retried. Log + unmark.
-            @try{ SWFetchAlbum(uid); }@catch(NSException *e171){
+            @try{ SW194FetchAlbum(uid); }@catch(NSException *e171){
                 [gAlbumReq162 removeObject:@(uid)];
                 SWLog([NSString stringWithFormat:@"v171 fetch trigger exception %@ uidHash=%04llx tag=076ALBUMCITY171",e171.name,(uid&0xffff)]); }
         } // EXP166 cached public still fetches privacy once
@@ -1682,7 +1780,10 @@ __attribute__((constructor)) static void SWAlbum160Init(void){
         SWHook([NSURLSession class],@"dataTaskWithRequest:completionHandler:",(IMP)sw_dataTaskReq160,(IMP*)&gOrigDataTaskReq160,@"urlsession.dataTaskReq160");
         SWHook([NSURLSession class],@"dataTaskWithURL:completionHandler:",(IMP)sw_dataTaskURL160,(IMP*)&gOrigDataTaskURL160,@"urlsession.dataTaskURL160");
         SWInstallRowHeight160(objc_getClass("BDNearbyBViewController"));
-        SWLog([NSString stringWithFormat:@"v160 album sniff+height on tag=%@",SWTag160]);
+        Class mf283=objc_getClass("BDNearbyMakeFriendsSubPageController"); // EXP283: original nearby list delegate (HushNearby hook registry 0x139e9c)
+        SWInstallRowHeight160(mf283);
+        SW170InstallCellForRow(mf283);
+        SWLog(@"[Album283] install done (TB-20261225-01 rowheight+queue+probe) target=BDNearbyMakeFriendsSubPageController");
         __block NSUInteger lastCount=0;
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
             NSUInteger c=gAlbumCache.count;
@@ -2004,6 +2105,73 @@ static void SWHideEmojiPills(UIView *cell,UIView *content){
     SW170CleanSignature(cell,content); // EXP170 empty signature segments/separators
     busy=NO;
 }
+// ===== EXP283: single strip builder (original HushNAStripView geometry) =====
+static void SW283AttachStrip(UIView *cell,long long uid,NSArray *urls){
+    @try{
+        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+        UIView *old=[content viewWithTag:12701];
+        if(!BHSwitchEnabled(BHKeyNearbyAlbum)||!SW163StripOn()){
+            if(old) [old removeFromSuperview];
+            g283StripSkip++;
+            SWLog([NSString stringWithFormat:@"[Album283] strip-skip reason=switch-off uidHash=%@ cellH=%.0f",SW283Hash(uid),cell.bounds.size.height]);
+            return;
+        }
+        if(!urls.count){
+            if(old) [old removeFromSuperview];
+            g283StripSkip++;
+            SWLog([NSString stringWithFormat:@"[Album283] strip-skip reason=no-urls uidHash=%@ cellH=%.0f",SW283Hash(uid),cell.bounds.size.height]);
+            return;
+        }
+        g283CacheHit++;
+        { static int ch=0; if(ch++<20||(ch%20)==0) SWLog([NSString stringWithFormat:@"[Album283] cache-hit n=%lu uidHash=%@ urls=%lu src=%@",(unsigned long)g283CacheHit,SW283Hash(uid),(unsigned long)urls.count,SW283Src(uid)]); }
+        NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject];
+        CGFloat cellH=cell.bounds.size.height;
+        SW180RecordSig(cell,uid);
+        CGFloat y=SW180StripY(cell,uid);
+        if(old&&[objc_getAssociatedObject(old,@"swStripKey162") isEqualToString:key]&&cellH-y>=SW283_STRIP_H-0.5){
+            old.frame=CGRectMake(87,y,cell.bounds.size.width-95,SW283_STRIP_H);
+            g283StripShow++;
+            SWLog([NSString stringWithFormat:@"[Album283] strip-show n=%lu uidHash=%@ urls=%lu cellH=%.0f y=%.0f reuse=1",(unsigned long)g283StripShow,SW283Hash(uid),(unsigned long)urls.count,cellH,y]);
+            return;
+        }
+        if(old) [old removeFromSuperview];
+        if(cellH-y<SW283_STRIP_H-0.5){
+            g283StripSkip++;
+            if(cellH>=SW283_BASE_H+SW283_STRIP_H-1.5){ // row already expanded but still no room -> rollback reserve
+                if(!g283StripFail) g283StripFail=[NSMutableSet set];
+                [g283StripFail addObject:@(uid)];
+            }
+            SWLog([NSString stringWithFormat:@"[Album283] strip-skip reason=no-room uidHash=%@ cellH=%.0f y=%.0f urls=%lu",SW283Hash(uid),cellH,y,(unsigned long)urls.count]);
+            return;
+        }
+        if(!g186StripOk) g186StripOk=[NSMutableSet set];
+        BOOL firstOk=![g186StripOk containsObject:@(uid)];
+        [g186StripOk addObject:@(uid)]; if(g190Reclaimed) [g190Reclaimed removeObject:@(uid)];
+        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,y,cell.bounds.size.width-95,SW283_STRIP_H)];
+        strip.tag=12701; strip.showsHorizontalScrollIndicator=NO; strip.clipsToBounds=YES;
+        CGFloat x=0;
+        for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
+            UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,SW283_TOP,SW283_THUMB,SW283_THUMB)];
+            iv.layer.cornerRadius=SW283_RADIUS; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
+            iv.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.1];
+            iv.userInteractionEnabled=YES;
+            objc_setAssociatedObject(iv,@"swURL",SWOrigURL173(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(iv,@"swURLs173",urls,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class] action:@selector(swThumbTap:)]];
+            SWLoadStrip173(iv,u);
+            [strip addSubview:iv]; x+=SW283_STEP;
+        }
+        strip.contentSize=CGSizeMake(MAX(0,x-SW283_GAP+12),SW283_STRIP_H); // OriginalHush: count*60-6+12
+        objc_setAssociatedObject(strip,@"swStripKey162",key,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [content addSubview:strip];
+        g283StripShow++;
+        SWLog([NSString stringWithFormat:@"[Album283] strip-show n=%lu uidHash=%@ urls=%lu cellH=%.0f y=%.0f first=%d",(unsigned long)g283StripShow,SW283Hash(uid),(unsigned long)urls.count,cellH,y,firstOk?1:0]);
+        if(firstOk) SWLog([NSString stringWithFormat:@"v186 strip-ok uidHash=%04llx n=%lu tag=076ALBUMCITY186",(uid&0xffff),(unsigned long)g186StripOk.count]);
+        SW166Badge(cell,uid);
+    }@catch(NSException *e){
+        SWLog([NSString stringWithFormat:@"[Album283] strip-exception uidHash=%@ %@",SW283Hash(uid),e.name]);
+    }
+}
 static void (*gOrigSetUser)(id,SEL,id)=NULL;
 static void SWDecorateCellInner(UIView *cell,id user);
 static BOOL gDecorating=NO;
@@ -2132,42 +2300,14 @@ static void SWDecorateCellInner(UIView *cell,id user){
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
         { static int e196=0; if(e196++<6) SWLog([NSString stringWithFormat:@"v196 cell uid=%lld userCls=%@ albumOn=%d tag=076ALBUMCITY196",uid,user?NSStringFromClass([user class]):@"nil",BHSwitchEnabled(BHKeyNearbyAlbum)]); }
         SWAlbumCell160(cell,uid);
-        NSArray *urls=(uid&&SW163StripOn()&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil; // EXP163 strip switch
+        NSArray *urls=(uid&&gAlbumCache[@(uid)])?gAlbumCache[@(uid)]:nil;
         if(!urls.count&&uid&&![gAlbumPending containsObject:@(uid)]&&![gAlbumEmpty containsObject:@(uid)]){
             urls=SWAlbumURLs(user); } // EXP143 orig: model/sniff data only, no per-cell fetch
-        UIView *oldStrip162=[content viewWithTag:12701];
-        NSString *stripKey162=urls.count?[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject]:nil;
-        if(urls.count&&oldStrip162&&[objc_getAssociatedObject(oldStrip162,@"swStripKey162") isEqualToString:stripKey162]
-           &&cell.bounds.size.height>=140){ // EXP170 no thin clipped strip on 80pt row
-            oldStrip162.frame=CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48); // EXP180 sig-aware Y x87
-        }else{ if(oldStrip162) [oldStrip162 removeFromSuperview];
-        if(urls.count){
-            SW180RecordSig(cell,uid); CGFloat stripH=48, y=SW180StripY(cell,uid); // EXP180 below signature (or tag row if none), orig ref spacing
-            if(cell.bounds.size.height-y<stripH+4){ static int sk=0; if(sk++<6) SWLog([NSString stringWithFormat:@"v191 skip-strip no-room cellH=%.0f y=%.0f tag=076ALBUMCITY191",cell.bounds.size.height,y]); return; }
-            { static int hn=0; if(hn++<5) SWLog([NSString stringWithFormat:@"album cellH=%.0f stripY=%.0f",cell.bounds.size.height,y]); }
-            if(cell.bounds.size.height<164&&uid) SWRefreshUid162(uid); // EXP169 cached pics: height never recalculated (row map recorded after height query) -> deferred refresh
-            if(cell.bounds.size.height>=140){ // EXP165 height not yet applied -> no strip overlay; refresh re-decorates
-                UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,y,cell.bounds.size.width-95,stripH)];
-                strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
-                CGFloat x=0;
-                for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
-                    UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,0,stripH,stripH)];
-                    iv.layer.cornerRadius=8; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
-                    iv.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.1];
-                    iv.userInteractionEnabled=YES;
-                    objc_setAssociatedObject(iv,@"swURL",SWOrigURL173(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(iv,@"swURLs173",urls,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class]
-                                                                                     action:@selector(swThumbTap:)]];
-                    SWLoadStrip173(iv,u);
-                    [strip addSubview:iv]; x+=stripH+6;
-                }
-                strip.contentSize=CGSizeMake(x,stripH);
-                objc_setAssociatedObject(strip,@"swStripKey162",stripKey162,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [content addSubview:strip];
-                static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"album strip n=%lu",(unsigned long)urls.count]);
-            }
+        SW283AttachStrip(cell,uid,urls);
+        if(urls.count&&uid&&cell.bounds.size.height<SW283_BASE_H+SW283_STRIP_H-1){ // EXP169/283: height not landed -> one coalesced refresh re-decorates
+            if(!g283RefreshAsked) g283RefreshAsked=[NSMutableSet set];
+            if(![g283RefreshAsked containsObject:@(uid)]){ [g283RefreshAsked addObject:@(uid)]; SWRefreshUid162(uid); }
         }
-        } // EXP162 close strip-reuse else
         SW166Badge(cell,uid); // EXP166 locked badge, single centered
     }
 }
@@ -2436,13 +2576,32 @@ static void SWChatCardTick(void){
 
 // ---------- nearby entry hooks + switch watch ----------
 static void (*gOrigNearbyWillAppear)(id,SEL,BOOL)=NULL;
+static void SW283Summary(void){
+    @try{
+        if(!gNearbyVC) return;
+        int visible=0;
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:gNearbyVC.view];
+        while(stack.count){
+            UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UITableView class]]){
+                NSArray *ips=[(UITableView*)v indexPathsForVisibleRows];
+                visible+=(int)ips.count;
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+        SWLog([NSString stringWithFormat:@"[Album283] summary visible=%d cacheHit=%lu fetchReq=%lu fetchOk=%lu stripShow=%lu stripSkip=%lu",visible,(unsigned long)g283CacheHit,(unsigned long)g283FetchReq,(unsigned long)g283FetchOk,(unsigned long)g283StripShow,(unsigned long)g283StripSkip]);
+    }@catch(NSException *e){}
+}
 static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
     SWLog(@"entry BDNearbyBViewController.viewWillAppear:");
     if(gOrigNearbyWillAppear) gOrigNearbyWillAppear(self,_cmd,animated);
     SWEnsureEntryIn((UIViewController*)self,@"willAppear");
+    SW283ResetPageCounters();
     dispatch_async(dispatch_get_main_queue(),^{ SWEnsureEntryIn((UIViewController*)self,@"willAppear-async"); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),
         dispatch_get_main_queue(),^{ SW171ProactiveVisible(); }); // EXP171 fetch on entry, no profile visit needed
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SW283Summary(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(8.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ SW283Summary(); });
     if(gPanelWanted && !gPanel){ BHSpyWatchPanelShow(); } // 回到身边页才恢复面板
 }
 static void (*gOrigNearbyWillDisappear)(id,SEL,BOOL)=NULL;
@@ -3214,7 +3373,7 @@ static void SW163LoadPersisted(void){
             if(e[@"t"]) m[@"t"]=e[@"t"]; if(e[@"f"]) m[@"f"]=e[@"f"];
             g163Meta[k]=m;
             NSArray *u=e[@"u"];
-            if([u isKindOfClass:[NSArray class]]&&u.count){ gAlbumCache[@(uid)]=u; withPics++; }
+            if([u isKindOfClass:[NSArray class]]&&u.count){ gAlbumCache[@(uid)]=u; if(!g283CacheSrc) g283CacheSrc=[NSMutableDictionary dictionary]; g283CacheSrc[@(uid)]=@"pics_v2"; withPics++; }
             else { NSTimeInterval f=[e[@"f"] doubleValue]; NSTimeInterval now=[[NSDate date] timeIntervalSince1970];
                 if(f&&now-f>3600){ /* EXP164 stale negative expired, allow refetch */ }
                 else { [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); empty++; } }
@@ -3354,7 +3513,8 @@ static BOOL SW165PhotowallFetch(long long uid){
     if([gAlbumPending containsObject:@(uid)]||[gAlbumEmpty containsObject:@(uid)]){
         static int sn171=0; if(sn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall skip uidHash=%04llx pending=%d empty=%d tag=076ALBUMCITY171",
-            (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); } return YES; } // EXP166 cache hit still merges
+            (uid&0xffff),[gAlbumPending containsObject:@(uid)],[gAlbumEmpty containsObject:@(uid)]]); }
+        return [gAlbumPending containsObject:@(uid)] ? YES : NO; } // EXP283: negative cache = no request sent -> fall through, not dead-end
     if(!SW164BudgetPeek()||gAlbumInflight>=4 /*EXP177 inflight4*/){ SWAlbumEnqueue162(uid,1);
         static int qn171=0; if(qn171++<8){ SWLog([NSString stringWithFormat:
             @"v171 photowall queued uidHash=%04llx inflight=%ld tag=076ALBUMCITY171",(uid&0xffff),(long)gAlbumInflight]); } return YES; }
@@ -3364,12 +3524,12 @@ static BOOL SW165PhotowallFetch(long long uid){
     // headers (14/20/2 varying, incl. foreign Host/sign) -> 42/42 err http=0.
     NSMutableURLRequest *req=SW180CloneReq(uid);
     NSDictionary *hdrs=req.allHTTPHeaderFields?:@{}; // EXP180 template headers only
-    if(!req){ static int off194=0; if(off194++<3) SWLog(@"v194 photowall-off (all -1005, use album-api) tag=076ALBUMCITY194"); [gAlbumReq162 removeObject:@(uid)]; return YES; }
+    if(!req){ static int off194=0; if(off194++<3) SWLog(@"v194 photowall-off (all -1005, use album-api) tag=076ALBUMCITY194"); [gAlbumReq162 removeObject:@(uid)]; return NO; } // EXP283: not sent -> don't block fallback
     if(0){ req=SW182BuildPhotowall(uid); // EXP182 disabled by EXP194
         if(req){ static int bn182=0; if(bn182++<8) SWLog([NSString stringWithFormat:@"v182 photowall active(no template) uidHash=%04llx hdrs=%lu tag=076ALBUMCITY182",(uid&0xffff),(unsigned long)(req.allHTTPHeaderFields.count)]); } }
     if(!req){ // no base/headers yet: wait, never guess/negative
         static int wn180=0; if(wn180++<8) SWLog180(@"photowall wait-template (no fetch, no negative)");
-        [gAlbumReq162 removeObject:@(uid)]; return YES; }
+        [gAlbumReq162 removeObject:@(uid)]; return NO; }
     [gAlbumPending addObject:@(uid)]; gAlbumInflight++;
     SWLog([NSString stringWithFormat:@"v165 photowall fetch uidHash=%04llx inflight=%ld headers=%lu tag=%@",
         (uid&0xffff),(long)gAlbumInflight,(unsigned long)hdrs.count,SWTag165]);
@@ -3405,44 +3565,13 @@ static BOOL SW165PhotowallFetch(long long uid){
 static void SW165Strip(UIView *cell,long long uid){
     @try{
         [cell layoutIfNeeded];
-        if(cell.bounds.size.height<164){ // height update not landed yet: one retry
+        if(cell.bounds.size.height<SW283_BASE_H+SW283_STRIP_H-1){ // height update not landed yet: one retry
             __weak UIView *wc=cell;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.08*NSEC_PER_SEC)),
-                dispatch_get_main_queue(),^{ if(wc&&wc.bounds.size.height>=140) SW165Strip(wc,uid); });
+                dispatch_get_main_queue(),^{ if(wc&&wc.bounds.size.height>=SW283_BASE_H+SW283_STRIP_H-1) SW165Strip(wc,uid); });
             return;
         }
-        NSArray *urls=gAlbumCache[@(uid)]; if(!urls.count){ SW166Badge(cell,uid); return; }
-        UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
-        NSString *key=[NSString stringWithFormat:@"%lld|%lu|%@",uid,(unsigned long)urls.count,urls.firstObject];
-        UIView *old=[content viewWithTag:12701];
-        if(old&&[objc_getAssociatedObject(old,@"swStripKey162") isEqualToString:key]){
-            old.frame=CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48); return; // EXP180 sig-aware Y, x87 kept
-        }
-        if(old) [old removeFromSuperview];
-        SW180RecordSig(cell,uid);
-        if(!g186StripOk) g186StripOk=[NSMutableSet set]; BOOL firstOk186=![g186StripOk containsObject:@(uid)];
-        [g186StripOk addObject:@(uid)]; if(g190Reclaimed) [g190Reclaimed removeObject:@(uid)];
-        if(firstOk186){ dispatch_async(dispatch_get_main_queue(),^{ SWRefreshUid162(uid); }); SWLog([NSString stringWithFormat:@"v186 strip-ok uidHash=%04llx n=%lu tag=076ALBUMCITY186",(uid&0xffff),(unsigned long)g186StripOk.count]); }
-        UIScrollView *strip=[[UIScrollView alloc] initWithFrame:CGRectMake(87,SW180StripY(cell,uid),cell.bounds.size.width-95,48)]; // EXP180 sig-aware Y x87
-        strip.tag=12701; strip.showsHorizontalScrollIndicator=NO;
-        CGFloat x=0;
-        for(NSString *u in [urls subarrayWithRange:NSMakeRange(0,MIN((NSUInteger)6,urls.count))]){
-            UIImageView *iv=[[UIImageView alloc] initWithFrame:CGRectMake(x,0,48,48)];
-            iv.layer.cornerRadius=8; iv.clipsToBounds=YES; iv.contentMode=UIViewContentModeScaleAspectFill;
-            iv.backgroundColor=[[UIColor labelColor] colorWithAlphaComponent:.1];
-            iv.userInteractionEnabled=YES;
-            objc_setAssociatedObject(iv,@"swURL",SWOrigURL173(u),OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(iv,@"swURLs173",urls,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [iv addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:[BHSpyPanel class]
-                                                                             action:@selector(swThumbTap:)]];
-            SWLoadStrip173(iv,u);
-            [strip addSubview:iv]; x+=54;
-        }
-        strip.contentSize=CGSizeMake(x,48);
-        objc_setAssociatedObject(strip,@"swStripKey162",key,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [content addSubview:strip];
-        SW166Badge(cell,uid); // EXP166
-        SWLog179([NSString stringWithFormat:@"strip built uidHash=%04llx n=%lu x=87 y=116 cellH=%.0f",
-            (uid&0xffff),(unsigned long)urls.count,cell.bounds.size.height]);
+        SW283AttachStrip(cell,uid,gAlbumCache[@(uid)]?:@[]);
     }@catch(NSException *e){ SWLog([NSString stringWithFormat:@"v165 strip exception %@ tag=%@",e.name,SWTag165]); }
 }
 __attribute__((constructor)) static void SW165Init(void){
@@ -3510,7 +3639,7 @@ static void SW166Badge(UIView *cell,long long uid){
         UILabel *badge=(UILabel*)[content viewWithTag:12703];
         if(!uid||!SW166Locked(uid)||!BHSwitchEnabled(BHKeyNearbyAlbum)){
             if(badge) [badge removeFromSuperview]; return; }
-        if(cell.bounds.size.height<164) return; // height not landed; refresh re-decorates
+        if(cell.bounds.size.height<SW283_BASE_H+SW283_STRIP_H-1) return; // EXP283: album row = 80+64; refresh re-decorates
         BOOL hasStrip=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
         if(!badge){
             badge=[[UILabel alloc] initWithFrame:CGRectZero];
@@ -3523,7 +3652,7 @@ static void SW166Badge(UIView *cell,long long uid){
             static int n=0; if(n++<10) SWLog([NSString stringWithFormat:@"v166 locked badge uidHash=%04llx strip=%d tag=%@",
                 (uid&0xffff),hasStrip,SWTag166]);
         }
-        CGFloat w=84,h=14,y=hasStrip?166:108; // centered under strip, or in strip zone
+        CGFloat w=84,h=14,y=hasStrip?cell.bounds.size.height-16:108; // EXP283 follow new strip height
         badge.frame=CGRectMake((cell.bounds.size.width-w)/2.0,y,w,h);
         [content bringSubviewToFront:badge];
     }@catch(NSException *e){}
@@ -3719,7 +3848,9 @@ static id sw_cellForRow170(id self,SEL _cmd,id tv,id ip){
         long long uid=[objc_getAssociatedObject(cell,@"swUid163") longLongValue];
         if(uid&&ip){ if(!gRowUid160) gRowUid160=[NSMutableDictionary dictionary];
             gRowUid160[@(((NSIndexPath*)ip).row)]=@(uid); // EXP170 first-frame row map
-            if(gAlbumCache[@(uid)]&&[(UIView*)cell bounds].size.height<164) SWRefreshUid162(uid); }
+            if(gAlbumCache[@(uid)]&&[(UIView*)cell bounds].size.height<SW283_BASE_H+SW283_STRIP_H-1){
+                if(!g283RefreshAsked) g283RefreshAsked=[NSMutableSet set];
+                if(![g283RefreshAsked containsObject:@(uid)]){ [g283RefreshAsked addObject:@(uid)]; SWRefreshUid162(uid); } } }
     }@catch(NSException *e){}
     return cell;
 }
@@ -3830,40 +3961,19 @@ static void SW171ProactiveVisible(void){
                 for(NSIndexPath *ip in [(UITableView*)v indexPathsForVisibleRows]){
                     UITableViewCell *c=[(UITableView*)v cellForRowAtIndexPath:ip];
                     long long uid=[objc_getAssociatedObject(c,@"swUid163") longLongValue];
+                    if(!uid&&gRowUid160){ uid=[gRowUid160[@(ip.row)] longLongValue]; } // EXP283 fallback map
                     if(!uid) continue; seen++;
                     BOOL hasCache=[(NSArray*)(gAlbumCache[@(uid)]?:@[]) count]>0;
                     if([gAlbumEmpty containsObject:@(uid)]||[gAlbumPending containsObject:@(uid)]) continue;
-                    if(!hasCache){ @try{ SW194FetchAlbum(uid); }@catch(NSException*e){} } // EXP194 host user-detail album
-                    if([gAlbumQueueSet162 containsObject:[NSString stringWithFormat:@"%lld:1",uid]]){
-                        // EXP172 visible-first: move queued visible uid to front, drain now
-                        for(NSUInteger qi=0;qi<gAlbumQueue162.count;qi++)
-                            if([gAlbumQueue162[qi][0] longLongValue]==uid){
-                                id it172=gAlbumQueue162[qi]; [gAlbumQueue162 removeObjectAtIndex:qi];
-                                [gAlbumQueue162 insertObject:it172 atIndex:0]; break; }
-                        SWAlbumDrain162(); continue; }
-                    if(hasCache&&(SW166PvDone(uid)||[gAlbumReq162 containsObject:@(uid)])) continue;
-                    if(!hasCache&&SW166PwDone(uid)&&SW166PvDone(uid)) continue; // both done: decide/negative owns it
-                    // stale marks from silent-fail era must not block retry
-                    [gAlbumReq162 removeObject:@(uid)];
-                    if(!hasCache&&SW166PwDone(uid)&&!SW166PvDone(uid)&&g165Base){
-                        if(!g171PwCleared) g171PwCleared=[NSMutableSet set];
-                        if(![g171PwCleared containsObject:@(uid)]){
-                            [g171PwCleared addObject:@(uid)];
-                            [g166PwDone removeObject:@(uid)]; } // pw marked pre-base once: allow real photowall
-                    }
-                    if(!gAlbumReq162) gAlbumReq162=[NSMutableSet set];
-                    [gAlbumReq162 addObject:@(uid)];
-                    @try{ SWFetchAlbum(uid); n++; }@catch(NSException *e){
-                        [gAlbumReq162 removeObject:@(uid)];
-                        SWLog([NSString stringWithFormat:@"v171 proactive exception %@ uidHash=%04llx tag=%@",
-                            e.name,(uid&0xffff),SWTag171]); }
+                    if(!hasCache){ @try{ SW194FetchAlbumPriority(uid,YES); n++; }@catch(NSException*e){
+                        SWLog([NSString stringWithFormat:@"v171 proactive exception %@ uidHash=%04llx tag=%@",e.name,(uid&0xffff),SWTag171]); } }
                 }
             }
             [stack addObjectsFromArray:v.subviews]; }
         static int ln171=0;
         if(n||ln171<6){ ln171++; SWLog([NSString stringWithFormat:
             @"v171 proactive visible fetch=%d seen=%d base=%d inflight=%ld queue=%lu tag=%@",
-            n,seen,g165Base?1:0,(long)gAlbumInflight,(unsigned long)gAlbumQueue162.count,SWTag171]); }
+            n,seen,g165Base?1:0,(long)gAlbumInflight,(unsigned long)g194Queue.count,SWTag171]); }
     }@catch(NSException *e){
         SWLog([NSString stringWithFormat:@"v171 proactive scan exception %@ tag=%@",e.name,SWTag171]); }
 }
@@ -4127,11 +4237,15 @@ static void SW180RecordSig(UIView *cell,long long uid){
         [st addObjectsFromArray:v.subviews]; }
     g180Sig[@(uid)]=@(bottom); // 0 = no signature line
 }
-static BOOL SW180SigKnown(long long uid){ return g180Sig[@(uid)]!=nil; }
-static BOOL SW180HasSig(long long uid){ return [g180Sig[@(uid)] doubleValue]>0; }
+static BOOL __attribute__((unused)) SW180SigKnown(long long uid){ return g180Sig[@(uid)]!=nil; }
+static BOOL __attribute__((unused)) SW180HasSig(long long uid){ return [g180Sig[@(uid)] doubleValue]>0; }
 static CGFloat SW180StripY(UIView *cell,long long uid){
     SW180RecordSig(cell,uid);
     CGFloat bottom=[g180Sig[@(uid)] doubleValue];
+    CGFloat cellH=cell.bounds.size.height;
+    if(cellH>=SW283_BASE_H+SW283_STRIP_H-1.5){ // EXP283: expanded row -> strip occupies the reserved 64pt below original 80pt content
+        return cellH-SW283_STRIP_H;
+    }
     CGFloat y=bottom>0?bottom+8:92; // sig bottom+8; no-sig: under tag row (orig ref)
     return MIN(116,MAX(88,y));
 }
