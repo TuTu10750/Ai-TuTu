@@ -935,30 +935,33 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
 - (CIImage *)warpImage:(CIImage *)img faces:(NSArray<VNFaceObservation *> *)faces
                   slim:(double)slim eye:(double)eye nose:(double)nose chin:(double)chin head:(double)head {
     if (!faces.count || (slim <= 0.01 && eye <= 0.01 && nose <= 0.01 && chin <= 0.01 && head <= 0.01)) return img;
-    double slimEff = MIN(1.2, slim + head * 0.5);
+    double slimEff = slim;
     static CIWarpKernel *kernel = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         // CIWarpKernel 不带 sampler 参数（带了 kernel 创建为 nil、五项液化全静默直通，
         // 2026-12-25 实锤）；瘦脸改 GPUPixel 式下颌轮廓锚点 warp，位移在轮廓处最大。
         NSString *src = @"kernel vec2 warp(vec2 c, float rx, float ry, float slim, vec2 jl, vec2 jr, vec2 el, vec2 er, float eye, vec2 nc, float nose, vec2 chinP, float chin, float head) {"
-            " vec2 p = destCoord(); vec2 d = p - c;"
-            " float radius = rx * 1.25; float delta = slim * 0.30 * rx;"
-            " vec2 djl = p - jl; float distl = sqrt(dot(djl,djl));"
-            " float ddl = max(radius*radius - distl*distl, 0.0);"
-            " float al = ddl / (ddl + (distl-delta)*(distl-delta) + 0.001); al *= al;"
-            " p -= al * delta * normalize(c - jl);"
-            " vec2 djr = p - jr; float distr = sqrt(dot(djr,djr));"
-            " float ddr = max(radius*radius - distr*distr, 0.0);"
-            " float ar = ddr / (ddr + (distr-delta)*(distr-delta) + 0.001); ar *= ar;"
-            " p -= ar * delta * normalize(c - jr);"
-            " float nx = d.x/(rx*1.35); float ny = d.y/(ry*1.25);"
-            " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0);"
-            " p.y += d.y * head * 0.16 * fall;"
-            " vec2 dl = p - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); p -= dl * eye * 0.42 * fl;"
-            " vec2 dr = p - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); p -= dr * eye * 0.42 * fr;"
-            " vec2 dn = p - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.07), 0.0, 1.0); p.x += dn.x * nose * 0.55 * fn;"
-            " vec2 dc = p - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.20), 0.0, 1.0); p.y += chin * ry * 0.18 * fc;"
+            " vec2 p0 = destCoord(); vec2 p = p0; vec2 d = p0 - c;"
+            " float ex = abs(d.x)/(rx*1.06); float ey = abs(d.y)/(ry*1.03);"
+            " float q = ex*ex*ex + ey*ey*ey;"
+            " float tf = clamp((1.35-q)/0.45, 0.0, 1.0); float wFace = tf*tf*(3.0-2.0*tf);"
+            " float R = rx*0.85; float delta = slim * 0.22 * rx;"
+            " float dyjl = (p0.y-jl.y)/(ry*0.52); float wYl = clamp(1.0-dyjl*dyjl, 0.0, 1.0); wYl *= wYl;"
+            " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.28), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);"
+            " float tl = clamp(1.0-length(p0-jl)/R, 0.0, 1.0);"
+            " p.x -= tl*tl*(3.0-2.0*tl) * wYl * wFace * oxl * delta;"
+            " float dyjr = (p0.y-jr.y)/(ry*0.52); float wYr = clamp(1.0-dyjr*dyjr, 0.0, 1.0); wYr *= wYr;"
+            " float oxr = clamp(1.0-max(p0.x-jr.x,0.0)/(rx*0.28), 0.0, 1.0); oxr = oxr*oxr*(3.0-2.0*oxr);"
+            " float tr = clamp(1.0-length(p0-jr)/R, 0.0, 1.0);"
+            " p.x += tr*tr*(3.0-2.0*tr) * wYr * wFace * oxr * delta;"
+            " float nx = d.x/(rx*1.08); float ny = d.y/(ry*1.05);"
+            " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0); fall = fall*fall*(3.0-2.0*fall);"
+            " p.y += d.y * head * 0.12 * fall * wFace;"
+            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.35 * fl;"
+            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.35 * fr;"
+            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.55 * fn;"
+            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.18 * fc * wFace;"
             " return p; }";
         kernel = [CIWarpKernel kernelWithString:src];
         LCBeautyLog(@"warp kernel=%@", kernel ? @"ok" : @"NIL");
@@ -992,13 +995,13 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             }
         }
         // 下颌锚点：faceContour 下 2/3 区域 minX/maxX 点，兜底 bb 左右缘中下部
-        CGPoint jl = CGPointMake(CGRectGetMinX(bb), c.y - bb.size.height * 0.18);
-        CGPoint jr = CGPointMake(CGRectGetMaxX(bb), c.y - bb.size.height * 0.18);
+        CGPoint jl = CGPointMake(CGRectGetMinX(bb), c.y - bb.size.height * 0.22);
+        CGPoint jr = CGPointMake(CGRectGetMaxX(bb), c.y - bb.size.height * 0.22);
         if (lm.faceContour.pointCount) {
             double minX = 1e9, maxX = -1e9;
             for (NSUInteger i = 0; i < lm.faceContour.pointCount; i++) {
                 CGPoint q = [lm.faceContour normalizedPoints][i];
-                if (q.y > 0.66) continue; // 只取下 2/3（左下原点，y 小=下颌）
+                if (q.y < 0.12 || q.y > 0.45) continue; // 真下颌区（左下原点）
                 double x = bb.origin.x + q.x * bb.size.width;
                 double y = bb.origin.y + q.y * bb.size.height;
                 if (x < minX) { minX = x; jl = CGPointMake(x, y); }
@@ -1996,7 +1999,7 @@ static BOOL LCMicRecorderEncode(id rec) {
     NSMutableData *data = st[@"data"];
     double hostSR = [st[@"hostSR"] doubleValue] > 0 ? [st[@"hostSR"] doubleValue] : 48000.0;
     NSUInteger hostFrames = data.length / sizeof(float);
-    NSDictionary *settings = r.settings;
+    NSDictionary *settings = st[@"settings"] ?: r.settings;
     NSMutableDictionary *fileSettings = [NSMutableDictionary dictionary];
     if (settings[AVFormatIDKey]) fileSettings[AVFormatIDKey] = settings[AVFormatIDKey];
     if (settings[AVSampleRateKey]) fileSettings[AVSampleRateKey] = settings[AVSampleRateKey];
@@ -2009,6 +2012,13 @@ static BOOL LCMicRecorderEncode(id rec) {
     if (!fileSettings[AVFormatIDKey]) fileSettings[AVFormatIDKey] = @(kAudioFormatMPEG4AAC);
     if (!fileSettings[AVSampleRateKey]) fileSettings[AVSampleRateKey] = @(hostSR);
     if (!fileSettings[AVNumberOfChannelsKey]) fileSettings[AVNumberOfChannelsKey] = @1;
+    if (!fileSettings[AVEncoderAudioQualityKey] && settings[AVEncoderQualityKey])
+        fileSettings[AVEncoderAudioQualityKey] = settings[AVEncoderQualityKey];
+    if ([fileSettings[AVFormatIDKey] unsignedIntValue] == kAudioFormatLinearPCM) {
+        if (!fileSettings[AVLinearPCMBitDepthKey]) fileSettings[AVLinearPCMBitDepthKey] = @16;
+        if (!fileSettings[AVLinearPCMIsFloatKey]) fileSettings[AVLinearPCMIsFloatKey] = @NO;
+        if (!fileSettings[AVLinearPCMIsBigEndianKey]) fileSettings[AVLinearPCMIsBigEndianKey] = @NO;
+    }
     [[NSFileManager defaultManager] createDirectoryAtPath:r.url.URLByDeletingLastPathComponent.path
                               withIntermediateDirectories:YES attributes:nil error:nil];
     [[NSFileManager defaultManager] removeItemAtURL:r.url error:nil];
@@ -2049,10 +2059,13 @@ static BOOL LCMicRecorderEncode(id rec) {
     }
     file = nil; // 关闭落盘
     unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:r.url.path error:nil] fileSize];
-    LCMicProbeLog(@"mic relay recorder encoded hostFrames=%lu outSR=%.0f ch=%u fmt=%@ bytes=%llu dur=%.2fs",
+    double encRMS = 0, encPeak = 0; NSUInteger encZeros = 0;
+    for (NSUInteger i = 0; i < hostFrames; i++) { double v = src[i]; encRMS += v * v; if (fabs(v) > encPeak) encPeak = fabs(v); if (v == 0) encZeros++; }
+    if (hostFrames) encRMS = sqrt(encRMS / hostFrames);
+    LCMicProbeLog(@"mic relay recorder encoded hostFrames=%lu outSR=%.0f ch=%u fmt=%@ bytes=%llu dur=%.2fs rms=%.4f peak=%.4f zero=%.2f",
                   (unsigned long)hostFrames, outSR, (unsigned)proc.channelCount,
                   LCMicFourCC([fileSettings[AVFormatIDKey] unsignedIntValue]), size,
-                  hostFrames / hostSR);
+                  hostFrames / hostSR, encRMS, encPeak, hostFrames ? (double)encZeros / hostFrames : 0);
     return size > 0;
 }
 static void LCMicRecorderStopFake(id rec) {
@@ -2342,6 +2355,7 @@ static void LCMicReqPerm(id self, SEL _cmd, void (^handler)(BOOL)) {
 }
 static id LCMicRecorderInit(id self, SEL _cmd, NSURL *url, NSDictionary *settings, NSError **err) {
     id rec = lcOrigRecorderInit(self, _cmd, url, settings, err);
+    if (rec && settings) LCMicRecorderState(rec, YES)[@"settings"] = [settings copy];
     LCMicProbeLog(@"AVAudioRecorder init settings=%@ -> %@ err=%ld", settings,
                   rec ? @"ok" : @"nil", err && *err ? (long)(*err).code : 0L);
     return rec;

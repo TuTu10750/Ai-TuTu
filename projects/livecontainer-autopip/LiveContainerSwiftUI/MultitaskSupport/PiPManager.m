@@ -257,7 +257,18 @@ static float *LCMicHostRingData = NULL;
 static size_t LCMicHostRingMapLen = 0;
 static BOOL LCMicHostRelayOrProbeOn(void) {
     NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
-    return [d boolForKey:@"LCMicProbe"] || [d boolForKey:@"LCMicRelay"];
+    if ([d boolForKey:@"LCMicProbe"] || [d boolForKey:@"LCMicRelay"]) return YES;
+    NSString *gid = LCSharedUtils.appGroupID ?: @"";
+    NSString *alt = nil;
+    if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
+        alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
+    else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
+        alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
+    if (alt.length) {
+        NSUserDefaults *ad = [[NSUserDefaults alloc] initWithSuiteName:alt];
+        if ([ad boolForKey:@"LCMicProbe"] || [ad boolForKey:@"LCMicRelay"]) return YES;
+    }
+    return NO;
 }
 static BOOL LCMicHostRingOpen(double sampleRate) {
     if (LCMicHostRingHdr) return YES;
@@ -423,6 +434,10 @@ static void LCMicHostStartCapture(void) {
 }
 static void LCMicHostPoll(void) {
     BOOL on = LCMicHostRelayOrProbeOn();
+    LCPiPLog(@"mic host state on=%d engine=%d ringWrite=%llu bytes=%llu rms=%.4f peak=%.4f",
+             on, LCMicHostEngine != nil,
+             LCMicHostRingHdr ? (unsigned long long)__atomic_load_n(&LCMicHostRingHdr->writeFrame, __ATOMIC_ACQUIRE) : 0,
+             LCMicHostBytes, LCMicHostRMS, LCMicHostPeak);
     LCMicHostDrainGuestLog(); // 统一日志无条件合并，探针关也留痕
     if (on) {
         if (!LCMicHostEngine) LCMicHostStartCapture();

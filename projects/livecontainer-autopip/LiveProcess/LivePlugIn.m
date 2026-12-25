@@ -444,7 +444,7 @@ static BOOL LCMicRecorderEncode(id rec) {
     NSMutableData *data = st[@"data"];
     double hostSR = [st[@"hostSR"] doubleValue] > 0 ? [st[@"hostSR"] doubleValue] : 48000.0;
     NSUInteger hostFrames = data.length / sizeof(float);
-    NSDictionary *settings = r.settings;
+    NSDictionary *settings = st[@"settings"] ?: r.settings;
     NSMutableDictionary *fileSettings = [NSMutableDictionary dictionary];
     if (settings[AVFormatIDKey]) fileSettings[AVFormatIDKey] = settings[AVFormatIDKey];
     if (settings[AVSampleRateKey]) fileSettings[AVSampleRateKey] = settings[AVSampleRateKey];
@@ -457,6 +457,13 @@ static BOOL LCMicRecorderEncode(id rec) {
     if (!fileSettings[AVFormatIDKey]) fileSettings[AVFormatIDKey] = @(kAudioFormatMPEG4AAC);
     if (!fileSettings[AVSampleRateKey]) fileSettings[AVSampleRateKey] = @(hostSR);
     if (!fileSettings[AVNumberOfChannelsKey]) fileSettings[AVNumberOfChannelsKey] = @1;
+    if (!fileSettings[AVEncoderAudioQualityKey] && settings[AVEncoderQualityKey])
+        fileSettings[AVEncoderAudioQualityKey] = settings[AVEncoderQualityKey];
+    if ([fileSettings[AVFormatIDKey] unsignedIntValue] == kAudioFormatLinearPCM) {
+        if (!fileSettings[AVLinearPCMBitDepthKey]) fileSettings[AVLinearPCMBitDepthKey] = @16;
+        if (!fileSettings[AVLinearPCMIsFloatKey]) fileSettings[AVLinearPCMIsFloatKey] = @NO;
+        if (!fileSettings[AVLinearPCMIsBigEndianKey]) fileSettings[AVLinearPCMIsBigEndianKey] = @NO;
+    }
     [[NSFileManager defaultManager] createDirectoryAtPath:r.url.URLByDeletingLastPathComponent.path
                               withIntermediateDirectories:YES attributes:nil error:nil];
     [[NSFileManager defaultManager] removeItemAtURL:r.url error:nil];
@@ -497,10 +504,13 @@ static BOOL LCMicRecorderEncode(id rec) {
     }
     file = nil; // 关闭落盘
     unsigned long long size = [[[NSFileManager defaultManager] attributesOfItemAtPath:r.url.path error:nil] fileSize];
-    LCMicProbeLog(@"mic relay recorder encoded hostFrames=%lu outSR=%.0f ch=%u fmt=%@ bytes=%llu dur=%.2fs",
+    double encRMS = 0, encPeak = 0; NSUInteger encZeros = 0;
+    for (NSUInteger i = 0; i < hostFrames; i++) { double v = src[i]; encRMS += v * v; if (fabs(v) > encPeak) encPeak = fabs(v); if (v == 0) encZeros++; }
+    if (hostFrames) encRMS = sqrt(encRMS / hostFrames);
+    LCMicProbeLog(@"mic relay recorder encoded hostFrames=%lu outSR=%.0f ch=%u fmt=%@ bytes=%llu dur=%.2fs rms=%.4f peak=%.4f zero=%.2f",
                   (unsigned long)hostFrames, outSR, (unsigned)proc.channelCount,
                   LCMicFourCC([fileSettings[AVFormatIDKey] unsignedIntValue]), size,
-                  hostFrames / hostSR);
+                  hostFrames / hostSR, encRMS, encPeak, hostFrames ? (double)encZeros / hostFrames : 0);
     return size > 0;
 }
 static void LCMicRecorderStopFake(id rec) {
@@ -790,6 +800,7 @@ static void LCMicReqPerm(id self, SEL _cmd, void (^handler)(BOOL)) {
 }
 static id LCMicRecorderInit(id self, SEL _cmd, NSURL *url, NSDictionary *settings, NSError **err) {
     id rec = lcOrigRecorderInit(self, _cmd, url, settings, err);
+    if (rec && settings) LCMicRecorderState(rec, YES)[@"settings"] = [settings copy];
     LCMicProbeLog(@"AVAudioRecorder init settings=%@ -> %@ err=%ld", settings,
                   rec ? @"ok" : @"nil", err && *err ? (long)(*err).code : 0L);
     return rec;
