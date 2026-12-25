@@ -2475,6 +2475,8 @@ static UIView *SW285FindInfoView(UIView *root){
 static void SW285ResetInlineCapsule(UIView *cell,UIView *content){
     UIView *info=SW285FindInfoView(content); if(!info) return;
     UIView *old=[info viewWithTag:88030]; if(old) [old removeFromSuperview];
+    UIView *oldRow=[info viewWithTag:88010]; if(oldRow) [oldRow removeFromSuperview];
+    UIView *oldGlass=[info viewWithTag:88014]; if(oldGlass) [oldGlass removeFromSuperview];
     id hid=objc_getAssociatedObject(info,@"sw285InlineHidden");
     if([hid isKindOfClass:[NSArray class]]) for(UIView *v in (NSArray*)hid) v.hidden=NO;
     objc_setAssociatedObject(info,@"sw285InlineHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2523,7 +2525,7 @@ static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
     NSMutableArray *hs=[NSMutableArray arrayWithArray:[info.subviews copy]];
     while(hs.count){
         UIView *v=hs.lastObject; [hs removeLastObject];
-        if(v==cap||v.tag==88030){ continue; }
+        if(v==cap||v.tag==88030||v.tag==88010||v.tag==88014||v.tag==88013||v.tag==88011||v.tag==88012){ continue; }
         CGRect r=[v convertRect:v.bounds toView:info];
         if(r.size.height>=10&&r.size.height<=25&&r.origin.y>=ar.origin.y-2&&r.origin.y<=ar.origin.y+18&&r.size.width>4){ v.hidden=YES; [hidden addObject:v]; }
         [hs addObjectsFromArray:[v.subviews copy]];
