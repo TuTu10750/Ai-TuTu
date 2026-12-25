@@ -2521,9 +2521,10 @@ static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
         if([bodySet containsObject:t]){ if(!body){ body=lb; [hostLabels addObject:lb]; UIView *sv=lb.superview; if(sv&&sv!=info&&![hostSegs containsObject:sv]) [hostSegs addObject:sv]; } continue; }
         double n=0; if(!SW288ExactNumber(t,&n)) continue;
         BOOL used=NO;
-        if(age<=0&&n>=18&&n<=99){ age=n; used=YES; }
+        if(age<=0&&height<=0&&weight<=0&&n>=18&&n<=99){ age=n; used=YES; }
         else if(height<=0&&n>=120&&n<=220){ height=n; used=YES; }
         else if(weight<=0&&n>=30&&n<=200){ weight=n; used=YES; }
+        else if(age<=0&&n>=18&&n<=99){ age=n; used=YES; }
         if(used){ if(!ref) ref=lb; [hostLabels addObject:lb]; UIView *sv=lb.superview; if(sv&&sv!=info&&![hostSegs containsObject:sv]) [hostSegs addObject:sv]; }
     }
     if(!ref) return;
