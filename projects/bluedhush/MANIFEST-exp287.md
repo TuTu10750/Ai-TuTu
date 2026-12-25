@@ -16,8 +16,8 @@
 - 构建机 `sg-sgp08.altare.global:32641`，`/root/Ai-TuTu/projects/bluedhush`，`THEOS=/root/theos`
 - 命令 `make package -j1 ARCHS=arm64 _THEOS_DARWIN_CAN_USE_MODULES=0`
 - 产物：
-  - `BluedHush.dylib` 2,598,640 B，SHA256 `3f70ae6701094acca49f50459aaf9beb51723f48d74df32dbe85f74407bcabd6`
-  - `BluedHush.deb` 1,237,918 B，SHA256 `f379c79b688bca7d6697f00e9975f8dba3a807063b4de24a6ef7c176a2725c9f`
+  - `BluedHush.dylib` 2,598,640 B，SHA256 `8dc887342beb30402e6126d8deeabd912484e8034654a718c92bc981808148b9`
+  - `BluedHush.deb` 1,237,984 B，SHA256 `5f642a83d440f7f7e0e3d42c8b2df64444b3f7b4d0403ecaa6f66b28e40f1932`
   - `BluedHush.plist` 76 B，SHA256 `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 
 ## EXP286 真机计数基线（用于本轮定位）
