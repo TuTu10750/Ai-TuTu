@@ -13,7 +13,7 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY286"
+#define SWTAG @"076ALBUMCITY287"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
@@ -2223,7 +2223,7 @@ static CGFloat SW284ContentBottom(UIView *cell,UIView *content){
         NSString *cn=NSStringFromClass([v class]);
         CGRect r=[v convertRect:v.bounds toView:content];
         BOOL infoView=[cn containsString:@"PublicUserInfo"]||[cn containsString:@"Interest"]||[cn containsString:@"Tags"];
-        if([v isKindOfClass:[UILabel class]] && r.origin.y>=28&&r.origin.y<=70 && r.size.width>2 && r.size.height>0.5){
+        if([v isKindOfClass:[UILabel class]] && r.origin.y>=28&&r.origin.y<=95 && r.size.width>2 && r.size.height>0.5){
             maxB=MAX(maxB,CGRectGetMaxY(r));
         } else if(infoView && r.size.height>0.5){
             maxB=MAX(maxB,CGRectGetMaxY(r));
@@ -2400,6 +2400,7 @@ static UIView * __attribute__((unused)) SW285FindAnchorSeg(UIView *content,NSStr
 }
 static BOOL SW285IsRowSegment(UIView *v){
     if(!v||[v isKindOfClass:[UILabel class]]||[v isKindOfClass:[UIImageView class]]) return NO;
+    if(v.hidden||v.alpha<0.02) return NO;
     if(objc_getAssociatedObject(v,@"sw284OrigBg")) return YES;
     if(v.bounds.size.height<10||v.bounds.size.height>22||v.bounds.size.width<20) return NO;
     CGFloat rr=0,gg=0,bb=0,aa=0; UIColor *bg=v.backgroundColor;
@@ -2416,12 +2417,13 @@ static void SW285SkinRow(UIView *info){
     NSMutableArray *segs=objc_getAssociatedObject(info,@"sw285Segs");
     if(!segs){ segs=[NSMutableArray array]; objc_setAssociatedObject(info,@"sw285Segs",segs,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     NSMutableArray *stack=[NSMutableArray arrayWithArray:[info.subviews copy]];
-    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject]; if(SW285IsRowSegment(v)&&![segs containsObject:v]) [segs addObject:v]; [stack addObjectsFromArray:[v.subviews copy]]; }
+    while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject]; CGRect vr=[v convertRect:v.bounds toView:info]; if(SW285IsRowSegment(v)&&vr.origin.y>=20&&vr.origin.y<=45&&![segs containsObject:v]) [segs addObject:v]; [stack addObjectsFromArray:[v.subviews copy]]; }
     if(!segs.count){ g285GlassMiss++; return; }
     CGRect unionRect=CGRectZero; BOOL first=YES;
     for(UIView *seg in [segs copy]){
-        if(!seg.superview) continue;
+        if(!seg.superview||seg.hidden||seg.alpha<0.02) continue;
         CGRect r=[seg convertRect:seg.bounds toView:info];
+        if(r.origin.y<20||r.origin.y>45) continue;
         unionRect=first?r:CGRectUnion(unionRect,r); first=NO;
         id obg=objc_getAssociatedObject(seg,@"sw284OrigBg");
         if(!obg){ objc_setAssociatedObject(seg,@"sw284OrigBg",seg.backgroundColor?:[UIColor clearColor],OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -2458,6 +2460,75 @@ static void SW285UnskinRow(UIView *info){
         [stack addObjectsFromArray:[v.subviews copy]];
     }
     objc_setAssociatedObject(info,@"sw285Segs",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static UIView *SW285FindInfoView(UIView *root){
+    if(!root) return nil;
+    NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        if([NSStringFromClass([v class]) containsString:@"BDNearbyListPublicUserInfoView"]) return v;
+        [stack addObjectsFromArray:[v.subviews copy]];
+    }
+    return nil;
+}
+static void SW285ResetInlineCapsule(UIView *cell,UIView *content){
+    UIView *info=SW285FindInfoView(content); if(!info) return;
+    UIView *old=[info viewWithTag:88030]; if(old) [old removeFromSuperview];
+    id hid=objc_getAssociatedObject(info,@"sw285InlineHidden");
+    if([hid isKindOfClass:[NSArray class]]) for(UIView *v in (NSArray*)hid) v.hidden=NO;
+    objc_setAssociatedObject(info,@"sw285InlineHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
+    UIView *info=SW285FindInfoView(content); if(!info) return;
+    SW285ResetInlineCapsule(cell,content);
+    if(!SW285AttrMergeOn()||!BHSwitchEnabled(BHKeyShowAttr)) return;
+    NSMutableArray *nums=[NSMutableArray array]; UILabel *body=nil; UILabel *ref=nil;
+    NSSet *bodySet=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+    NSMutableArray *stack=[NSMutableArray arrayWithArray:[content.subviews copy]];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        if([v isKindOfClass:[UILabel class]]){
+            UILabel *lb=(UILabel*)v; NSString *t=[lb.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            CGRect r=[lb convertRect:lb.bounds toView:content];
+            if(t.length&&r.origin.y>=28&&r.origin.y<=55){
+                if([t length]<=3&&[[t stringByTrimmingCharactersInSet:[NSCharacterSet decimalDigitCharacterSet]] length]==0){ [nums addObject:lb]; if(!ref) ref=lb; }
+                else if([bodySet containsObject:t]) body=lb;
+            }
+        }
+        [stack addObjectsFromArray:[v.subviews copy]];
+    }
+    [nums sortUsingComparator:^NSComparisonResult(UILabel *a,UILabel *b){ return [a convertRect:a.bounds toView:content].origin.x < [b convertRect:b.bounds toView:content].origin.x ? NSOrderedAscending : NSOrderedDescending; }];
+    if(!ref) return;
+    NSMutableArray *parts=[NSMutableArray array];
+    if(nums.count>=1){ NSString *age=((UILabel*)nums[0]).text; if(age.length) [parts addObject:[age stringByAppendingString:@"岁"]]; }
+    if(nums.count>=2){ NSString *h=((UILabel*)nums[1]).text; if(h.length) [parts addObject:[h stringByAppendingString:@"cm"]]; }
+    if(nums.count>=3){ NSString *w=((UILabel*)nums[2]).text; if(w.length) [parts addObject:[w stringByAppendingString:@"kg"]]; }
+    if(body.text.length) [parts addObject:body.text];
+    NSString *attr=SWAttrOf(user); if(attr.length&&![parts containsObject:attr]) [parts addObject:attr];
+    if(!parts.count) return;
+    NSString *txt=[parts componentsJoinedByString:@" · "];
+    UIFont *font=ref.font?:[UIFont systemFontOfSize:12];
+    CGFloat tw=ceil([txt sizeWithAttributes:@{NSFontAttributeName:font}].width);
+    CGRect ar=[ref convertRect:ref.bounds toView:info];
+    UIView *cap=[[UIView alloc] initWithFrame:CGRectMake(0,ar.origin.y,MAX(60,tw+14),15)];
+    cap.tag=88030; cap.userInteractionEnabled=NO;
+    cap.backgroundColor=[UIColor colorWithRed:243.0/255.0 green:246.0/255.0 blue:255.0/255.0 alpha:1.0];
+    cap.layer.cornerRadius=4; cap.layer.cornerCurve=kCACornerCurveContinuous;
+    UILabel *lab=[[UILabel alloc] initWithFrame:CGRectMake(7,0,MAX(46,tw),15)];
+    lab.text=txt; lab.font=font; lab.textColor=ref.textColor?:[UIColor colorWithWhite:0.2 alpha:1];
+    lab.backgroundColor=[UIColor clearColor]; lab.userInteractionEnabled=NO; lab.tag=88031;
+    [cap addSubview:lab]; [info addSubview:cap]; [info bringSubviewToFront:cap];
+    NSMutableArray *hidden=[NSMutableArray array];
+    NSMutableArray *hs=[NSMutableArray arrayWithArray:[info.subviews copy]];
+    while(hs.count){
+        UIView *v=hs.lastObject; [hs removeLastObject];
+        if(v==cap||v.tag==88030){ continue; }
+        CGRect r=[v convertRect:v.bounds toView:info];
+        if(r.size.height>=10&&r.size.height<=25&&r.origin.y>=ar.origin.y-2&&r.origin.y<=ar.origin.y+18&&r.size.width>4){ v.hidden=YES; [hidden addObject:v]; }
+        [hs addObjectsFromArray:[v.subviews copy]];
+    }
+    objc_setAssociatedObject(info,@"sw285InlineHidden",hidden,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SWLog284([NSString stringWithFormat:@"inline-capsule '%@' x=0 y=%.0f w=%.0f host=%@",txt,ar.origin.y,cap.bounds.size.width,NSStringFromClass([info class])]);
 }
 static void SW284SkinInfo(UIView *root){
     if(!root) return;
@@ -2793,6 +2864,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
         }
       }@catch(NSException *e){ BHLog(@"[BHSpy] v230 attr exc %@", e.reason); }
     }
+    @try{ SW285BuildInlineCapsule(cell,content,user); }@catch(NSException *e){ SWLog284([NSString stringWithFormat:@"inline exc %@",e.name]); }
     // album strip under signature (overlay bottom of cell)
     if(BHSwitchEnabled(BHKeyNearbyAlbum)){
         { static int e196=0; if(e196++<6) SWLog([NSString stringWithFormat:@"v196 cell uid=%lld userCls=%@ albumOn=%d tag=076ALBUMCITY196",uid,user?NSStringFromClass([user class]):@"nil",BHSwitchEnabled(BHKeyNearbyAlbum)]); }
@@ -3146,6 +3218,7 @@ static void sw_prepareReuse(id self,SEL _cmd){
         UIView *cell=(UIView*)self;
         UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
         UIView *oldStrip284=[content viewWithTag:12701]; if(oldStrip284) [oldStrip284 removeFromSuperview]; // EXP284 no residual strip on reuse
+        SW285ResetInlineCapsule(self,content); // EXP287 reset inline info capsule on reuse
         NSString *attr=objc_getAssociatedObject(cell,@"swAttr253");
         UILabel *role=(UILabel*)objc_getAssociatedObject(cell,@"roleLab");
         UIView *anc=objc_getAssociatedObject(cell,@"swAnchorView253");
