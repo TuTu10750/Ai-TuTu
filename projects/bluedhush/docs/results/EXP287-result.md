@@ -1,6 +1,6 @@
 # EXP287 结果（对应 TB-20261225-05）
 
-- 分支 `exp287-capsule-glass-album` @ `01247e2a`；三件套 SHA：deb `06fa0900c9dcb96a50baac11843e0d7da789e1ca6e8963e3706868bf94225e7a` / dylib `5d436751bac0a827d45b373f6104df87434f31c1b4fa75ac40b1fddbeb8764cf` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
+- 分支 `exp287-capsule-glass-album` @ `0d8d0b97`；三件套 SHA：deb `f379c79b688bca7d6697f00e9975f8dba3a807063b4de24a6ef7c176a2725c9f` / dylib `3f70ae6701094acca49f50459aaf9beb51723f48d74df32dbe85f74407bcabd6` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 - delivery_check：过（三件套齐全、命名 BluedHush.deb/.dylib/.plist、dylib 内最高 tag `076ALBUMCITY287`、SHA 与上述一致）
 
 ## 做了什么（逐件）
