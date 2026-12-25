@@ -1227,7 +1227,8 @@ static NSLock *LCVCamLock = nil;
         if (ok && self.segReq.results.count) {
             CVPixelBufferRef maskPb = self.segReq.results.firstObject.pixelBuffer;
             if (maskPb) {
-                segMask = [[CIImage imageWithCVPixelBuffer:maskPb]
+                segMask = [[[CIImage imageWithCVPixelBuffer:maskPb]
+                    imageByApplyingOrientation:(int)orient]
                     imageByApplyingTransform:CGAffineTransformMakeScale(
                         ext.size.width / MAX(1.0, (double)CVPixelBufferGetWidth(maskPb)),
                         ext.size.height / MAX(1.0, (double)CVPixelBufferGetHeight(maskPb)))];
@@ -1398,7 +1399,7 @@ static NSLock *LCVCamLock = nil;
                 CIImage *mask = [[[CIFilter filterWithName:@"CIRadialGradient" keysAndValues:
                     @"inputCenter", [CIVector vectorWithCGPoint:center],
                     @"inputRadius0", @(faceSize * 0.32),
-                    @"inputRadius1", @(faceSize * 0.55),
+                    @"inputRadius1", @(faceSize * 0.50),
                     @"inputColor0", [CIColor whiteColor],
                     @"inputColor1", [CIColor blackColor], nil] outputImage]
                     imageByCroppingToRect:ext0];
@@ -1442,7 +1443,7 @@ static NSLock *LCVCamLock = nil;
                     imageByCroppingToRect:ext0];
                 mask = [[mask imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
                     @"inputPoint0":[CIVector vectorWithX:0 Y:0],
-                    @"inputPoint1":[CIVector vectorWithX:0.35 Y:0],
+                    @"inputPoint1":[CIVector vectorWithX:0.45 Y:0],
                     @"inputPoint2":[CIVector vectorWithX:0.75 Y:1],
                     @"inputPoint3":[CIVector vectorWithX:1 Y:1]}]
                     imageByCroppingToRect:ext0];
@@ -1452,21 +1453,25 @@ static NSLock *LCVCamLock = nil;
                 if (smooth > 0.01) {
                     double radius = MAX(4.0, MIN(12.0, 7.0 * ext0.size.width / 750.0));
                     double amount = 0.30 + 0.55 * smooth; // s=0.5->0.575 近 0.65 锚点
-                    CIImage *blur = [[cand imageByApplyingFilter:@"CIGaussianBlur"
+                    CIImage *blur = [[[cand imageByClampingToExtent]
+                        imageByApplyingFilter:@"CIGaussianBlur"
                         withInputParameters:@{kCIInputRadiusKey: @(radius)}]
                         imageByCroppingToRect:ext0];
-                    double keep = 1.0 - 0.75 * amount; // 高频细节保留率，留毛孔
-                    CIImage *detail = [cand imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
-                        @"inputRVector":[CIVector vectorWithX:keep Y:0 Z:0 W:0],
-                        @"inputGVector":[CIVector vectorWithX:0 Y:keep Z:0 W:0],
-                        @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:keep W:0]}];
-                    CIImage *blurPart = [blur imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
-                        @"inputRVector":[CIVector vectorWithX:1-keep Y:0 Z:0 W:0],
-                        @"inputGVector":[CIVector vectorWithX:0 Y:1-keep Z:0 W:0],
-                        @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:1-keep W:0]}];
-                    cand = [[detail imageByApplyingFilter:@"CIAdditionCompositing"
-                        withInputParameters:@{kCIInputBackgroundImageKey: blurPart}]
-                        imageByCroppingToRect:ext0];
+                    // GPUPixel 方差门控：平坦皮肤多磨，边缘/五官/纹理少磨。
+                    static CIColorKernel *smoothKernel = nil; static dispatch_once_t skOnce;
+                    dispatch_once(&skOnce, ^{
+                        smoothKernel = [CIColorKernel kernelWithString:
+                            @"kernel vec4 skinSmooth(sampler img, sampler blur, float amount) {"
+                            @" vec4 c = sample(img, samplerCoord(img));"
+                            @" vec4 b = sample(blur, samplerCoord(blur));"
+                            @" vec3 d = c.rgb - b.rgb;"
+                            @" float var = dot(d, d) / 3.0;"
+                            @" float k = amount * (1.0 - var / (var + 0.001));"
+                            @" return vec4(mix(c.rgb, b.rgb, clamp(k, 0.0, 0.85)), c.a); }"];
+                    });
+                    if (smoothKernel) cand = [[smoothKernel applyWithExtent:ext0
+                        roiCallback:^CGRect(int i, CGRect r) { return r; }
+                        arguments:@[cand, blur, @(amount)]] imageByCroppingToRect:ext0];
                     // YUCI 曲线按 amount 部分应用：(0,0)(120/255,146/255)(1,1)
                     cand = [cand imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
                         @"inputPoint0":[CIVector vectorWithX:0 Y:0],
@@ -1478,8 +1483,8 @@ static NSLock *LCVCamLock = nil;
                     double wht = white;
                     cand = [cand imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
                         @"inputPoint0":[CIVector vectorWithX:0 Y:0],
-                        @"inputPoint1":[CIVector vectorWithX:0.25 Y:0.25 + 0.06 * wht],
-                        @"inputPoint2":[CIVector vectorWithX:0.5 Y:0.5 + 0.10 * wht],
+                        @"inputPoint1":[CIVector vectorWithX:0.25 Y:0.25 + 0.035 * wht],
+                        @"inputPoint2":[CIVector vectorWithX:0.5 Y:0.5 + 0.06 * wht],
                         @"inputPoint3":[CIVector vectorWithX:0.75 Y:0.75 + 0.05 * wht],
                         @"inputPoint4":[CIVector vectorWithX:1 Y:1]}];
                     cand = [cand imageByApplyingFilter:@"CIColorControls" withInputParameters:@{
@@ -1694,7 +1699,15 @@ static NSMutableDictionary *LCBeautyProxies = nil;
 // 实时写共享 key，帧处理逐帧读 LCBeautyParam 即时生效；关开关球消失。=====
 static UIButton *LCBeautyBallBtn = nil;
 static UIView *LCBeautyPanel = nil;
-static BOOL LCBeautyBallOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyBall"]; }
+static NSString *LCBeautyBallAppKey(void) {
+    return [@"LCBeautyBall." stringByAppendingString:[NSBundle mainBundle].bundleIdentifier ?: @""];
+}
+// 按应用启用：本应用单独设过以单独为准，没设跟全局开关；不需要的应用在面板里关本应用即可
+static BOOL LCBeautyBallOn(void) {
+    id perApp = [LCBeautyDefaults() objectForKey:LCBeautyBallAppKey()];
+    if (perApp) return [perApp boolValue];
+    return [LCBeautyDefaults() boolForKey:@"LCBeautyBall"];
+}
 static UIWindow *LCBeautyKeyWindow(void) {
     for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
         if (![sc isKindOfClass:UIWindowScene.class]) continue;
@@ -1703,14 +1716,52 @@ static UIWindow *LCBeautyKeyWindow(void) {
     return UIApplication.sharedApplication.windows.firstObject;
 }
 @interface LCBeautyBallCtl : NSObject
+@property (nonatomic) BOOL docked;      // 已贴边半隐藏
+@property (nonatomic) BOOL dockLeft;
+@property (nonatomic, strong) NSTimer *idleTimer;
 @end
 @implementation LCBeautyBallCtl
 + (instancetype)shared { static LCBeautyBallCtl *c; static dispatch_once_t t; dispatch_once(&t, ^{ c = [self new]; }); return c; }
+- (void)wakeBall { // 从贴边半隐藏恢复完整显示
+    [self.idleTimer invalidate]; self.idleTimer = nil;
+    if (!LCBeautyBallBtn) return;
+    UIWindow *w = LCBeautyKeyWindow(); if (!w) return;
+    CGFloat r = LCBeautyBallBtn.bounds.size.width / 2;
+    [UIView animateWithDuration:0.22 animations:^{
+        LCBeautyBallBtn.alpha = 1.0;
+        if (self.docked) {
+            CGFloat x = self.dockLeft ? r + 2 : w.bounds.size.width - r - 2;
+            LCBeautyBallBtn.center = CGPointMake(x, LCBeautyBallBtn.center.y);
+        }
+    }];
+    self.docked = NO;
+}
+- (void)dockBall { // 松手贴最近的边，半个球藏到屏外，闲置淡化
+    if (!LCBeautyBallBtn) return;
+    UIWindow *w = LCBeautyKeyWindow(); if (!w) return;
+    CGFloat W = w.bounds.size.width, H = w.bounds.size.height;
+    CGFloat r = LCBeautyBallBtn.bounds.size.width / 2;
+    self.dockLeft = LCBeautyBallBtn.center.x < W / 2;
+    CGFloat y = MIN(MAX(r + 60, LCBeautyBallBtn.center.y), H - r - 60);
+    [UIView animateWithDuration:0.25 animations:^{
+        LCBeautyBallBtn.center = CGPointMake(self.dockLeft ? 2 : W - 2, y);
+    }];
+    self.docked = YES;
+    [self.idleTimer invalidate];
+    self.idleTimer = [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:NO block:^(__unused NSTimer *t) {
+        if (self.docked) [UIView animateWithDuration:0.3 animations:^{ LCBeautyBallBtn.alpha = 0.45; }];
+    }];
+}
 - (void)drag:(UIPanGestureRecognizer *)gr {
-    UIView *v = gr.view; CGPoint p = [gr translationInView:v.superview];
+    UIView *v = gr.view;
+    if (gr.state == UIGestureRecognizerStateBegan) [self wakeBall];
+    CGPoint p = [gr translationInView:v.superview];
     v.center = CGPointMake(v.center.x + p.x, v.center.y + p.y);
     [gr setTranslation:CGPointZero inView:v.superview];
     if (LCBeautyPanel && !LCBeautyPanel.hidden) [self layoutPanel];
+    if (gr.state == UIGestureRecognizerStateEnded || gr.state == UIGestureRecognizerStateCancelled) {
+        if (!LCBeautyPanel || LCBeautyPanel.hidden) [self dockBall];
+    }
 }
 - (void)layoutPanel {
     UIWindow *w = LCBeautyKeyWindow(); if (!w || !LCBeautyPanel) return;
@@ -1736,6 +1787,13 @@ static UIWindow *LCBeautyKeyWindow(void) {
     [UIView animateWithDuration:0.18 animations:^{ LCBeautyPanel.alpha = 1.0; }];
 }
 - (void)switchChanged:(UISwitch *)sw {
+    if (sw.tag == 2002) { // 本应用悬浮球：关掉只对这个应用生效，其他应用不受影响
+        [LCBeautyDefaults() setBool:sw.on forKey:LCBeautyBallAppKey()];
+        [LCBeautyDefaults() synchronize];
+        LCBeautyLog(@"ball perApp %@=%d", LCBeautyBallAppKey(), sw.on);
+        if (!sw.on) [self poll];
+        return;
+    }
     NSString *k = sw.tag == 2000 ? @"LCBeautyEnabled" : @"LCBeautyMirror";
     [LCBeautyDefaults() setBool:sw.on forKey:k]; [LCBeautyDefaults() synchronize];
     LCBeautyLog(@"ball %@=%d", k, sw.on);
@@ -1759,14 +1817,15 @@ static UIWindow *LCBeautyKeyWindow(void) {
         @"LCBeautyEye",@"LCBeautyNose",@"LCBeautySlim",@"LCBeautyHead",@"LCBeautyChin",
         @"LCBeautyFilter",@"LCBeautyBgBlur"];
     CGFloat y = 10, W = 300;
-    for (NSInteger i = 0; i < 2; i++) {
+    for (NSInteger i = 0; i < 3; i++) {
         UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(14, y, 160, 28)];
-        lab.text = i == 0 ? @"全局美颜" : @"镜头镜像";
+        lab.text = i == 0 ? @"全局美颜" : (i == 1 ? @"镜头镜像" : @"本应用悬浮球");
         lab.textColor = UIColor.whiteColor; lab.font = [UIFont systemFontOfSize:14];
         [scroll addSubview:lab];
         UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(W - 66, y, 52, 28)];
         sw.tag = 2000 + i;
-        sw.on = [LCBeautyDefaults() boolForKey:i == 0 ? @"LCBeautyEnabled" : @"LCBeautyMirror"];
+        sw.on = i == 2 ? LCBeautyBallOn()
+            : [LCBeautyDefaults() boolForKey:i == 0 ? @"LCBeautyEnabled" : @"LCBeautyMirror"];
         [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
         [scroll addSubview:sw]; y += 38;
     }
@@ -1793,6 +1852,7 @@ static UIWindow *LCBeautyKeyWindow(void) {
 }
 - (void)tapBall {
     UIWindow *w = LCBeautyKeyWindow(); if (!w) return;
+    if (self.docked) { [self wakeBall]; return; } // 半隐藏时先探出，再点开面板
     if (!LCBeautyPanel) { LCBeautyPanel = [self buildPanel]; }
     if (LCBeautyPanel.hidden || !LCBeautyPanel.superview) {
         // 每次打开重建，滑杆值与设置页最新值对齐
@@ -1802,6 +1862,7 @@ static UIWindow *LCBeautyKeyWindow(void) {
 }
 - (void)poll {
     if (!LCBeautyBallOn()) {
+        [self.idleTimer invalidate]; self.idleTimer = nil; self.docked = NO;
         [LCBeautyBallBtn removeFromSuperview]; LCBeautyBallBtn = nil;
         [LCBeautyPanel removeFromSuperview]; LCBeautyPanel = nil;
         return;
@@ -1809,11 +1870,13 @@ static UIWindow *LCBeautyKeyWindow(void) {
     UIWindow *w = LCBeautyKeyWindow(); if (!w) return;
     if (!LCBeautyBallBtn) {
         LCBeautyBallBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-        LCBeautyBallBtn.frame = CGRectMake(w.bounds.size.width - 72, w.bounds.size.height * 0.4, 56, 56);
+        LCBeautyBallBtn.frame = CGRectMake(w.bounds.size.width - 22, w.bounds.size.height * 0.4, 40, 40);
         LCBeautyBallBtn.backgroundColor = [UIColor colorWithRed:0.95 green:0.35 blue:0.55 alpha:0.92];
-        LCBeautyBallBtn.layer.cornerRadius = 28;
+        LCBeautyBallBtn.layer.cornerRadius = 20;
+        LCBeautyBallBtn.alpha = 0.45;
+        self.docked = YES; self.dockLeft = NO;
         [LCBeautyBallBtn setTitle:@"美颜" forState:UIControlStateNormal];
-        LCBeautyBallBtn.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        LCBeautyBallBtn.titleLabel.font = [UIFont boldSystemFontOfSize:11];
         [LCBeautyBallBtn addTarget:self action:@selector(tapBall) forControlEvents:UIControlEventTouchUpInside];
         [LCBeautyBallBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
             initWithTarget:self action:@selector(drag:)]];
@@ -1870,24 +1933,10 @@ static BOOL LCMicSwitch(NSString *key) {
     if (alt.length && [[[NSUserDefaults alloc] initWithSuiteName:alt] boolForKey:key]) return YES;
     return NO;
 }
-static BOOL LCMicProbeEnabled(void) { return LCMicSwitch(@"LCMicProbe"); }
+static BOOL LCMicProbeEnabled(void) { return YES; } // 原生内置，无开关
 // LCMicRelay 默认开全客体（mac7）：键不存在=true，显式关仍关。
 // 主 suite 有键以主为准，否则看候选 suite，都没键默认开。
-static BOOL LCMicRelaySwitch(void) {
-    NSUserDefaults *d = LCSharedDefaultsCached();
-    if ([d objectForKey:@"LCMicRelay"]) return [d boolForKey:@"LCMicRelay"];
-    NSString *gid = LCGuestAppGroupID() ?: @"";
-    NSString *alt = nil;
-    if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
-        alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
-    else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
-        alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
-    if (alt.length) {
-        NSUserDefaults *ad = [[NSUserDefaults alloc] initWithSuiteName:alt];
-        if ([ad objectForKey:@"LCMicRelay"]) return [ad boolForKey:@"LCMicRelay"];
-    }
-    return YES;
-}
+static BOOL LCMicRelaySwitch(void) { return YES; } // 原生内置，无开关
 static void LCMicProbeLog(NSString *format, ...) {
     if (!LCMicProbeEnabled() && !LCMicRelayEnabled()) return;
     va_list args; va_start(args, format);
@@ -1927,6 +1976,14 @@ static NSString *LCMicFourCC(OSType t) {
     char c[5] = {(char)(t >> 24), (char)(t >> 16), (char)(t >> 8), (char)t, 0};
     for (int i = 0; i < 4; i++) if (c[i] < 32 || c[i] > 126) c[i] = '.';
     return [NSString stringWithUTF8String:c];
+}
+
+// 原生按需：客体真正录音/通话时写需求心跳，宿主见心跳才采音，停后过期自动停。
+static void LCMicDemandTouch(const char *why) {
+    NSUserDefaults *d = LCBeautyDefaults();
+    [d setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"LCMicDemandAt"];
+    [d synchronize];
+    if (why) LCMicProbeLog(@"mic demand %s", why);
 }
 // 麦克风代录 E2 转发（2026-12-24 爸爸优先音频）：开关 LCMicRelay 默认开全客体，显式关才停。
 // 宿主主进程采音写 AppGroup 共享环形文件 mic-relay-ring.bin（头+float32 单声道），
@@ -1992,6 +2049,8 @@ static void LCMicLogRMS(const char *where, const float *v, NSUInteger n, NSUInte
 // 从环里按目标采样率读 count 帧单声道 float 到 out，readPos 以宿主帧计推进；
 // 数据不够的尾巴填 0 且 readPos 只推进到已有数据末尾（不虚报进度）。
 static NSUInteger LCMicRingRead(double *readPos, float *out, NSUInteger count, double outSR) {
+    static NSTimeInterval lastDemand = 0; NSTimeInterval nowD = CACurrentMediaTime();
+    if (nowD - lastDemand > 1.0) { lastDemand = nowD; LCMicDemandTouch(NULL); } // 录音/通话持续续心跳
     memset(out, 0, count * sizeof(float));
     if (!LCMicRingOpen() || count == 0) return 0;
     uint64_t write = LCMicRingWriteFrame();
@@ -2196,7 +2255,7 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     dispatch_source_set_event_handler(timer, ^{ LCMicRecorderCollect(weakRec); });
     dispatch_resume(timer);
     st[@"timer"] = timer;
-    LCMicProbeLog(@"mic relay recorder start url=%@ settings=%@ ringWrite=%llu",
+    LCMicDemandTouch("recorder-start"); LCMicProbeLog(@"mic relay recorder start url=%@ settings=%@ ringWrite=%llu",
                   ((AVAudioRecorder *)rec).url.lastPathComponent,
                   ((AVAudioRecorder *)rec).settings,
                   (unsigned long long)LCMicRingWriteFrame());
@@ -2324,7 +2383,7 @@ static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
         fq->running = YES;
         fq->readPos = LCMicRingPadPos();
         LCMicFakeQueueStartTimer(fq);
-        LCMicProbeLog(@"mic relay fake AudioQueueStart ringWrite=%llu buffers=%lu",
+        LCMicDemandTouch("aq-start"); LCMicProbeLog(@"mic relay fake AudioQueueStart ringWrite=%llu buffers=%lu",
                       (unsigned long long)LCMicRingWriteFrame(), (unsigned long)fq->buffers.count);
         return noErr;
     }
@@ -2571,7 +2630,7 @@ static OSStatus LCMicAUStart(AudioUnit unit) {
         dispatch_source_set_event_handler(t, ^{ LCMicAUTick(unit, e); });
         dispatch_resume(t);
         AudioStreamBasicDescription mf = LCMicAUMicFormat(e);
-        LCMicProbeLog(@"mic call au start fake success subtype=%@ inputCb=%d renderCb=%d sr=%.0f ch=%u bits=%u ringWrite=%llu",
+        LCMicDemandTouch("au-start"); LCMicProbeLog(@"mic call au start fake success subtype=%@ inputCb=%d renderCb=%d sr=%.0f ch=%u bits=%u ringWrite=%llu",
                       LCMicFourCC([e[@"subtype"] unsignedIntValue]),
                       e[@"inputProc"] != nil, e[@"renderProc"] != nil,
                       mf.mSampleRate, (unsigned)mf.mChannelsPerFrame,

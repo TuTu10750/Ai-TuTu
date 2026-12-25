@@ -27,8 +27,6 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCPiPWindowH", store: LCUtils.appGroupUserDefault) var pipWindowH: Double = 1.0
     @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
     @AppStorage("LCKeepAlive", store: LCUtils.appGroupUserDefault) var keepAlive = true
-    @AppStorage("LCMicProbe", store: LCUtils.appGroupUserDefault) var micProbe = false
-    @AppStorage("LCMicRelay", store: LCUtils.appGroupUserDefault) var micRelay = true
     @AppStorage("LCBeautyEnabled", store: LCUtils.appGroupUserDefault) var beautyEnabled = false
     @AppStorage("LCBeautyMirror", store: LCUtils.appGroupUserDefault) var beautyMirror = false
     @AppStorage("LCBeautyBall", store: LCUtils.appGroupUserDefault) var beautyBall = false
@@ -272,20 +270,6 @@ struct LCMultitaskSettingView: View {
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
-                    Toggle(isOn: $micProbe) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("麦克风代录探针（实验）")
-                            Text("默认关闭。打开后宿主开始录音验证采集（橙点亮），客体微信/Blued 按语音或通话时记录走哪条录音路，只记日志不替换。麦克风转发默认已开，探针只是多记日志。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
-                    Toggle(isOn: $micRelay) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("麦克风转发（实验）")
-                            Text("默认开启，全客体生效：宿主录音（橙点亮）转发给客体，语音消息和通话（AudioUnit/VoiceProcessing）都喂宿主麦克风。显式关掉才停，关后客体走原录音路。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
                     Toggle(isOn: $beautyEnabled) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("全局美颜（实验）")
@@ -298,7 +282,7 @@ struct LCMultitaskSettingView: View {
                     Toggle(isOn: $beautyBall) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("美颜悬浮球")
-                            Text("默认关闭。打开后客体 App 内浮一个悬浮球，点开就能调美颜参数，不用回设置页；关掉球消失。")
+                            Text("默认关闭。打开后客体 App 内浮一个小球，贴边半隐藏，点开调美颜参数；不需要的应用在球的面板里关「本应用悬浮球」，只对那个应用生效。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }

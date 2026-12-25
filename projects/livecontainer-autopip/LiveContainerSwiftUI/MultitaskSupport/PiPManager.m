@@ -265,15 +265,11 @@ static NSString *LCMicHostAltSuite(void) {
         return [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
     return nil;
 }
-static BOOL LCMicHostRelayOn(void) {
-    NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
-    if ([d objectForKey:@"LCMicRelay"]) return [d boolForKey:@"LCMicRelay"];
+static BOOL LCMicHostRelayOn(void) { // 原生按需：客体需求心跳 4 秒内才采音
+    double at = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCMicDemandAt"];
     NSString *alt = LCMicHostAltSuite();
-    if (alt.length) {
-        NSUserDefaults *ad = [[NSUserDefaults alloc] initWithSuiteName:alt];
-        if ([ad objectForKey:@"LCMicRelay"]) return [ad boolForKey:@"LCMicRelay"];
-    }
-    return YES;
+    if (alt) at = MAX(at, [[[NSUserDefaults alloc] initWithSuiteName:alt] doubleForKey:@"LCMicDemandAt"]);
+    return at > 0 && [[NSDate date] timeIntervalSince1970] - at < 4.0;
 }
 static BOOL LCMicHostRelayOrProbeOn(void) {
     if (LCMicHostRelayOn()) return YES;
@@ -464,8 +460,8 @@ static void LCMicHostStartPolling(void) {
     static dispatch_source_t timer = NULL;
     if (timer) return;
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-                              2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
+                              NSEC_PER_SEC / 2, NSEC_PER_SEC / 10);
     dispatch_source_set_event_handler(timer, ^{ LCMicHostPoll(); });
     dispatch_resume(timer);
 }

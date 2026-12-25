@@ -118,24 +118,10 @@ static BOOL LCMicSwitch(NSString *key) {
     if (alt.length && [[[NSUserDefaults alloc] initWithSuiteName:alt] boolForKey:key]) return YES;
     return NO;
 }
-static BOOL LCMicProbeEnabled(void) { return LCMicSwitch(@"LCMicProbe"); }
+static BOOL LCMicProbeEnabled(void) { return YES; }
 // LCMicRelay 默认开全客体（mac7）：键不存在=true，显式关仍关。
 // 主 suite 有键以主为准，否则看候选 suite，都没键默认开。
-static BOOL LCMicRelaySwitch(void) {
-    NSUserDefaults *d = LCSharedDefaultsCached();
-    if ([d objectForKey:@"LCMicRelay"]) return [d boolForKey:@"LCMicRelay"];
-    NSString *gid = LCSharedUtils.appGroupID ?: @"";
-    NSString *alt = nil;
-    if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
-        alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
-    else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
-        alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
-    if (alt.length) {
-        NSUserDefaults *ad = [[NSUserDefaults alloc] initWithSuiteName:alt];
-        if ([ad objectForKey:@"LCMicRelay"]) return [ad boolForKey:@"LCMicRelay"];
-    }
-    return YES;
-}
+static BOOL LCMicRelaySwitch(void) { return YES; } // 原生内置
 static void LCMicProbeLog(NSString *format, ...) {
     if (!LCMicProbeEnabled() && !LCMicRelayEnabled()) return;
     va_list args; va_start(args, format);
