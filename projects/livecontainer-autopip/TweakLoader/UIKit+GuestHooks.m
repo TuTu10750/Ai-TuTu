@@ -960,7 +960,7 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             " float ex = abs(d.x)/(rx*1.06); float ey = abs(d.y)/(ry*1.03);"
             " float q = ex*ex*ex + ey*ey*ey;"
             " float tf = clamp((1.35-q)/0.45, 0.0, 1.0); float wFace = tf*tf*(3.0-2.0*tf);"
-            " float R = rx*0.85; float delta = slim * 0.12 * rx;" // 小量程封顶:满档位移<=0.06*faceW
+            " float R = rx*0.85; float delta = slim * 0.35 * rx;" // mac10 对齐 GPUPixel 量程:slim=0.19 位移约 0.067rx/侧(旧 0.023rx 几乎看不见),满档 0.175faceW/侧
             " float dyjl = (p0.y-jl.y)/(ry*0.52); float wYl = clamp(1.0-dyjl*dyjl, 0.0, 1.0); wYl *= wYl;"
             " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.28), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);"
             " float tl = clamp(1.0-length(p0-jl)/R, 0.0, 1.0);"
@@ -971,11 +971,11 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             " p.x += tr*tr*(3.0-2.0*tr) * wYr * wFace * oxr * delta;"
             " float nx = d.x/(rx*1.08); float ny = d.y/(ry*1.05);"
             " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0); fall = fall*fall*(3.0-2.0*fall);"
-            " p.y += d.y * head * 0.05 * fall * wFace;"
-            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.05 * fl;" // 大眼满档放大<=0.05
-            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.05 * fr;"
-            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.15 * fn;"
-            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.06 * fc * wFace;"
+            " p.y += d.y * head * 0.20 * fall * wFace; p.x += d.x * head * 0.10 * fall * wFace;" // 小头双轴收缩(旧仅 y*0.05,head=0.11 只有 0.55%)
+            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.16 * fl * wFace;" // 大眼 mac10:0.05->0.16,wFace 护背景
+            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.16 * fr * wFace;"
+            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.28 * fn * wFace;" // 瘦鼻 mac10:0.15->0.28
+            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.16 * fc * wFace;" // 下巴 mac10:0.06->0.16
             " return p; }";
         kernel = [CIWarpKernel kernelWithString:src];
         LCBeautyLog(@"warp kernel=%@", kernel ? @"ok" : @"NIL");
@@ -1533,7 +1533,8 @@ static NSLock *LCVCamLock = nil;
                 imageByCroppingToRect:img.extent];
         }
         { NSTimeInterval now3 = CACurrentMediaTime();
-          if (now3 - self.lastParamLogAt > 2.0) { self.lastParamLogAt = now3;
+          static NSTimeInterval lcParamLogGlobal = 0; // mac10 全局节流:多 proxy 不再各打一份
+          if (now3 - lcParamLogGlobal > 2.0) { lcParamLogGlobal = now3; self.lastParamLogAt = now3;
             LCBeautyLog(@"params smooth=%.2f white=%.2f rosy=%.2f sharp=%.2f eye=%.2f nose=%.2f slim=%.2f head=%.2f chin=%.2f filter=%.2f bg=%.2f mirror=%d faces=%lu mask=%@ maskCoverage=%.3f seg=%d orient=%d front=%d connOrient=%ld connMirror=%d verr=%@",
                 smooth, white, rosy, sharp, eye, nose, slim, head, chin, filterAmt, bgBlur,
                 [LCBeautyDefaults() boolForKey:@"LCBeautyMirror"],
@@ -1993,19 +1994,55 @@ static NSString *LCMicFourCC(OSType t) {
     return [NSString stringWithUTF8String:c];
 }
 
-// 原生按需：客体真正录音/通话时写需求心跳，宿主见心跳才采音，停后过期自动停。
-static void LCMicDemandTouch(const char *why) {
+// 原生按需（mac10 改引用计数）：真消费者（录音/AQ/AU/engine tap/capture）
+// Acquire/Release 配对，计数归零立即写停（文件写 0 + defaults 清零），宿主
+// 100ms 轮询见停即停采音灭橙灯，不再靠 15s 心跳过期。预热触发
+// （setCategory/recordPermission/recorder init，why=NULL）保留，下次按住
+// 宿主已热；但停后 1.5s 内预热刷屏不许把橙灯再点亮，真启动（why 非空）
+// 清抑制。宿主窗口同步缩到 2.5s，消费者靠 RingRead/Collect 每 <=1s 续心跳。
+static int LCMicDemandActive = 0;
+static NSTimeInterval LCMicDemandSuppressUntil = 0;
+static void LCMicDemandWrite(BOOL on) {
     // suite 心跳宿主读不到（mac8 实锤 on=0）；改共享容器文件，guest-probe 同路已通
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSString *gp = [NSUserDefaults lcAppGroupPath];
     if (gp.length) {
         NSString *p=[gp stringByAppendingPathComponent:@"mic-demand.txt"];
-        [[NSString stringWithFormat:@"%.3f",[[NSDate date] timeIntervalSince1970]]
+        [(on ? [NSString stringWithFormat:@"%.3f", now] : @"0.000")
             writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
     NSUserDefaults *d = LCBeautyDefaults();
-    [d setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"LCMicDemandAt"];
+    [d setDouble:(on ? now : 0) forKey:@"LCMicDemandAt"];
     [d synchronize];
-    if (why) LCMicProbeLog(@"mic demand %s", why);
+}
+static void LCMicDemandTouchForce(const char *why, BOOL force) {
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    // setActive 刷屏按预热算:停后抑制期内不许重亮橙灯;通话中靠它 1s 节流续命
+    BOOL prewarm = !why || strcmp(why, "setActive-record") == 0;
+    if (prewarm && LCMicDemandActive == 0 && now < LCMicDemandSuppressUntil) return;
+    if (!prewarm) LCMicDemandSuppressUntil = 0;
+    static NSTimeInterval lastWrite = 0;
+    static const char *lastWhy = NULL; static NSTimeInterval lastWhyAt = 0;
+    if (!force && why && why == lastWhy && now - lastWhyAt < 1.0) return;
+    if (!force && !why && now - lastWrite < 0.4) return; // 预热/续心跳节流
+    lastWrite = now; lastWhy = why; lastWhyAt = now;
+    LCMicDemandWrite(YES);
+    if (why) LCMicProbeLog(@"mic demand %s active=%d", why, LCMicDemandActive);
+}
+static void LCMicDemandTouch(const char *why) { LCMicDemandTouchForce(why, NO); }
+static void LCMicDemandAcquire(const char *why) {
+    LCMicDemandActive++;
+    LCMicDemandTouchForce(why, YES); // 真启动必写,不受同 why 节流(快速重录)
+}
+static void LCMicDemandRelease(const char *why) {
+    if (LCMicDemandActive > 0) LCMicDemandActive--;
+    if (LCMicDemandActive == 0) {
+        LCMicDemandSuppressUntil = [[NSDate date] timeIntervalSince1970] + 1.5;
+        LCMicDemandWrite(NO);
+        LCMicProbeLog(@"mic demand stop %s", why);
+    } else {
+        LCMicProbeLog(@"mic demand release %s active=%d", why, LCMicDemandActive);
+    }
 }
 // 麦克风代录 E2 转发（2026-12-24 爸爸优先音频）：开关 LCMicRelay 默认开全客体，显式关才停。
 // 宿主主进程采音写 AppGroup 共享环形文件 mic-relay-ring.bin（头+float32 单声道），
@@ -2246,6 +2283,7 @@ static NSMutableDictionary *LCMicRecorderState(id rec, BOOL create) {
 static void LCMicRecorderCollect(id rec) {
     NSMutableDictionary *st = LCMicRecorderState(rec, NO);
     if (!st || ![st[@"recording"] boolValue] || [st[@"paused"] boolValue]) return;
+    LCMicDemandTouch(NULL); // mac10:Collect 不走 RingRead,自己续心跳(内部 0.4s 节流)
     double readPos = [st[@"readPos"] doubleValue];
     double rms = 0;
     NSUInteger n = LCMicRingCollect(&readPos, st[@"data"], &rms);
@@ -2260,7 +2298,8 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     if ([st[@"recording"] boolValue] && [st[@"paused"] boolValue]) {
         st[@"paused"] = @NO; st[@"startedAt"] = [NSDate date];
         st[@"readPos"] = @((double)LCMicRingWriteFrame());
-        LCMicDemandTouch("recorder-resume"); LCMicProbeLog(@"mic relay recorder resume");
+        if (![st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @YES; LCMicDemandAcquire("recorder-resume"); }
+        LCMicProbeLog(@"mic relay recorder resume");
         return YES;
     }
     st[@"data"] = [NSMutableData data];
@@ -2278,7 +2317,8 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     dispatch_source_set_event_handler(timer, ^{ LCMicRecorderCollect(weakRec); });
     dispatch_resume(timer);
     st[@"timer"] = timer;
-    LCMicDemandTouch("recorder-start"); LCMicProbeLog(@"mic relay recorder start url=%@ settings=%@ ringWrite=%llu",
+    if (![st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @YES; LCMicDemandAcquire("recorder-start"); }
+    LCMicProbeLog(@"mic relay recorder start url=%@ settings=%@ ringWrite=%llu",
                   ((AVAudioRecorder *)rec).url.lastPathComponent,
                   ((AVAudioRecorder *)rec).settings,
                   (unsigned long long)LCMicRingWriteFrame());
@@ -2376,6 +2416,7 @@ static void LCMicRecorderStopFake(id rec) {
     if (!st || ![st[@"recording"] boolValue]) return;
     LCMicRecorderCollect(rec);
     st[@"recording"] = @NO;
+    if ([st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @NO; LCMicDemandRelease("recorder-stop"); } // mac10 松开即写停,宿主灭橙灯
     dispatch_source_t timer = st[@"timer"];
     if (timer) { dispatch_source_cancel(timer); [st removeObjectForKey:@"timer"]; }
     BOOL ok = LCMicRecorderEncode(rec);
@@ -2408,10 +2449,10 @@ static OSStatus LCMicAQNewInput(const AudioStreamBasicDescription *fmt, AudioQue
 static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
     if (LCMicIsFakeQueue(q)) {
         LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
-        fq->running = YES;
+        if (!fq->running) { fq->running = YES; LCMicDemandAcquire("aq-start"); }
         fq->readPos = LCMicRingPadPos();
         LCMicFakeQueueStartTimer(fq);
-        LCMicDemandTouch("aq-start"); LCMicProbeLog(@"mic relay fake AudioQueueStart ringWrite=%llu buffers=%lu",
+        LCMicProbeLog(@"mic relay fake AudioQueueStart ringWrite=%llu buffers=%lu",
                       (unsigned long long)LCMicRingWriteFrame(), (unsigned long)fq->buffers.count);
         return noErr;
     }
@@ -2615,8 +2656,10 @@ static void LCMicAUStopTimer(NSMutableDictionary *e) {
     dispatch_source_t t = e[@"timer"];
     if (t) { dispatch_source_cancel(t); [e removeObjectForKey:@"timer"]; }
     e[@"running"] = @NO; e[@"fake"] = @NO;
+    if ([e[@"demandHeld"] boolValue]) { e[@"demandHeld"] = @NO; LCMicDemandRelease("au-stop"); }
 }
 
+static void LCMicAUTryAutoStart(AudioUnit unit, NSMutableDictionary *e, const char *why);
 static OSStatus LCMicACINew(AudioComponent comp, AudioComponentInstance *out) {
     LCACINewFn orig = (LCACINewFn)dlsym(RTLD_NEXT, "AudioComponentInstanceNew");
     OSStatus st = orig(comp, out);
@@ -2639,31 +2682,50 @@ static OSStatus LCMicAUInitialize(AudioUnit unit) {
     NSMutableDictionary *e = LCMicAUEntry(unit, YES);
     if (st != noErr && LCMicRelayEnabled() && LCMicAUIsCall(e)) {
         LCMicProbeLog(@"mic call au initialize fake success (orig %d)", (int)st);
+        e[@"initialized"] = @YES;
+        LCMicAUTryAutoStart(unit, e, "initialize");
         return noErr;
     }
-    LCMicProbeLog(@"AudioUnitInitialize -> %d", (int)st);
+    LCMicProbeLog(@"AudioUnitInitialize -> %d call=%d", (int)st, LCMicAUIsCall(e));
+    if (st == noErr) { e[@"initialized"] = @YES; LCMicAUTryAutoStart(unit, e, "initialize"); }
     return st;
+}
+// mac10:假启动抽成共用入口。日志实锤通话链只刷 setActive/recordPermission、
+// mic call 零行——SDK 可能卡在 AU 创建前,也可能 EnableIO/Initialize 后没走
+// AudioOutputUnitStart(或走框架内 AUAudioUnit,interpose 看不见)。三件套
+// (inputProc + EnableIO bus1 + Initialize)齐了就自动假喂,不等 Start;
+// Start 真来时 running 守卫不重复建。喂 PCM/日志走既有 LCMicAUTick。
+static void LCMicAUStartFake(AudioUnit unit, NSMutableDictionary *e, const char *why) {
+    if ([e[@"running"] boolValue]) return;
+    e[@"running"] = @YES; e[@"fake"] = @YES;
+    e[@"readPos"] = @(LCMicRingPadPos()); e[@"sampleTime"] = @0.0; e[@"fed"] = @0ULL;
+    dispatch_queue_t q = dispatch_queue_create("com.kdt.lc.mic.au", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0),
+                              10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
+    e[@"timer"] = t;
+    dispatch_source_set_event_handler(t, ^{ LCMicAUTick(unit, e); });
+    dispatch_resume(t);
+    AudioStreamBasicDescription mf = LCMicAUMicFormat(e);
+    e[@"demandHeld"] = @YES; LCMicDemandAcquire("au-start");
+    LCMicProbeLog(@"mic call au start fake success why=%s subtype=%@ inputCb=%d renderCb=%d sr=%.0f ch=%u bits=%u ringWrite=%llu",
+                  why, LCMicFourCC([e[@"subtype"] unsignedIntValue]),
+                  e[@"inputProc"] != nil, e[@"renderProc"] != nil,
+                  mf.mSampleRate, (unsigned)mf.mChannelsPerFrame,
+                  (unsigned)mf.mBitsPerChannel,
+                  (unsigned long long)LCMicRingWriteFrame());
+}
+static void LCMicAUTryAutoStart(AudioUnit unit, NSMutableDictionary *e, const char *why) {
+    if (!LCMicRelayEnabled() || !LCMicAUIsCall(e) || [e[@"running"] boolValue]) return;
+    if (e[@"inputProc"] && [e[@"inputEnabled"] boolValue] && [e[@"initialized"] boolValue]) {
+        LCMicProbeLog(@"mic call au autostart why=%s", why);
+        LCMicAUStartFake(unit, e, why);
+    }
 }
 static OSStatus LCMicAUStart(AudioUnit unit) {
     NSMutableDictionary *e = LCMicAUEntry(unit, YES);
     if (LCMicRelayEnabled() && LCMicAUIsCall(e)) {
-        if ([e[@"running"] boolValue]) return noErr;
-        e[@"running"] = @YES; e[@"fake"] = @YES;
-        e[@"readPos"] = @(LCMicRingPadPos()); e[@"sampleTime"] = @0.0; e[@"fed"] = @0ULL;
-        dispatch_queue_t q = dispatch_queue_create("com.kdt.lc.mic.au", DISPATCH_QUEUE_SERIAL);
-        dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-        dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0),
-                                  10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
-        e[@"timer"] = t;
-        dispatch_source_set_event_handler(t, ^{ LCMicAUTick(unit, e); });
-        dispatch_resume(t);
-        AudioStreamBasicDescription mf = LCMicAUMicFormat(e);
-        LCMicDemandTouch("au-start"); LCMicProbeLog(@"mic call au start fake success subtype=%@ inputCb=%d renderCb=%d sr=%.0f ch=%u bits=%u ringWrite=%llu",
-                      LCMicFourCC([e[@"subtype"] unsignedIntValue]),
-                      e[@"inputProc"] != nil, e[@"renderProc"] != nil,
-                      mf.mSampleRate, (unsigned)mf.mChannelsPerFrame,
-                      (unsigned)mf.mBitsPerChannel,
-                      (unsigned long long)LCMicRingWriteFrame());
+        LCMicAUStartFake(unit, e, "au-start");
         return noErr; // 假成功：不调原 start，避免真 unit 静音回调与定时器双喂
     }
     LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioOutputUnitStart");
@@ -2684,6 +2746,7 @@ static OSStatus LCMicAUStop(AudioUnit unit) {
 static OSStatus LCMicAUUninitialize(AudioUnit unit) {
     NSMutableDictionary *e = LCMicAUEntry(unit, NO);
     if (e && [e[@"fake"] boolValue]) LCMicAUStopTimer(e);
+    if (e) e[@"initialized"] = @NO;
     LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioUnitUninitialize");
     OSStatus st = orig(unit);
     if (st != noErr && LCMicRelayEnabled() && LCMicAUIsCall(e)) return noErr;
@@ -2781,6 +2844,7 @@ static OSStatus LCMicAUSetProperty(AudioUnit unit, AudioUnitPropertyID prop, Aud
         } else { [e removeObjectForKey:@"inputProc"]; [e removeObjectForKey:@"inputRefCon"]; }
         LCMicProbeLog(@"mic call au SetInputCallback proc=%p scope=%u elem=%u",
                       (void *)cb->inputProc, (unsigned)scope, (unsigned)elem);
+        LCMicAUTryAutoStart(unit, e, "set-input-callback");
     } else if (data && prop == kAudioUnitProperty_SetRenderCallback &&
                size >= sizeof(AURenderCallbackStruct)) {
         const AURenderCallbackStruct *cb = (const AURenderCallbackStruct *)data;
@@ -2794,6 +2858,16 @@ static OSStatus LCMicAUSetProperty(AudioUnit unit, AudioUnitPropertyID prop, Aud
                size >= sizeof(AudioStreamBasicDescription)) {
         e[@"formats"][[NSString stringWithFormat:@"%u-%u", (unsigned)scope, (unsigned)elem]] =
             [NSData dataWithBytes:data length:sizeof(AudioStreamBasicDescription)];
+    } else if (data && prop == kAudioOutputUnitProperty_EnableIO && size >= 4) {
+        UInt32 v = *(const UInt32 *)data;
+        if (elem == 1) { // 麦克风 bus
+            e[@"inputEnabled"] = @(v != 0);
+            LCMicProbeLog(@"mic call au EnableIO scope=%u elem=%u value=%u initialized=%d inputCb=%d",
+                          (unsigned)scope, (unsigned)elem, (unsigned)v,
+                          [e[@"initialized"] boolValue], e[@"inputProc"] != nil);
+            if (v) { LCMicDemandTouch("au-enableio"); LCMicAUTryAutoStart(unit, e, "enable-io"); }
+            else if ([e[@"running"] boolValue]) LCMicAUStopTimer(e); // 通话静音:停喂+写停,取消静音 EnableIO=1 再 autostart
+        }
     }
     LCAUSetPropFn orig = (LCAUSetPropFn)dlsym(RTLD_NEXT, "AudioUnitSetProperty");
     OSStatus st = orig(unit, prop, scope, elem, data, size);
@@ -2848,13 +2922,15 @@ static OSStatus LCMicAQEnqueue(AudioQueueRef q, AudioQueueBufferRef buf, UInt32 
 static OSStatus LCMicAQStop(AudioQueueRef q, Boolean immediate) {
     if (!LCMicIsFakeQueue(q)) return ((LCAQStopFn)dlsym(RTLD_NEXT, "AudioQueueStop"))(q, immediate);
     LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
-    fq->running = NO;
+    if (fq->running) { fq->running = NO; LCMicDemandRelease("aq-stop"); }
     LCMicProbeLog(@"mic relay fake AudioQueueStop deliveredFrames=%llu", fq->deliveredFrames);
     return noErr;
 }
 static OSStatus LCMicAQPause(AudioQueueRef q) {
     if (!LCMicIsFakeQueue(q)) return ((LCAQSimpleFn)dlsym(RTLD_NEXT, "AudioQueuePause"))(q);
-    ((LCMicFakeQueue *)q)->running = NO; return noErr;
+    LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
+    if (fq->running) { fq->running = NO; LCMicDemandRelease("aq-pause"); }
+    return noErr;
 }
 static OSStatus LCMicAQReset(AudioQueueRef q) {
     if (!LCMicIsFakeQueue(q)) return ((LCAQSimpleFn)dlsym(RTLD_NEXT, "AudioQueueReset"))(q);
@@ -2869,7 +2945,7 @@ static OSStatus LCMicAQFlush(AudioQueueRef q) {
 static OSStatus LCMicAQDispose(AudioQueueRef q, Boolean immediate) {
     if (!LCMicIsFakeQueue(q)) return ((LCAQDisposeFn)dlsym(RTLD_NEXT, "AudioQueueDispose"))(q, immediate);
     LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
-    fq->running = NO;
+    if (fq->running) { fq->running = NO; LCMicDemandRelease("aq-dispose"); }
     if (fq->timer) dispatch_source_cancel(fq->timer);
     LCMicProbeLog(@"mic relay fake AudioQueueDispose deliveredFrames=%llu", fq->deliveredFrames);
     return noErr; // 不 free：客体可能还持有指针，泄漏一个小结构换不崩
@@ -2983,17 +3059,29 @@ static BOOL LCMicSetCategoryMode(id self, SEL _cmd, AVAudioSessionCategory cat, 
     return ok;
 }
 static BOOL LCMicSetActive(id self, SEL _cmd, BOOL active, NSError **err) {
+    // mac10:通话链只刷 setActive 不走 AU 时,setActive 本身就是需求触发
+    // (旧码只在 setCategory/recordPermission 触发,category 早设好时宿主 on=0)。
+    if (active && LCMicCategoryIsRecord(((AVAudioSession *)self).category))
+        LCMicDemandTouch("setActive-record");
     BOOL ok = lcOrigSetActive(self, _cmd, active, err);
     if (!ok && active && LCMicRelayEnabled()) {
         if (err) *err = nil;
         LCMicProbeLog(@"mic relay fake setActive success (orig failed) cat=%@", ((AVAudioSession *)self).category);
         return YES;
     }
-    LCMicProbeLog(@"AVAudioSession setActive=%d cat=%@ -> %d err=%ld", active,
-                  ((AVAudioSession *)self).category, ok, err && *err ? (long)(*err).code : 0L);
+    static NSTimeInterval lastLog = 0; NSTimeInterval nowL = CACurrentMediaTime();
+    if (nowL - lastLog > 1.0) { lastLog = nowL; // 客体 10Hz 刷 setActive,日志节流防挤环
+        AVAudioSession *s = (AVAudioSession *)self;
+        LCMicProbeLog(@"AVAudioSession setActive=%d cat=%@ -> %d err=%ld inputAvail=%d inputs=%lu sr=%.0f ioBuf=%.4f",
+                      active, s.category, ok, err && *err ? (long)(*err).code : 0L,
+                      s.isInputAvailable, (unsigned long)s.availableInputs.count,
+                      s.sampleRate, s.IOBufferDuration);
+    }
     return ok;
 }
 static BOOL LCMicSetActiveOpts(id self, SEL _cmd, BOOL active, AVAudioSessionSetActiveOptions opts, NSError **err) {
+    if (active && LCMicCategoryIsRecord(((AVAudioSession *)self).category))
+        LCMicDemandTouch("setActive-record");
     BOOL ok = lcOrigSetActiveOpts(self, _cmd, active, opts, err);
     if (!ok && active && LCMicRelayEnabled()) {
         if (err) *err = nil;
@@ -3008,7 +3096,8 @@ static BOOL LCMicSetActiveOpts(id self, SEL _cmd, BOOL active, AVAudioSessionSet
 static void LCMicReqPerm(id self, SEL _cmd, void (^handler)(BOOL)) {
     LCMicDemandTouch(NULL);
     if (LCMicRelayEnabled()) {
-        LCMicProbeLog(@"mic relay fake recordPermission granted");
+        static NSTimeInterval lastLog = 0; NSTimeInterval nowL = CACurrentMediaTime();
+        if (nowL - lastLog > 1.0) { lastLog = nowL; LCMicProbeLog(@"mic relay fake recordPermission granted"); }
         if (handler) handler(YES);
         return;
     }
@@ -3078,6 +3167,7 @@ static void LCMicRecorderPause(id self, SEL _cmd) {
     if (st && [st[@"recording"] boolValue]) {
         LCMicRecorderCollect(self);
         st[@"paused"] = @YES;
+        if ([st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @NO; LCMicDemandRelease("recorder-pause"); }
         LCMicProbeLog(@"mic relay recorder pause");
         return;
     }
@@ -3109,9 +3199,28 @@ static AVAudioSessionRecordPermission LCMicRecordPermission(id self, SEL _cmd) {
     if (LCMicRelayEnabled()) return AVAudioSessionRecordPermissionGranted;
     return lcOrigRecordPermission(self, _cmd);
 }
+// mac10:扩展里真输入不可用,通话 SDK 若查 isInputAvailable/声道数会一直
+// 重试不建 AU(日志 10Hz 刷 setActive+recordPermission 与此吻合)。relay 开
+// 时假报有输入,逼它往下走 AU/engine 链,PCM 由宿主环喂。
+static BOOL (*lcOrigInputAvailable)(id, SEL);
+static BOOL LCMicInputAvailable(id self, SEL _cmd) {
+    if (LCMicRelayEnabled()) return YES;
+    return lcOrigInputAvailable(self, _cmd);
+}
+static NSInteger (*lcOrigInputChannels)(id, SEL);
+static NSInteger LCMicInputChannels(id self, SEL _cmd) {
+    NSInteger n = lcOrigInputChannels(self, _cmd);
+    return (LCMicRelayEnabled() && n < 1) ? 1 : n;
+}
+static NSInteger (*lcOrigMaxInputChannels)(id, SEL);
+static NSInteger LCMicMaxInputChannels(id self, SEL _cmd) {
+    NSInteger n = lcOrigMaxInputChannels(self, _cmd);
+    return (LCMicRelayEnabled() && n < 1) ? 1 : n;
+}
 static NSMutableDictionary *LCMicEngineTaps(void);
 static void LCMicEngineTapStart(NSMutableDictionary *st);
 static BOOL LCMicEngineStart(id self, SEL _cmd, NSError **err) {
+    if (LCMicRelayEnabled()) LCMicDemandTouch("engine-start");
     BOOL ok = LCMicRelayEnabled() ? YES : lcOrigEngineStart(self, _cmd, err);
     if (LCMicRelayEnabled()) {
         if (err) *err = nil;
@@ -3180,6 +3289,7 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
     });
     st[@"timer"] = t;
     dispatch_resume(t);
+    if (![st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @YES; LCMicDemandAcquire("engine-tap"); }
     LCMicProbeLog(@"mic relay engine tap start sr=%.0f ch=%u frames=%u", fmt.sampleRate, (unsigned)fmt.channelCount, (unsigned)frames);
 }
 static void LCMicInstallTap(id self, SEL _cmd, AVAudioNodeBus bus, AVAudioFrameCount size, AVAudioFormat *fmt, AVAudioNodeTapBlock block) {
@@ -3205,6 +3315,7 @@ static void LCMicRemoveTap(id self, SEL _cmd, AVAudioNodeBus bus) {
     @synchronized (LCMicEngineTaps()) {
         NSMutableDictionary *st = [LCMicEngineTaps() objectForKey:[NSValue valueWithNonretainedObject:self]];
         if (st[@"timer"]) dispatch_source_cancel(st[@"timer"]);
+        if ([st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @NO; LCMicDemandRelease("engine-removetap"); }
         [LCMicEngineTaps() removeObjectForKey:[NSValue valueWithNonretainedObject:self]];
     }
     if (!LCMicRelayEnabled()) lcOrigRemoveTap(self, _cmd, bus);
@@ -3217,6 +3328,7 @@ static void LCMicEngineStop(id self, SEL _cmd) {
         for (NSMutableDictionary *st in LCMicEngineTaps().allValues) {
             if (st[@"timer"]) dispatch_source_cancel(st[@"timer"]);
             [st removeObjectForKey:@"timer"];
+            if ([st[@"demandHeld"] boolValue]) { st[@"demandHeld"] = @NO; LCMicDemandRelease("engine-stop"); }
         }
     }
     lcOrigEngineStop(self, _cmd);
@@ -3237,9 +3349,15 @@ static void LCMicCaptureAudioDelegate(id self, SEL _cmd, id delegate, dispatch_q
     LCMicProbeLog(@"AVCaptureAudioDataOutput setDelegate=%@ relay=%d",
         delegate ? NSStringFromClass([delegate class]) : @"nil", LCMicRelayEnabled());
     lcOrigCaptureAudioDelegate(self, _cmd, delegate, queue);
-    if (!LCMicRelayEnabled() || !delegate) return;
     static dispatch_source_t timer = NULL;
+    static BOOL captureDemandHeld = NO;
+    if (!LCMicRelayEnabled() || !delegate) {
+        if (timer) { dispatch_source_cancel(timer); timer = NULL; }
+        if (captureDemandHeld) { captureDemandHeld = NO; LCMicDemandRelease("capture-stop"); }
+        return;
+    }
     if (timer) dispatch_source_cancel(timer);
+    if (!captureDemandHeld) { captureDemandHeld = YES; LCMicDemandAcquire("capture-start"); }
     dispatch_queue_t q = queue ?: dispatch_queue_create("com.kdt.lc.mic.capture", DISPATCH_QUEUE_SERIAL);
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC * 2);
@@ -3280,6 +3398,41 @@ static void LCMicCaptureAudioDelegate(id self, SEL _cmd, id delegate, dispatch_q
     dispatch_resume(timer);
     LCMicProbeLog(@"mic relay capture audio feed start sr=%.0f", LCMicRingSampleRate());
 }
+// mac10:AUAudioUnit/AVAudioEngine voiceProcessing 是框架内 AU,C interpose
+// 截不到;ObjC 层探针留痕 + 需求触发,下一轮日志定层后再决定喂法。
+static id (*lcOrigAUAudioInit)(id, SEL, AudioComponentDescription, AudioComponentInstantiationOptions, NSError **);
+static id LCMicAUAudioInit(id self, SEL _cmd, AudioComponentDescription desc,
+                           AudioComponentInstantiationOptions opts, NSError **err) {
+    id unit = lcOrigAUAudioInit(self, _cmd, desc, opts, err);
+    LCMicProbeLog(@"mic call auaudio init type=%@ subtype=%@ -> %@ err=%ld",
+                  LCMicFourCC(desc.componentType), LCMicFourCC(desc.componentSubType),
+                  unit ? @"ok" : @"nil", err && *err ? (long)(*err).code : 0L);
+    if (desc.componentSubType == kAudioUnitSubType_VoiceProcessingIO ||
+        desc.componentSubType == kAudioUnitSubType_RemoteIO)
+        LCMicDemandTouch("auaudio-init");
+    return unit;
+}
+static BOOL (*lcOrigAUAudioStart)(id, SEL, NSError **);
+static BOOL LCMicAUAudioStart(id self, SEL _cmd, NSError **err) {
+    LCMicDemandTouch("auaudio-start");
+    BOOL ok = lcOrigAUAudioStart(self, _cmd, err);
+    LCMicProbeLog(@"mic call auaudio startHardware -> %d err=%ld", ok,
+                  err && *err ? (long)(*err).code : 0L);
+    return ok;
+}
+static void (*lcOrigAUAudioStop)(id, SEL);
+static void LCMicAUAudioStop(id self, SEL _cmd) {
+    LCMicProbeLog(@"mic call auaudio stopHardware");
+    lcOrigAUAudioStop(self, _cmd);
+}
+static BOOL (*lcOrigSetVPEnabled)(id, SEL, BOOL, NSError **);
+static BOOL LCMicSetVPEnabled(id self, SEL _cmd, BOOL enabled, NSError **err) {
+    if (enabled) LCMicDemandTouch("engine-voiceprocessing");
+    BOOL ok = lcOrigSetVPEnabled(self, _cmd, enabled, err);
+    LCMicProbeLog(@"mic call engine setVoiceProcessingEnabled=%d -> %d err=%ld",
+                  enabled, ok, err && *err ? (long)(*err).code : 0L);
+    return ok;
+}
 static void LCInstallMicProbe(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -3319,6 +3472,29 @@ static void LCInstallMicProbe(void) {
         LCMicSwizzle(rec, @selector(peakPowerForChannel:), (IMP)LCMicRecorderPeakPower);
         lcOrigRecordPermission = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(recordPermission)));
         LCMicSwizzle(sess, @selector(recordPermission), (IMP)LCMicRecordPermission);
+        lcOrigInputAvailable = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(isInputAvailable)));
+        LCMicSwizzle(sess, @selector(isInputAvailable), (IMP)LCMicInputAvailable);
+        lcOrigInputChannels = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(inputNumberOfChannels)));
+        LCMicSwizzle(sess, @selector(inputNumberOfChannels), (IMP)LCMicInputChannels);
+        lcOrigMaxInputChannels = (void *)method_getImplementation(class_getInstanceMethod(sess, @selector(maximumInputNumberOfChannels)));
+        LCMicSwizzle(sess, @selector(maximumInputNumberOfChannels), (IMP)LCMicMaxInputChannels);
+        Class auaudio = NSClassFromString(@"AUAudioUnit");
+        if (auaudio) {
+            lcOrigAUAudioInit = (void *)method_getImplementation(class_getInstanceMethod(auaudio, @selector(initWithComponentDescription:options:error:)));
+            LCMicSwizzle(auaudio, @selector(initWithComponentDescription:options:error:), (IMP)LCMicAUAudioInit);
+            lcOrigAUAudioStart = (void *)method_getImplementation(class_getInstanceMethod(auaudio, @selector(startHardwareAndReturnError:)));
+            LCMicSwizzle(auaudio, @selector(startHardwareAndReturnError:), (IMP)LCMicAUAudioStart);
+            lcOrigAUAudioStop = (void *)method_getImplementation(class_getInstanceMethod(auaudio, @selector(stopHardware)));
+            LCMicSwizzle(auaudio, @selector(stopHardware), (IMP)LCMicAUAudioStop);
+        }
+        Class inputNode = NSClassFromString(@"AVAudioInputNode");
+        if (inputNode) {
+            Method vpm = class_getInstanceMethod(inputNode, @selector(setVoiceProcessingEnabled:error:));
+            if (vpm) {
+                lcOrigSetVPEnabled = (void *)method_getImplementation(vpm);
+                LCMicSwizzle(inputNode, @selector(setVoiceProcessingEnabled:error:), (IMP)LCMicSetVPEnabled);
+            }
+        }
         Class eng = [AVAudioEngine class];
         lcOrigEngineStart = (void *)method_getImplementation(class_getInstanceMethod(eng, @selector(startAndReturnError:)));
         LCMicSwizzle(eng, @selector(startAndReturnError:), (IMP)LCMicEngineStart);

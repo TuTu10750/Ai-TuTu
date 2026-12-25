@@ -265,14 +265,20 @@ static NSString *LCMicHostAltSuite(void) {
         return [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
     return nil;
 }
-static BOOL LCMicHostRelayOn(void) { // 原生按需：共享文件心跳 15 秒内采音（预热保活，平时无橙灯）
+static double LCMicHostDemandAge = -1;
+static BOOL LCMicHostRelayOn(void) { // mac10:窗口 15s->2.5s,客体停录即写 0 立即停;消费者每<=1s 续心跳,预热触发只热 2.5s
     double at = 0;
     NSURL *grp = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
     if (grp) at = [[NSString stringWithContentsOfFile:[grp.path stringByAppendingPathComponent:@"mic-demand.txt"] encoding:NSUTF8StringEncoding error:nil] doubleValue];
     at = MAX(at, [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCMicDemandAt"]);
     NSString *alt = LCMicHostAltSuite();
-    if (alt) at = MAX(at, [[[NSUserDefaults alloc] initWithSuiteName:alt] doubleForKey:@"LCMicDemandAt"]);
-    return at > 0 && [[NSDate date] timeIntervalSince1970] - at < 15.0;
+    if (alt) {
+        at = MAX(at, [[[NSUserDefaults alloc] initWithSuiteName:alt] doubleForKey:@"LCMicDemandAt"]);
+        NSURL *altGrp = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:alt];
+        if (altGrp) at = MAX(at, [[NSString stringWithContentsOfFile:[altGrp.path stringByAppendingPathComponent:@"mic-demand.txt"] encoding:NSUTF8StringEncoding error:nil] doubleValue]);
+    }
+    LCMicHostDemandAge = at > 0 ? [[NSDate date] timeIntervalSince1970] - at : -1;
+    return at > 0 && LCMicHostDemandAge < 2.5;
 }
 static BOOL LCMicHostRelayOrProbeOn(void) {
     if (LCMicHostRelayOn()) return YES;
@@ -445,16 +451,18 @@ static void LCMicHostStartCapture(void) {
 }
 static void LCMicHostPoll(void) {
     BOOL on = LCMicHostRelayOrProbeOn();
-    LCPiPLog(@"mic host state on=%d engine=%d ringWrite=%llu bytes=%llu rms=%.4f peak=%.4f",
-             on, LCMicHostEngine != nil,
-             LCMicHostRingHdr ? (unsigned long long)__atomic_load_n(&LCMicHostRingHdr->writeFrame, __ATOMIC_ACQUIRE) : 0,
-             LCMicHostBytes, LCMicHostRMS, LCMicHostPeak);
+    static NSTimeInterval lastStateLog = 0; static int lastOn = -1, lastEngine = -1;
+    NSTimeInterval nowP = CACurrentMediaTime();
+    if (nowP - lastStateLog > 1.0 || (int)on != lastOn || (LCMicHostEngine != nil) != lastEngine) {
+        lastStateLog = nowP; lastOn = on; lastEngine = LCMicHostEngine != nil;
+        LCPiPLog(@"mic host state on=%d engine=%d demandAge=%.2f ringWrite=%llu bytes=%llu rms=%.4f peak=%.4f",
+                 on, LCMicHostEngine != nil, LCMicHostDemandAge,
+                 LCMicHostRingHdr ? (unsigned long long)__atomic_load_n(&LCMicHostRingHdr->writeFrame, __ATOMIC_ACQUIRE) : 0,
+                 LCMicHostBytes, LCMicHostRMS, LCMicHostPeak);
+    }
     LCMicHostDrainGuestLog(); // 统一日志无条件合并，探针关也留痕
     if (on) {
         if (!LCMicHostEngine) LCMicHostStartCapture();
-        else LCPiPLog(@"mic host capture sr=%.0f rms=%.4f peak=%.4f bytes=%llu",
-                      [LCMicHostEngine.inputNode outputFormatForBus:0].sampleRate,
-                      LCMicHostRMS, LCMicHostPeak, LCMicHostBytes);
     } else if (LCMicHostEngine) {
         LCMicHostStopCapture();
     }
