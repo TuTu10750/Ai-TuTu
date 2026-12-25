@@ -910,8 +910,8 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
                 float v = MAX(-1.0f, MIN(1.0f, tmp[i]));
                 if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
                     buf.floatChannelData[fmt.isInterleaved ? 0 : c][idx] = v;
-                else if (fmt.commonFormat == AVAudioPCMFormatFloat64 && buf.float64ChannelData)
-                    buf.float64ChannelData[fmt.isInterleaved ? 0 : c][idx] = v;
+                else if (fmt.commonFormat == AVAudioPCMFormatFloat64 && buf.audioBufferList && buf.audioBufferList->mBuffers[fmt.isInterleaved ? 0 : c].mData)
+                    ((double *)buf.audioBufferList->mBuffers[fmt.isInterleaved ? 0 : c].mData)[idx] = v;
                 else if (fmt.commonFormat == AVAudioPCMFormatInt16 && buf.int16ChannelData)
                     buf.int16ChannelData[fmt.isInterleaved ? 0 : c][idx] = (int16_t)(v * 32767);
                 else if (fmt.commonFormat == AVAudioPCMFormatInt32 && buf.int32ChannelData)
