@@ -2280,7 +2280,7 @@ static void SW284SweepVisible(UIView *root){
         for(UIView *c in v.subviews) [stack addObject:c];
     }
 }
-static void SW284SkinCapsule(UIView *v){
+static void __attribute__((unused)) SW284SkinCapsule(UIView *v){
     if(!v||[v viewWithTag:88011]) return;
     CGFloat h=v.bounds.size.height; if(h<10||h>22) return;
     UIColor *bg=v.backgroundColor; CGFloat rr=0,gg=0,bb=0,aa=0;
@@ -2411,11 +2411,13 @@ static BOOL SW285IsRowSegment(UIView *v){
 }
 static void SW285SkinRow(UIView *info){
     if(!info||![NSStringFromClass([info class]) containsString:@"PublicUserInfo"]) return;
+    if(!objc_getAssociatedObject(info,@"sw285InfoOrigBg")) objc_setAssociatedObject(info,@"sw285InfoOrigBg",info.backgroundColor?:[UIColor clearColor],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    info.backgroundColor=[UIColor clearColor];
     NSMutableArray *segs=objc_getAssociatedObject(info,@"sw285Segs");
     if(!segs){ segs=[NSMutableArray array]; objc_setAssociatedObject(info,@"sw285Segs",segs,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     NSMutableArray *stack=[NSMutableArray arrayWithArray:[info.subviews copy]];
     while(stack.count){ UIView *v=stack.lastObject; [stack removeLastObject]; if(SW285IsRowSegment(v)&&![segs containsObject:v]) [segs addObject:v]; [stack addObjectsFromArray:[v.subviews copy]]; }
-    if(!segs.count){ g285GlassMiss++; for(UIView *c in [info.subviews copy]) SW284SkinCapsule(c); return; }
+    if(!segs.count){ g285GlassMiss++; return; }
     CGRect unionRect=CGRectZero; BOOL first=YES;
     for(UIView *seg in [segs copy]){
         if(!seg.superview) continue;
@@ -2445,6 +2447,8 @@ static void SW285SkinRow(UIView *info){
 }
 static void SW285UnskinRow(UIView *info){
     if(!info) return;
+    id ibg=objc_getAssociatedObject(info,@"sw285InfoOrigBg");
+    if([ibg isKindOfClass:[UIColor class]]){ info.backgroundColor=(UIColor*)ibg; objc_setAssociatedObject(info,@"sw285InfoOrigBg",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     NSMutableArray *stack=[NSMutableArray arrayWithArray:[info.subviews copy]];
     while(stack.count){
         UIView *v=stack.lastObject; [stack removeLastObject];
@@ -2474,7 +2478,7 @@ static void SW284UnskinInfo(UIView *root){
     NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
     while(stack.count){
         UIView *v=stack.lastObject; [stack removeLastObject];
-        if([NSStringFromClass([v class]) containsString:@"PublicUserInfo"]) objc_setAssociatedObject(v,@"sw285Segs",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if([NSStringFromClass([v class]) containsString:@"PublicUserInfo"]){ objc_setAssociatedObject(v,@"sw285Segs",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); id ibg=objc_getAssociatedObject(v,@"sw285InfoOrigBg"); if([ibg isKindOfClass:[UIColor class]]){ v.backgroundColor=(UIColor*)ibg; objc_setAssociatedObject(v,@"sw285InfoOrigBg",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
         id obgAny=objc_getAssociatedObject(v,@"sw284OrigBg");
         if([obgAny isKindOfClass:[UIColor class]]){ v.backgroundColor=(UIColor*)obgAny; objc_setAssociatedObject(v,@"sw284OrigBg",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
         if(v.tag==88010||v.tag==88014||v.tag==88013){ [v removeFromSuperview]; continue; }
