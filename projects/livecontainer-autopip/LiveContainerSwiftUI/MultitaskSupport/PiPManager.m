@@ -18,6 +18,7 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <math.h>
+#import <dlfcn.h>
 static void LCPiPLog(NSString *format, ...);
 
 #pragma mark - Diagnostics
@@ -293,6 +294,7 @@ static void LCMicHostRingWrite(const float *samples, NSUInteger frames) {
         LCMicHostRingData[(write + i) % LC_MIC_RING_CAPACITY] = samples[i];
     __atomic_store_n(&LCMicHostRingHdr->writeFrame, write + frames, __ATOMIC_RELEASE);
 }
+static void LCMicHostSetBypass(int on);
 static AVAudioEngine *LCMicHostEngine = nil;
 static unsigned long long LCMicHostBytes = 0;
 static double LCMicHostRMS = 0, LCMicHostPeak = 0;
@@ -337,8 +339,10 @@ static void LCMicHostDrainGuestLog(void) {
 }
 static void LCMicHostStopCapture(void) {
     if (!LCMicHostEngine) return;
+    LCMicHostSetBypass(1);
     [LCMicHostEngine.inputNode removeTapOnBus:0];
     [LCMicHostEngine stop];
+    LCMicHostSetBypass(0);
     LCMicHostEngine = nil;
     NSError *err = nil;
     AVAudioSession *sess = [AVAudioSession sharedInstance];
@@ -347,10 +351,16 @@ static void LCMicHostStopCapture(void) {
     [sess setActive:YES error:&err];
     LCPiPLog(@"mic host capture stopped bytes=%llu", LCMicHostBytes);
 }
+static void LCMicHostSetBypass(int on) {
+    void (*fn)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "LCMicSetHostBypass");
+    if (fn) fn(on);
+}
 static void LCMicHostStartCapture(void) {
     if (LCMicHostEngine) return;
     AVAudioSession *sess = [AVAudioSession sharedInstance];
+    LCMicHostSetBypass(1);
     [sess requestRecordPermission:^(BOOL granted) {
+        LCMicHostSetBypass(0);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!LCMicHostRelayOrProbeOn()) return;
             if (!granted) { LCPiPLog(@"mic host capture permission denied"); return; }
@@ -363,28 +373,43 @@ static void LCMicHostStartCapture(void) {
             AVAudioEngine *engine = [AVAudioEngine new];
             AVAudioInputNode *input = engine.inputNode;
             AVAudioFormat *fmt = [input outputFormatForBus:0];
-            // 固定环格式 float32/单声道/非交错/48k：tap 指定 format 由引擎转换，
-            // 不再假设硬件缓冲布局（交错立体声直读=杂音根因 2026-12-25）。
-            AVAudioFormat *tapFmt = [[AVAudioFormat alloc]
+            // AVAudioInputNode tap 不做格式转换（指定 format 只是试图设 bus 格式，
+            // 硬件交错立体声直读 floatChannelData[0]=杂音，2026-12-25 实锤）。
+            // tap 传硬件格式，回调内 AVAudioConverter 真转 48k 单声道 float 写环。
+            AVAudioFormat *ringFmt = [[AVAudioFormat alloc]
                 initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:48000
                 channels:1 interleaved:NO];
+            AVAudioConverter *conv = [[AVAudioConverter alloc] initFromFormat:fmt toFormat:ringFmt];
             LCMicHostRingOpen(48000);
-            LCPiPLog(@"mic host tap hw sr=%.0f ch=%u interleaved=%d common=%ld -> ring 48000 mono float32",
-                     fmt.sampleRate, (unsigned)fmt.channelCount, fmt.isInterleaved, (long)fmt.commonFormat);
-            [input installTapOnBus:0 bufferSize:4096 format:tapFmt
+            LCPiPLog(@"mic host tap hw sr=%.0f ch=%u interleaved=%d common=%ld -> converter ring 48000 mono float32 conv=%d",
+                     fmt.sampleRate, (unsigned)fmt.channelCount, fmt.isInterleaved, (long)fmt.commonFormat, conv != nil);
+            LCMicHostSetBypass(1);
+            [input installTapOnBus:0 bufferSize:1024 format:nil
                              block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
-                float *ch = buf.floatChannelData ? buf.floatChannelData[0] : NULL;
-                if (!ch || buf.frameLength == 0) return;
+                if (buf.frameLength == 0) return;
+                AVAudioFrameCount cap = (AVAudioFrameCount)(buf.frameLength * 48000.0 / MAX(1.0, buf.format.sampleRate)) + 64;
+                AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:ringFmt frameCapacity:cap];
+                __block BOOL fed = NO;
+                NSError *cerr = nil;
+                AVAudioConverterOutputStatus st = [conv convertToBuffer:out error:&cerr
+                    withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount n, AVAudioConverterInputStatus *status) {
+                        if (fed) { *status = AVAudioConverterInputStatus_NoDataNow; return nil; }
+                        fed = YES; *status = AVAudioConverterInputStatus_HaveData; return buf;
+                    }];
+                if (st == AVAudioConverterOutputStatus_Error || out.frameLength == 0 || !out.floatChannelData) return;
+                float *ch = out.floatChannelData[0];
                 double sum = 0, peak = 0;
-                for (AVAudioFrameCount i = 0; i < buf.frameLength; i++) {
+                for (AVAudioFrameCount i = 0; i < out.frameLength; i++) {
                     double v = ch[i]; sum += v * v; if (fabs(v) > peak) peak = fabs(v);
                 }
-                LCMicHostRMS = sqrt(sum / buf.frameLength);
+                LCMicHostRMS = sqrt(sum / out.frameLength);
                 LCMicHostPeak = peak;
-                LCMicHostRingWrite(ch, buf.frameLength);
-                LCMicHostBytes += buf.frameLength * sizeof(float);
+                LCMicHostRingWrite(ch, out.frameLength);
+                LCMicHostBytes += out.frameLength * sizeof(float);
             }];
-            if (![engine startAndReturnError:&err]) {
+            BOOL started = [engine startAndReturnError:&err];
+            LCMicHostSetBypass(0);
+            if (!started) {
                 LCPiPLog(@"mic host engine start err=%ld %@", (long)err.code, err.localizedDescription);
                 return;
             }
@@ -1134,7 +1159,10 @@ static PiPManager* sharedInstance = nil;
                                             @"super": originalSuper,
                                             @"position": [NSValue valueWithCGPoint:originalPosition],
                                             @"frame": [NSValue valueWithCGRect:content.frame],
-                                            @"bounds": [NSValue valueWithCGRect:content.bounds]}];
+                                            @"bounds": [NSValue valueWithCGRect:content.bounds],
+                                            @"anchor": [NSValue valueWithCGPoint:content.layer.anchorPoint],
+                                            @"transform": [NSValue valueWithCGAffineTransform:content.transform],
+                                            @"index": @([originalSuper.subviews indexOfObject:content])}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
         [decorated minimizeWindowPiP];
@@ -1152,15 +1180,27 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)detachLiveViews {
+    // PiP 返回底栏重叠根因（2026-12-25）：旧 detach 只恢复 frame+position，
+    // bounds 存了不用、anchor/transform/index 没存，对非 identity transform
+    // 设 frame 是未定义行为，客体视觉高 stale 约 44pt 压进底部工具栏区。
     for (NSDictionary *entry in self.autoAttachedViews) {
         UIView *content = entry[@"view"];
         UIView *originalSuper = entry[@"super"];
-        NSValue *position = entry[@"position"];
         if (!content || !originalSuper) continue;
-        [originalSuper addSubview:content];
-        NSValue *frame = entry[@"frame"];
-        if (frame) content.frame = frame.CGRectValue;
+        NSInteger idx = [entry[@"index"] integerValue];
+        if (idx < 0 || idx > (NSInteger)originalSuper.subviews.count) idx = 0;
+        [originalSuper insertSubview:content atIndex:idx];
+        NSValue *bounds = entry[@"bounds"];
+        if (bounds) content.bounds = bounds.CGRectValue;
+        NSValue *anchor = entry[@"anchor"];
+        if (anchor) content.layer.anchorPoint = anchor.CGPointValue;
+        NSValue *transform = entry[@"transform"];
+        if (transform) content.transform = transform.CGAffineTransformValue;
+        NSValue *position = entry[@"position"];
         if (position) content.layer.position = position.CGPointValue;
+        LCPiPLog(@"detach content frame=%@ bounds=%@ super=%@",
+                 NSStringFromCGRect(content.frame), NSStringFromCGRect(content.bounds),
+                 NSStringFromCGRect(originalSuper.bounds));
     }
     [self.autoAttachedViews removeAllObjects];
     UIView *host = [self autoHostView];
@@ -1170,8 +1210,8 @@ static PiPManager* sharedInstance = nil;
         AppSceneViewController *svc = decorated.appSceneVC;
         svc.shouldIgnoreSceneUpdates = NO;
         [svc setBackgroundNotificationEnabled:YES];
-        [decorated unminimizeWindowPiP];
-        [decorated updateVerticalConstraints];
+        svc.view.clipsToBounds = YES;
+        [decorated restoreAfterPiP];
     }
     LCPiPLog(@"live views detached");
 }
@@ -1823,7 +1863,11 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    if (self.autoPipMode) { LCPiPLog(@"willStop (auto)"); return; }
+    if (self.autoPipMode) {
+        LCPiPLog(@"willStop (auto)");
+        if (self.autoLiveViews) [self detachLiveViews];
+        return;
+    }
     LCPiPLog(@"willStop (auto=0) appState=%ld",
              (long)[UIApplication sharedApplication].applicationState);
     self.displayingVC.shouldIgnoreSceneUpdates = NO;

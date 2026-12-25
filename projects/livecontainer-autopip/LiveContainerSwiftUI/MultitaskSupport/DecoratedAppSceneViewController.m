@@ -163,6 +163,7 @@
     self.resizeHandle = [[ResizeHandleView alloc] initWithFrame:CGRectMake(self.view.frame.size.width - navBarHeight, self.view.frame.size.height - navBarHeight, navBarHeight, navBarHeight)];
     self.resizeHandle.alpha = _isMaximized ? 0.0 : 1.0;
     [self.resizeHandle addGestureRecognizer:resizeGesture];
+    self.resizeHandle.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     [self.view addSubview:self.resizeHandle];
     
     self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
@@ -311,6 +312,35 @@
     } completion:^(BOOL finished) {
         self.view.hidden = YES;
     }];
+}
+
+- (void)restoreAfterPiP {
+    // PiP 返回同步恢复：先 unhide+布局拿终值，再两模式都强制重推 scene
+    // settings（旧 updateVerticalConstraints 窗口化不推，客体按旧高度布局，
+    // 底栏压进工具栏区 2026-12-25）。
+    self.view.hidden = NO;
+    self.view.alpha = 1;
+    [self updateVerticalConstraints];
+    [self.view layoutIfNeeded];
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
+    __weak typeof(self) weakSelf = self;
+    [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        if (weakSelf.isMaximized) {
+            [weakSelf updateMaximizedFrameWithSettings:settings];
+        } else {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        }
+        CGRect newFrame = CGRectMake(0, 0, weakSelf.view.bounds.size.width,
+            weakSelf.view.bounds.size.height - weakSelf.navigationBar.frame.size.height / MAX(0.1, weakSelf.scaleRatio));
+        if (UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
+            settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
+        } else {
+            settings.frame = newFrame;
+        }
+    }];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
 }
 
 - (void)unminimizeWindowPiP {

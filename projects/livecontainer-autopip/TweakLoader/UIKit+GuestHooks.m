@@ -933,27 +933,41 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
 }
 
 - (CIImage *)warpImage:(CIImage *)img faces:(NSArray<VNFaceObservation *> *)faces
-                  slim:(double)slim eye:(double)eye nose:(double)nose chin:(double)chin {
-    if (!faces.count || (slim <= 0.01 && eye <= 0.01 && nose <= 0.01 && chin <= 0.01)) return img;
+                  slim:(double)slim eye:(double)eye nose:(double)nose chin:(double)chin head:(double)head {
+    if (!faces.count || (slim <= 0.01 && eye <= 0.01 && nose <= 0.01 && chin <= 0.01 && head <= 0.01)) return img;
+    double slimEff = MIN(1.2, slim + head * 0.5);
     static CIWarpKernel *kernel = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSString *src = @"kernel vec2 warp(sampler src, vec2 c, float rx, float ry, float slim, vec2 el, vec2 er, float eye, vec2 nc, float nose, vec2 chinP, float chin) {"
+        // CIWarpKernel 不带 sampler 参数（带了 kernel 创建为 nil、五项液化全静默直通，
+        // 2026-12-25 实锤）；瘦脸改 GPUPixel 式下颌轮廓锚点 warp，位移在轮廓处最大。
+        NSString *src = @"kernel vec2 warp(vec2 c, float rx, float ry, float slim, vec2 jl, vec2 jr, vec2 el, vec2 er, float eye, vec2 nc, float nose, vec2 chinP, float chin, float head) {"
             " vec2 p = destCoord(); vec2 d = p - c;"
-            " float nx = d.x / max(rx, 1.0); float ny = d.y / max(ry, 1.0);"
-            " float fall = clamp(1.0 - (nx*nx + ny*ny), 0.0, 1.0);"
-            " p.x += d.x * slim * 0.38 * fall;"
-            " vec2 dl = p - el; float fl = clamp(1.0 - dot(dl,dl) / (rx*rx*0.16), 0.0, 1.0); p -= dl * eye * 0.45 * fl;"
-            " vec2 dr = p - er; float fr = clamp(1.0 - dot(dr,dr) / (rx*rx*0.16), 0.0, 1.0); p -= dr * eye * 0.45 * fr;"
-            " vec2 dn = p - nc; float fn = clamp(1.0 - dot(dn,dn) / (rx*rx*0.09), 0.0, 1.0); p.x += dn.x * nose * 0.38 * fn;"
-            " vec2 dc = p - chinP; float fc = clamp(1.0 - dot(dc,dc) / (rx*rx*0.25), 0.0, 1.0); p.y += chin * ry * 0.14 * fc;"
+            " float radius = rx * 1.25; float delta = slim * 0.30 * rx;"
+            " vec2 djl = p - jl; float distl = sqrt(dot(djl,djl));"
+            " float ddl = max(radius*radius - distl*distl, 0.0);"
+            " float al = ddl / (ddl + (distl-delta)*(distl-delta) + 0.001); al *= al;"
+            " p -= al * delta * normalize(c - jl);"
+            " vec2 djr = p - jr; float distr = sqrt(dot(djr,djr));"
+            " float ddr = max(radius*radius - distr*distr, 0.0);"
+            " float ar = ddr / (ddr + (distr-delta)*(distr-delta) + 0.001); ar *= ar;"
+            " p -= ar * delta * normalize(c - jr);"
+            " float nx = d.x/(rx*1.35); float ny = d.y/(ry*1.25);"
+            " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0);"
+            " p.y += d.y * head * 0.16 * fall;"
+            " vec2 dl = p - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); p -= dl * eye * 0.42 * fl;"
+            " vec2 dr = p - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); p -= dr * eye * 0.42 * fr;"
+            " vec2 dn = p - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.07), 0.0, 1.0); p.x += dn.x * nose * 0.55 * fn;"
+            " vec2 dc = p - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.20), 0.0, 1.0); p.y += chin * ry * 0.18 * fc;"
             " return p; }";
         kernel = [CIWarpKernel kernelWithString:src];
+        LCBeautyLog(@"warp kernel=%@", kernel ? @"ok" : @"NIL");
     });
     if (!kernel) return img;
     CGRect ext = img.extent;
     for (VNFaceObservation *face in faces) {
         CGRect bb = VNImageRectForNormalizedRect(face.boundingBox, ext.size.width, ext.size.height);
+        bb.origin.x += ext.origin.x; bb.origin.y += ext.origin.y;
         CGPoint c = CGPointMake(CGRectGetMidX(bb), CGRectGetMidY(bb));
         CGPoint el = c, er = c, nc = c, chinP = CGPointMake(c.x, CGRectGetMinY(bb));
         // normalizedPoints 相对人脸 boundingBox，不是全图（旧码按全图乘，
@@ -977,12 +991,28 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
                 if (y < minY) { minY = y; chinP = CGPointMake(bb.origin.x + q.x * bb.size.width, y); }
             }
         }
-        img = [kernel applyWithExtent:ext roiCallback:^CGRect(int i, CGRect r) { return CGRectInset(r, -64, -64); }
+        // 下颌锚点：faceContour 下 2/3 区域 minX/maxX 点，兜底 bb 左右缘中下部
+        CGPoint jl = CGPointMake(CGRectGetMinX(bb), c.y - bb.size.height * 0.18);
+        CGPoint jr = CGPointMake(CGRectGetMaxX(bb), c.y - bb.size.height * 0.18);
+        if (lm.faceContour.pointCount) {
+            double minX = 1e9, maxX = -1e9;
+            for (NSUInteger i = 0; i < lm.faceContour.pointCount; i++) {
+                CGPoint q = [lm.faceContour normalizedPoints][i];
+                if (q.y > 0.66) continue; // 只取下 2/3（左下原点，y 小=下颌）
+                double x = bb.origin.x + q.x * bb.size.width;
+                double y = bb.origin.y + q.y * bb.size.height;
+                if (x < minX) { minX = x; jl = CGPointMake(x, y); }
+                if (x > maxX) { maxX = x; jr = CGPointMake(x, y); }
+            }
+        }
+        CGFloat roiPad = MAX(64.0, bb.size.width * 0.45);
+        img = [kernel applyWithExtent:ext roiCallback:^CGRect(int i, CGRect r) { return CGRectInset(r, -roiPad, -roiPad); }
             inputImage:img arguments:@[[CIVector vectorWithCGPoint:c],
-                @(bb.size.width / 2), @(bb.size.height / 2), @(slim),
+                @(bb.size.width / 2), @(bb.size.height / 2), @(slimEff),
+                [CIVector vectorWithCGPoint:jl], [CIVector vectorWithCGPoint:jr],
                 [CIVector vectorWithCGPoint:el], [CIVector vectorWithCGPoint:er], @(eye),
                 [CIVector vectorWithCGPoint:nc], @(nose),
-                [CIVector vectorWithCGPoint:chinP], @(chin)]];
+                [CIVector vectorWithCGPoint:chinP], @(chin), @(head)]];
         if (!img) return nil;
     }
     return img;
@@ -1248,7 +1278,7 @@ static NSLock *LCVCamLock = nil;
                     self.lastFaces = self.faceReq.results;
             }
             CIImage *warped = [self warpImage:img faces:self.lastFaces
-                slim:slim + head * 0.5 eye:eye nose:nose chin:chin];
+                slim:slim eye:eye nose:nose chin:chin head:head];
             if (warped) img = warped;
         }
         double bgBlur = beauty ? LCBeautyParam(@"LCBeautyBgBlur") : 0;
@@ -1684,7 +1714,9 @@ static NSString *LCMicFourCC(OSType t) {
 // 客体假麦克风从环里读：AVAudioRecorder 收集后按客体 settings 编码写回它的文件，
 // AudioQueue 输入队列用假队列按回调喂 PCM。先通语音消息；通话 VoiceProcessing
 // 本轮只探针记录 API（见下方 AudioUnit 日志），不替换。关开关全部直通原实现。
-static BOOL LCMicRelayEnabled(void) { return NSUserDefaults.lcGuestAppId && LCMicSwitch(@"LCMicRelay"); } // 宿主进程也加载 TweakLoader 时 interpose 不许假喂宿主自己
+static volatile int LCMicHostBypassFlag = 0;
+__attribute__((visibility("default"))) void LCMicSetHostBypass(int on) { LCMicHostBypassFlag = on; }
+static BOOL LCMicRelayEnabled(void) { return !LCMicHostBypassFlag && NSUserDefaults.lcGuestAppId && LCMicSwitch(@"LCMicRelay"); } // 宿主进程也加载 TweakLoader 时 interpose 不许假喂宿主自己
 #define LC_MIC_RING_MAGIC 0x4C43524Du
 typedef struct {
     uint32_t magic; uint32_t version; double sampleRate;
@@ -1724,11 +1756,25 @@ static uint64_t LCMicRingWriteFrame(void) {
 static double LCMicRingSampleRate(void) {
     return LCMicRingOpen() ? LCMicRingHdr->sampleRate : 48000.0;
 }
+// 读头留 250ms 缓冲垫：贴写头读必然周期性欠载、零填充切碎人声（2026-12-25）。
+static double LCMicRingPadPos(void) {
+    double w = (double)LCMicRingWriteFrame();
+    double pad = LCMicRingSampleRate() * 0.25;
+    return w > pad ? w - pad : 0;
+}
+static void LCMicLogRMS(const char *where, const float *v, NSUInteger n, NSUInteger count) {
+    static NSTimeInterval last = 0; NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - last < 1.0 || n == 0) return; last = now;
+    double sum = 0, peak = 0;
+    for (NSUInteger i = 0; i < n; i++) { sum += (double)v[i]*v[i]; if (fabs(v[i]) > peak) peak = fabs(v[i]); }
+    LCMicProbeLog(@"mic relay %s rms=%.4f peak=%.4f done=%lu/%lu", where,
+                  sqrt(sum / n), peak, (unsigned long)n, (unsigned long)count);
+}
 // 从环里按目标采样率读 count 帧单声道 float 到 out，readPos 以宿主帧计推进；
 // 数据不够的尾巴填 0 且 readPos 只推进到已有数据末尾（不虚报进度）。
-static void LCMicRingRead(double *readPos, float *out, NSUInteger count, double outSR) {
+static NSUInteger LCMicRingRead(double *readPos, float *out, NSUInteger count, double outSR) {
     memset(out, 0, count * sizeof(float));
-    if (!LCMicRingOpen() || count == 0) return;
+    if (!LCMicRingOpen() || count == 0) return 0;
     uint64_t write = LCMicRingWriteFrame();
     double hostSR = LCMicRingHdr->sampleRate > 0 ? LCMicRingHdr->sampleRate : 48000.0;
     uint32_t cap = LCMicRingHdr->capacityFrames;
@@ -1747,6 +1793,7 @@ static void LCMicRingRead(double *readPos, float *out, NSUInteger count, double 
         done = i + 1;
     }
     *readPos += done * step;
+    return done;
 }
 // 收集型读取（AVAudioRecorder 用）：把环里新到的宿主原始采样追加进 data。
 static NSUInteger LCMicRingCollect(double *readPos, NSMutableData *data, double *outRMS) {
@@ -1792,7 +1839,7 @@ static BOOL LCMicIsFakeQueue(AudioQueueRef q) {
 }
 static void LCMicFakeQueueFill(LCMicFakeQueue *fq) {
     if (!fq->running) return;
-    NSUInteger snapshot = fq->buffers.count;
+    NSUInteger snapshot = MIN((NSUInteger)1, fq->buffers.count); // 每 tick 至多一个 buffer，按时长 pacing
     double outSR = fq->fmt.mSampleRate > 0 ? fq->fmt.mSampleRate : 48000.0;
     NSUInteger ch = fq->fmt.mChannelsPerFrame ? fq->fmt.mChannelsPerFrame : 1;
     BOOL isFloat = (fq->fmt.mFormatFlags & kAudioFormatFlagIsFloat) != 0;
@@ -1809,7 +1856,9 @@ static void LCMicFakeQueueFill(LCMicFakeQueue *fq) {
         NSUInteger frames = bytesPerFrame ? buf->mAudioDataBytesCapacity / bytesPerFrame : 0;
         if (frames == 0) continue;
         float *mono = malloc(frames * sizeof(float));
-        LCMicRingRead(&fq->readPos, mono, frames, outSR);
+        NSUInteger done = LCMicRingRead(&fq->readPos, mono, frames, outSR);
+        LCMicLogRMS("aq", mono, done, frames);
+        if (done < frames) { free(mono); @synchronized (fq->buffers) { [fq->buffers insertObject:[NSValue valueWithPointer:buf] atIndex:0]; } return; }
         uint8_t *dst = (uint8_t *)buf->mAudioData;
         memset(dst, 0, buf->mAudioDataBytesCapacity); // 未覆盖格式绝不交付未初始化内存
         BOOL bigEndian = (fq->fmt.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0;
@@ -1862,7 +1911,7 @@ static LCMicFakeQueue *LCMicFakeQueueCreate(const AudioStreamBasicDescription *f
     if (fmt) fq->fmt = *fmt;
     fq->cb = cb; fq->ud = ud; fq->runLoop = rl;
     fq->buffers = [NSMutableArray array];
-    fq->readPos = (double)LCMicRingWriteFrame();
+    fq->readPos = LCMicRingPadPos();
     LCMicProbeLog(@"mic relay fake AudioQueue created sr=%.0f fmt=%@ ch=%u bits=%u ringWrite=%llu",
                   fq->fmt.mSampleRate, LCMicFourCC(fq->fmt.mFormatID),
                   (unsigned)fq->fmt.mChannelsPerFrame, (unsigned)fq->fmt.mBitsPerChannel,
@@ -1874,7 +1923,7 @@ static void LCMicFakeQueueStartTimer(LCMicFakeQueue *fq) {
     fq->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
     dispatch_source_set_timer(fq->timer, dispatch_time(DISPATCH_TIME_NOW, 0),
-                              20 * NSEC_PER_MSEC, 5 * NSEC_PER_MSEC);
+                              5 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(fq->timer, ^{ LCMicFakeQueueFill(fq); });
     dispatch_resume(fq->timer);
 }
@@ -1910,7 +1959,7 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     NSMutableDictionary *st = LCMicRecorderState(rec, YES);
     if ([st[@"recording"] boolValue] && [st[@"paused"] boolValue]) {
         st[@"paused"] = @NO; st[@"startedAt"] = [NSDate date];
-        st[@"readPos"] = @((double)LCMicRingWriteFrame());
+        st[@"readPos"] = @(LCMicRingPadPos());
         LCMicProbeLog(@"mic relay recorder resume");
         return YES;
     }
@@ -1918,7 +1967,7 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     st[@"recording"] = @YES; st[@"paused"] = @NO;
     st[@"accumulated"] = @0.0; st[@"rms"] = @0.0; st[@"peak"] = @0.0;
     st[@"startedAt"] = [NSDate date];
-    st[@"readPos"] = @((double)LCMicRingWriteFrame());
+    st[@"readPos"] = @(LCMicRingPadPos());
     st[@"hostSR"] = @(LCMicRingSampleRate());
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                                      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
@@ -2044,7 +2093,7 @@ static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
     if (LCMicIsFakeQueue(q)) {
         LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
         fq->running = YES;
-        fq->readPos = (double)LCMicRingWriteFrame();
+        fq->readPos = LCMicRingPadPos();
         LCMicFakeQueueStartTimer(fq);
         LCMicProbeLog(@"mic relay fake AudioQueueStart ringWrite=%llu buffers=%lu",
                       (unsigned long long)LCMicRingWriteFrame(), (unsigned long)fq->buffers.count);
@@ -2416,13 +2465,16 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     uint64_t iv = (uint64_t)(NSEC_PER_SEC * frames / fmt.sampleRate);
     dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), iv, iv / 4);
-    __block double readPos = (double)LCMicRingWriteFrame();
+    __block double readPos = LCMicRingPadPos();
     AVAudioNodeTapBlock block = st[@"block"];
     dispatch_source_set_event_handler(t, ^{
         AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
         buf.frameLength = frames;
         float *tmp = malloc(frames * sizeof(float));
-        LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
+        NSUInteger done = LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
+        LCMicLogRMS("engine", tmp, done, frames);
+        if (done == 0) { free(tmp); return; }
+        buf.frameLength = (AVAudioFrameCount)done; frames = (AVAudioFrameCount)done;
         NSUInteger chN = fmt.channelCount ?: 1;
         for (AVAudioChannelCount c = 0; c < chN; c++) {
             for (AVAudioFrameCount i = 0; i < frames; i++) {
@@ -2504,13 +2556,16 @@ static void LCMicCaptureAudioDelegate(id self, SEL _cmd, id delegate, dispatch_q
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC * 2);
     __weak id weakDelegate = delegate; __weak id weakSelf = self;
-    __block double readPos = (double)LCMicRingWriteFrame();
+    __block double readPos = LCMicRingPadPos();
     __block int64_t ptsFrames = 0;
     dispatch_source_set_event_handler(timer, ^{
         if (!LCMicRelayEnabled() || !weakDelegate) return;
-        const int frames = 960; double sr = LCMicRingSampleRate();
+        int frames = 960; double sr = LCMicRingSampleRate();
         float *tmp = malloc(frames * sizeof(float));
-        LCMicRingRead(&readPos, tmp, frames, sr);
+        NSUInteger done = LCMicRingRead(&readPos, tmp, frames, sr);
+        LCMicLogRMS("capture", tmp, done, frames);
+        if (done == 0) { free(tmp); return; }
+        frames = (int)done;
         int16_t *pcm = malloc(frames * sizeof(int16_t));
         for (int i = 0; i < frames; i++) pcm[i] = (int16_t)MAX(-32768, MIN(32767, tmp[i] * 32767));
         free(tmp);

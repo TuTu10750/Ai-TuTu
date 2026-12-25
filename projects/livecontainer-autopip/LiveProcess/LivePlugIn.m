@@ -204,11 +204,25 @@ static uint64_t LCMicRingWriteFrame(void) {
 static double LCMicRingSampleRate(void) {
     return LCMicRingOpen() ? LCMicRingHdr->sampleRate : 48000.0;
 }
+// 读头留 250ms 缓冲垫：贴写头读必然周期性欠载、零填充切碎人声（2026-12-25）。
+static double LCMicRingPadPos(void) {
+    double w = (double)LCMicRingWriteFrame();
+    double pad = LCMicRingSampleRate() * 0.25;
+    return w > pad ? w - pad : 0;
+}
+static void LCMicLogRMS(const char *where, const float *v, NSUInteger n, NSUInteger count) {
+    static NSTimeInterval last = 0; NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - last < 1.0 || n == 0) return; last = now;
+    double sum = 0, peak = 0;
+    for (NSUInteger i = 0; i < n; i++) { sum += (double)v[i]*v[i]; if (fabs(v[i]) > peak) peak = fabs(v[i]); }
+    LCMicProbeLog(@"mic relay %s rms=%.4f peak=%.4f done=%lu/%lu", where,
+                  sqrt(sum / n), peak, (unsigned long)n, (unsigned long)count);
+}
 // 从环里按目标采样率读 count 帧单声道 float 到 out，readPos 以宿主帧计推进；
 // 数据不够的尾巴填 0 且 readPos 只推进到已有数据末尾（不虚报进度）。
-static void LCMicRingRead(double *readPos, float *out, NSUInteger count, double outSR) {
+static NSUInteger LCMicRingRead(double *readPos, float *out, NSUInteger count, double outSR) {
     memset(out, 0, count * sizeof(float));
-    if (!LCMicRingOpen() || count == 0) return;
+    if (!LCMicRingOpen() || count == 0) return 0;
     uint64_t write = LCMicRingWriteFrame();
     double hostSR = LCMicRingHdr->sampleRate > 0 ? LCMicRingHdr->sampleRate : 48000.0;
     uint32_t cap = LCMicRingHdr->capacityFrames;
@@ -227,6 +241,7 @@ static void LCMicRingRead(double *readPos, float *out, NSUInteger count, double 
         done = i + 1;
     }
     *readPos += done * step;
+    return done;
 }
 // 收集型读取（AVAudioRecorder 用）：把环里新到的宿主原始采样追加进 data。
 static NSUInteger LCMicRingCollect(double *readPos, NSMutableData *data, double *outRMS) {
@@ -272,7 +287,7 @@ static BOOL LCMicIsFakeQueue(AudioQueueRef q) {
 }
 static void LCMicFakeQueueFill(LCMicFakeQueue *fq) {
     if (!fq->running) return;
-    NSUInteger snapshot = fq->buffers.count;
+    NSUInteger snapshot = MIN((NSUInteger)1, fq->buffers.count); // 每 tick 至多一个 buffer，按时长 pacing
     double outSR = fq->fmt.mSampleRate > 0 ? fq->fmt.mSampleRate : 48000.0;
     NSUInteger ch = fq->fmt.mChannelsPerFrame ? fq->fmt.mChannelsPerFrame : 1;
     BOOL isFloat = (fq->fmt.mFormatFlags & kAudioFormatFlagIsFloat) != 0;
@@ -289,7 +304,9 @@ static void LCMicFakeQueueFill(LCMicFakeQueue *fq) {
         NSUInteger frames = bytesPerFrame ? buf->mAudioDataBytesCapacity / bytesPerFrame : 0;
         if (frames == 0) continue;
         float *mono = malloc(frames * sizeof(float));
-        LCMicRingRead(&fq->readPos, mono, frames, outSR);
+        NSUInteger done = LCMicRingRead(&fq->readPos, mono, frames, outSR);
+        LCMicLogRMS("aq", mono, done, frames);
+        if (done < frames) { free(mono); @synchronized (fq->buffers) { [fq->buffers insertObject:[NSValue valueWithPointer:buf] atIndex:0]; } return; }
         uint8_t *dst = (uint8_t *)buf->mAudioData;
         memset(dst, 0, buf->mAudioDataBytesCapacity); // 未覆盖格式绝不交付未初始化内存
         BOOL bigEndian = (fq->fmt.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0;
@@ -342,7 +359,7 @@ static LCMicFakeQueue *LCMicFakeQueueCreate(const AudioStreamBasicDescription *f
     if (fmt) fq->fmt = *fmt;
     fq->cb = cb; fq->ud = ud; fq->runLoop = rl;
     fq->buffers = [NSMutableArray array];
-    fq->readPos = (double)LCMicRingWriteFrame();
+    fq->readPos = LCMicRingPadPos();
     LCMicProbeLog(@"mic relay fake AudioQueue created sr=%.0f fmt=%@ ch=%u bits=%u ringWrite=%llu",
                   fq->fmt.mSampleRate, LCMicFourCC(fq->fmt.mFormatID),
                   (unsigned)fq->fmt.mChannelsPerFrame, (unsigned)fq->fmt.mBitsPerChannel,
@@ -354,7 +371,7 @@ static void LCMicFakeQueueStartTimer(LCMicFakeQueue *fq) {
     fq->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
     dispatch_source_set_timer(fq->timer, dispatch_time(DISPATCH_TIME_NOW, 0),
-                              20 * NSEC_PER_MSEC, 5 * NSEC_PER_MSEC);
+                              5 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(fq->timer, ^{ LCMicFakeQueueFill(fq); });
     dispatch_resume(fq->timer);
 }
@@ -390,7 +407,7 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     NSMutableDictionary *st = LCMicRecorderState(rec, YES);
     if ([st[@"recording"] boolValue] && [st[@"paused"] boolValue]) {
         st[@"paused"] = @NO; st[@"startedAt"] = [NSDate date];
-        st[@"readPos"] = @((double)LCMicRingWriteFrame());
+        st[@"readPos"] = @(LCMicRingPadPos());
         LCMicProbeLog(@"mic relay recorder resume");
         return YES;
     }
@@ -398,7 +415,7 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     st[@"recording"] = @YES; st[@"paused"] = @NO;
     st[@"accumulated"] = @0.0; st[@"rms"] = @0.0; st[@"peak"] = @0.0;
     st[@"startedAt"] = [NSDate date];
-    st[@"readPos"] = @((double)LCMicRingWriteFrame());
+    st[@"readPos"] = @(LCMicRingPadPos());
     st[@"hostSR"] = @(LCMicRingSampleRate());
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                                      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
@@ -524,7 +541,7 @@ static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
     if (LCMicIsFakeQueue(q)) {
         LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
         fq->running = YES;
-        fq->readPos = (double)LCMicRingWriteFrame();
+        fq->readPos = LCMicRingPadPos();
         LCMicFakeQueueStartTimer(fq);
         LCMicProbeLog(@"mic relay fake AudioQueueStart ringWrite=%llu buffers=%lu",
                       (unsigned long long)LCMicRingWriteFrame(), (unsigned long)fq->buffers.count);
@@ -896,13 +913,16 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     uint64_t iv = (uint64_t)(NSEC_PER_SEC * frames / fmt.sampleRate);
     dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), iv, iv / 4);
-    __block double readPos = (double)LCMicRingWriteFrame();
+    __block double readPos = LCMicRingPadPos();
     AVAudioNodeTapBlock block = st[@"block"];
     dispatch_source_set_event_handler(t, ^{
         AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:frames];
         buf.frameLength = frames;
         float *tmp = malloc(frames * sizeof(float));
-        LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
+        NSUInteger done = LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
+        LCMicLogRMS("engine", tmp, done, frames);
+        if (done == 0) { free(tmp); return; }
+        buf.frameLength = (AVAudioFrameCount)done; frames = (AVAudioFrameCount)done;
         NSUInteger chN = fmt.channelCount ?: 1;
         for (AVAudioChannelCount c = 0; c < chN; c++) {
             for (AVAudioFrameCount i = 0; i < frames; i++) {
@@ -984,13 +1004,16 @@ static void LCMicCaptureAudioDelegate(id self, SEL _cmd, id delegate, dispatch_q
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 50, NSEC_PER_MSEC * 2);
     __weak id weakDelegate = delegate; __weak id weakSelf = self;
-    __block double readPos = (double)LCMicRingWriteFrame();
+    __block double readPos = LCMicRingPadPos();
     __block int64_t ptsFrames = 0;
     dispatch_source_set_event_handler(timer, ^{
         if (!LCMicRelayEnabled() || !weakDelegate) return;
-        const int frames = 960; double sr = LCMicRingSampleRate();
+        int frames = 960; double sr = LCMicRingSampleRate();
         float *tmp = malloc(frames * sizeof(float));
-        LCMicRingRead(&readPos, tmp, frames, sr);
+        NSUInteger done = LCMicRingRead(&readPos, tmp, frames, sr);
+        LCMicLogRMS("capture", tmp, done, frames);
+        if (done == 0) { free(tmp); return; }
+        frames = (int)done;
         int16_t *pcm = malloc(frames * sizeof(int16_t));
         for (int i = 0; i < frames; i++) pcm[i] = (int16_t)MAX(-32768, MIN(32767, tmp[i] * 32767));
         free(tmp);
