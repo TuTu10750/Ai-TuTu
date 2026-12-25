@@ -241,10 +241,10 @@ static void LCPiPLog(NSString *format, ...) {
 
 
 // 麦克风代录（2026-12-24 爸爸优先音频）：探针 LCMicProbe / 转发 LCMicRelay
-// 任一开（都默认关），宿主主进程 AVAudioEngine 录音，PCM(float32 单声道) 写
+// 转发默认开（显式关才停）、探针默认关，宿主主进程 AVAudioEngine 录音，PCM(float32 单声道) 写
 // AppGroup 共享环形文件 mic-relay-ring.bin（头带单调 writeFrame，客体 mmap 读），
 // 每 2s 打采样率/电平/字节数；客体假麦克风（LivePlugIn）从环里喂语音消息。
-// 关开关停录并恢复 PiP Playback 会话。
+// 显式关转发且探针也关时停录并恢复 PiP Playback 会话。
 #define LC_MIC_RING_MAGIC 0x4C43524Du
 #define LC_MIC_RING_CAPACITY (48000 * 30)
 typedef struct {
@@ -255,19 +255,31 @@ typedef struct {
 static LCMicRingHeader *LCMicHostRingHdr = NULL;
 static float *LCMicHostRingData = NULL;
 static size_t LCMicHostRingMapLen = 0;
-static BOOL LCMicHostRelayOrProbeOn(void) {
-    NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
-    if ([d boolForKey:@"LCMicProbe"] || [d boolForKey:@"LCMicRelay"]) return YES;
+// LCMicRelay 默认开全客体（mac7）：键不存在=true，显式关仍关；
+// 主 suite 有键以主为准，否则看候选 suite，都没键默认开。
+static NSString *LCMicHostAltSuite(void) {
     NSString *gid = LCSharedUtils.appGroupID ?: @"";
-    NSString *alt = nil;
     if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
-        alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
-    else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
-        alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
+        return [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
+    if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
+        return [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
+    return nil;
+}
+static BOOL LCMicHostRelayOn(void) {
+    NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
+    if ([d objectForKey:@"LCMicRelay"]) return [d boolForKey:@"LCMicRelay"];
+    NSString *alt = LCMicHostAltSuite();
     if (alt.length) {
         NSUserDefaults *ad = [[NSUserDefaults alloc] initWithSuiteName:alt];
-        if ([ad boolForKey:@"LCMicProbe"] || [ad boolForKey:@"LCMicRelay"]) return YES;
+        if ([ad objectForKey:@"LCMicRelay"]) return [ad boolForKey:@"LCMicRelay"];
     }
+    return YES;
+}
+static BOOL LCMicHostRelayOrProbeOn(void) {
+    if (LCMicHostRelayOn()) return YES;
+    if ([NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"]) return YES;
+    NSString *alt = LCMicHostAltSuite();
+    if (alt.length && [[[NSUserDefaults alloc] initWithSuiteName:alt] boolForKey:@"LCMicProbe"]) return YES;
     return NO;
 }
 static BOOL LCMicHostRingOpen(double sampleRate) {
@@ -427,7 +439,7 @@ static void LCMicHostStartCapture(void) {
             LCMicHostEngine = engine;
             LCPiPLog(@"mic host capture started sr=%.0f ch=%u relay=%d probe=%d",
                      fmt.sampleRate, (unsigned)fmt.channelCount,
-                     [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicRelay"],
+                     LCMicHostRelayOn(),
                      [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMicProbe"]);
         });
     }];

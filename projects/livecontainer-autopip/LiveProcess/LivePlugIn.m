@@ -119,6 +119,23 @@ static BOOL LCMicSwitch(NSString *key) {
     return NO;
 }
 static BOOL LCMicProbeEnabled(void) { return LCMicSwitch(@"LCMicProbe"); }
+// LCMicRelay 默认开全客体（mac7）：键不存在=true，显式关仍关。
+// 主 suite 有键以主为准，否则看候选 suite，都没键默认开。
+static BOOL LCMicRelaySwitch(void) {
+    NSUserDefaults *d = LCSharedDefaultsCached();
+    if ([d objectForKey:@"LCMicRelay"]) return [d boolForKey:@"LCMicRelay"];
+    NSString *gid = LCSharedUtils.appGroupID ?: @"";
+    NSString *alt = nil;
+    if ([gid hasPrefix:@"group.com.SideStore.SideStore"])
+        alt = [@"group.com.rileytestut.AltStore" stringByAppendingString:[gid substringFromIndex:@"group.com.SideStore.SideStore".length]];
+    else if ([gid hasPrefix:@"group.com.rileytestut.AltStore"])
+        alt = [@"group.com.SideStore.SideStore" stringByAppendingString:[gid substringFromIndex:@"group.com.rileytestut.AltStore".length]];
+    if (alt.length) {
+        NSUserDefaults *ad = [[NSUserDefaults alloc] initWithSuiteName:alt];
+        if ([ad objectForKey:@"LCMicRelay"]) return [ad boolForKey:@"LCMicRelay"];
+    }
+    return YES;
+}
 static void LCMicProbeLog(NSString *format, ...) {
     if (!LCMicProbeEnabled() && !LCMicRelayEnabled()) return;
     va_list args; va_start(args, format);
@@ -159,12 +176,12 @@ static NSString *LCMicFourCC(OSType t) {
     for (int i = 0; i < 4; i++) if (c[i] < 32 || c[i] > 126) c[i] = '.';
     return [NSString stringWithUTF8String:c];
 }
-// 麦克风代录 E2 转发（2026-12-24 爸爸优先音频）：开关 LCMicRelay 默认关。
+// 麦克风代录 E2 转发（2026-12-24 爸爸优先音频）：开关 LCMicRelay 默认开全客体，显式关才停。
 // 宿主主进程采音写 AppGroup 共享环形文件 mic-relay-ring.bin（头+float32 单声道），
 // 客体假麦克风从环里读：AVAudioRecorder 收集后按客体 settings 编码写回它的文件，
-// AudioQueue 输入队列用假队列按回调喂 PCM。先通语音消息；通话 VoiceProcessing
-// 本轮只探针记录 API（见下方 AudioUnit 日志），不替换。关开关全部直通原实现。
-static BOOL LCMicRelayEnabled(void) { return LCMicSwitch(@"LCMicRelay"); }
+// AudioQueue 输入队列用假队列按回调喂 PCM；通话 VoiceProcessing/AudioUnit
+// 保存回调后假启动定时器喂环 PCM（mac7）。显式关开关全部直通原实现。
+static BOOL LCMicRelayEnabled(void) { return LCMicRelaySwitch(); }
 #define LC_MIC_RING_MAGIC 0x4C43524Du
 typedef struct {
     uint32_t magic; uint32_t version; double sampleRate;
@@ -562,11 +579,213 @@ static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
     LCMicProbeLog(@"AudioQueueStart -> %d", (int)st);
     return st;
 }
+
+#include <mach/mach_time.h>
+// ===== 通话链 AudioUnit/VoiceProcessing 假喂（mac7）=====
+// 保存 SetInputCallback/SetRenderCallback/StreamFormat；relay 开且为
+// VoiceProcessingIO/RemoteIO 或已设 input callback 的 unit：
+// AudioOutputUnitStart 不调原实现（真 unit 在扩展里采不到音还会与定时器
+// 双路回调），假成功后 10ms 定时器以环 PCM 调 input callback（ioData 按
+// 麦克风 StreamFormat 转换填充），回调内客体调 AudioUnitRender(bus1)
+// 则填同一帧 pending PCM，不重复消费环。render callback 同 tick 先驱动
+// （扬声器数据丢弃，只保证客体播放管线不堵；远端声音不经此 unit 出声）。
+static NSMutableDictionary *LCMicAUUnits(void) {
+    static NSMutableDictionary *d; static dispatch_once_t o;
+    dispatch_once(&o, ^{ d = [NSMutableDictionary dictionary]; }); return d;
+}
+static NSMutableDictionary *LCMicAUEntry(AudioUnit unit, BOOL create) {
+    if (!unit) return nil;
+    NSValue *k = [NSValue valueWithPointer:(void *)unit];
+    @synchronized (LCMicAUUnits()) {
+        NSMutableDictionary *e = LCMicAUUnits()[k];
+        if (!e && create) {
+            e = [NSMutableDictionary dictionary];
+            e[@"formats"] = [NSMutableDictionary dictionary];
+            e[@"readPos"] = @0.0; e[@"sampleTime"] = @0.0; e[@"fed"] = @0ULL;
+            LCMicAUUnits()[k] = e;
+        }
+        return e;
+    }
+}
+static BOOL LCMicAUIsCall(NSMutableDictionary *e) {
+    if (!e) return NO;
+    OSType sub = [e[@"subtype"] unsignedIntValue];
+    return sub == kAudioUnitSubType_VoiceProcessingIO ||
+           sub == kAudioUnitSubType_RemoteIO || e[@"inputProc"] != nil;
+}
+static BOOL LCMicAUFormat(NSMutableDictionary *e, NSArray<NSString *> *keys,
+                          AudioStreamBasicDescription *out) {
+    for (NSString *k in keys) {
+        NSData *d = e[@"formats"][k];
+        if (d.length >= sizeof(*out)) { memcpy(out, d.bytes, sizeof(*out)); return YES; }
+    }
+    return NO;
+}
+static AudioStreamBasicDescription LCMicAUMicFormat(NSMutableDictionary *e) {
+    AudioStreamBasicDescription f = {0};
+    // VP/RemoteIO 麦克风格式惯例：output scope bus1；兼容 input scope bus1。
+    if (LCMicAUFormat(e, @[@"2-1", @"1-1", @"0-1"], &f) && f.mSampleRate > 0) return f;
+    f.mSampleRate = LCMicRingSampleRate(); f.mFormatID = kAudioFormatLinearPCM;
+    f.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    f.mBitsPerChannel = 16; f.mChannelsPerFrame = 1;
+    f.mFramesPerPacket = 1; f.mBytesPerFrame = 2; f.mBytesPerPacket = 2;
+    return f;
+}
+static AudioStreamBasicDescription LCMicAURenderFormat(NSMutableDictionary *e) {
+    AudioStreamBasicDescription f = {0};
+    if (LCMicAUFormat(e, @[@"1-0", @"2-0", @"0-0"], &f) && f.mSampleRate > 0) return f;
+    return LCMicAUMicFormat(e);
+}
+static void LCMicAUWriteSample(uint8_t *p, float v, const AudioStreamBasicDescription *f) {
+    BOOL isFloat = (f->mFormatFlags & kAudioFormatFlagIsFloat) != 0;
+    BOOL bigEndian = (f->mFormatFlags & kAudioFormatFlagIsBigEndian) != 0;
+    NSUInteger bits = f->mBitsPerChannel ? f->mBitsPerChannel : 16;
+    v = MAX(-1.0f, MIN(1.0f, v));
+    if (isFloat && bits == 32) {
+        uint32_t u; memcpy(&u, &v, 4);
+        if (bigEndian) u = CFSwapInt32HostToBig(u); memcpy(p, &u, 4);
+    } else if (isFloat && bits == 64) {
+        double dv = v; uint64_t u; memcpy(&u, &dv, 8);
+        if (bigEndian) u = CFSwapInt64HostToBig(u); memcpy(p, &u, 8);
+    } else if (bits == 16) {
+        int16_t s = (int16_t)(v * 32767.0f);
+        if (bigEndian) s = (int16_t)CFSwapInt16HostToBig((uint16_t)s); memcpy(p, &s, 2);
+    } else if (bits == 8) {
+        BOOL isSigned = (f->mFormatFlags & kAudioFormatFlagIsSignedInteger) != 0;
+        p[0] = isSigned ? (uint8_t)(int8_t)(v * 127.0f) : (uint8_t)((v + 1.0f) * 127.5f);
+    } else if (bits == 24) {
+        int32_t s = (int32_t)(v * 8388607.0f);
+        if (bigEndian) { p[0] = (s >> 16) & 0xFF; p[1] = (s >> 8) & 0xFF; p[2] = s & 0xFF; }
+        else { p[0] = s & 0xFF; p[1] = (s >> 8) & 0xFF; p[2] = (s >> 16) & 0xFF; }
+    } else if (bits == 32) {
+        int32_t s = (int32_t)(v * 2147483647.0f); uint32_t u = (uint32_t)s;
+        if (bigEndian) u = CFSwapInt32HostToBig(u); memcpy(p, &u, 4);
+    }
+}
+// 把单声道 float 帧按 StreamFormat 填进客体给的 AudioBufferList（交错/非交错）。
+static void LCMicAUFillList(const AudioStreamBasicDescription *f, const float *mono,
+                            NSUInteger frames, AudioBufferList *list) {
+    if (!list || !mono) return;
+    NSUInteger ch = f->mChannelsPerFrame ? f->mChannelsPerFrame : 1;
+    NSUInteger bits = f->mBitsPerChannel ? f->mBitsPerChannel : 16;
+    NSUInteger sampleBytes = MAX((NSUInteger)1, (bits + 7) / 8);
+    BOOL planar = (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 && ch > 1;
+    for (UInt32 b = 0; b < list->mNumberBuffers; b++) {
+        AudioBuffer *buf = &list->mBuffers[b];
+        if (!buf->mData) continue;
+        NSUInteger bufCh = planar ? 1 : (buf->mNumberChannels ? buf->mNumberChannels : ch);
+        NSUInteger bytesPerFrame = planar ? sampleBytes : bufCh * sampleBytes;
+        NSUInteger capFrames = bytesPerFrame ? buf->mDataByteSize / bytesPerFrame : 0;
+        NSUInteger n = MIN(frames, capFrames);
+        memset(buf->mData, 0, buf->mDataByteSize);
+        for (NSUInteger i = 0; i < n; i++)
+            for (NSUInteger c = 0; c < bufCh; c++)
+                LCMicAUWriteSample((uint8_t *)buf->mData + i * bytesPerFrame + c * sampleBytes,
+                                   mono[i], f);
+        buf->mDataByteSize = (UInt32)(n * bytesPerFrame);
+        if (!buf->mNumberChannels) buf->mNumberChannels = (UInt32)bufCh;
+    }
+}
+// 按格式造一块自有 AudioBufferList（定时器调 callback 用），用完 LCMicAUFreeList。
+static AudioBufferList *LCMicAUMakeList(const AudioStreamBasicDescription *f,
+                                        NSUInteger frames, const float *mono) {
+    NSUInteger ch = f->mChannelsPerFrame ? f->mChannelsPerFrame : 1;
+    NSUInteger bits = f->mBitsPerChannel ? f->mBitsPerChannel : 16;
+    NSUInteger sampleBytes = MAX((NSUInteger)1, (bits + 7) / 8);
+    BOOL planar = (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 && ch > 1;
+    UInt32 nbuf = planar ? (UInt32)ch : 1;
+    AudioBufferList *list = calloc(1, sizeof(AudioBufferList) + (nbuf - 1) * sizeof(AudioBuffer));
+    list->mNumberBuffers = nbuf;
+    for (UInt32 b = 0; b < nbuf; b++) {
+        NSUInteger bufCh = planar ? 1 : ch;
+        list->mBuffers[b].mNumberChannels = (UInt32)bufCh;
+        list->mBuffers[b].mDataByteSize = (UInt32)(frames * bufCh * sampleBytes);
+        list->mBuffers[b].mData = calloc(1, MAX((NSUInteger)1, list->mBuffers[b].mDataByteSize));
+    }
+    if (mono) LCMicAUFillList(f, mono, frames, list);
+    return list;
+}
+static void LCMicAUFreeList(AudioBufferList *list) {
+    if (!list) return;
+    for (UInt32 b = 0; b < list->mNumberBuffers; b++) free(list->mBuffers[b].mData);
+    free(list);
+}
+static void LCMicAULogFeed(const char *where, const float *mono, NSUInteger done,
+                           NSUInteger frames, const AudioStreamBasicDescription *f,
+                           unsigned long long fed) {
+    static NSTimeInterval last = 0; NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - last < 1.0 || frames == 0) return; last = now;
+    double sum = 0, peak = 0;
+    for (NSUInteger i = 0; i < frames; i++) {
+        sum += (double)mono[i] * mono[i];
+        if (fabs(mono[i]) > peak) peak = fabs(mono[i]);
+    }
+    LCMicProbeLog(@"mic call au feed rms=%.4f peak=%.4f where=%s done=%lu/%lu sr=%.0f ch=%u bits=%u fed=%llu",
+                  sqrt(sum / frames), peak, where, (unsigned long)done,
+                  (unsigned long)frames, f->mSampleRate,
+                  (unsigned)f->mChannelsPerFrame, (unsigned)f->mBitsPerChannel, fed);
+}
+static void LCMicAUTick(AudioUnit unit, NSMutableDictionary *e) {
+    if (![e[@"running"] boolValue] || !LCMicRelayEnabled()) return;
+    AudioStreamBasicDescription micFmt = LCMicAUMicFormat(e);
+    double sr = micFmt.mSampleRate > 0 ? micFmt.mSampleRate : 48000.0;
+    NSUInteger frames = (NSUInteger)MAX(80.0, MIN(960.0, sr / 100.0)); // 10ms
+    float *mono = calloc(frames, sizeof(float));
+    double readPos;
+    @synchronized (e) { readPos = [e[@"readPos"] doubleValue]; }
+    NSUInteger done = LCMicRingRead(&readPos, mono, frames, sr);
+    unsigned long long fed; double sampleTime;
+    @synchronized (e) {
+        e[@"readPos"] = @(readPos);
+        e[@"pendingMono"] = [NSData dataWithBytes:mono length:frames * sizeof(float)];
+        e[@"pendingFrames"] = @(frames); e[@"pendingSR"] = @(sr);
+        e[@"pendingServed"] = @NO;
+        fed = [e[@"fed"] unsignedLongLongValue] + frames; e[@"fed"] = @(fed);
+        sampleTime = [e[@"sampleTime"] doubleValue]; e[@"sampleTime"] = @(sampleTime + frames);
+    }
+    LCMicAULogFeed("timer", mono, done, frames, &micFmt, fed);
+    AudioTimeStamp ts = {0};
+    ts.mSampleTime = sampleTime;
+    ts.mHostTime = mach_absolute_time();
+    ts.mRateScalar = 1.0;
+    ts.mFlags = kAudioTimeStampSampleTimeValid | kAudioTimeStampHostTimeValid |
+                kAudioTimeStampRateScalarValid;
+    // 先驱动 render callback（扬声器侧丢弃），再 input callback 喂麦克风。
+    AURenderCallback renderProc = (AURenderCallback)[e[@"renderProc"] pointerValue];
+    if (renderProc) {
+        AudioStreamBasicDescription rf = LCMicAURenderFormat(e);
+        NSUInteger rframes = (NSUInteger)MAX(80.0, MIN(960.0, (rf.mSampleRate > 0 ? rf.mSampleRate : sr) / 100.0));
+        AudioBufferList *rlist = LCMicAUMakeList(&rf, rframes, NULL);
+        AudioUnitRenderActionFlags flags = 0;
+        renderProc([e[@"renderRefCon"] pointerValue], &flags, &ts, 0, (UInt32)rframes, rlist);
+        LCMicAUFreeList(rlist);
+    }
+    AURenderCallback inputProc = (AURenderCallback)[e[@"inputProc"] pointerValue];
+    if (inputProc) {
+        AudioBufferList *list = LCMicAUMakeList(&micFmt, frames, mono);
+        AudioUnitRenderActionFlags flags = 0;
+        inputProc([e[@"inputRefCon"] pointerValue], &flags, &ts, 1, (UInt32)frames, list);
+        LCMicAUFreeList(list);
+    }
+    free(mono);
+    (void)unit;
+}
+static void LCMicAUStopTimer(NSMutableDictionary *e) {
+    dispatch_source_t t = e[@"timer"];
+    if (t) { dispatch_source_cancel(t); [e removeObjectForKey:@"timer"]; }
+    e[@"running"] = @NO; e[@"fake"] = @NO;
+}
+
 static OSStatus LCMicACINew(AudioComponent comp, AudioComponentInstance *out) {
     LCACINewFn orig = (LCACINewFn)dlsym(RTLD_NEXT, "AudioComponentInstanceNew");
     OSStatus st = orig(comp, out);
     AudioComponentDescription desc = {0};
     if (comp) AudioComponentGetDescription(comp, &desc);
+    if (st == noErr && out && *out) {
+        NSMutableDictionary *e = LCMicAUEntry(*out, YES);
+        e[@"subtype"] = @(desc.componentSubType);
+        e[@"type"] = @(desc.componentType);
+    }
     LCMicProbeLog(@"AudioComponentInstanceNew type=%@ subtype=%@ manu=%@ voiceProcessing=%d -> %d",
                   LCMicFourCC(desc.componentType), LCMicFourCC(desc.componentSubType),
                   LCMicFourCC(desc.componentManufacturer),
@@ -576,32 +795,185 @@ static OSStatus LCMicACINew(AudioComponent comp, AudioComponentInstance *out) {
 static OSStatus LCMicAUInitialize(AudioUnit unit) {
     LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioUnitInitialize");
     OSStatus st = orig(unit);
+    NSMutableDictionary *e = LCMicAUEntry(unit, YES);
+    if (st != noErr && LCMicRelayEnabled() && LCMicAUIsCall(e)) {
+        LCMicProbeLog(@"mic call au initialize fake success (orig %d)", (int)st);
+        return noErr;
+    }
     LCMicProbeLog(@"AudioUnitInitialize -> %d", (int)st);
     return st;
 }
 static OSStatus LCMicAUStart(AudioUnit unit) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, YES);
+    if (LCMicRelayEnabled() && LCMicAUIsCall(e)) {
+        if ([e[@"running"] boolValue]) return noErr;
+        e[@"running"] = @YES; e[@"fake"] = @YES;
+        e[@"readPos"] = @(LCMicRingPadPos()); e[@"sampleTime"] = @0.0; e[@"fed"] = @0ULL;
+        dispatch_queue_t q = dispatch_queue_create("com.kdt.lc.mic.au", DISPATCH_QUEUE_SERIAL);
+        dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0),
+                                  10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
+        e[@"timer"] = t;
+        dispatch_source_set_event_handler(t, ^{ LCMicAUTick(unit, e); });
+        dispatch_resume(t);
+        AudioStreamBasicDescription mf = LCMicAUMicFormat(e);
+        LCMicProbeLog(@"mic call au start fake success subtype=%@ inputCb=%d renderCb=%d sr=%.0f ch=%u bits=%u ringWrite=%llu",
+                      LCMicFourCC([e[@"subtype"] unsignedIntValue]),
+                      e[@"inputProc"] != nil, e[@"renderProc"] != nil,
+                      mf.mSampleRate, (unsigned)mf.mChannelsPerFrame,
+                      (unsigned)mf.mBitsPerChannel,
+                      (unsigned long long)LCMicRingWriteFrame());
+        return noErr; // 假成功：不调原 start，避免真 unit 静音回调与定时器双喂
+    }
     LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioOutputUnitStart");
     OSStatus st = orig(unit);
     LCMicProbeLog(@"AudioOutputUnitStart -> %d", (int)st);
     return st;
 }
+static OSStatus LCMicAUStop(AudioUnit unit) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, NO);
+    if (e && [e[@"fake"] boolValue]) {
+        LCMicAUStopTimer(e);
+        LCMicProbeLog(@"mic call au stop fed=%llu", [e[@"fed"] unsignedLongLongValue]);
+        return noErr;
+    }
+    LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioOutputUnitStop");
+    return orig(unit);
+}
+static OSStatus LCMicAUUninitialize(AudioUnit unit) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, NO);
+    if (e && [e[@"fake"] boolValue]) LCMicAUStopTimer(e);
+    LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioUnitUninitialize");
+    OSStatus st = orig(unit);
+    if (st != noErr && LCMicRelayEnabled() && LCMicAUIsCall(e)) return noErr;
+    return st;
+}
+typedef OSStatus (*LCAURenderFn)(AudioUnit, AudioUnitRenderActionFlags *,
+                                 const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *);
+static OSStatus LCMicAURender(AudioUnit unit, AudioUnitRenderActionFlags *flags,
+                              const AudioTimeStamp *ts, UInt32 bus,
+                              UInt32 frames, AudioBufferList *ioData) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, NO);
+    if (LCMicRelayEnabled() && e && LCMicAUIsCall(e) && ioData && frames > 0) {
+        if (bus == 1) { // 输入 bus：填环 PCM（优先定时器本帧 pending，不重复消费）
+            AudioStreamBasicDescription mf = LCMicAUMicFormat(e);
+            double sr = mf.mSampleRate > 0 ? mf.mSampleRate : 48000.0;
+            float *mono = calloc(frames, sizeof(float));
+            NSUInteger done = 0;
+            @synchronized (e) {
+                NSData *pending = e[@"pendingMono"];
+                if (pending && ![e[@"pendingServed"] boolValue] &&
+                    [e[@"pendingSR"] doubleValue] == sr) {
+                    NSUInteger n = MIN((NSUInteger)frames, pending.length / sizeof(float));
+                    memcpy(mono, pending.bytes, n * sizeof(float));
+                    done = n; e[@"pendingServed"] = @YES;
+                }
+            }
+            if (done < frames) {
+                double readPos;
+                @synchronized (e) { readPos = [e[@"readPos"] doubleValue]; }
+                done += LCMicRingRead(&readPos, mono + done, frames - done, sr);
+                @synchronized (e) { e[@"readPos"] = @(readPos); }
+            }
+            LCMicAUFillList(&mf, mono, frames, ioData);
+            LCMicAULogFeed("render", mono, done, frames, &mf,
+                           [e[@"fed"] unsignedLongLongValue]);
+            free(mono);
+            if (flags) *flags &= ~kAudioUnitRenderAction_OutputIsSilence;
+            return noErr;
+        }
+        if (bus == 0 && [e[@"fake"] boolValue] && e[@"renderProc"]) {
+            // 假运行中客体手动 pull 扬声器 bus：转交其 render callback 填充。
+            AURenderCallback rp = (AURenderCallback)[e[@"renderProc"] pointerValue];
+            AudioUnitRenderActionFlags f2 = flags ? *flags : 0;
+            AudioTimeStamp ts2 = ts ? *ts : (AudioTimeStamp){0};
+            return rp([e[@"renderRefCon"] pointerValue], &f2, &ts2, 0, frames, ioData);
+        }
+    }
+    LCAURenderFn orig = (LCAURenderFn)dlsym(RTLD_NEXT, "AudioUnitRender");
+    return orig(unit, flags, ts, bus, frames, ioData);
+}
+typedef OSStatus (*LCAUGetPropFn)(AudioUnit, AudioUnitPropertyID, AudioUnitScope,
+                                  AudioUnitElement, void *, UInt32 *);
+static OSStatus LCMicAUGetProperty(AudioUnit unit, AudioUnitPropertyID prop,
+                                   AudioUnitScope scope, AudioUnitElement elem,
+                                   void *outData, UInt32 *ioSize) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, NO);
+    if (e && [e[@"fake"] boolValue] && prop == kAudioOutputUnitProperty_IsRunning &&
+        outData && ioSize && *ioSize >= 4) {
+        UInt32 v = [e[@"running"] boolValue] ? 1 : 0;
+        memcpy(outData, &v, 4); *ioSize = 4;
+        return noErr;
+    }
+    LCAUGetPropFn orig = (LCAUGetPropFn)dlsym(RTLD_NEXT, "AudioUnitGetProperty");
+    OSStatus st = orig(unit, prop, scope, elem, outData, ioSize);
+    if (st != noErr && e && prop == kAudioUnitProperty_StreamFormat && outData && ioSize) {
+        NSData *d = e[@"formats"][[NSString stringWithFormat:@"%u-%u",
+                                    (unsigned)scope, (unsigned)elem]];
+        if (d && *ioSize >= d.length) {
+            memcpy(outData, d.bytes, d.length); *ioSize = (UInt32)d.length;
+            return noErr;
+        }
+    }
+    return st;
+}
+static OSStatus LCMicACIDispose(AudioComponentInstance unit) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, NO);
+    if (e) {
+        LCMicAUStopTimer(e);
+        @synchronized (LCMicAUUnits()) {
+            [LCMicAUUnits() removeObjectForKey:[NSValue valueWithPointer:(void *)unit]];
+        }
+    }
+    LCAUInitFn orig = (LCAUInitFn)dlsym(RTLD_NEXT, "AudioComponentInstanceDispose");
+    return orig(unit);
+}
 static OSStatus LCMicAUSetProperty(AudioUnit unit, AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement elem, const void *data, UInt32 size) {
+    NSMutableDictionary *e = LCMicAUEntry(unit, YES);
+    // 先保存通话链三件套，relay 开时定时器/Render 全靠它。
+    if (data && prop == kAudioOutputUnitProperty_SetInputCallback &&
+        size >= sizeof(AURenderCallbackStruct)) {
+        const AURenderCallbackStruct *cb = (const AURenderCallbackStruct *)data;
+        if (cb->inputProc) {
+            e[@"inputProc"] = [NSValue valueWithPointer:(void *)cb->inputProc];
+            e[@"inputRefCon"] = [NSValue valueWithPointer:cb->inputProcRefCon];
+        } else { [e removeObjectForKey:@"inputProc"]; [e removeObjectForKey:@"inputRefCon"]; }
+        LCMicProbeLog(@"mic call au SetInputCallback proc=%p scope=%u elem=%u",
+                      (void *)cb->inputProc, (unsigned)scope, (unsigned)elem);
+    } else if (data && prop == kAudioUnitProperty_SetRenderCallback &&
+               size >= sizeof(AURenderCallbackStruct)) {
+        const AURenderCallbackStruct *cb = (const AURenderCallbackStruct *)data;
+        if (cb->inputProc) {
+            e[@"renderProc"] = [NSValue valueWithPointer:(void *)cb->inputProc];
+            e[@"renderRefCon"] = [NSValue valueWithPointer:cb->inputProcRefCon];
+        } else { [e removeObjectForKey:@"renderProc"]; [e removeObjectForKey:@"renderRefCon"]; }
+        LCMicProbeLog(@"mic call au SetRenderCallback proc=%p scope=%u elem=%u",
+                      (void *)cb->inputProc, (unsigned)scope, (unsigned)elem);
+    } else if (data && prop == kAudioUnitProperty_StreamFormat &&
+               size >= sizeof(AudioStreamBasicDescription)) {
+        e[@"formats"][[NSString stringWithFormat:@"%u-%u", (unsigned)scope, (unsigned)elem]] =
+            [NSData dataWithBytes:data length:sizeof(AudioStreamBasicDescription)];
+    }
     LCAUSetPropFn orig = (LCAUSetPropFn)dlsym(RTLD_NEXT, "AudioUnitSetProperty");
     OSStatus st = orig(unit, prop, scope, elem, data, size);
-    // 只记录音相关属性：EnableIO=2003 StreamFormat=8 SetRenderCallback=23
-    // SetInputCallback=2005 CurrentDevice=2000，通话 VoiceProcessing 靠这几项定层。
     if (prop == 2003 || prop == 8 || prop == 23 || prop == 2005 || prop == 2000) {
         if (prop == 2003 && data && size >= 4)
             LCMicProbeLog(@"AudioUnitSetProperty EnableIO scope=%u elem=%u value=%u -> %d",
                           (unsigned)scope, (unsigned)elem, *(const UInt32 *)data, (int)st);
         else if (prop == 8 && data && size >= sizeof(AudioStreamBasicDescription)) {
             const AudioStreamBasicDescription *f = (const AudioStreamBasicDescription *)data;
-            LCMicProbeLog(@"AudioUnitSetProperty StreamFormat scope=%u elem=%u sr=%.0f fmt=%@ ch=%u bits=%u -> %d",
+            LCMicProbeLog(@"AudioUnitSetProperty StreamFormat scope=%u elem=%u sr=%.0f fmt=%@ ch=%u bits=%u flags=0x%x -> %d",
                           (unsigned)scope, (unsigned)elem, f->mSampleRate, LCMicFourCC(f->mFormatID),
-                          (unsigned)f->mChannelsPerFrame, (unsigned)f->mBitsPerChannel, (int)st);
+                          (unsigned)f->mChannelsPerFrame, (unsigned)f->mBitsPerChannel,
+                          (unsigned)f->mFormatFlags, (int)st);
         } else
             LCMicProbeLog(@"AudioUnitSetProperty prop=%u scope=%u elem=%u size=%u -> %d",
                           (unsigned)prop, (unsigned)scope, (unsigned)elem, (unsigned)size, (int)st);
+    }
+    if (st != noErr && LCMicRelayEnabled() && LCMicAUIsCall(e)) {
+        LCMicProbeLog(@"mic call au SetProperty prop=%u fake success (orig %d)",
+                      (unsigned)prop, (int)st);
+        return noErr;
     }
     return st;
 }
@@ -707,6 +1079,11 @@ LC_MIC_INTERPOSE(LCMicACINew, AudioComponentInstanceNew)
 LC_MIC_INTERPOSE(LCMicAUInitialize, AudioUnitInitialize)
 LC_MIC_INTERPOSE(LCMicAUStart, AudioOutputUnitStart)
 LC_MIC_INTERPOSE(LCMicAUSetProperty, AudioUnitSetProperty)
+LC_MIC_INTERPOSE(LCMicAUStop, AudioOutputUnitStop)
+LC_MIC_INTERPOSE(LCMicAURender, AudioUnitRender)
+LC_MIC_INTERPOSE(LCMicAUUninitialize, AudioUnitUninitialize)
+LC_MIC_INTERPOSE(LCMicAUGetProperty, AudioUnitGetProperty)
+LC_MIC_INTERPOSE(LCMicACIDispose, AudioComponentInstanceDispose)
 LC_MIC_INTERPOSE(LCMicAQAlloc, AudioQueueAllocateBuffer)
 LC_MIC_INTERPOSE(LCMicAQEnqueue, AudioQueueEnqueueBuffer)
 LC_MIC_INTERPOSE(LCMicAQStop, AudioQueueStop)
@@ -972,8 +1349,11 @@ static void LCMicInstallTap(id self, SEL _cmd, AVAudioNodeBus bus, AVAudioFrameC
     NSMutableDictionary *st = [@{@"format": useFmt, @"frames": @(size ?: 4096),
         @"block": [block copy]} mutableCopy];
     @synchronized (LCMicEngineTaps()) { [LCMicEngineTaps() setObject:st forKey:[NSValue valueWithNonretainedObject:self]]; }
-    // 不装真 tap（扩展无麦必失败/静音），engine start 时假喂；未 start 也先喂，
-    // 客体常 installTap 后才 start，start 里会再确保 timer 在跑。
+    // 不装真 tap（扩展无麦必失败/静音）。install 后即喂（mac7 修时序：
+    // 客体常 installTap 后才 start、甚至不 start 就等 tap 数据，旧码只记
+    // 不喂、等 start 才动，通话链时序对不上）；start 里再确保 timer 在跑
+    // （TapStart 有 timer 守卫，不重复建）。
+    LCMicEngineTapStart(st);
 }
 static void LCMicRemoveTap(id self, SEL _cmd, AVAudioNodeBus bus) {
     LCMicProbeLog(@"AVAudioEngine removeTap node=%@ bus=%lu", NSStringFromClass([self class]), (unsigned long)bus);
@@ -987,9 +1367,12 @@ static void LCMicRemoveTap(id self, SEL _cmd, AVAudioNodeBus bus) {
 static void LCMicEngineStop(id self, SEL _cmd) {
     LCMicProbeLog(@"AVAudioEngine stop relay=%d", LCMicRelayEnabled());
     @synchronized (LCMicEngineTaps()) {
-        for (NSMutableDictionary *st in LCMicEngineTaps().allValues)
+        // stop 只停喂不清 tap：客体 stop->start 不重装 tap 时能直接续喂；
+        // removeTap 才真正移除。
+        for (NSMutableDictionary *st in LCMicEngineTaps().allValues) {
             if (st[@"timer"]) dispatch_source_cancel(st[@"timer"]);
-        [LCMicEngineTaps() removeAllObjects];
+            [st removeObjectForKey:@"timer"];
+        }
     }
     lcOrigEngineStop(self, _cmd);
 }
