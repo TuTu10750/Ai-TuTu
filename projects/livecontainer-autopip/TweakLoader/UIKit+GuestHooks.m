@@ -1022,6 +1022,21 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
                 if (x > maxX) { maxX = x; jr = CGPointMake(x, y); }
             }
         }
+        { // 关键点时序平滑防抽搐：10Hz 检测阶梯跳变，逐帧 EMA 追随
+            static CGPoint sC,sJL,sJR,sEL,sER,sNC,sChin; static CGSize sBB; static NSTimeInterval sAt=0;
+            NSTimeInterval now=[NSDate date].timeIntervalSince1970;
+            double jump = hypot(c.x-sC.x,c.y-sC.y);
+            if (sAt==0 || now-sAt>0.5 || jump>bb.size.width*0.6) {
+                sC=c;sJL=jl;sJR=jr;sEL=el;sER=er;sNC=nc;sChin=chinP;sBB=bb.size;
+            } else {
+                double a=0.30;
+                #define LC_EMA(p,sp) sp=CGPointMake(sp.x+(p.x-sp.x)*a, sp.y+(p.y-sp.y)*a)
+                LC_EMA(c,sC);LC_EMA(jl,sJL);LC_EMA(jr,sJR);LC_EMA(el,sEL);LC_EMA(er,sER);LC_EMA(nc,sNC);LC_EMA(chinP,sChin);
+                sBB=CGSizeMake(sBB.width+(bb.size.width-sBB.width)*a, sBB.height+(bb.size.height-sBB.height)*a);
+                c=sC;jl=sJL;jr=sJR;el=sEL;er=sER;nc=sNC;chinP=sChin;bb.size=sBB;
+            }
+            sAt=now;
+        }
         CGFloat roiPad = MAX(64.0, bb.size.width * 0.45);
         img = [kernel applyWithExtent:ext roiCallback:^CGRect(int i, CGRect r) { return CGRectInset(r, -roiPad, -roiPad); }
             inputImage:img arguments:@[[CIVector vectorWithCGPoint:c],
@@ -1980,6 +1995,13 @@ static NSString *LCMicFourCC(OSType t) {
 
 // 原生按需：客体真正录音/通话时写需求心跳，宿主见心跳才采音，停后过期自动停。
 static void LCMicDemandTouch(const char *why) {
+    // suite 心跳宿主读不到（mac8 实锤 on=0）；改共享容器文件，guest-probe 同路已通
+    NSString *gp = [NSUserDefaults lcAppGroupPath];
+    if (gp.length) {
+        NSString *p=[gp stringByAppendingPathComponent:@"mic-demand.txt"];
+        [[NSString stringWithFormat:@"%.3f",[[NSDate date] timeIntervalSince1970]]
+            writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
     NSUserDefaults *d = LCBeautyDefaults();
     [d setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"LCMicDemandAt"];
     [d synchronize];
@@ -2237,15 +2259,16 @@ static BOOL LCMicRecorderStartFake(id rec, NSTimeInterval maxDuration) {
     NSMutableDictionary *st = LCMicRecorderState(rec, YES);
     if ([st[@"recording"] boolValue] && [st[@"paused"] boolValue]) {
         st[@"paused"] = @NO; st[@"startedAt"] = [NSDate date];
-        st[@"readPos"] = @(LCMicRingPadPos());
-        LCMicProbeLog(@"mic relay recorder resume");
+        st[@"readPos"] = @((double)LCMicRingWriteFrame());
+        LCMicDemandTouch("recorder-resume"); LCMicProbeLog(@"mic relay recorder resume");
         return YES;
     }
     st[@"data"] = [NSMutableData data];
     st[@"recording"] = @YES; st[@"paused"] = @NO;
     st[@"accumulated"] = @0.0; st[@"rms"] = @0.0; st[@"peak"] = @0.0;
     st[@"startedAt"] = [NSDate date];
-    st[@"readPos"] = @(LCMicRingPadPos());
+    LCMicDemandTouch("recorder-start-early");
+    st[@"readPos"] = @((double)LCMicRingWriteFrame()); // 不读旧环垫，宿主新采才算
     st[@"hostSR"] = @(LCMicRingSampleRate());
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
                                                      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
@@ -2272,6 +2295,11 @@ static BOOL LCMicRecorderEncode(id rec) {
     NSMutableDictionary *st = LCMicRecorderState(rec, NO);
     AVAudioRecorder *r = (AVAudioRecorder *)rec;
     NSMutableData *data = st[@"data"];
+    double elapsed = st[@"startedAt"] ? -[st[@"startedAt"] timeIntervalSinceNow] : 0;
+    double hostSR0 = [st[@"hostSR"] doubleValue] > 0 ? [st[@"hostSR"] doubleValue] : 48000.0;
+    NSUInteger wantFrames = (NSUInteger)(elapsed * hostSR0);
+    if (data.length / sizeof(float) < wantFrames)
+        [data increaseLengthBy:(wantFrames - data.length / sizeof(float)) * sizeof(float)]; // 宿主启动延迟垫静音，时长不缩水
     double hostSR = [st[@"hostSR"] doubleValue] > 0 ? [st[@"hostSR"] doubleValue] : 48000.0;
     NSUInteger hostFrames = data.length / sizeof(float);
     NSDictionary *settings = st[@"settings"] ?: r.settings;
@@ -2931,6 +2959,7 @@ static BOOL LCMicCategoryIsRecord(AVAudioSessionCategory cat) {
            [cat isEqualToString:AVAudioSessionCategoryPlayAndRecord];
 }
 static BOOL LCMicSetCategory(id self, SEL _cmd, AVAudioSessionCategory cat, NSError **err) {
+    if (LCMicCategoryIsRecord(cat)) LCMicDemandTouch(NULL);
     BOOL ok = lcOrigSetCategory(self, _cmd, cat, err);
     if (!ok && LCMicRelayEnabled() && LCMicCategoryIsRecord(cat)) {
         if (err) *err = nil;
@@ -2942,6 +2971,7 @@ static BOOL LCMicSetCategory(id self, SEL _cmd, AVAudioSessionCategory cat, NSEr
     return ok;
 }
 static BOOL LCMicSetCategoryMode(id self, SEL _cmd, AVAudioSessionCategory cat, AVAudioSessionMode mode, AVAudioSessionCategoryOptions opts, NSError **err) {
+    if (LCMicCategoryIsRecord(cat)) LCMicDemandTouch(NULL);
     BOOL ok = lcOrigSetCategoryMode(self, _cmd, cat, mode, opts, err);
     if (!ok && LCMicRelayEnabled() && LCMicCategoryIsRecord(cat)) {
         if (err) *err = nil;
@@ -2976,6 +3006,7 @@ static BOOL LCMicSetActiveOpts(id self, SEL _cmd, BOOL active, AVAudioSessionSet
     return ok;
 }
 static void LCMicReqPerm(id self, SEL _cmd, void (^handler)(BOOL)) {
+    LCMicDemandTouch(NULL);
     if (LCMicRelayEnabled()) {
         LCMicProbeLog(@"mic relay fake recordPermission granted");
         if (handler) handler(YES);
@@ -2989,6 +3020,7 @@ static void LCMicReqPerm(id self, SEL _cmd, void (^handler)(BOOL)) {
     });
 }
 static id LCMicRecorderInit(id self, SEL _cmd, NSURL *url, NSDictionary *settings, NSError **err) {
+    LCMicDemandTouch(NULL);
     id rec = lcOrigRecorderInit(self, _cmd, url, settings, err);
     if (rec && settings) LCMicRecorderState(rec, YES)[@"settings"] = [settings copy];
     LCMicProbeLog(@"AVAudioRecorder init settings=%@ -> %@ err=%ld", settings,
