@@ -46,7 +46,7 @@ static void SW283AttachStripLegacy(UIView *cell,long long uid,NSArray *urls);
 #define SW283_RADIUS 8.0
 #define SW283_STRIP_H 64.0   // OriginalHush HushNAStripView own height (54 + top5 + bottom5, binary 0x4050 fmov 64.0)
 #define SW283_BASE_H 80.0    // host nearby base row height observed in device logs
-static NSUInteger g283FetchReq=0,g283FetchOk=0,g283FetchFail=0,g283CacheHit=0,g283StripShow=0,g283StripSkip=0;
+static NSUInteger g283FetchReq=0,g283FetchOk=0,g283FetchFail=0,g283FetchEmpty=0,g283CacheHit=0,g283StripShow=0,g283StripSkip=0;
 static NSMutableDictionary *g283CacheSrc=nil; // uid -> pics_v2|model|sniff|album194...
 static NSMutableSet *g283StripFail=nil; // uid -> strip build failed while room existed (reserve rollback)
 static NSMutableDictionary *g283StripFailTime=nil; // EXP285: no-room fail timestamp, self-heals after 2s
@@ -54,7 +54,7 @@ static NSMutableDictionary *g285NoRoomRefreshAt=nil; // EXP286: no-room active r
 static NSMutableSet *g283RefreshAsked=nil; // uid -> already asked one coalesced height refresh
 static NSString *SW283Hash(long long uid){ return [NSString stringWithFormat:@"%04llx",(unsigned long long)(uid&0xffff)]; }
 static NSString *SW283Src(long long uid){ return g283CacheSrc[@(uid)]?:@"unknown"; }
-static void SW283ResetPageCounters(void){ g283FetchReq=0; g283FetchOk=0; g283FetchFail=0; g283CacheHit=0; g283StripShow=0; g283StripSkip=0; g284ThumbLoaded=0; g285GlassSkin=0; g285GlassMiss=0; g285Sweep=0; if(g283RefreshAsked) [g283RefreshAsked removeAllObjects]; if(g283StripFail) [g283StripFail removeAllObjects]; if(g283StripFailTime) [g283StripFailTime removeAllObjects]; if(g285NoRoomRefreshAt) [g285NoRoomRefreshAt removeAllObjects]; }
+static void SW283ResetPageCounters(void){ g283FetchReq=0; g283FetchOk=0; g283FetchFail=0; g283FetchEmpty=0; g283CacheHit=0; g283StripShow=0; g283StripSkip=0; g284ThumbLoaded=0; g285GlassSkin=0; g285GlassMiss=0; g285Sweep=0; if(g283RefreshAsked) [g283RefreshAsked removeAllObjects]; if(g283StripFail) [g283StripFail removeAllObjects]; if(g283StripFailTime) [g283StripFailTime removeAllObjects]; if(g285NoRoomRefreshAt) [g285NoRoomRefreshAt removeAllObjects]; }
 static void SW283Summary(void);
 static void SW283AttachStrip(UIView *cell,long long uid,NSArray *urls);
 static void SW194FetchAlbumPriority(long long uid,BOOL front);
@@ -596,6 +596,7 @@ static void SW194FetchAlbumPriority(long long uid,BOOL front){
             if(uniq.count){ SWAlbumStore160(uid,uniq,@"album194");
                 SWLog([NSString stringWithFormat:@"v194 album-api uidHash=%04llx urls=%lu cls=%@ tag=076ALBUMCITY194",(uid&0xffff),(unsigned long)uniq.count,NSStringFromClass([obj class])]); }
             else { // truly empty from host detail API -> negative cache (open profile later merges & clears)
+                g283FetchEmpty++;
                 if(!gAlbumEmpty) gAlbumEmpty=[NSMutableSet set];
                 [gAlbumEmpty addObject:@(uid)]; SW164MarkTrueEmpty(uid); SW163MarkDirty();
                 static int ne=0; if(ne++<8) SWLog([NSString stringWithFormat:@"v194 album-api empty uidHash=%04llx cls=%@ tag=076ALBUMCITY194",(uid&0xffff),obj?NSStringFromClass([obj class]):@"nil"]); }
@@ -3159,7 +3160,7 @@ static void SW283Summary(void){
             }
             [stack addObjectsFromArray:v.subviews];
         }
-        SWLog284([NSString stringWithFormat:@"[Album283] summary visible=%d cacheHit=%lu fetchReq=%lu fetchOk=%lu stripShow=%lu stripSkip=%lu thumbs=%lu glassHit=%lu glassMiss=%lu sweep=%lu",visible,(unsigned long)g283CacheHit,(unsigned long)g283FetchReq,(unsigned long)g283FetchOk,(unsigned long)g283StripShow,(unsigned long)g283StripSkip,(unsigned long)g284ThumbLoaded,(unsigned long)g285GlassSkin,(unsigned long)g285GlassMiss,(unsigned long)g285Sweep]);
+        SWLog284([NSString stringWithFormat:@"[Album283] summary visible=%d cacheHit=%lu fetchReq=%lu fetchOk=%lu fetchFail=%lu empty=%lu stripShow=%lu stripSkip=%lu thumbs=%lu glassHit=%lu glassMiss=%lu sweep=%lu",visible,(unsigned long)g283CacheHit,(unsigned long)g283FetchReq,(unsigned long)g283FetchOk,(unsigned long)g283FetchFail,(unsigned long)g283FetchEmpty,(unsigned long)g283StripShow,(unsigned long)g283StripSkip,(unsigned long)g284ThumbLoaded,(unsigned long)g285GlassSkin,(unsigned long)g285GlassMiss,(unsigned long)g285Sweep]);
     }@catch(NSException *e){}
 }
 static void sw_nearbyWillAppear(id self,SEL _cmd,BOOL animated){
