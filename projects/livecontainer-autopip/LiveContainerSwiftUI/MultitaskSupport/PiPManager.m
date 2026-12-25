@@ -269,7 +269,11 @@ static double LCMicHostDemandAge = -1;
 static BOOL LCMicHostRelayOn(void) { // mac10:窗口 15s->2.5s,客体停录即写 0 立即停;消费者每<=1s 续心跳,预热触发只热 2.5s
     double at = 0;
     NSURL *grp = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
-    if (grp) at = [[NSString stringWithContentsOfFile:[grp.path stringByAppendingPathComponent:@"mic-demand.txt"] encoding:NSUTF8StringEncoding error:nil] doubleValue];
+    if (grp) { // mac11 扫 per-pid 需求文件取最新,单文件会被别的客体停录清零
+        for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:grp.path error:nil])
+            if ([f hasPrefix:@"mic-demand"] && [f hasSuffix:@".txt"])
+                at = MAX(at, [[NSString stringWithContentsOfFile:[grp.path stringByAppendingPathComponent:f] encoding:NSUTF8StringEncoding error:nil] doubleValue]);
+    }
     at = MAX(at, [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCMicDemandAt"]);
     NSString *alt = LCMicHostAltSuite();
     if (alt) {
@@ -278,7 +282,7 @@ static BOOL LCMicHostRelayOn(void) { // mac10:窗口 15s->2.5s,客体停录即�
         if (altGrp) at = MAX(at, [[NSString stringWithContentsOfFile:[altGrp.path stringByAppendingPathComponent:@"mic-demand.txt"] encoding:NSUTF8StringEncoding error:nil] doubleValue]);
     }
     LCMicHostDemandAge = at > 0 ? [[NSDate date] timeIntervalSince1970] - at : -1;
-    return at > 0 && LCMicHostDemandAge < 2.5;
+    return at > 0 && LCMicHostDemandAge < 3.5;
 }
 static BOOL LCMicHostRelayOrProbeOn(void) {
     if (LCMicHostRelayOn()) return YES;

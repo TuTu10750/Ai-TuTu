@@ -960,7 +960,7 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             " float ex = abs(d.x)/(rx*1.06); float ey = abs(d.y)/(ry*1.03);"
             " float q = ex*ex*ex + ey*ey*ey;"
             " float tf = clamp((1.35-q)/0.45, 0.0, 1.0); float wFace = tf*tf*(3.0-2.0*tf);"
-            " float R = rx*0.85; float delta = slim * 0.35 * rx;" // mac10 对齐 GPUPixel 量程:slim=0.19 位移约 0.067rx/侧(旧 0.023rx 几乎看不见),满档 0.175faceW/侧
+            " float R = rx*0.85; float delta = slim * 0.16 * rx;" // mac10 对齐 GPUPixel 量程:slim=0.19 位移约 0.067rx/侧(旧 0.023rx 几乎看不见),满档 0.175faceW/侧
             " float dyjl = (p0.y-jl.y)/(ry*0.52); float wYl = clamp(1.0-dyjl*dyjl, 0.0, 1.0); wYl *= wYl;"
             " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.28), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);"
             " float tl = clamp(1.0-length(p0-jl)/R, 0.0, 1.0);"
@@ -971,11 +971,11 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             " p.x += tr*tr*(3.0-2.0*tr) * wYr * wFace * oxr * delta;"
             " float nx = d.x/(rx*1.08); float ny = d.y/(ry*1.05);"
             " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0); fall = fall*fall*(3.0-2.0*fall);"
-            " p.y += d.y * head * 0.20 * fall * wFace; p.x += d.x * head * 0.10 * fall * wFace;" // 小头双轴收缩(旧仅 y*0.05,head=0.11 只有 0.55%)
-            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.16 * fl * wFace;" // 大眼 mac10:0.05->0.16,wFace 护背景
-            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.16 * fr * wFace;"
-            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.28 * fn * wFace;" // 瘦鼻 mac10:0.15->0.28
-            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.16 * fc * wFace;" // 下巴 mac10:0.06->0.16
+            " p.y += d.y * head * 0.08 * fall * wFace; p.x += d.x * head * 0.04 * fall * wFace;" // 小头双轴收缩(旧仅 y*0.05,head=0.11 只有 0.55%)
+            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.08 * fl * wFace;" // 大眼 mac10:0.05->0.16,wFace 护背景
+            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.08 * fr * wFace;"
+            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.15 * fn * wFace;" // 瘦鼻 mac10:0.15->0.28
+            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.08 * fc * wFace;" // 下巴 mac10:0.06->0.16
             " return p; }";
         kernel = [CIWarpKernel kernelWithString:src];
         LCBeautyLog(@"warp kernel=%@", kernel ? @"ok" : @"NIL");
@@ -2007,7 +2007,7 @@ static void LCMicDemandWrite(BOOL on) {
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSString *gp = [NSUserDefaults lcAppGroupPath];
     if (gp.length) {
-        NSString *p=[gp stringByAppendingPathComponent:@"mic-demand.txt"];
+        NSString *p=[gp stringByAppendingPathComponent:[NSString stringWithFormat:@"mic-demand-%d.txt", getpid()]]; // mac11 多客体各写各的,别人停录不许清掉我的需求
         [(on ? [NSString stringWithFormat:@"%.3f", now] : @"0.000")
             writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
