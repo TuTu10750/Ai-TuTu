@@ -25,8 +25,8 @@
 - 构建机 `sg-sgp08.altare.global:32641`，`/root/Ai-TuTu/projects/bluedhush`，`THEOS=/root/theos`
 - 命令 `make package -j1 ARCHS=arm64 _THEOS_DARWIN_CAN_USE_MODULES=0`
 - 产物：
-  - `BluedHush.dylib` 2,598,632 B，SHA256 `677f3e31db754e5b27a6b3ec1ee50b3df9a10e2f44b5fa959b29d7ec3d5a63a0`
-  - `BluedHush.deb` 1,237,166 B，SHA256 `56f0ed6e53f151844391bf1796f582451cbc2bdc12cd9458c99bf6387e207e6e`
+  - `BluedHush.dylib` 2,598,632 B，SHA256 `a0c50f6b0252732b7feaba6d383b3639dbe39c8e7022ad82534437398900f889`
+  - `BluedHush.deb` 1,237,394 B，SHA256 `63c5115f9dae977bffe4443e50b84c71b5fe0793dbc571339c884f9c991032a7`
   - `BluedHush.plist` 76 B，SHA256 `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 
 ## 基线计数（EXP287 真机 00:09–00:10，tag 仍写 284）

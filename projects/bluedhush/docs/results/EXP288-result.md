@@ -1,6 +1,6 @@
 # EXP288 结果（对应 TB-20261226-01）
 
-- 分支 `exp288-capsule-unify-album` @ `18f84bde`；三件套 SHA：deb `56f0ed6e53f151844391bf1796f582451cbc2bdc12cd9458c99bf6387e207e6e` / dylib `677f3e31db754e5b27a6b3ec1ee50b3df9a10e2f44b5fa959b29d7ec3d5a63a0` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
+- 分支 `exp288-capsule-unify-album` @ `ce024787`；三件套 SHA：deb `63c5115f9dae977bffe4443e50b84c71b5fe0793dbc571339c884f9c991032a7` / dylib `a0c50f6b0252732b7feaba6d383b3639dbe39c8e7022ad82534437398900f889` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 - delivery_check：过（三件套齐全、命名 BluedHush.deb/.dylib/.plist、dylib 内最高 tag `076ALBUMCITY288`、SHA 与上述一致）
 
 ## 做了什么（逐件）
