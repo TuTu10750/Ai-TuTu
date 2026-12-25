@@ -1,6 +1,6 @@
 # EXP285 结果（对应 TB-20261225-03）
 
-- 分支 `exp285-album-tag-regression` @ `e724a79c`；三件套 SHA：deb `8891550b20575152aabadbe904116a3d3413f258d0d1b622df09bfabb034bb5c` / dylib `952403680992e6a5617b51a21a1d983aea74b23cd86ebf3e4e02e030a0490878` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
+- 分支 `exp285-album-tag-regression` @ `b6feda6c`；三件套 SHA：deb `1364c1d20997520bac98cefd595bd4535583ec7444339aa73f6a330b4bd122ce` / dylib `3160244ac9492cafcaeec6c553aeeac923d9b1a24682f4b5a2fbf15917e12976` / plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 - delivery_check：过（三件套齐全、命名 BluedHush.deb/.dylib/.plist、dylib 内最高 tag `076ALBUMCITY285`、SHA 与上述一致）
 
 ## 做了什么（逐件）
