@@ -19,8 +19,8 @@
 - 构建机 `sg-sgp08.altare.global:32641`，`/root/Ai-TuTu/projects/bluedhush`，`THEOS=/root/theos`
 - 命令 `make package -j1 ARCHS=arm64 _THEOS_DARWIN_CAN_USE_MODULES=0`
 - 产物：
-  - `BluedHush.dylib` 2,598,488 B，SHA256 `d1292031753030983f4047d05bdfb8f64cbb83a070f5f2749ebff707e9b3d444`
-  - `BluedHush.deb` 1,236,452 B，SHA256 `b4ae17df1f8e2de621c07e7eac7b02b18783d5060afa5436b81531a4ec9c0c16`
+  - `BluedHush.dylib` 2,598,152 B，SHA256 `e3223b5fa0b9aa789f59570a1d7f0ac53a9652c9ae58ac7dcf0e0b0c85db2499`
+  - `BluedHush.deb` 1,235,138 B，SHA256 `0f1f8c373ca30a5de056d5968d841924a4be07f2575c4f139e44cb71cc1fcdf6`
   - `BluedHush.plist` 76 B，SHA256 `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 
 ## EXP285 真机四层基线（用于修门控，来自设备 BHOverlay.log 20:43）
