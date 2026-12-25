@@ -2474,10 +2474,11 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
         NSUInteger done = LCMicRingRead(&readPos, tmp, frames, fmt.sampleRate);
         LCMicLogRMS("engine", tmp, done, frames);
         if (done == 0) { free(tmp); return; }
-        buf.frameLength = (AVAudioFrameCount)done; frames = (AVAudioFrameCount)done;
+        buf.frameLength = (AVAudioFrameCount)done;
+        AVAudioFrameCount useFrames = (AVAudioFrameCount)done;
         NSUInteger chN = fmt.channelCount ?: 1;
         for (AVAudioChannelCount c = 0; c < chN; c++) {
-            for (AVAudioFrameCount i = 0; i < frames; i++) {
+            for (AVAudioFrameCount i = 0; i < useFrames; i++) {
                 NSUInteger idx = fmt.isInterleaved ? (i * chN + c) : i;
                 float v = MAX(-1.0f, MIN(1.0f, tmp[i]));
                 if (fmt.commonFormat == AVAudioPCMFormatFloat32 && buf.floatChannelData)
@@ -2491,8 +2492,8 @@ static void LCMicEngineTapStart(NSMutableDictionary *st) {
             }
         }
         free(tmp);
-        static uint64_t fed = 0; fed += frames;
-        if (fed % (frames * 50) < frames)
+        static uint64_t fed = 0; fed += useFrames;
+        if (fed % (useFrames * 50) < useFrames)
             LCMicProbeLog(@"mic relay engine tap fedFrames=%llu sr=%.0f", fed, fmt.sampleRate);
         if (block) block(buf, [AVAudioTime timeWithSampleTime:(AVAudioFramePosition)fed atRate:fmt.sampleRate]);
     });
