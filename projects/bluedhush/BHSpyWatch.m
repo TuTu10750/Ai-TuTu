@@ -13,11 +13,11 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY291"
+#define SWTAG @"076ALBUMCITY292"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
-static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v291 %@ tag=076ALBUMCITY291",w); } // EXP291 probes
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v292 %@ tag=076ALBUMCITY292",w); } // EXP292 probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
 // ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
@@ -2485,28 +2485,46 @@ static void SW285ResetInlineCapsule(UIView *cell,UIView *content){
     if([hid isKindOfClass:[NSArray class]]) for(UIView *v in (NSArray*)hid) v.hidden=NO;
     objc_setAssociatedObject(info,@"sw285InlineHidden",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+static void SW292StartSweep(UIView *cap){
+    CGFloat w=cap.bounds.size.width;
+    if(w<2) return;
+    UIView *hi=[[UIView alloc] initWithFrame:CGRectMake(-w*0.5,0,w*0.5,18)];
+    hi.tag=88014; hi.userInteractionEnabled=NO; hi.backgroundColor=[UIColor clearColor];
+    CAGradientLayer *g=[CAGradientLayer layer]; g.frame=hi.bounds;
+    g.colors=@[(__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor,
+               (__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.55].CGColor,
+               (__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.0].CGColor];
+    g.locations=@[@0.0,@0.5,@1.0]; g.startPoint=CGPointMake(0,0); g.endPoint=CGPointMake(1,0);
+    [hi.layer addSublayer:g];
+    [cap addSubview:hi];
+    CABasicAnimation *a=[CABasicAnimation animationWithKeyPath:@"position.x"];
+    a.fromValue=@(-w*0.25); a.toValue=@(w*1.25); a.duration=2.2; a.repeatCount=HUGE_VALF;
+    a.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    [hi.layer addAnimation:a forKey:@"liquidSweep"];
+    g285Sweep++;
+}
 static UIView *SW289MakeCapsule(NSString *txt,UILabel **outLabel){
     UIFont *font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
-    UIColor *textColor=[UIColor colorWithWhite:0.55 alpha:1.0];
     CGFloat tw=ceil([txt sizeWithAttributes:@{NSFontAttributeName:font}].width);
-    UIView *cap=[[UIView alloc] initWithFrame:CGRectMake(0,0,MAX(56,tw+14),15)];
+    CGFloat w=tw+12.0;
+    UIView *cap=[[UIView alloc] initWithFrame:CGRectMake(0,0,w,18)];
     cap.tag=88030; cap.userInteractionEnabled=NO;
-    cap.backgroundColor=[UIColor colorWithRed:243.0/255.0 green:246.0/255.0 blue:255.0/255.0 alpha:1.0];
-    cap.layer.cornerRadius=4.0; cap.layer.cornerCurve=kCACornerCurveContinuous;
-    if(SW284GlassOn()){
-        g285GlassSkin++;
-        NSString *gm=nil; UIView *glass=BHVLocMakeGlass(4.0,&gm); glass.tag=88012;
-        glass.frame=cap.bounds; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        glass.userInteractionEnabled=NO; [cap addSubview:glass];
-        for(CALayer *l in glass.layer.sublayers) l.frame=glass.bounds;
-        BHVLocApplyEdgeFringe(glass,4.0);
-        SW284Sweep(cap);
-        SWLog284([NSString stringWithFormat:@"glass-capsule w=%.0f h=15 mode=%@",cap.bounds.size.width,gm?:@"?"]);
-    }
-    UILabel *lab=[[UILabel alloc] initWithFrame:CGRectMake(7,0,MAX(42,tw),15)];
-    lab.text=txt; lab.font=font; lab.textColor=textColor; lab.backgroundColor=[UIColor clearColor];
-    lab.userInteractionEnabled=NO; lab.tag=88031; [cap addSubview:lab];
+    cap.backgroundColor=[UIColor colorWithRed:0.93 green:0.95 blue:1.0 alpha:0.90];
+    cap.layer.cornerRadius=7; cap.layer.cornerCurve=kCACornerCurveContinuous;
+    cap.clipsToBounds=YES;
+    cap.layer.borderWidth=1.0; cap.layer.borderColor=[[UIColor whiteColor] colorWithAlphaComponent:0.85].CGColor;
+    CAGradientLayer *vg=[CAGradientLayer layer]; vg.frame=cap.bounds; vg.cornerRadius=7;
+    vg.colors=@[(__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.60].CGColor,
+                (__bridge id)[[UIColor whiteColor] colorWithAlphaComponent:0.12].CGColor];
+    vg.startPoint=CGPointMake(0,0); vg.endPoint=CGPointMake(0,1); vg.name=@"liquidVertical";
+    [cap.layer addSublayer:vg];
+    UILabel *lab=[[UILabel alloc] initWithFrame:CGRectMake(6,0,tw,18)];
+    lab.text=txt; lab.font=font; lab.textColor=[UIColor colorWithWhite:0.33 alpha:1.0];
+    lab.backgroundColor=[UIColor clearColor]; lab.textAlignment=NSTextAlignmentCenter;
+    lab.numberOfLines=1; lab.userInteractionEnabled=NO; lab.tag=88031; [cap addSubview:lab];
     if(outLabel) *outLabel=lab;
+    if(SW284GlassOn()) SW292StartSweep(cap);
+    SWLog284([NSString stringWithFormat:@"liquid-capsule w=%.0f h=18 text=%@",w,txt]);
     return cap;
 }
 static BOOL SW288ExactNumber(NSString *t,double *out){
@@ -2564,7 +2582,7 @@ static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
     CGRect ar=[ref convertRect:ref.bounds toView:info];
     CGFloat capY=ar.origin.y;
     UIView *cap=SW289MakeCapsule(txt,NULL);
-    cap.frame=CGRectMake(0,capY,cap.bounds.size.width,15);
+    cap.frame=CGRectMake(0,capY,cap.bounds.size.width,18);
     [info addSubview:cap]; [info bringSubviewToFront:cap];
     NSMutableArray *hidden=[NSMutableArray array];
     for(UILabel *lb in labs){ NSString *ut=[[lb.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] uppercaseString]; if([ut isEqualToString:@"CM"]||[ut isEqualToString:@"KG"]||[ut isEqualToString:@"岁"]){ lb.hidden=YES; [hidden addObject:lb]; } }
@@ -2574,7 +2592,7 @@ static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
     for(UIView *sv in hostSegs){
         if(!sv||sv==info) continue;
         if(sv.bounds.size.height<8||sv.bounds.size.height>26||sv.bounds.size.width<10) continue;
-        sv.hidden=YES; [hidden addObject:sv];
+        for(UIView *kid in [sv.subviews copy]){ if(kid.tag==88030) continue; if([kid isKindOfClass:[UILabel class]]||[kid isKindOfClass:[UIImageView class]]||kid.bounds.size.height<8){ kid.hidden=YES; [hidden addObject:kid]; } }
     }
     objc_setAssociatedObject(info,@"sw285InlineHidden",hidden,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SWLog284([NSString stringWithFormat:@"inline-capsule '%@' uid=%@ y=%.0f w=%.0f host=%@",txt,SW283Hash(SWUid(user)),capY,cap.bounds.size.width,NSStringFromClass([info class])]);
@@ -3301,6 +3319,14 @@ static UIView *SWHomeFindHostTag(UIView *hdr){
     }
     return nil;
 }
+static void SW292RestoreHomeKids(UIView *hdr){
+    id kids=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenKids");
+    if([kids isKindOfClass:[NSArray class]]) for(UIView *v in (NSArray*)kids) v.hidden=NO;
+    objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenKids",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id hv=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost");
+    if([hv isKindOfClass:[UIView class]]) ((UIView*)hv).hidden=NO;
+    objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 static void SWHomeRoleDraw(UIView *hdr){
     @try{
         if(!hdr || !BHSwitchEnabled(BHKeyShowAttr)) return;
@@ -3333,7 +3359,7 @@ static void SWHomeRoleDraw(UIView *hdr){
         if(body.length) [parts addObject:body];
         if(attr.length&&![parts containsObject:attr]) [parts addObject:attr];
         UIView *old=[hdr viewWithTag:13003];
-        if(!parts.count){ if(old) [old removeFromSuperview]; id hv=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost"); if([hv isKindOfClass:[UIView class]]) ((UIView*)hv).hidden=NO; objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
+        if(!parts.count){ if(old) [old removeFromSuperview]; SW292RestoreHomeKids(hdr); return; }
         NSString *txt=[parts componentsJoinedByString:@" · "];
         UILabel *lab=nil; UIView *cap=SW289MakeCapsule(txt,&lab); cap.tag=13003;
         [hdr addSubview:cap]; [hdr bringSubviewToFront:cap];
@@ -3347,9 +3373,15 @@ static void SWHomeRoleDraw(UIView *hdr){
         CGFloat y=(hostTag&&cr.size.height>8)?cr.origin.y:(nr.origin.y+(nr.size.height-15)/2.0);
         if(y<0) y=0;
         if(x+cap.bounds.size.width>((UIView*)hdr).bounds.size.width) x=MAX(0,((UIView*)hdr).bounds.size.width-cap.bounds.size.width-4);
-        cap.frame=CGRectMake(x,y,cap.bounds.size.width,15);
-        if(hostTag){ id prev=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost"); if([prev isKindOfClass:[UIView class]]&&prev!=hostTag) ((UIView*)prev).hidden=NO; hostTag.hidden=YES; objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",hostTag,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-        SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=15 host=%@",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick"]);
+        cap.frame=CGRectMake(x,y,cap.bounds.size.width,18);
+        if(hostTag){
+            SW292RestoreHomeKids(hdr);
+            NSMutableArray *kids=[NSMutableArray array];
+            for(UIView *c in [hostTag.subviews copy]){ if(c.tag==13003) continue; c.hidden=YES; [kids addObject:c]; }
+            objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenKids",kids,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",hostTag,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=18 host=%@",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick"]);
     }@catch(NSException *e){ SWLog284([NSString stringWithFormat:@"home-capsule exc %@",e.name]); }
 }
 static IMP gOrigAllowRole=NULL;
