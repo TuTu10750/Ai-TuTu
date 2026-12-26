@@ -42,12 +42,18 @@ final class LCDebugService {
 
     var isRunning: Bool { listener != nil }
 
-    /// 设置页显示的本机地址（运行时枚举 en0，换机器/换网络自动变）。
+    /// 设置页显示的本机地址：本机回环 + 局域网两个都给。
+    /// 手机对手机（Minis 在同一台手机的安卓模拟器里）优先试 127.0.0.1；
+    /// 虚拟机 NAT 下客体的 127.0.0.1 是它自己、到不了宿主，
+    /// 那就试网关地址（安卓里看默认网关，通常 10.0.2.2 一类）或下面局域网 IP。
     var displayAddress: String {
+        var lines = ["本机 http://127.0.0.1:\(Self.port)"]
         if let ip = Self.localIPv4() {
-            return "http://\(ip):\(Self.port)"
+            lines.append("局域网 http://\(ip):\(Self.port)")
+        } else {
+            lines.append("局域网 http://<本机局域网IP>:\(Self.port)（没枚举到 en0，先连 Wi-Fi）")
         }
-        return "http://<本机局域网IP>:\(Self.port)（没枚举到 en0，先连 Wi-Fi）"
+        return lines.joined(separator: "\n")
     }
 
     func startIfEnabled() {
@@ -63,6 +69,8 @@ final class LCDebugService {
                 let params = NWParameters.tcp
                 params.allowLocalEndpointReuse = true
                 params.includePeerToPeer = false
+                // 不设 requiredInterface/localEndpoint：NWListener 默认绑所有接口
+                // （含 127.0.0.1 回环 + en0 局域网），手机对手机本机直连才通。
                 let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: Self.port)!)
                 listener.newConnectionHandler = { [weak self] conn in
                     self?.handle(conn)
@@ -209,7 +217,11 @@ final class LCDebugService {
         let dev = UIDevice.current
         return """
         LiveContainer debug service
-        address: \(displayAddress)
+        address:
+        \(displayAddress)
+        same-phone (Minis in Android VM): try 127.0.0.1 first; under VM NAT
+        guest 127.0.0.1 is itself, then try the VM gateway IP (e.g. 10.0.2.2)
+        or the LAN address above, same port \(Self.port).
         device: \(dev.name) / \(dev.model) / iOS \(dev.systemVersion)
         endpoints:
           GET /screenshot
