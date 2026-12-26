@@ -37,7 +37,7 @@ final class LCDebugService {
 
     // LCPiPLog 是 printf 式格式串，进日志前把 % 转义防路径/错误串里的 % 崩。
     private func log(_ s: String) {
-        LCPiPLog(s.replacingOccurrences(of: "%", with: "%%"))
+        LCPiPLogString(s)
     }
 
     var isRunning: Bool { listener != nil }
@@ -70,9 +70,9 @@ final class LCDebugService {
                 listener.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
-                        log("debug service listening port \(Self.port)")
+                        self.log("debug service listening port \(Self.port)")
                     case .failed(let err):
-                        log("debug service failed \(err.localizedDescription)")
+                        self.log("debug service failed \(err.localizedDescription)")
                     default:
                         break
                     }
@@ -80,7 +80,7 @@ final class LCDebugService {
                 self.listener = listener
                 listener.start(queue: self.queue)
             } catch {
-                log("debug service start error \(error.localizedDescription)")
+                self.log("debug service start error \(error.localizedDescription)")
             }
         }
     }
@@ -89,7 +89,7 @@ final class LCDebugService {
         queue.async { [weak self] in
             self?.listener?.cancel()
             self?.listener = nil
-            log("debug service stopped")
+            self?.log("debug service stopped")
         }
     }
 

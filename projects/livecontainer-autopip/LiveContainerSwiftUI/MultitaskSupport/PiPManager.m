@@ -200,6 +200,7 @@ static NSString *LCPiPOrientationName(CGSize size) {
     return @"square";
 }
 
+void LCPiPLogString(NSString *message) { LCPiPLog(@"%@", message); }
 void LCPiPLog(NSString *format, ...) {
     va_list args;
     va_start(args, format);

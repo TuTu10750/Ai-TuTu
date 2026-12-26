@@ -13,6 +13,7 @@
 // Shared with AppSceneViewController so scene/foreground pin events land in
 // the same LC-AutoPiP.log as PiP/keepalive events (mac12 真运行定层).
 void LCPiPLog(NSString *format, ...);
+void LCPiPLogString(NSString *message);
 
 API_AVAILABLE(ios(16.0))
 @interface PiPManager : NSObject<AVPictureInPictureControllerDelegate>
