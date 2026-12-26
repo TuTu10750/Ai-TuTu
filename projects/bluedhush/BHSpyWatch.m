@@ -13,11 +13,11 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY294"
+#define SWTAG @"076ALBUMCITY295"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
-static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v294 %@ tag=076ALBUMCITY294",w); } // EXP294 probes
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v295 %@ tag=076ALBUMCITY295",w); } // EXP295 probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
 // ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
@@ -3385,6 +3385,14 @@ static void SWHomeRoleDraw(UIView *hdr){
         @try{ id v=[hdr valueForKey:@"nickLabel"]; if([v isKindOfClass:[UILabel class]]) nick=(UILabel*)v; }@catch(NSException *e){}
         if(nick&&nick.text.length) nr=[nick convertRect:nick.bounds toView:hdr];
         CGRect cr=[hostTag convertRect:hostTag.bounds toView:hdr];
+        NSString *anchorText=@"host-container";
+        if(hostTag){
+            for(UILabel *hl in hostLabs){
+                if(hl.hidden||!hl.text.length||hl.bounds.size.width<2) continue;
+                CGRect lr=[hl convertRect:hl.bounds toView:hdr];
+                if(lr.size.width>2&&lr.size.height>0.5){ cr=lr; anchorText=hl.text; break; }
+            }
+        }
         CGFloat x=(hostTag&&cr.size.width>20)?cr.origin.x:(CGRectGetMaxX(nr)+6);
         CGFloat y=(hostTag&&cr.size.height>8)?cr.origin.y:(nr.origin.y+(nr.size.height-18)/2.0);
         if(y<0) y=0;
@@ -3398,7 +3406,7 @@ static void SWHomeRoleDraw(UIView *hdr){
             objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenKids",kids,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",hostTag,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=18 host=%@ hostFrame=%@ removed=%d",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick",NSStringFromCGRect(cr),removedCaps]);
+        SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=18 host=%@ anchor=%@ hostFrame=%@ removed=%d",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick",anchorText,NSStringFromCGRect(cr),removedCaps]);
     }@catch(NSException *e){ SWLog284([NSString stringWithFormat:@"home-capsule exc %@",e.name]); }
     @finally { gHomeRoleBusy294=NO; }
 }
@@ -3619,12 +3627,17 @@ NSString *BHRemoteTreeJSON(void){
             [stack addObjectsFromArray:[v.subviews copy]];
         }
         NSMutableArray *homeCaps=[NSMutableArray array];
+        NSMutableArray *homeHosts=[NSMutableArray array];
         UIView *hh=gHomeHeader293;
         if(hh){
             NSMutableArray *q=[NSMutableArray arrayWithArray:[hh.subviews copy]];
-            while(q.count){ UIView *v=q.lastObject; [q removeLastObject]; if(v.tag==13003){ [homeCaps addObject:@{@"frame":NSStringFromCGRect([v convertRect:v.bounds toView:hh]),@"text":[[v.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id o,id b){return [o isKindOfClass:[UILabel class]]; }]] firstObject] ? ((UILabel*)[[v.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id o,id b){return [o isKindOfClass:[UILabel class]]; }]] firstObject]).text : @""}]; } [q addObjectsFromArray:[v.subviews copy]]; }
+            while(q.count){ UIView *v=q.lastObject; [q removeLastObject]; NSString *cn=NSStringFromClass([v class]);
+                if(v.tag==13003){ UILabel *cl=nil; for(UIView *z in v.subviews){ if([z isKindOfClass:[UILabel class]]){ cl=(UILabel*)z; break; } } [homeCaps addObject:@{@"frame":NSStringFromCGRect([v convertRect:v.bounds toView:hh]),@"text":cl.text?:@""}]; }
+                if([cn containsString:@"BDPersonInfoTag"]&&v.bounds.size.height>0.5){ NSMutableArray *cs=[NSMutableArray array]; for(NSLayoutConstraint *c in v.constraints){ [cs addObject:[NSString stringWithFormat:@"%@ %@ %@ %.1f",c.firstItem?NSStringFromClass([c.firstItem class]):@"nil",c.firstAttribute==1?@"left":c.firstAttribute==2?@"right":c.firstAttribute==3?@"top":c.firstAttribute==4?@"bottom":c.firstAttribute==5?@"width":c.firstAttribute==6?@"height":@"attr",c.secondItem?NSStringFromClass([c.secondItem class]):@"nil",c.constant]]; } [homeHosts addObject:@{@"class":cn,@"frame":NSStringFromCGRect([v convertRect:v.bounds toView:hh]),@"window":NSStringFromCGRect([v convertRect:v.bounds toView:w]),@"hidden":@(v.hidden),@"alpha":@(v.alpha),@"constraints":cs}]; }
+                [q addObjectsFromArray:[v.subviews copy]];
+            }
         }
-        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY293",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells,@"home_capsules":homeCaps,@"home_header":hh?NSStringFromCGRect([hh convertRect:hh.bounds toView:w]):@""};
+        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY295",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells,@"home_capsules":homeCaps,@"home_hosts":homeHosts,@"home_header":hh?NSStringFromCGRect([hh convertRect:hh.bounds toView:w]):@""};
         NSData *jd=[NSJSONSerialization dataWithJSONObject:rootD options:0 error:nil];
         if(jd) out=[[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding]?:@"{}";
     };
