@@ -141,19 +141,31 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
         DispatchQueue.main.async {
             guard let host = v.window ?? UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene }).first?.windows.first else { return }
-            let g = UISwipeGestureRecognizer(target: context.coordinator,
-                                             action: #selector(Coordinator.fired))
-            g.direction = .down; g.numberOfTouchesRequired = 3
+            // mac17: 三指拖动抢占桌面滚动（旧 UISwipe 识别不到、桌面在滑）。
+            let g = UIPanGestureRecognizer(target: context.coordinator,
+                                           action: #selector(Coordinator.fired(_:)))
+            g.minimumNumberOfTouches = 3; g.maximumNumberOfTouches = 3
+            g.cancelsTouchesInView = true
+            g.delegate = context.coordinator
             host.addGestureRecognizer(g)
             context.coordinator.gesture = g
         }
         return v
     }
     func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.action = action }
-    final class Coordinator: NSObject {
-        var action: () -> Void; var gesture: UISwipeGestureRecognizer?
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var action: () -> Void; var gesture: UIPanGestureRecognizer?; var firedOnce = false
         init(action: @escaping () -> Void) { self.action = action }
-        @objc func fired() { action() }
+        @objc func fired(_ g: UIPanGestureRecognizer) {
+            if g.state == .began { firedOnce = false }
+            guard g.state == .changed, !firedOnce else { return }
+            let t = g.translation(in: g.view)
+            guard t.y > 48, abs(t.y) > abs(t.x) * 1.2 else { return }
+            firedOnce = true
+            action()
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
     }
 }
 

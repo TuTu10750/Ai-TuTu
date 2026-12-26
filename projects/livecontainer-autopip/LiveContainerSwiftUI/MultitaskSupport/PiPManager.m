@@ -560,7 +560,8 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic, strong) UIImage *hostMirrorLastGoodImage;
 @property(nonatomic) CFTimeInterval hostMirrorLastGoodPTS;
 // 三指上滑开 PiP：手势挂 keyWindow，接现有 startAutoPiP 入口。
-@property(nonatomic, strong) UISwipeGestureRecognizer *threeFingerSwipeUp;
+@property(nonatomic, strong) UIPanGestureRecognizer *threeFingerSwipeUp;
+@property(nonatomic) BOOL threeFingerFired;
 @property(nonatomic, weak) UIWindow *threeFingerWindow;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
@@ -954,11 +955,13 @@ static PiPManager* sharedInstance = nil;
         [self.threeFingerSwipeUp.view removeGestureRecognizer:self.threeFingerSwipeUp];
     }
     if (!self.threeFingerSwipeUp) {
-        UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc]
+        // mac17: 三指拖动识别。旧 UISwipe 与桌面 ScrollView 抢手势，
+        // 三指上下滑只滚桌面；三指 Pan 抢占并取消触摸，桌面不再跟滑。
+        UIPanGestureRecognizer *swipe = [[UIPanGestureRecognizer alloc]
             initWithTarget:self action:@selector(handleThreeFingerSwipeUp:)];
-        swipe.direction = UISwipeGestureRecognizerDirectionUp;
-        swipe.numberOfTouchesRequired = 3;
-        swipe.cancelsTouchesInView = NO;
+        swipe.minimumNumberOfTouches = 3;
+        swipe.maximumNumberOfTouches = 3;
+        swipe.cancelsTouchesInView = YES;
         swipe.delegate = self;
         self.threeFingerSwipeUp = swipe;
     }
@@ -968,7 +971,12 @@ static PiPManager* sharedInstance = nil;
              window.bounds.size.width, window.bounds.size.height);
 }
 
-- (void)handleThreeFingerSwipeUp:(UISwipeGestureRecognizer *)recognizer {
+- (void)handleThreeFingerSwipeUp:(UIPanGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerFired = NO;
+    if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerFired) return;
+    CGPoint t = [recognizer translationInView:recognizer.view];
+    if (t.y > -48 || fabs(t.y) < fabs(t.x) * 1.2) return;
+    self.threeFingerFired = YES;
     if (self.pipController.isPictureInPictureActive) {
         LCPiPLog(@"three-finger swipe-up ignored: PiP already active (auto=%d)", self.autoPipMode);
         return;
@@ -979,7 +987,7 @@ static PiPManager* sharedInstance = nil;
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return gestureRecognizer == self.threeFingerSwipeUp;
+    return NO; // mac17: 三指拖动独占，不与桌面滚动同时识别
 }
 
 - (void)resetLockPinchState {

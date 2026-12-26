@@ -194,7 +194,7 @@ class AppInfoProvider {
     // 持机手：设置优先，其次触摸侧推断，缺省右手（预览定版）。
     var handSideRight: Bool {
         let defaults = LCUtils.appGroupUserDefault
-        if let setting = defaults.string(forKey: "LCHoldingHand") {
+        if let setting = defaults.string(forKey: "LCHoldingHand"), !setting.isEmpty {
             return setting != "left"
         }
         if let inferred = defaults.string(forKey: "LCHoldingHandInferred") {
@@ -205,14 +205,17 @@ class AppInfoProvider {
 
     private func noteTouchSide(right: Bool) {
         let defaults = LCUtils.appGroupUserDefault
-        guard defaults.string(forKey: "LCHoldingHand") == nil,
-              defaults.string(forKey: "LCHoldingHandInferred") == nil else { return }
+        // mac17: 每次从哪侧呼出就更新推断（旧版只记第一次，误判左手后永远左手）。
+        let setting = defaults.string(forKey: "LCHoldingHand")
+        guard setting == nil || setting!.isEmpty else { return }
         defaults.set(right ? "right" : "left", forKey: "LCHoldingHandInferred")
     }
 
     override init() {
         super.init()
-        keyWindow!.rootViewController!.view.subviews.first!.addSubview(self.windowHostingView)
+        // mac17: 宿主层直接挂 keyWindow。旧版挂 SwiftUI 根视图第一个子视图，
+        // mac16 根页面叠放后窗口被桌面盖住（侧栏显示开着、窗口看不见）。
+        keyWindow!.addSubview(self.windowHostingView)
         setupDockView()
         NotificationCenter.default.addObserver(
             self,
@@ -497,6 +500,15 @@ class AppInfoProvider {
         DispatchQueue.main.async {
             self.apps.append(appModel)
             self.lastBroughtUUID = appUUID
+            if let kw = self.keyWindow {
+                if self.windowHostingView.superview !== kw { kw.addSubview(self.windowHostingView) }
+                kw.bringSubviewToFront(self.windowHostingView)
+                if let rail = self.hostingController?.view, rail.superview === kw {
+                    kw.bringSubviewToFront(rail)
+                }
+            }
+            view?.isHidden = false
+            view?.alpha = 1
             if self.apps.count == 1 {
                 self.installRail()
             } else if self.isVisible {
@@ -668,6 +680,12 @@ class AppInfoProvider {
     }
 
     private func bringViewToFront(_ view: UIView, in window: UIWindow) {
+        if windowHostingView.superview === window {
+            window.bringSubviewToFront(windowHostingView)
+            if let rail = hostingController?.view, rail.superview === window {
+                window.bringSubviewToFront(rail)
+            }
+        }
         if let superview = view.superview {
             superview.bringSubviewToFront(view)
         }

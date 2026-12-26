@@ -476,8 +476,8 @@
 - (void)noteTouchSideIsRight:(BOOL)isRight {
     // 没设持机手时，第一次从哪侧呼出就推断哪只手持机，之后不再漂移；
     // 用户在设置里明确选过则以设置为准，推断不覆盖。
-    if ([NSUserDefaults.lcSharedDefaults stringForKey:@"LCHoldingHand"]) return;
-    if ([NSUserDefaults.lcSharedDefaults stringForKey:@"LCHoldingHandInferred"]) return;
+    NSString *setting = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCHoldingHand"];
+    if (setting.length > 0) return; // mac17: 每次呼出更新推断，不再只记第一次
     [NSUserDefaults.lcSharedDefaults setObject:(isRight ? @"right" : @"left")
                                         forKey:@"LCHoldingHandInferred"];
 }

@@ -67,6 +67,9 @@ struct LCSettingsSquareCard: View {
 
 struct LCFeatureSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
+    // mac17: 卡片用 Button+selection 跳转。旧版三张 NavigationLink 挤在
+    // Form 同一行，SwiftUI 只认行级跳转，除源(按钮)外全点不动。
+    @State private var selection: String? = nil
 
     var body: some View {
         VStack(spacing: 12) {
@@ -126,12 +129,18 @@ struct LCFeatureSettingsView: View {
     private func cardLink<Destination: View>(title: String, systemImage: String,
                                              color: Color,
                                              @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink {
-            destination().lcSubpage()
+        Button {
+            selection = title
         } label: {
             LCSettingsSquareCard(title: title, systemImage: systemImage, color: color)
         }
         .buttonStyle(.plain)
+        .background(
+            NavigationLink(tag: title, selection: $selection) {
+                destination().lcSubpage()
+            } label: { EmptyView() }
+            .hidden()
+        )
     }
 }
 

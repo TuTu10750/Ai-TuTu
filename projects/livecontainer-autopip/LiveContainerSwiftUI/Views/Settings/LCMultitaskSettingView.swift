@@ -21,6 +21,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
+    @AppStorage("LCHoldingHand", store: LCUtils.appGroupUserDefault) var holdingHand = ""
 
     var body: some View {
         List {
@@ -46,6 +47,11 @@ struct LCMultitaskSettingView: View {
                             Text("lc.settings.onlyOneAppOnStage".loc)
                         }
                     }
+                    Picker(selection: $holdingHand) {
+                        Text("自动感应").tag("")
+                        Text("左手持机").tag("left")
+                        Text("右手持机").tag("right")
+                    } label: { Text("持机手（侧栏/按键靠哪边）") }
                     Toggle(isOn: $bottomWindowBar) {
                         Text("lc.settings.bottomWindowBar".loc)
                     }

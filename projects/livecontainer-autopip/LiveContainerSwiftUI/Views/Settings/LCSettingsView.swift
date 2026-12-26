@@ -105,10 +105,9 @@ struct LCSettingsView: View {
                     }
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
-                } footer: {
-                    Text("多任务、画中画、美颜、音频、虚拟视频、保活、调试、终端与源，点卡片进入；详情页左右滑边缘返回。")
                 }
 
+                DisclosureGroup("证书与 JIT") {
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {
@@ -217,6 +216,8 @@ struct LCSettingsView: View {
                     }
                 }
                 
+                }
+                DisclosureGroup("界面与杂项") {
                 Section{
                     Toggle(isOn: $dynamicColors) {
                         Text("lc.settings.dynamicColors".loc)
@@ -284,6 +285,8 @@ struct LCSettingsView: View {
                     }
                 }
 
+                }
+                DisclosureGroup("存储与数据") {
                 Section {
                     if sharedModel.multiLCStatus != 2 {
                         NavigationLink {
@@ -299,6 +302,8 @@ struct LCSettingsView: View {
                     }
                 }
                 
+                }
+                DisclosureGroup("关于") {
                 Section {
                     HStack {
                         Image("GitHub")
@@ -335,6 +340,7 @@ struct LCSettingsView: View {
                     .background(Color(UIColor.systemGroupedBackground))
                     .listRowInsets(EdgeInsets())
                 
+                }
                 if sharedModel.developerMode {
                     Section {
                         Toggle(isOn: $injectToLCItelf) {
