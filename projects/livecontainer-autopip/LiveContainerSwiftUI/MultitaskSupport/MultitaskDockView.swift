@@ -134,6 +134,8 @@ class AppInfoProvider {
     @Published var isVisible: Bool = false
     @Published @objc var isCollapsed: Bool = false
     @Published var isDockHidden: Bool = false
+    // mac13 面板 P0：最近拉到前台的客体 UUID（右边缘滑切换/恢复按钮的锚点）。
+    var lastBroughtUUID: String? = nil
     @Published var settingsChanged: Bool = false
 
     @objc public var windowHostingView = VirtualWindowsHostView()
@@ -246,9 +248,10 @@ class AppInfoProvider {
     }
 
     private func expandedDockBaseHeight(for width: CGFloat, buttonSize: CGFloat) -> CGFloat {
-        let spacingCount = max(self.apps.count + 1, 0)
+        // 按钮行 4 个（收起/最小化全部/恢复/PiP，mac13 加恢复后对齐实际行数）。
+        let spacingCount = max(self.apps.count + 3, 0)
         let totalSpacingHeight = CGFloat(spacingCount) * Constants.dockContentSpacing
-        return Constants.dockVerticalPadding + buttonSize * 2 + totalSpacingHeight
+        return Constants.dockVerticalPadding + buttonSize * 4 + totalSpacingHeight
     }
 
     private func expandedDockHeight(for width: CGFloat, iconSize: CGFloat) -> CGFloat {
@@ -382,7 +385,8 @@ class AppInfoProvider {
             }
             
             if isDockHidden {
-                ans += Constants.dockHiddenOffset
+                // mac13 真隐藏：整宽+8 移出屏幕，不再露边（恢复靠左边缘滑）。
+                ans += dockWidth + 8
             }
         } else {
             ans = 0
@@ -390,7 +394,7 @@ class AppInfoProvider {
                 ans += safeInsets.left
             }
             if isDockHidden {
-                ans -= Constants.dockHiddenOffset
+                ans -= dockWidth + 8
             }
         }
         
@@ -595,6 +599,7 @@ class AppInfoProvider {
 
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
+                lastBroughtUUID = uuid
                 passURLSchemeToView(targetView)
                 animateViewAppearance(targetView, from: center, in: window)
                 return true
@@ -770,36 +775,86 @@ class AppInfoProvider {
         }
     }
     
-    // Add edge gesture recognition areas when dock is hidden
+    // Add edge gesture recognition areas: right edge cycles guests (mac13 面板 P0),
+    // left edge restores the dock while it is truly hidden.
     private func setupEdgeGestureRecognizers() {
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               let keyWindow = windowScene.windows.first else { return }
-        
+
         keyWindow.gestureRecognizers?.removeAll { gesture in
-            return gesture is UITapGestureRecognizer || gesture is UIScreenEdgePanGestureRecognizer
+            return gesture.name == "LCDockEdgeSwipe"
         }
-        
+
+        let rightEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
+        rightEdgeGesture.edges = .right
+        rightEdgeGesture.name = "LCDockEdgeSwipe"
+        rightEdgeGesture.cancelsTouchesInView = false
+        keyWindow.addGestureRecognizer(rightEdgeGesture)
+
         if isDockHidden {
             let leftEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
             leftEdgeGesture.edges = .left
+            leftEdgeGesture.name = "LCDockEdgeSwipe"
+            leftEdgeGesture.cancelsTouchesInView = false
             keyWindow.addGestureRecognizer(leftEdgeGesture)
-            
-            let rightEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
-            rightEdgeGesture.edges = .right
-            keyWindow.addGestureRecognizer(rightEdgeGesture)
         }
     }
-    
+
     @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard isDockHidden, gesture.state == .began || gesture.state == .changed else {
-            return
-        }
-        
+        guard gesture.state == .ended else { return }
         let translation = gesture.translation(in: gesture.view)
-        let swipeDistance = abs(translation.x)
-        
-        if swipeDistance > Constants.edgeSwipeThreshold {
+        guard abs(translation.x) > Constants.edgeSwipeThreshold else { return }
+        if gesture.edges == .right {
+            // 右边缘向内滑：循环切换到下一个客体。
+            cycleToNextGuest()
+        } else if isDockHidden {
+            // 左边缘向内滑：恢复真隐藏的 dock。
             showDockFromHidden()
+        }
+    }
+
+    // mac13 面板 P0：按 MultitaskManager 注册顺序循环切客体（只切 dock 里有的）。
+    @objc public func cycleToNextGuest() {
+        DispatchQueue.main.async {
+            guard self.apps.count > 1 else {
+                if let only = self.apps.first {
+                    _ = self.bringMultitaskViewToFront(uuid: only.appUUID)
+                }
+                return
+            }
+            let dockUUIDs = Set(self.apps.map { $0.appUUID })
+            var candidate = MultitaskManager.nextContainer(after: self.lastBroughtUUID)
+            var hops = 0
+            while let c = candidate, !dockUUIDs.contains(c), hops < 32 {
+                candidate = MultitaskManager.nextContainer(after: c)
+                hops += 1
+            }
+            if let target = candidate, dockUUIDs.contains(target) {
+                _ = self.bringMultitaskViewToFront(uuid: target)
+            } else if let first = self.apps.first {
+                _ = self.bringMultitaskViewToFront(uuid: first.appUUID)
+            }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
+    // mac13 面板 P0 恢复按钮：展开 dock、取消真隐藏、把最近客体拉回前台
+    // （最小化全部之后一键回来）。
+    @objc public func restoreGuests() {
+        DispatchQueue.main.async {
+            if self.isCollapsed {
+                self.isCollapsed = false
+                self.notifyDockCollapseChanged()
+            }
+            if self.isDockHidden {
+                self.showDockFromHidden()
+            }
+            let target = self.lastBroughtUUID.flatMap { uuid in
+                self.apps.first { $0.appUUID == uuid }?.appUUID
+            } ?? self.apps.first?.appUUID
+            if let target {
+                _ = self.bringMultitaskViewToFront(uuid: target)
+            }
         }
     }
     
@@ -845,6 +900,11 @@ public struct MultitaskDockSwiftView: View {
                                 dockManager.minimizeAllWindows()
                             }
 
+                        RestoreButtonView()
+                            .onTapGesture {
+                                dockManager.restoreGuests()
+                            }
+
                         PiPButtonView()
                         
                         ForEach(dockManager.apps) { app in
@@ -869,7 +929,10 @@ public struct MultitaskDockSwiftView: View {
                 }
             }
             .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
-            .opacity(dockManager.isDockHidden ? (hideCollapsedDock && dockManager.isCollapsed ? 0.01 : 0.4) : 1.0)
+            // mac13 真隐藏：隐藏时完全透明且不吃触摸（旧 0.4 还露着），
+            // 恢复靠左边缘滑；hideCollapsedDock 旧开关语义被真隐藏覆盖。
+            .opacity(dockManager.isDockHidden ? 0 : 1.0)
+            .allowsHitTesting(!dockManager.isDockHidden)
             .offset(dragOffset)
             .position(x: g.size.width / 2, y: g.size.height / 2)
         }
@@ -1056,6 +1119,28 @@ struct MinimizeAllButtonView: View {
                 .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
             
             Image(systemName: "rectangle.stack.badge.minus")
+                .foregroundColor(.white)
+                .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Restore Button View（mac13 面板 P0：最小化后一键恢复最近客体）
+@available(iOS 16.0, *)
+struct RestoreButtonView: View {
+    @EnvironmentObject var dockManager: MultitaskDockManager
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.gray.opacity(0.8))
+                .frame(width: dockManager.adaptiveIconSize, height: dockManager.adaptiveIconSize)
+
+            Image(systemName: "rectangle.on.rectangle")
                 .foregroundColor(.white)
                 .font(.system(size: dockManager.adaptiveIconSize * 0.4, weight: .semibold))
         }

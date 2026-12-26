@@ -32,4 +32,19 @@ enum MultitaskMode : Int {
     @objc class func isMultitasking() -> Bool {
         return usingMultitaskContainers.count > 0
     }
+
+    // mac13 面板 P0：客体注册顺序（右边缘滑循环切换的次序来源）。
+    @objc class func orderedContainers() -> [String] {
+        return usingMultitaskContainers
+    }
+
+    // 当前客体的下一个（循环）；current 不在列表或为空时给第一个，无客体给 nil。
+    @objc class func nextContainer(after current: String?) -> String? {
+        guard !usingMultitaskContainers.isEmpty else { return nil }
+        guard let current,
+              let idx = usingMultitaskContainers.firstIndex(of: current) else {
+            return usingMultitaskContainers.first
+        }
+        return usingMultitaskContainers[(idx + 1) % usingMultitaskContainers.count]
+    }
 }

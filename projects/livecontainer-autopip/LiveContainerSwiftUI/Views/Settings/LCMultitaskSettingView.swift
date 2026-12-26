@@ -30,15 +30,15 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCBeautyEnabled", store: LCUtils.appGroupUserDefault) var beautyEnabled = false
     @AppStorage("LCBeautyMirror", store: LCUtils.appGroupUserDefault) var beautyMirror = false
     @AppStorage("LCBeautyBall", store: LCUtils.appGroupUserDefault) var beautyBall = false
-    @AppStorage("LCBeautySmooth", store: LCUtils.appGroupUserDefault) var beautySmooth: Double = 0.5
-    @AppStorage("LCBeautyWhiten", store: LCUtils.appGroupUserDefault) var beautyWhiten: Double = 0.4
+    @AppStorage("LCBeautySmooth", store: LCUtils.appGroupUserDefault) var beautySmooth: Double = 0.45
+    @AppStorage("LCBeautyWhiten", store: LCUtils.appGroupUserDefault) var beautyWhiten: Double = 0.30
     @AppStorage("LCBeautyRosy", store: LCUtils.appGroupUserDefault) var beautyRosy: Double = 0.3
     @AppStorage("LCBeautySharpen", store: LCUtils.appGroupUserDefault) var beautySharpen: Double = 0.3
-    @AppStorage("LCBeautyEye", store: LCUtils.appGroupUserDefault) var beautyEye: Double = 0.3
-    @AppStorage("LCBeautyNose", store: LCUtils.appGroupUserDefault) var beautyNose: Double = 0.2
-    @AppStorage("LCBeautySlim", store: LCUtils.appGroupUserDefault) var beautySlim: Double = 0.3
-    @AppStorage("LCBeautyHead", store: LCUtils.appGroupUserDefault) var beautyHead: Double = 0.2
-    @AppStorage("LCBeautyChin", store: LCUtils.appGroupUserDefault) var beautyChin: Double = 0.2
+    @AppStorage("LCBeautyEye", store: LCUtils.appGroupUserDefault) var beautyEye: Double = 0.28
+    @AppStorage("LCBeautyNose", store: LCUtils.appGroupUserDefault) var beautyNose: Double = 0.15
+    @AppStorage("LCBeautySlim", store: LCUtils.appGroupUserDefault) var beautySlim: Double = 0.25
+    @AppStorage("LCBeautyHead", store: LCUtils.appGroupUserDefault) var beautyHead: Double = 0.15
+    @AppStorage("LCBeautyChin", store: LCUtils.appGroupUserDefault) var beautyChin: Double = 0.12
     @AppStorage("LCBeautyFilter", store: LCUtils.appGroupUserDefault) var beautyFilter: Double = 0.3
     @AppStorage("LCBeautyBgBlur", store: LCUtils.appGroupUserDefault) var beautyBgBlur: Double = 0.0
     @AppStorage("LCVCamEnabled", store: LCUtils.appGroupUserDefault) var vcamEnabled = false
@@ -108,6 +108,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
+    @AppStorage("LCDebugServiceEnabled", store: LCUtils.appGroupUserDefault) var debugServiceEnabled = false
+    @State private var debugAddress = ""
     @State private var pipDiagnostics = ""
     @State private var showPiPDiagnostics = false
     
@@ -159,6 +161,8 @@ struct LCMultitaskSettingView: View {
         vcamImportMsg = "已清除虚拟视频，恢复原样"
     }
     var body: some View {
+        // mac13 面板 P0 设置重分类：多任务与窗口 / PiP / 美颜 / 音频（只读）/
+        // 虚拟视频 / 保活 / 调试。各块代码与原 virtualWindow 门控原样保留，只换分组。
         List {
             Section {
                 if(UIApplication.shared.supportsMultipleScenes) {
@@ -182,6 +186,49 @@ struct LCMultitaskSettingView: View {
                             Text("lc.settings.onlyOneAppOnStage".loc)
                         }
                     }
+                    Toggle(isOn: $bottomWindowBar) {
+                        Text("lc.settings.bottomWindowBar".loc)
+                    }
+                    Toggle(isOn: $redirectURLToHost) {
+                        Text("lc.settings.redirectURLToHost".loc)
+                    }
+
+                    Toggle(isOn: $windowStateMemory) {
+                        Text("lc.settings.windowStateMemory".loc)
+                    }
+                    Toggle(isOn: $skipTerminatedScreen) {
+                        Text("lc.settings.skipTerminatedScreen".loc)
+                    }
+                    if skipTerminatedScreen {
+                        Toggle(isOn: $restartTerminatedApp) {
+                            Text("lc.settings.restartTerminatedApp".loc)
+                        }
+                    }
+                }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("lc.settings.dockWidth".loc)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Text("\(Int(dockWidth))px")
+                        .foregroundColor(.secondary)
+                        .font(.caption)
+                }
+                Slider(value: $dockWidth, in: 20...120) {
+                    Text("lc.settings.dockWidth".loc)
+                }
+                .tint(.accentColor)
+            }
+            .padding(.vertical, 4)
+            Toggle(isOn: $hideCollapsedDock) {
+                Text("lc.settings.hideCollapsedDock".loc)
+            }
+            } header: {
+                Text("多任务与窗口")
+            }
+
+            Section {
+                if multitaskMode == .virtualWindow {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("容器画中画完整显示")
                         Text("只能点 dock 图标手动开，切后台不会自动起。内容完整不裁、等比跟着窗口适应；回前台不结束。")
@@ -263,71 +310,6 @@ struct LCMultitaskSettingView: View {
                         pipWindowW = min(max(pipTierAspect(pipAspectTier), 0.40), 2.50)
                         pipWindowH = 1.0
                     }
-                    Toggle(isOn: $keepAlive) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("后台保活（实验）")
-                            Text("默认开启。不挂画中画也低频续命，挂机画面继续跑、Blued 后台能收信息；息屏自动降载省内存。不压低手机音量、不会自动起画中画。代价是更耗电，且系统内存紧时仍可能被杀，这是概率改善不是保证常驻。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
-                    Toggle(isOn: $beautyEnabled) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("全局美颜（实验）")
-                            Text("默认关闭。单应用模式打开客体后视频通话/直播生效；多任务模式系统不给扩展摄像头，要等代采。参数照美颜相机分组，拖动即存，下次开摄像头生效。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
-                    Toggle(isOn: $beautyMirror) { Text("镜头镜像") }
-                        .disabled(!beautyEnabled)
-                    Toggle(isOn: $beautyBall) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("美颜悬浮球")
-                            Text("默认关闭。打开后客体 App 内浮一个小球，贴边半隐藏，点开调美颜参数；不需要的应用在球的面板里关「本应用悬浮球」，只对那个应用生效。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
-                    Group {
-                        Text("美肤").font(.footnote).foregroundColor(.gray)
-                        beautySlider("磨皮", $beautySmooth)
-                        beautySlider("美白", $beautyWhiten)
-                        beautySlider("红润", $beautyRosy)
-                        beautySlider("锐化", $beautySharpen)
-                        Text("五官").font(.footnote).foregroundColor(.gray)
-                        beautySlider("大眼", $beautyEye)
-                        beautySlider("瘦鼻", $beautyNose)
-                        Text("脸型").font(.footnote).foregroundColor(.gray)
-                        beautySlider("瘦脸", $beautySlim)
-                        beautySlider("小头", $beautyHead)
-                        beautySlider("下巴", $beautyChin)
-                        Text("高级").font(.footnote).foregroundColor(.gray)
-                        beautySlider("自然滤镜", $beautyFilter)
-                        beautySlider("背景虚化", $beautyBgBlur)
-                    }.disabled(!beautyEnabled)
-                    Toggle(isOn: $vcamEnabled) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("虚拟视频（实验）")
-                            Text("默认关闭。单应用模式用本地视频顶替摄像头画面（微信/Blued 通话），循环播放；美颜开时作用在虚拟画面上。多任务泵模式未做。先选视频再开开关。")
-                                .font(.footnote).foregroundColor(.gray)
-                        }
-                    }
-                    Picker(selection: $vcamMode) {
-                        Text("填满裁边").tag(0)
-                        Text("完整黑边").tag(1)
-                        Text("拉伸铺满").tag(2)
-                    } label: { Text("虚拟视频缩放") }
-                    .disabled(!vcamEnabled)
-                    if #available(iOS 16.0, *) {
-                        VCamPhotosPickerButton(fileName: vcamFileName) { data in
-                            vcamImportPhotoData(data)
-                        }
-                    }
-                    Button("从文件选择虚拟视频") { showVCamImporter = true }
-                    if !vcamFileName.isEmpty {
-                        Button("清除已选视频（恢复原样）", role: .destructive) { vcamClear() }
-                    }
-                    if !vcamImportMsg.isEmpty {
-                        Text(vcamImportMsg).font(.footnote).foregroundColor(.gray)
-                    }
                     Toggle(isOn: $pipZoomAuto) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画摇杆自动铺满")
@@ -364,9 +346,6 @@ struct LCMultitaskSettingView: View {
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
                     }
-                    Toggle(isOn: $windowStateMemory) {
-                        Text("lc.settings.windowStateMemory".loc)
-                    }
                     Button {
                         if #available(iOS 16.0, *) {
                             PiPManager.shared.startAutoPiP()
@@ -380,46 +359,138 @@ struct LCMultitaskSettingView: View {
                     } label: {
                         Text("lc.settings.testAutoPiP".loc)
                     }
-                    Toggle(isOn: $skipTerminatedScreen) {
-                        Text("lc.settings.skipTerminatedScreen".loc)
-                    }
-                    if skipTerminatedScreen {
-                        Toggle(isOn: $restartTerminatedApp) {
-                            Text("lc.settings.restartTerminatedApp".loc)
+                }
+            } header: {
+                Text("画中画 PiP")
+            }
+
+            Section {
+                if multitaskMode == .virtualWindow {
+                    Toggle(isOn: $beautyEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("全局美颜（实验）")
+                            Text("默认关闭。单应用模式打开客体后视频通话/直播生效；多任务模式系统不给扩展摄像头，要等代采。参数照美颜相机分组，拖动即存，下次开摄像头生效。")
+                                .font(.footnote).foregroundColor(.gray)
                         }
                     }
-                    Toggle(isOn: $bottomWindowBar) {
-                        Text("lc.settings.bottomWindowBar".loc)
+                    Toggle(isOn: $beautyMirror) { Text("镜头镜像") }
+                        .disabled(!beautyEnabled)
+                    Toggle(isOn: $beautyBall) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("美颜悬浮球")
+                            Text("默认关闭。打开后客体 App 内浮一个小球，贴边半隐藏，点开调美颜参数；不需要的应用在球的面板里关「本应用悬浮球」，只对那个应用生效。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
                     }
-                    Toggle(isOn: $redirectURLToHost) {
-                        Text("lc.settings.redirectURLToHost".loc)
-                    }
-
+                    Group {
+                        Text("美肤").font(.footnote).foregroundColor(.gray)
+                        beautySlider("磨皮", $beautySmooth)
+                        beautySlider("美白", $beautyWhiten)
+                        beautySlider("红润", $beautyRosy)
+                        beautySlider("锐化", $beautySharpen)
+                        Text("五官").font(.footnote).foregroundColor(.gray)
+                        beautySlider("大眼", $beautyEye)
+                        beautySlider("瘦鼻", $beautyNose)
+                        Text("脸型").font(.footnote).foregroundColor(.gray)
+                        beautySlider("瘦脸", $beautySlim)
+                        beautySlider("小头", $beautyHead)
+                        beautySlider("下巴", $beautyChin)
+                        Text("高级").font(.footnote).foregroundColor(.gray)
+                        beautySlider("自然滤镜", $beautyFilter)
+                        beautySlider("背景虚化", $beautyBgBlur)
+                    }.disabled(!beautyEnabled)
                 }
+            } header: {
+                Text("美颜")
             }
-            
+
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("lc.settings.dockWidth".loc)
-                            .foregroundColor(.primary)
-                        Spacer()
-                        Text("\(Int(dockWidth))px")
-                            .foregroundColor(.secondary)
-                            .font(.caption)
-                    }
-                    Slider(value: $dockWidth, in: 20...120) {
-                        Text("lc.settings.dockWidth".loc)
-                    }
-                    .tint(.accentColor)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("麦克风 / 音频")
+                    Text("手机原生式：默认内置麦克风、全应用生效，平时不采音不亮橙灯，发语音/通话时才自动启用；设置里不设开关（只读说明，不改音频链）。")
+                        .font(.footnote).foregroundColor(.gray)
                 }
-                .padding(.vertical, 4)
-                Toggle(isOn: $hideCollapsedDock) {
-                    Text("lc.settings.hideCollapsedDock".loc)
+            } header: {
+                Text("音频")
+            }
+
+            Section {
+                if multitaskMode == .virtualWindow {
+                    Toggle(isOn: $vcamEnabled) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("虚拟视频（实验）")
+                            Text("默认关闭。单应用模式用本地视频顶替摄像头画面（微信/Blued 通话），循环播放；美颜开时作用在虚拟画面上。多任务泵模式未做。先选视频再开开关。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Picker(selection: $vcamMode) {
+                        Text("填满裁边").tag(0)
+                        Text("完整黑边").tag(1)
+                        Text("拉伸铺满").tag(2)
+                    } label: { Text("虚拟视频缩放") }
+                    .disabled(!vcamEnabled)
+                    if #available(iOS 16.0, *) {
+                        VCamPhotosPickerButton(fileName: vcamFileName) { data in
+                            vcamImportPhotoData(data)
+                        }
+                    }
+                    Button("从文件选择虚拟视频") { showVCamImporter = true }
+                    if !vcamFileName.isEmpty {
+                        Button("清除已选视频（恢复原样）", role: .destructive) { vcamClear() }
+                    }
+                    if !vcamImportMsg.isEmpty {
+                        Text(vcamImportMsg).font(.footnote).foregroundColor(.gray)
+                    }
                 }
+            } header: {
+                Text("虚拟视频")
+            }
+
+            Section {
+                if multitaskMode == .virtualWindow {
+                    Toggle(isOn: $keepAlive) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("后台保活（实验）")
+                            Text("默认开启。不挂画中画也低频续命，挂机画面继续跑、Blued 后台能收信息；息屏自动降载省内存。不压低手机音量、不会自动起画中画。代价是更耗电，且系统内存紧时仍可能被杀，这是概率改善不是保证常驻。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                }
+            } header: {
+                Text("保活")
+            }
+
+            Section {
+                Toggle(isOn: $debugServiceEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("局域网调试服务（实验）")
+                        Text("默认关闭。打开后本机在局域网 8765 端口提供截屏/点击/滑动/视图树/日志/客体列表，免口令，只给自己调试用；不用时关掉。地址按本机当前网络显示，换机器/换 Wi-Fi 自动变。")
+                            .font(.footnote).foregroundColor(.gray)
+                    }
+                }
+                .onChange(of: debugServiceEnabled) { on in
+                    if on {
+                        LCDebugService.shared.start()
+                    } else {
+                        LCDebugService.shared.stop()
+                    }
+                    debugAddress = LCDebugService.shared.displayAddress
+                }
+                if debugServiceEnabled {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(debugAddress.isEmpty ? "地址获取中…" : debugAddress)
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                        Text("端点：/screenshot 截屏 · /tap?x=&y= 点击 · /swipe?x1=&y1=&x2=&y2= 滑动 · /tree 视图树 · /log 日志尾部 · /guests 客体列表。坐标为屏幕点（pt）。")
+                            .font(.footnote).foregroundColor(.gray)
+                    }
+                }
+            } header: {
+                Text("调试")
             }
         }
         .onAppear {
+            debugAddress = LCDebugService.shared.displayAddress
             // 旧存值迁移（2026-12-20 摇杆语义修复）：旧 zoom<1（0/0.05/0.30）会被当字面
             // 倍数把内容缩没，迁为自动铺满；滑杆位置钳回 x1.00-x1.40。
             // 比例档位扩全高版/宽版，默认改 6:7，旧存值一次性迁移，之后用户改档不再覆盖。

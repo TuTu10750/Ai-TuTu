@@ -844,14 +844,44 @@ static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcSharedDe
 static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyEnabled"]; }
 static BOOL LCVCamOn(void) { return [LCBeautyDefaults() boolForKey:@"LCVCamEnabled"]; }
 static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn() || LCVCamOn(); }
+// mac13 中间档默认（2026-12-26，beauty-param-compare-mac13-2026-12-26.md §3）：
+// mac11 太弱是系数×默认滑杆双低，默认对齐 Uyali 预设带宽下沿（满量程 15-40%）。
+static NSDictionary *LCBeautyDefaultsV13(void) {
+    return @{@"LCBeautySmooth":@0.45,@"LCBeautyWhiten":@0.30,
+        @"LCBeautyRosy":@0.15,@"LCBeautySharpen":@0.12,@"LCBeautyEye":@0.28,
+        @"LCBeautyNose":@0.15,@"LCBeautySlim":@0.25,@"LCBeautyHead":@0.15,
+        @"LCBeautyChin":@0.12,@"LCBeautyFilter":@0.0,@"LCBeautyBgBlur":@0.0};
+}
+// 一次性迁移：已存档的旧默认不随新默认生效（对照表 §1）。只迁「没存过」或
+// 「存的正好是旧默认（客体侧旧默认或设置页旧 @AppStorage 默认）」的键，
+// 用户自己调过的值原样保留；迁完打版本标记 LCBeautyDefaultsV13Migrated 不再跑。
+static void LCBeautyMigrateDefaultsV13(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSUserDefaults *d = LCBeautyDefaults();
+        if ([d boolForKey:@"LCBeautyDefaultsV13Migrated"]) return;
+        NSDictionary *oldGuest = @{@"LCBeautySmooth":@0.35,@"LCBeautyWhiten":@0.25,
+            @"LCBeautyEye":@0.25,@"LCBeautyNose":@0.10,@"LCBeautySlim":@0.18,
+            @"LCBeautyHead":@0.10,@"LCBeautyChin":@0.10};
+        NSDictionary *oldSettings = @{@"LCBeautySmooth":@0.5,@"LCBeautyWhiten":@0.4,
+            @"LCBeautyEye":@0.3,@"LCBeautyNose":@0.2,@"LCBeautySlim":@0.3,
+            @"LCBeautyHead":@0.2,@"LCBeautyChin":@0.2};
+        NSDictionary *def = LCBeautyDefaultsV13();
+        for (NSString *k in oldGuest) {
+            NSNumber *stored = [d objectForKey:k];
+            if (!stored || fabs(stored.doubleValue - [oldGuest[k] doubleValue]) < 0.001
+                        || fabs(stored.doubleValue - [oldSettings[k] doubleValue]) < 0.001) {
+                [d setObject:def[k] forKey:k];
+            }
+        }
+        [d setBool:YES forKey:@"LCBeautyDefaultsV13Migrated"];
+    });
+}
 static double LCBeautyParam(NSString *k) {
+    LCBeautyMigrateDefaultsV13();
     NSUserDefaults *d = LCBeautyDefaults();
-    if (![d objectForKey:k]) { // 温和默认（美颜相机逻辑 2026-12-25）
-        NSDictionary *def = @{@"LCBeautySmooth":@0.35,@"LCBeautyWhiten":@0.25,
-            @"LCBeautyRosy":@0.15,@"LCBeautySharpen":@0.12,@"LCBeautyEye":@0.25,
-            @"LCBeautyNose":@0.10,@"LCBeautySlim":@0.18,@"LCBeautyHead":@0.10,
-            @"LCBeautyChin":@0.10,@"LCBeautyFilter":@0.0,@"LCBeautyBgBlur":@0.0};
-        return [def[k] doubleValue];
+    if (![d objectForKey:k]) {
+        return [LCBeautyDefaultsV13()[k] doubleValue];
     }
     double v = [d doubleForKey:k];
     return v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -949,6 +979,8 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
 - (CIImage *)warpImage:(CIImage *)img faces:(NSArray<VNFaceObservation *> *)faces
                   slim:(double)slim eye:(double)eye nose:(double)nose chin:(double)chin head:(double)head {
     if (!faces.count || (slim <= 0.01 && eye <= 0.01 && nose <= 0.01 && chin <= 0.01 && head <= 0.01)) return img;
+    // mac13：滑杆直通不加幂曲线——对照表 §3 明确不建议与本档同时上（与默认上调
+    // 作用重叠无法归因），真机验完默认档仍弱再单独试。EMA 锚点/wFace/皮肤掩膜不变。
     double slimEff = slim;
     static CIWarpKernel *kernel = nil;
     static dispatch_once_t once;
@@ -960,22 +992,22 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             " float ex = abs(d.x)/(rx*1.06); float ey = abs(d.y)/(ry*1.03);"
             " float q = ex*ex*ex + ey*ey*ey;"
             " float tf = clamp((1.35-q)/0.45, 0.0, 1.0); float wFace = tf*tf*(3.0-2.0*tf);"
-            " float R = rx*0.85; float delta = slim * 0.16 * rx;" // mac10 对齐 GPUPixel 量程:slim=0.19 位移约 0.067rx/侧(旧 0.023rx 几乎看不见),满档 0.175faceW/侧
+            " float R = rx*0.85; float delta = slim * 0.24 * rx;" // mac13 瘦脸 0.24rx（mac10 0.35/mac11 0.16 几何平均，对照表 §3）：默认0.25 单侧位移 0.06rx=3%脸宽，满档总宽-24%
             " float dyjl = (p0.y-jl.y)/(ry*0.52); float wYl = clamp(1.0-dyjl*dyjl, 0.0, 1.0); wYl *= wYl;"
-            " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.28), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);"
+            " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.18), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);" // mac13 ox 外衰减 0.28rx->0.18rx 收窄背景弯曲带（对照表 §3 门控1），轮廓内 ox 恒1 不伤本体
             " float tl = clamp(1.0-length(p0-jl)/R, 0.0, 1.0);"
             " p.x -= tl*tl*(3.0-2.0*tl) * wYl * wFace * oxl * delta;"
             " float dyjr = (p0.y-jr.y)/(ry*0.52); float wYr = clamp(1.0-dyjr*dyjr, 0.0, 1.0); wYr *= wYr;"
-            " float oxr = clamp(1.0-max(p0.x-jr.x,0.0)/(rx*0.28), 0.0, 1.0); oxr = oxr*oxr*(3.0-2.0*oxr);"
+            " float oxr = clamp(1.0-max(p0.x-jr.x,0.0)/(rx*0.18), 0.0, 1.0); oxr = oxr*oxr*(3.0-2.0*oxr);"
             " float tr = clamp(1.0-length(p0-jr)/R, 0.0, 1.0);"
             " p.x += tr*tr*(3.0-2.0*tr) * wYr * wFace * oxr * delta;"
             " float nx = d.x/(rx*1.08); float ny = d.y/(ry*1.05);"
             " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0); fall = fall*fall*(3.0-2.0*fall);"
-            " p.y += d.y * head * 0.08 * fall * wFace; p.x += d.x * head * 0.04 * fall * wFace;" // 小头双轴收缩(旧仅 y*0.05,head=0.11 只有 0.55%)
-            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.08 * fl * wFace;" // 大眼 mac10:0.05->0.16,wFace 护背景
-            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.08 * fr * wFace;"
-            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.15 * fn * wFace;" // 瘦鼻 mac10:0.15->0.28
-            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.08 * fc * wFace;" // 下巴 mac10:0.06->0.16
+            " p.y += d.y * head * 0.12 * fall * wFace; p.x += d.x * head * 0.06 * fall * wFace;" // mac13 小头 y0.12/x0.06（mac10 y0.20/x0.10、mac11 y0.08/x0.04 几何平均）；fall 脸缘≈0.055 动不了轮廓，是五官内收不扭背景（对照表 §1）
+            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.12 * fl * wFace;" // mac13 大眼 0.12（mac10 0.16/mac11 0.08 几何平均），默认0.28 放大+3.5%，wFace 护背景
+            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.12 * fr * wFace;"
+            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.20 * fn * wFace;" // mac13 瘦鼻 0.20（mac10 0.28/mac11 0.15 几何平均），默认0.15 窄-2.9%
+            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.11 * fc * wFace;" // mac13 下巴 0.11ry（mac10 0.16ry/mac11 0.08ry 几何平均），默认0.12 +0.66%脸高
             " return p; }";
         kernel = [CIWarpKernel kernelWithString:src];
         LCBeautyLog(@"warp kernel=%@", kernel ? @"ok" : @"NIL");

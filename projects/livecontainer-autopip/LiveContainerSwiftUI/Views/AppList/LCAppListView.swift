@@ -36,6 +36,68 @@ struct AppReplaceOption : Hashable {
     var appToReplace: LCAppModel?
 }
 
+// 主屏网格格子（mac13 面板 P0，参数对照 linkpass-panel-preview.html：
+// 4列/列距16/行距20/边距20/图标60圆角16/标签12pt）。
+struct LCAppGridCell: View {
+    @ObservedObject var model: LCAppModel
+    var delegate: LCAppBannerDelegate
+    var onError: (String) -> Void
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(uiImage: model.appInfo.iconIsDarkIcon(darkModeIcon))
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Text(model.displayName)
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { runTapped() }
+        .contextMenu {
+            Button { runTapped() } label: { Label("打开", systemImage: "play.fill") }
+            Button {
+                delegate.openNavigationView(view: AnyView(LCAppSettingsView(model: model)))
+            } label: { Label("应用设置", systemImage: "gearshape") }
+        }
+    }
+
+    private func runTapped() {
+        if #available(iOS 16.0, *),
+           let currentDataFolder = model.uiSelectedContainer?.folderName,
+           MultitaskManager.isUsing(container: currentDataFolder) {
+            var found = false
+            if #available(iOS 16.1, *) {
+                found = MultitaskWindowManager.openExistingAppWindow(dataUUID: currentDataFolder)
+            }
+            if !found {
+                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: currentDataFolder)
+            }
+            if found { return }
+        }
+        Task {
+            if model.appInfo.isLocked && !DataManager.shared.model.isHiddenAppUnlocked {
+                do {
+                    if !(try await LCUtils.authenticateUser()) { return }
+                } catch {
+                    onError(error.localizedDescription)
+                    return
+                }
+            }
+            do {
+                try await model.runApp()
+            } catch {
+                onError(error.localizedDescription)
+            }
+        }
+    }
+}
+
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var didAppear = false
     // ipa choosing stuff
@@ -131,13 +193,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                LazyVStack {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
+                          spacing: 20) {
                     ForEach(filteredApps, id: \.self) { app in
-                        LCAppBanner(appModel: app, delegate: self)
+                        LCAppGridCell(model: app, delegate: self) { msg in
+                            errorInfo = msg
+                            errorShow = true
+                        }
                     }
                     .transition(.scale)
                 }
-                .padding()
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
 
                 VStack {

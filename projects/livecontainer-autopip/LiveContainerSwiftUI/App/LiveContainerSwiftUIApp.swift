@@ -71,6 +71,8 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         if let tempURLSchemes {
             UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
         }
+        // mac13 调试服务：开关开着才监听（默认关），地址运行时枚举本机 en0。
+        LCDebugService.shared.startIfEnabled()
         Task {
             await Self.initMiscellaneous()
         }
