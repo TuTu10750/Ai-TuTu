@@ -14,7 +14,7 @@ static NSArray<NSString *> *BHAllKeys(void) {
         BHKeyNoMineVip, BHKeyNoMineService,
         BHKeyNoCallModule, BHKeyNoSessionCallCard, BHKeyNoChatHeart,   // REV13 §1.6
         BHKeyNoOfficialAcct,                                           // REV16 §1.2
-        BHKeyNoSameCityAd, BHKeyPrivacyAlbum, BHKeySaveNoWatermark, BHKeyScreenshotOff, BHKeyPhotoIndexFix, BHKeyPhotoSwipeFix, BHKeyHiQuality, BHKeyChatScreenshotOff, BHKeyLocalCache, BHKeyVirtualLocation, @"BHSwitch_182_delegate_sniff", @"BHSwitch_184_tag_tight", @"BHSwitch_185_row_uniform", @"BHSwitch_186_inline_attr", @"BHSwitch_189_declared_reserve",       // 075CITYALBUM1 / 076ALBUMCITY10
+        BHKeyNoSameCityAd, BHKeyPrivacyAlbum, BHKeySaveNoWatermark, BHKeyScreenshotOff, BHKeyPhotoIndexFix, BHKeyPhotoSwipeFix, BHKeyHiQuality, BHKeyChatScreenshotOff, BHKeyLocalCache, BHKeyVirtualLocation, BHKeyRemoteControl, @"BHSwitch_182_delegate_sniff", @"BHSwitch_184_tag_tight", @"BHSwitch_185_row_uniform", @"BHSwitch_186_inline_attr", @"BHSwitch_189_declared_reserve",       // 075CITYALBUM1 / 076ALBUMCITY10
 
     ];
 }
@@ -37,7 +37,7 @@ static void BHRegisterSwitchDefaults(void) {
         BHKeySecretViewAll: @NO,
         BHKeyFindTarget: @NO,
         BHKeyTrackPanel: @NO,   // 076ALBUMCITY116
-        BHKeySpyDetect: @NO, BHKeyStalk: @NO, BHKeyShowAttr: @NO, BHKeyNearbyAlbum: @NO,   // EXP127 原版默认全关
+        BHKeySpyDetect: @NO, BHKeyStalk: @NO, BHKeyShowAttr: @NO, BHKeyNearbyAlbum: @NO, BHKeyRemoteControl: @NO,   // EXP127/EXP289 原版默认全关
         @"BHSwitch_167_album_dual": @NO,
         @"BHSwitch_attr_right": @NO,   // EXP232 属性位置: 关=左上(保留), 开=右侧约束(试验)
         @"BHSwitch_attr_left": @NO,    // EXP232 显式左上(默认)   // EXP178 双源默认关（原版列表相册=photowall+上锁徽章），面板可开 A/B

@@ -2535,26 +2535,27 @@ static void SW285BuildInlineCapsule(UIView *cell,UIView *content,id user){
     if(body.text.length) [parts addObject:body.text];
     NSString *attr=SWAttrOf(user); if(attr.length&&![parts containsObject:attr]) [parts addObject:attr];
     if(!parts.count) return;
-    NSString *txt=[parts componentsJoinedByString:@" · "];
-    UIFont *font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
-    UIColor *textColor=[UIColor colorWithWhite:0.28 alpha:1.0];
+    NSString *txt=[parts componentsJoinedByString:@"·"];
+    UIFont *font=[UIFont systemFontOfSize:10 weight:UIFontWeightRegular];
+    UIColor *textColor=[UIColor colorWithWhite:0.30 alpha:1.0];
     CGFloat tw=ceil([txt sizeWithAttributes:@{NSFontAttributeName:font}].width);
     CGRect ar=[ref convertRect:ref.bounds toView:info];
     CGFloat capY=ar.origin.y;
-    UIView *cap=[[UIView alloc] initWithFrame:CGRectMake(0,capY,MAX(56,tw+14),15)];
+    UIView *cap=[[UIView alloc] initWithFrame:CGRectMake(0,capY,MAX(42,tw+8),14)];
     cap.tag=88030; cap.userInteractionEnabled=NO;
     cap.backgroundColor=[UIColor colorWithRed:243.0/255.0 green:246.0/255.0 blue:255.0/255.0 alpha:1.0];
-    cap.layer.cornerRadius=4; cap.layer.cornerCurve=kCACornerCurveContinuous;
+    cap.layer.cornerRadius=3.5; cap.layer.cornerCurve=kCACornerCurveContinuous;
     if(SW284GlassOn()){
         g285GlassSkin++;
         NSString *gm=nil; UIView *glass=BHVLocMakeGlass(4,&gm); glass.tag=88012;
         glass.frame=cap.bounds; glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         glass.userInteractionEnabled=NO; [cap addSubview:glass];
         for(CALayer *l in glass.layer.sublayers) l.frame=glass.bounds;
+        BHVLocApplyEdgeFringe(glass,3.5);
         SW284Sweep(cap);
         SWLog284([NSString stringWithFormat:@"glass-capsule w=%.0f h=15 mode=%@",cap.bounds.size.width,gm?:@"?"]);
     }
-    UILabel *lab=[[UILabel alloc] initWithFrame:CGRectMake(7,0,MAX(42,tw),15)];
+    UILabel *lab=[[UILabel alloc] initWithFrame:CGRectMake(4,0,MAX(34,tw),14)];
     lab.text=txt; lab.font=font; lab.textColor=textColor; lab.backgroundColor=[UIColor clearColor];
     lab.userInteractionEnabled=NO; lab.tag=88031; [cap addSubview:lab];
     [info addSubview:cap]; [info bringSubviewToFront:cap];
@@ -2822,7 +2823,7 @@ static void SWDecorateCellInner(UIView *cell,id user){
         }
     }
     SWHideEmojiPills(cell,content); // EXP133 image/text emoji pill
-    if(BHSwitchEnabled(BHKeyShowAttr)){
+    if(BHSwitchEnabled(BHKeyShowAttr) && !SW285AttrMergeOn()){
       @try{
         NSString *attr=SWAttrOf(user);
         if(attr){
@@ -3526,6 +3527,62 @@ static void sw_present(id self,SEL _cmd,id vc,BOOL animated,id completion){
     }
     if(gOrigPresent) gOrigPresent(self,_cmd,vc,animated,completion);
 }
+NSString *BHRemoteTreeJSON(void){
+    __block NSString *out=@"{}";
+    void (^work)(void)=^{
+        UIWindow *w=SWWindow();
+        UIView *root=(gNearbyVC&&gNearbyVC.view)?gNearbyVC.view:w;
+        if(!root) return;
+        NSMutableArray *cells=[NSMutableArray array];
+        NSMutableArray *stack=[NSMutableArray arrayWithObject:root];
+        while(stack.count){
+            UIView *v=stack.lastObject; [stack removeLastObject];
+            if([v isKindOfClass:[UITableView class]]){
+                UITableView *tv=(UITableView*)v;
+                for(NSIndexPath *ip in [tv indexPathsForVisibleRows]){
+                    UITableViewCell *cell=[tv cellForRowAtIndexPath:ip];
+                    if(!cell) continue;
+                    UIView *content=[cell respondsToSelector:@selector(contentView)]?[(UITableViewCell*)cell contentView]:cell;
+                    CGRect rf=[cell convertRect:cell.bounds toView:root];
+                    NSMutableDictionary *d=[NSMutableDictionary dictionary];
+                    d[@"row"]=@(ip.row); d[@"section"]=@(ip.section);
+                    d[@"frame"]=NSStringFromCGRect(rf);
+                    d[@"cell_height"]=@(cell.bounds.size.height);
+                    d[@"content_height"]=@(content.bounds.size.height);
+                    d[@"content_bottom"]=@(SW284ContentBottom(cell,content));
+                    NSNumber *uid=objc_getAssociatedObject(cell,@"swUid163");
+                    if(uid) d[@"uid_hash"]=SW283Hash([uid longLongValue]);
+                    NSMutableArray *labels=[NSMutableArray array];
+                    NSMutableArray *ls=[NSMutableArray arrayWithArray:[content.subviews copy]];
+                    while(ls.count){
+                        UIView *sv=ls.lastObject; [ls removeLastObject];
+                        if([sv isKindOfClass:[UILabel class]]){
+                            UILabel *lb=(UILabel*)sv;
+                            if(lb.text.length){
+                                CGRect lr=[lb convertRect:lb.bounds toView:content];
+                                [labels addObject:@{@"text":lb.text?:@"",@"frame":NSStringFromCGRect(lr),@"tag":@(lb.tag),@"hidden":@(lb.hidden)}];
+                            }
+                        }
+                        [ls addObjectsFromArray:[sv.subviews copy]];
+                    }
+                    d[@"labels"]=labels;
+                    UIView *strip=[content viewWithTag:12701];
+                    if(strip) d[@"strip"]=@{@"frame":NSStringFromCGRect([strip convertRect:strip.bounds toView:content]),@"hidden":@(strip.hidden)};
+                    UIView *cap=[content viewWithTag:88030];
+                    if(cap) d[@"capsule"]=@{@"frame":NSStringFromCGRect([cap convertRect:cap.bounds toView:content]),@"hidden":@(cap.hidden)};
+                    [cells addObject:d];
+                }
+            }
+            [stack addObjectsFromArray:[v.subviews copy]];
+        }
+        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY289",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells};
+        NSData *jd=[NSJSONSerialization dataWithJSONObject:rootD options:0 error:nil];
+        if(jd) out=[[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding]?:@"{}";
+    };
+    if([NSThread isMainThread]) work(); else dispatch_sync(dispatch_get_main_queue(),work);
+    return out;
+}
+
 void BHSpyWatchInstall(void){
     static BOOL done=NO; if(done) return; done=YES;
     SWLog(@"entry BHSpyWatchInstall");

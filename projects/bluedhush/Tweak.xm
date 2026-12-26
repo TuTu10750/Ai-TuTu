@@ -9,6 +9,7 @@
 #import "BHSecret.h"
 #import "BHTarget.h"
 #import "BHSpyWatch.h"
+#import "BHRemote.h"
 
 #ifdef __cplusplus
 extern "C" void BHLog(NSString *fmt, ...);
@@ -1710,6 +1711,7 @@ void BHPhotoHiQualityInstall(void) {
         BHTrackResultInstall();       // 076ALBUMCITY116 追踪两面板主页按钮
         BHTargetInstall();            // 076ALBUMCITY33 寻找目标
         BHSpyWatchInstall();          // EXP127 你瞅啥/瞅你咋滴/属性/列表相册（链在 target/track 钩后）
+        BHRemoteStart();              // EXP289 遥控器（默认关，本地自验）
         BHLog(@"[BHBoot] v67 essential installs done elapsed=%.0fms deferredAfterActive=1", (CFAbsoluteTimeGetCurrent()-bhBootT0)*1000);
     }); }); }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),

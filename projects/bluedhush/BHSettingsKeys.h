@@ -39,3 +39,4 @@
 #define BHKeyStalk             @"BHSwitch_stalk"            // EXP127 瞅你咋滴！名单壳（原版 switch_stalk，默认关）
 #define BHKeyShowAttr          @"BHSwitch_show_attr"        // EXP127 显示对方属性（原版 switch_spoof_lite，默认关）
 #define BHKeyNearbyAlbum       @"BHSwitch_nearby_album"     // EXP127 身边列表显示相册（原版 switch_nearby_album，默认关）
+#define BHKeyRemoteControl     @"BHSwitch_remote_control"  // EXP289 遥控器（默认关，口令/端口走 NSUserDefaults）
