@@ -13,11 +13,11 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY292"
+#define SWTAG @"076ALBUMCITY293"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
-static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v292 %@ tag=076ALBUMCITY292",w); } // EXP292 probes
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v293 %@ tag=076ALBUMCITY293",w); } // EXP293 probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
 // ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
@@ -1201,6 +1201,7 @@ static void SWPanelHideKeepWanted(void){ if(gPanel){ [gPanel removeFromSuperview
 @end
 static SWEntryBtn *gEntryBtn=nil;
 static __weak UIViewController *gNearbyVC=nil;
+static __weak UIView *gHomeHeader293=nil; // EXP293 home tree/capsule probe
 // EXP129 root cause: willAppear never fired in log, TopVC gate failed until
 // scroll/click (icon created 4s after install). Fix: button lives in the
 // nearby VC's own view (not window, not scrollview) -> present with page,
@@ -3319,6 +3320,17 @@ static UIView *SWHomeFindHostTag(UIView *hdr){
     }
     return nil;
 }
+static int SW292RemoveHomeCapsules(UIView *hdr){
+    if(!hdr) return 0;
+    int n=0;
+    NSMutableArray *stack=[NSMutableArray arrayWithArray:[hdr.subviews copy]];
+    while(stack.count){
+        UIView *v=stack.lastObject; [stack removeLastObject];
+        if(v.tag==13003){ [v removeFromSuperview]; n++; continue; }
+        [stack addObjectsFromArray:[v.subviews copy]];
+    }
+    return n;
+}
 static void SW292RestoreHomeKids(UIView *hdr){
     id kids=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenKids");
     if([kids isKindOfClass:[NSArray class]]) for(UIView *v in (NSArray*)kids) v.hidden=NO;
@@ -3358,8 +3370,9 @@ static void SWHomeRoleDraw(UIView *hdr){
         if(weight.length) [parts addObject:[weight hasSuffix:@"kg"]?weight:[weight stringByAppendingString:@"kg"]];
         if(body.length) [parts addObject:body];
         if(attr.length&&![parts containsObject:attr]) [parts addObject:attr];
-        UIView *old=[hdr viewWithTag:13003];
-        if(!parts.count){ if(old) [old removeFromSuperview]; SW292RestoreHomeKids(hdr); return; }
+        int removedCaps=SW292RemoveHomeCapsules(hdr);
+        if(removedCaps>0) SWLog284([NSString stringWithFormat:@"home-capsule-clean removed=%d",removedCaps]);
+        if(!parts.count){ SW292RestoreHomeKids(hdr); return; }
         NSString *txt=[parts componentsJoinedByString:@" · "];
         UILabel *lab=nil; UIView *cap=SW289MakeCapsule(txt,&lab); cap.tag=13003;
         [hdr addSubview:cap]; [hdr bringSubviewToFront:cap];
@@ -3370,8 +3383,9 @@ static void SWHomeRoleDraw(UIView *hdr){
         if(nick&&nick.text.length) nr=[nick convertRect:nick.bounds toView:hdr];
         CGRect cr=[hostTag convertRect:hostTag.bounds toView:hdr];
         CGFloat x=(hostTag&&cr.size.width>20)?cr.origin.x:(CGRectGetMaxX(nr)+6);
-        CGFloat y=(hostTag&&cr.size.height>8)?cr.origin.y:(nr.origin.y+(nr.size.height-15)/2.0);
+        CGFloat y=(hostTag&&cr.size.height>8)?cr.origin.y:(nr.origin.y+(nr.size.height-18)/2.0);
         if(y<0) y=0;
+        if(x<0) x=0;
         if(x+cap.bounds.size.width>((UIView*)hdr).bounds.size.width) x=MAX(0,((UIView*)hdr).bounds.size.width-cap.bounds.size.width-4);
         cap.frame=CGRectMake(x,y,cap.bounds.size.width,18);
         if(hostTag){
@@ -3381,7 +3395,7 @@ static void SWHomeRoleDraw(UIView *hdr){
             objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenKids",kids,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",hostTag,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=18 host=%@",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick"]);
+        SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=18 host=%@ hostFrame=%@ removed=%d",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick",NSStringFromCGRect(cr),removedCaps]);
     }@catch(NSException *e){ SWLog284([NSString stringWithFormat:@"home-capsule exc %@",e.name]); }
 }
 static IMP gOrigAllowRole=NULL;
@@ -3407,11 +3421,13 @@ static void sw_homeUpdate(id self,SEL _cmd,id userInfo,BOOL cache){
         static int hn=0; if(hn++<8) SWLog([NSString stringWithFormat:@"v259 home attr=%@ uid=%lld cls=%@",at.length?at:@"(nil)",hu,userInfo?NSStringFromClass([userInfo class]):@"nil"]);
         if(at.length) objc_setAssociatedObject(self,(__bridge const void*)@"swHomeAttr255",at,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if(userInfo) objc_setAssociatedObject(self,(__bridge const void*)@"swHomeUser255",userInfo,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }@catch(NSException *e){}
+    gHomeHeader293=(UIView*)self;
     SWHomeRoleDraw((UIView*)self);
 }
 static void sw_homeLayout(id self,SEL _cmd){
     if(gOrigHomeLayout) ((void(*)(id,SEL))gOrigHomeLayout)(self,_cmd);
     { static int hl=0; if(hl++<10) SWLog([NSString stringWithFormat:@"v261 home layout hit cls=%@",NSStringFromClass([self class])]); }
+    gHomeHeader293=(UIView*)self;
     SWHomeRoleDraw((UIView*)self); // 仅重定位, 不建视图(已存在才动)
 }
 static void (*gOrigCellLayout)(id,SEL)=NULL;
@@ -3598,7 +3614,13 @@ NSString *BHRemoteTreeJSON(void){
             }
             [stack addObjectsFromArray:[v.subviews copy]];
         }
-        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY289",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells};
+        NSMutableArray *homeCaps=[NSMutableArray array];
+        UIView *hh=gHomeHeader293;
+        if(hh){
+            NSMutableArray *q=[NSMutableArray arrayWithArray:[hh.subviews copy]];
+            while(q.count){ UIView *v=q.lastObject; [q removeLastObject]; if(v.tag==13003){ [homeCaps addObject:@{@"frame":NSStringFromCGRect([v convertRect:v.bounds toView:hh]),@"text":[[v.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id o,id b){return [o isKindOfClass:[UILabel class]]; }]] firstObject] ? ((UILabel*)[[v.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id o,id b){return [o isKindOfClass:[UILabel class]]; }]] firstObject]).text : @""}]; } [q addObjectsFromArray:[v.subviews copy]]; }
+        }
+        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY293",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells,@"home_capsules":homeCaps,@"home_header":hh?NSStringFromCGRect([hh convertRect:hh.bounds toView:w]):@""};
         NSData *jd=[NSJSONSerialization dataWithJSONObject:rootD options:0 error:nil];
         if(jd) out=[[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding]?:@"{}";
     };
