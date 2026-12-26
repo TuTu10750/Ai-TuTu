@@ -193,9 +193,8 @@ static CFTimeInterval LCFgPinLastLogAt = 0;
         CFTimeInterval now = CACurrentMediaTime();
         if (LCFgPinRewriteCount <= 3 || now - LCFgPinLastLogAt > 60.0) {
             LCFgPinLastLogAt = now;
-            LCMicProbeLog(@"fg-pin rewrite #%lu was fg=%d deact=%lu appState=%ld",
-                          (unsigned long)LCFgPinRewriteCount, fg, (unsigned long)deact,
-                          (long)[UIApplication sharedApplication].applicationState);
+            LCMicProbeLog(@"fg-pin rewrite #%lu was fg=%d deact=%lu",
+                          (unsigned long)LCFgPinRewriteCount, fg, (unsigned long)deact);
             LCWriteKeepAliveDiag(@"fg-pin-rewrite");
         }
     } @catch (__unused NSException *e) {}
