@@ -194,6 +194,18 @@ static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
     return CGSizeMake(base.width * factor, base.height * factor);
 }
 
+// 整容器 PiP（mac15 爸爸定版）：PiP 显示整个 LiveContainer 界面，
+// preferredContentSize 比例 = 宿主窗口比例，长边仍锁 1099 甜点档，
+// 不再按客窗比例/档位/杠杆放宽（那套会让整容器画面留黑边）。
+// 锁定捏大仍可临时覆盖（用户主动捏），拉伸 X/Y 只作兜底保留。
+static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
+    CGSize base = hostSize;
+    if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
+    if (base.width < 2 || base.height < 2) base = CGSizeMake(440, 956);
+    CGFloat factor = 1099.0 / MAX(base.width, base.height);
+    return CGSizeMake(base.width * factor, base.height * factor);
+}
+
 static NSString *LCPiPOrientationName(CGSize size) {
     if (size.width > size.height * 1.05) return @"landscape";
     if (size.height > size.width * 1.05) return @"portrait";
@@ -511,6 +523,13 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) BOOL pipBoundsObserving;
 // Auto PiP: live guest frame mirroring, no view reparenting at all.
 @property(nonatomic, strong) UIView *autoContainer;
+// 整容器镜像层：宿主 keyWindow 实时快照叠在客体 live view 之上，
+// 客体区域挖洞透出下层实时画面（快照里客体已被搬走，只剩宿主界面）。
+@property(nonatomic, strong) UIImageView *hostMirrorView;
+@property(nonatomic) CFTimeInterval hostMirrorLastCaptureAt;
+@property(nonatomic) CFTimeInterval hostMirrorLastSkipLogAt;
+@property(nonatomic) NSUInteger hostMirrorFrameCount;
+@property(nonatomic) NSUInteger hostMirrorSkipCount;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *autoMirrorStamps;
@@ -826,20 +845,21 @@ static PiPManager* sharedInstance = nil;
     return unionRect;
 }
 
-// 比例变了才动态改报 preferredContentSize（DeltaChat 同路：动态改只改比例）。
-// 阈值 8% 防抖；只在容器 PiP 已开/已 arm 时调用，不强迫 App 转向。
+// 整容器 PiP：内容矩形 = 整个容器（宿主尺寸），preferred 比例 = 宿主窗口比例，
+// 铺满无黑边。宿主旋转/尺寸变了才动态改报（阈值 8% 防抖）。
+// 客窗比例/档位/杠杆不再决定开窗比例；锁定捏大仍可临时覆盖（见下）。
 - (void)refreshAutoPiPOrientationIfNeeded:(NSString *)reason force:(BOOL)force {
     if (!self.autoPipMode || !self.pipVideoCallViewController) return;
-    CGRect rect = [self autoEffectiveContentRectFromAttached];
-    if (CGRectIsNull(rect) || rect.size.width < 2 || rect.size.height < 2) {
-        rect = [self autoEffectiveContentRectFromHost];
+    CGRect rect = self.autoContainer ? self.autoContainer.bounds : CGRectZero;
+    if (rect.size.width < 2 || rect.size.height < 2) {
+        rect = [self lcKeyWindow].bounds;
     }
     if (rect.size.width < 2 || rect.size.height < 2) return;
     CGFloat aspect = rect.size.width / rect.size.height;
     BOOL changed = self.autoReportedAspect < 0.01 ||
         fabs(aspect - self.autoReportedAspect) / self.autoReportedAspect > 0.08;
     self.autoContentRect = rect;
-    CGSize want = LCPiPPreferredSize(rect.size, LCLargeWindowEnabled());
+    CGSize want = LCPiPHostPreferredSize([self lcKeyWindow].bounds.size);
     // 锁定捏大保持：锁定 want 生效期间 tick/方向刷新不许把它改回滑杆值。
     if (LCPiPLockPinchEnabled() && self.lockWantSize.width >= 2 && self.lockWantSize.height >= 2) {
         want = self.lockWantSize;
@@ -1071,8 +1091,8 @@ static PiPManager* sharedInstance = nil;
 
     CGSize size = host.bounds.size;
     if (size.width < 2 || size.height < 2) size = window.bounds.size;
-    // 跟随方向：arm 时先按客窗并集矩形定比例，容器仍是宿主尺寸承载 live view。
-    self.autoContentRect = [self autoEffectiveContentRectFromHost];
+    // 整容器 PiP：内容矩形 = 整个容器，比例跟宿主窗口走，铺满无黑边。
+    self.autoContentRect = CGRectMake(0, 0, size.width, size.height);
     self.autoReportedAspect = 0;
     [self resetLockPinchState];
     if (size.width < 2 || size.height < 2) {
@@ -1088,15 +1108,27 @@ static PiPManager* sharedInstance = nil;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
 
-    // 容器只放客 App 内容，背景纯色。不拍整窗背景图：那会把宿主列表/胶囊漏进 PiP。
-    // A/B 第二步③：纯色占位层铺满容器（替代旧背景截图的位置，无宿主画面），
-    // 位于 live views 之下，验内容层是否影响系统开窗档位。
+    // 层级（下到上）：纯色占位 -> 客体 live view（attach 时加入）-> 整容器镜像层。
+    // 镜像层是宿主 keyWindow 实时快照（主屏/设置/客体切换实时可见），
+    // 客体区域挖洞，下层客体实时画面透出，不被快照盖住。
     UIView *placeholder = [[UIView alloc] initWithFrame:container.bounds];
     placeholder.backgroundColor = UIColor.blackColor;
     placeholder.userInteractionEnabled = NO;
     placeholder.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [container addSubview:placeholder];
-    LCPiPLog(@"placeholder layer added: %.0fx%.0f", placeholder.bounds.size.width, placeholder.bounds.size.height);
+    UIImageView *mirrorView = [[UIImageView alloc] initWithFrame:container.bounds];
+    mirrorView.contentMode = UIViewContentModeScaleToFill;
+    mirrorView.backgroundColor = UIColor.clearColor;
+    mirrorView.opaque = NO;
+    mirrorView.userInteractionEnabled = NO;
+    mirrorView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [container addSubview:mirrorView];
+    self.hostMirrorView = mirrorView;
+    self.hostMirrorFrameCount = 0;
+    self.hostMirrorSkipCount = 0;
+    self.hostMirrorLastCaptureAt = 0;
+    self.hostMirrorLastSkipLogAt = 0;
+    LCPiPLog(@"host mirror layer added: %.0fx%.0f", mirrorView.bounds.size.width, mirrorView.bounds.size.height);
     self.autoContainer = container;
     self.autoItems = [NSMutableArray array];
     self.pipVideoCallContentView = container;
@@ -1106,10 +1138,10 @@ static PiPManager* sharedInstance = nil;
     // A/B 第一步：这是容器路开窗前唯一一次 preferred 设置，后续 refresh 同值跳过。
     self.autoPreferredSetCount = 1;
     self.autoPreferredSkippedCount = 0;
-    if (self.autoContentRect.size.height >= 2) {
-        self.autoReportedAspect = self.autoContentRect.size.width / self.autoContentRect.size.height;
+    if (window.bounds.size.height >= 2) {
+        self.autoReportedAspect = window.bounds.size.width / window.bounds.size.height;
     }
-    videoCallVC.preferredContentSize = LCPiPPreferredSize(self.autoContentRect.size, LCLargeWindowEnabled());
+    videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
     videoCallVC.view.backgroundColor = UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
@@ -1146,9 +1178,12 @@ static PiPManager* sharedInstance = nil;
     self.autoLiveViews = YES;
     [self syncAutoPiPItems];
     [self refreshAutoPiPOrientationIfNeeded:@"arm" force:YES];
-    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d large=%d", size.width, size.height,
+    // 开窗前先截一帧整容器，PiP 打开即是 LiveContainer 界面而不是黑占位。
+    [self captureHostMirrorFrameForce:YES];
+    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d large=%d hostMirror=1 want=%.0fx%.0f", size.width, size.height,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible,
-             LCLargeWindowEnabled());
+             LCLargeWindowEnabled(),
+             videoCallVC.preferredContentSize.width, videoCallVC.preferredContentSize.height);
     return YES;
 }
 
@@ -1228,6 +1263,10 @@ static PiPManager* sharedInstance = nil;
         content.layer.position = CGPointMake(CGRectGetMinX(rect) + rect.size.width * anchor.x,
                                              CGRectGetMinY(rect) + rect.size.height * anchor.y);
         moved++;
+    }
+    // 整容器镜像层必须在客体 live view 之上（挖洞透出客体），attach 后置顶。
+    if (self.hostMirrorView.superview == self.autoContainer) {
+        [self.autoContainer bringSubviewToFront:self.hostMirrorView];
     }
     NSInteger hidden = 0;
     for (UIView *v in host.subviews) if (v.hidden) hidden++;
@@ -1310,15 +1349,14 @@ static PiPManager* sharedInstance = nil;
     UIView *pipView = self.pipVideoCallViewController.view;
     if (!container || !pipView) return;
     CGRect bounds = pipView.bounds;
-    // 有效内容矩形（客窗并集）等比 fit 进 PiP 窗：空宿主区域不占画面，
-    // 比例跟方向走时无黑边；矩形无效时退回整容器。
+    // 整容器矩形等比 fit 进 PiP 窗：preferred 已是宿主窗口比例，
+    // fit 即铺满无黑边；矩形无效时退回整容器。
     CGRect rect = self.autoContentRect;
     if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
     container.clipsToBounds = YES;
-    // 摇杆宽高分开调整（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
-    // 自动开：横向拉到铺满窗口宽、纵向 x1（非等比横向拉伸消黑框，不裁切）；
-    // 自动关：横向 x1.00-x1.80、纵向 x1.00-x1.40 独立倍数。
+    // 拉伸 X/Y 只作兜底保留（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
+    // 整容器比例已对齐时自动档 scaleX=fitScale 不变形；手动档仍可独立拉伸。
     // 两轴下限都锁死 fitScale：任何存值都不许把内容缩到比完整 fit 更小（防全黑小条）。
     // 结束 PiP 容器销毁、live view 恢复原位，平时使用不受影响。
     CGFloat fitScale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
@@ -1529,6 +1567,99 @@ static PiPManager* sharedInstance = nil;
     }];
 }
 
+// 已挂客体在容器坐标里的视觉矩形（bounds x 自身缩放，anchor 定位），
+// 整容器快照按此挖洞，下层客体 live view 透出。
+- (CGRect)hostMirrorHoleRectForEntry:(NSDictionary *)entry {
+    UIView *content = entry[@"view"];
+    if (!content || content.superview != self.autoContainer) return CGRectNull;
+    CGSize boundsSize = content.bounds.size;
+    if (boundsSize.width < 2 || boundsSize.height < 2) return CGRectNull;
+    CGFloat sx = fabs(content.transform.a);
+    CGFloat sy = fabs(content.transform.d);
+    if (sx < 0.01) sx = fabs(content.layer.sublayerTransform.m11);
+    if (sy < 0.01) sy = fabs(content.layer.sublayerTransform.m22);
+    if (sx < 0.01) sx = 1.0;
+    if (sy < 0.01) sy = sx;
+    CGSize visual = CGSizeMake(boundsSize.width * sx, boundsSize.height * sy);
+    CGPoint anchor = content.layer.anchorPoint;
+    return CGRectMake(content.layer.position.x - visual.width * anchor.x,
+                      content.layer.position.y - visual.height * anchor.y,
+                      visual.width, visual.height);
+}
+
+// 整容器实时镜像：tick 里截宿主 keyWindow 整窗喂镜像层（约 5fps，
+// 客体下层 live view 本身是实时画面，镜像只负责宿主界面部分）。
+// 后台/失活时宿主窗口不渲染、截出来会白屏或冻结帧：直接跳过、
+// 保留上一帧不刷白，节流打日志。截取失败同理保留上一帧。
+- (void)captureHostMirrorFrameForce:(BOOL)force {
+    if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!force && now - self.hostMirrorLastCaptureAt < 0.18) return;
+    UIApplicationState state = [UIApplication sharedApplication].applicationState;
+    UIWindow *window = [self lcKeyWindow];
+    if (state != UIApplicationStateActive || !window ||
+        window.bounds.size.width < 2 || window.bounds.size.height < 2) {
+        self.hostMirrorSkipCount++;
+        if (now - self.hostMirrorLastSkipLogAt > 5.0) {
+            self.hostMirrorLastSkipLogAt = now;
+            LCPiPLog(@"host mirror skip: state=%ld window=%@ keep last frame frames=%lu skips=%lu",
+                     (long)state,
+                     window ? NSStringFromCGSize(window.bounds.size) : @"nil",
+                     (unsigned long)self.hostMirrorFrameCount,
+                     (unsigned long)self.hostMirrorSkipCount);
+        }
+        return;
+    }
+    CGSize containerSize = self.autoContainer.bounds.size;
+    if (containerSize.width < 2 || containerSize.height < 2) return;
+    self.hostMirrorLastCaptureAt = now;
+    // 容器坐标 = windowHostingView 坐标；快照按 host 在窗口中的偏移对齐，
+    // 挖洞矩形（容器坐标）才和宿主界面严丝合缝。
+    UIView *host = [self autoHostView];
+    CGRect hostInWindow = host ? [host convertRect:host.bounds toView:nil] : window.bounds;
+    NSMutableArray<NSValue *> *holes = [NSMutableArray array];
+    for (NSDictionary *entry in self.autoAttachedViews) {
+        CGRect hole = [self hostMirrorHoleRectForEntry:entry];
+        if (!CGRectIsNull(hole) && hole.size.width >= 2 && hole.size.height >= 2) {
+            [holes addObject:[NSValue valueWithCGRect:CGRectInset(hole, -1, -1)]];
+        }
+    }
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    // PiP 窗口远小于整窗，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
+    format.scale = MIN(1.0, 1200.0 / MAX(MAX(containerSize.width, containerSize.height), 1.0));
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:containerSize format:format];
+    __block BOOL drew = NO;
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGRect drawRect = CGRectMake(-hostInWindow.origin.x, -hostInWindow.origin.y,
+                                     window.bounds.size.width, window.bounds.size.height);
+        drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:NO];
+        CGContextRef ctx = context.CGContext;
+        for (NSValue *holeValue in holes) {
+            CGContextClearRect(ctx, holeValue.CGRectValue);
+        }
+    }];
+    if (!drew || !image) {
+        self.hostMirrorSkipCount++;
+        if (now - self.hostMirrorLastSkipLogAt > 5.0) {
+            self.hostMirrorLastSkipLogAt = now;
+            LCPiPLog(@"host mirror draw failed: drew=%d keep last frame frames=%lu skips=%lu",
+                     drew, (unsigned long)self.hostMirrorFrameCount,
+                     (unsigned long)self.hostMirrorSkipCount);
+        }
+        return;
+    }
+    self.hostMirrorView.image = image;
+    [self.autoContainer bringSubviewToFront:self.hostMirrorView];
+    self.hostMirrorFrameCount++;
+    if (self.hostMirrorFrameCount == 1 || (self.hostMirrorFrameCount % 300) == 0) {
+        LCPiPLog(@"host mirror frame=%lu size=%.0fx%.0f holes=%lu state=%ld",
+                 (unsigned long)self.hostMirrorFrameCount,
+                 containerSize.width, containerSize.height,
+                 (unsigned long)holes.count, (long)state);
+    }
+}
+
 - (void)captureAutoPiPFrames {
     // tick 只做存活探针：不再重摆 live view、不再同步镜像槽位，
     // 缩放唯一事实源是 bounds KVO -> applyAutoContainerScale。
@@ -1553,6 +1684,8 @@ static PiPManager* sharedInstance = nil;
         self.autoLastOrientationCheck = now;
         [self refreshAutoPiPOrientationIfNeeded:@"tick" force:NO];
     }
+    // 整容器镜像：前台实时截宿主整窗；后台跳过保留上一帧（方法内判定+日志）。
+    [self captureHostMirrorFrameForce:NO];
     if (now - self.autoLastProbe > 5.0) {
         self.autoLastProbe = now;
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -1799,6 +1932,12 @@ static PiPManager* sharedInstance = nil;
     [self.autoItems removeAllObjects];
     self.autoLoggedFirstFrame = NO;
     self.autoItems = nil;
+    [self.hostMirrorView removeFromSuperview];
+    self.hostMirrorView = nil;
+    self.hostMirrorFrameCount = 0;
+    self.hostMirrorSkipCount = 0;
+    self.hostMirrorLastCaptureAt = 0;
+    self.hostMirrorLastSkipLogAt = 0;
     [self.autoContainer removeFromSuperview];
     self.autoContainer = nil;
     self.autoPiPWindow = nil;
@@ -1858,6 +1997,8 @@ static PiPManager* sharedInstance = nil;
             [self refreshAutoPiPOrientationIfNeeded:@"willStart" force:NO];
             [self applyAutoContainerScale];
         }
+        // 客体已搬进容器，立刻重截整容器并挖洞，开窗动画里就是整界面+客体。
+        [self captureHostMirrorFrameForce:YES];
         LCPiPLog(@"willStart (auto)");
         return;
     }
@@ -1903,6 +2044,7 @@ static PiPManager* sharedInstance = nil;
             }
         }
         [self applyAutoContainerScale];
+        [self captureHostMirrorFrameForce:YES];
         [self startAutoFramePipeline];
         [self endAutoBackgroundTask];
         // 恢复 AutoPiP v10 删掉的镜像标志写入：guest 侧 LivePlugIn 靠它全速推流，
@@ -1936,6 +2078,9 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode) {
         LCPiPLog(@"willStop (auto)");
         if (self.autoLiveViews) [self detachLiveViews];
+        // 客体已回宿主窗口：前台时补截一帧无洞整容器，关闭动画不露黑洞；
+        // 后台点返回时状态守卫会跳过，保留上一帧。
+        [self captureHostMirrorFrameForce:YES];
         return;
     }
     LCPiPLog(@"willStop (auto=0) appState=%ld",

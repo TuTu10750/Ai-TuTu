@@ -844,44 +844,52 @@ static NSUserDefaults *LCBeautyDefaults(void) { return NSUserDefaults.lcSharedDe
 static BOOL LCBeautyOn(void) { return [LCBeautyDefaults() boolForKey:@"LCBeautyEnabled"]; }
 static BOOL LCVCamOn(void) { return [LCBeautyDefaults() boolForKey:@"LCVCamEnabled"]; }
 static BOOL LCBeautyProbeOn(void) { return [LCBeautyDefaults() boolForKey:@"LCMicProbe"] || LCBeautyOn() || LCVCamOn(); }
-// mac13 中间档默认（2026-12-26，beauty-param-compare-mac13-2026-12-26.md §3）：
-// mac11 太弱是系数×默认滑杆双低，默认对齐 Uyali 预设带宽下沿（满量程 15-40%）。
-static NSDictionary *LCBeautyDefaultsV13(void) {
-    return @{@"LCBeautySmooth":@0.45,@"LCBeautyWhiten":@0.30,
-        @"LCBeautyRosy":@0.15,@"LCBeautySharpen":@0.12,@"LCBeautyEye":@0.28,
-        @"LCBeautyNose":@0.15,@"LCBeautySlim":@0.25,@"LCBeautyHead":@0.15,
-        @"LCBeautyChin":@0.12,@"LCBeautyFilter":@0.0,@"LCBeautyBgBlur":@0.0};
+// mac14 默认（2026-12-26 真机反馈：mac13 画面扭曲不自然、美白磨皮不明显）：
+// 液化默认略回落求自然（slim/eye/head/chin），皮肤默认上调求看得见
+// （smooth 0.55/white 0.40，对齐 Uyali white 默认 40/100、YUCI amount 锚点）。
+static NSDictionary *LCBeautyDefaultsV14(void) {
+    return @{@"LCBeautySmooth":@0.55,@"LCBeautyWhiten":@0.40,
+        @"LCBeautyRosy":@0.15,@"LCBeautySharpen":@0.12,@"LCBeautyEye":@0.25,
+        @"LCBeautyNose":@0.15,@"LCBeautySlim":@0.22,@"LCBeautyHead":@0.12,
+        @"LCBeautyChin":@0.10,@"LCBeautyFilter":@0.0,@"LCBeautyBgBlur":@0.0};
 }
-// 一次性迁移：已存档的旧默认不随新默认生效（对照表 §1）。只迁「没存过」或
-// 「存的正好是旧默认（客体侧旧默认或设置页旧 @AppStorage 默认）」的键，
-// 用户自己调过的值原样保留；迁完打版本标记 LCBeautyDefaultsV13Migrated 不再跑。
-static void LCBeautyMigrateDefaultsV13(void) {
+// 一次性迁移：已存档的旧默认不随新默认生效。只迁「没存过」或「存的正好是
+// 任一旧默认（mac13 档/客体旧默认/设置页旧 @AppStorage 默认）」的键，用户
+// 自己调过的值原样保留；迁完打版本标记 LCBeautyDefaultsV14Migrated 不再跑。
+static void LCBeautyMigrateDefaultsV14(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults *d = LCBeautyDefaults();
-        if ([d boolForKey:@"LCBeautyDefaultsV13Migrated"]) return;
-        NSDictionary *oldGuest = @{@"LCBeautySmooth":@0.35,@"LCBeautyWhiten":@0.25,
-            @"LCBeautyEye":@0.25,@"LCBeautyNose":@0.10,@"LCBeautySlim":@0.18,
-            @"LCBeautyHead":@0.10,@"LCBeautyChin":@0.10};
-        NSDictionary *oldSettings = @{@"LCBeautySmooth":@0.5,@"LCBeautyWhiten":@0.4,
-            @"LCBeautyEye":@0.3,@"LCBeautyNose":@0.2,@"LCBeautySlim":@0.3,
-            @"LCBeautyHead":@0.2,@"LCBeautyChin":@0.2};
-        NSDictionary *def = LCBeautyDefaultsV13();
-        for (NSString *k in oldGuest) {
+        if ([d boolForKey:@"LCBeautyDefaultsV14Migrated"]) return;
+        NSArray *oldDefaults = @[
+            @{@"LCBeautySmooth":@0.45,@"LCBeautyWhiten":@0.30,@"LCBeautyEye":@0.28,
+              @"LCBeautyNose":@0.15,@"LCBeautySlim":@0.25,@"LCBeautyHead":@0.15,
+              @"LCBeautyChin":@0.12},
+            @{@"LCBeautySmooth":@0.35,@"LCBeautyWhiten":@0.25,@"LCBeautyEye":@0.25,
+              @"LCBeautyNose":@0.10,@"LCBeautySlim":@0.18,@"LCBeautyHead":@0.10,
+              @"LCBeautyChin":@0.10},
+            @{@"LCBeautySmooth":@0.5,@"LCBeautyWhiten":@0.4,@"LCBeautyEye":@0.3,
+              @"LCBeautyNose":@0.2,@"LCBeautySlim":@0.3,@"LCBeautyHead":@0.2,
+              @"LCBeautyChin":@0.2}];
+        NSDictionary *def = LCBeautyDefaultsV14();
+        for (NSString *k in def) {
             NSNumber *stored = [d objectForKey:k];
-            if (!stored || fabs(stored.doubleValue - [oldGuest[k] doubleValue]) < 0.001
-                        || fabs(stored.doubleValue - [oldSettings[k] doubleValue]) < 0.001) {
-                [d setObject:def[k] forKey:k];
+            BOOL isOldDefault = NO;
+            for (NSDictionary *old in oldDefaults) {
+                if (stored && old[k] &&
+                    fabs(stored.doubleValue - [old[k] doubleValue]) < 0.001)
+                    isOldDefault = YES;
             }
+            if (!stored || isOldDefault) [d setObject:def[k] forKey:k];
         }
-        [d setBool:YES forKey:@"LCBeautyDefaultsV13Migrated"];
+        [d setBool:YES forKey:@"LCBeautyDefaultsV14Migrated"];
     });
 }
 static double LCBeautyParam(NSString *k) {
-    LCBeautyMigrateDefaultsV13();
+    LCBeautyMigrateDefaultsV14();
     NSUserDefaults *d = LCBeautyDefaults();
     if (![d objectForKey:k]) {
-        return [LCBeautyDefaultsV13()[k] doubleValue];
+        return [LCBeautyDefaultsV14()[k] doubleValue];
     }
     double v = [d doubleForKey:k];
     return v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -979,8 +987,8 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
 - (CIImage *)warpImage:(CIImage *)img faces:(NSArray<VNFaceObservation *> *)faces
                   slim:(double)slim eye:(double)eye nose:(double)nose chin:(double)chin head:(double)head {
     if (!faces.count || (slim <= 0.01 && eye <= 0.01 && nose <= 0.01 && chin <= 0.01 && head <= 0.01)) return img;
-    // mac13：滑杆直通不加幂曲线——对照表 §3 明确不建议与本档同时上（与默认上调
-    // 作用重叠无法归因），真机验完默认档仍弱再单独试。EMA 锚点/wFace/皮肤掩膜不变。
+    // mac14：滑杆直通不加幂曲线（对照表 §3）；系数在 mac11/mac13 之间再回落
+    // 一档求自然，背景靠收紧 wFace/ox 门控 + 总位移软上限防扭，不靠砍默认。
     double slimEff = slim;
     static CIWarpKernel *kernel = nil;
     static dispatch_once_t once;
@@ -989,25 +997,30 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
         // 2026-12-25 实锤）；瘦脸改 GPUPixel 式下颌轮廓锚点 warp，位移在轮廓处最大。
         NSString *src = @"kernel vec2 warp(vec2 c, float rx, float ry, float slim, vec2 jl, vec2 jr, vec2 el, vec2 er, float eye, vec2 nc, float nose, vec2 chinP, float chin, float head) {"
             " vec2 p0 = destCoord(); vec2 p = p0; vec2 d = p0 - c;"
-            " float ex = abs(d.x)/(rx*1.06); float ey = abs(d.y)/(ry*1.03);"
+            " float ex = abs(d.x)/(rx*1.02); float ey = abs(d.y)/(ry*1.00);"
             " float q = ex*ex*ex + ey*ey*ey;"
-            " float tf = clamp((1.35-q)/0.45, 0.0, 1.0); float wFace = tf*tf*(3.0-2.0*tf);"
-            " float R = rx*0.85; float delta = slim * 0.24 * rx;" // mac13 瘦脸 0.24rx（mac10 0.35/mac11 0.16 几何平均，对照表 §3）：默认0.25 单侧位移 0.06rx=3%脸宽，满档总宽-24%
-            " float dyjl = (p0.y-jl.y)/(ry*0.52); float wYl = clamp(1.0-dyjl*dyjl, 0.0, 1.0); wYl *= wYl;"
-            " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.18), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);" // mac13 ox 外衰减 0.28rx->0.18rx 收窄背景弯曲带（对照表 §3 门控1），轮廓内 ox 恒1 不伤本体
+            " float tf = clamp((1.18-q)/0.30, 0.0, 1.0); float wFace = tf*tf*(3.0-2.0*tf);" // mac14 wFace 收紧（对照表 §3 门控2）：水平归零 1.17rx->1.12rx，下颌锚点处仍≈1
+            " float R = rx*0.85; float delta = slim * 0.20 * rx;" // mac14 瘦脸 0.20rx（mac11 0.16/mac13 0.24 之间）：默认0.22 单侧 0.044rx=2.2%脸宽、总宽-4.4%，满档总宽-20%（再受位移上限约束）
+            " float dyjl = (p0.y-jl.y)/(ry*0.46); float wYl = clamp(1.0-dyjl*dyjl, 0.0, 1.0); wYl *= wYl;"
+            " float oxl = clamp(1.0-max(jl.x-p0.x,0.0)/(rx*0.12), 0.0, 1.0); oxl = oxl*oxl*(3.0-2.0*oxl);" // mac14 ox 外衰减 0.18rx->0.12rx 再收窄背景弯曲带，轮廓内 ox 恒1 不伤本体；wY 0.52ry->0.46ry 收窄下颌带少拖脸颊
             " float tl = clamp(1.0-length(p0-jl)/R, 0.0, 1.0);"
             " p.x -= tl*tl*(3.0-2.0*tl) * wYl * wFace * oxl * delta;"
-            " float dyjr = (p0.y-jr.y)/(ry*0.52); float wYr = clamp(1.0-dyjr*dyjr, 0.0, 1.0); wYr *= wYr;"
-            " float oxr = clamp(1.0-max(p0.x-jr.x,0.0)/(rx*0.18), 0.0, 1.0); oxr = oxr*oxr*(3.0-2.0*oxr);"
+            " float dyjr = (p0.y-jr.y)/(ry*0.46); float wYr = clamp(1.0-dyjr*dyjr, 0.0, 1.0); wYr *= wYr;"
+            " float oxr = clamp(1.0-max(p0.x-jr.x,0.0)/(rx*0.12), 0.0, 1.0); oxr = oxr*oxr*(3.0-2.0*oxr);"
             " float tr = clamp(1.0-length(p0-jr)/R, 0.0, 1.0);"
             " p.x += tr*tr*(3.0-2.0*tr) * wYr * wFace * oxr * delta;"
-            " float nx = d.x/(rx*1.08); float ny = d.y/(ry*1.05);"
+            " float nx = d.x/(rx*0.98); float ny = d.y/(ry*0.95);" // mac14 小头 fall 支持域收到轮廓内，脸缘/背景更早归零
             " float fall = clamp(1.0-(nx*nx+ny*ny), 0.0, 1.0); fall = fall*fall*(3.0-2.0*fall);"
-            " p.y += d.y * head * 0.12 * fall * wFace; p.x += d.x * head * 0.06 * fall * wFace;" // mac13 小头 y0.12/x0.06（mac10 y0.20/x0.10、mac11 y0.08/x0.04 几何平均）；fall 脸缘≈0.055 动不了轮廓，是五官内收不扭背景（对照表 §1）
-            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.10), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.12 * fl * wFace;" // mac13 大眼 0.12（mac10 0.16/mac11 0.08 几何平均），默认0.28 放大+3.5%，wFace 护背景
-            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.10), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.12 * fr * wFace;"
-            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.20 * fn * wFace;" // mac13 瘦鼻 0.20（mac10 0.28/mac11 0.15 几何平均），默认0.15 窄-2.9%
-            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.11 * fc * wFace;" // mac13 下巴 0.11ry（mac10 0.16ry/mac11 0.08ry 几何平均），默认0.12 +0.66%脸高
+            " p.y += d.y * head * 0.10 * fall * wFace; p.x += d.x * head * 0.05 * fall * wFace;" // mac14 小头 y0.10/x0.05（mac11 y0.08/x0.04、mac13 y0.12/x0.06 之间）；fall 脸缘≈0 动不了轮廓，是五官内收不扭背景（对照表 §1）
+            " vec2 dl = p0 - el; float fl = clamp(1.0 - dot(dl,dl)/(rx*rx*0.08), 0.0, 1.0); fl = fl*fl*(3.0-2.0*fl); p -= dl * eye * 0.10 * fl * wFace;" // mac14 大眼 0.10（mac11 0.08/mac13 0.12 之间）+支持半径 0.316rx->0.283rx 少拖眉颧，默认0.25 放大+2.6%
+            " vec2 dr = p0 - er; float fr = clamp(1.0 - dot(dr,dr)/(rx*rx*0.08), 0.0, 1.0); fr = fr*fr*(3.0-2.0*fr); p -= dr * eye * 0.10 * fr * wFace;"
+            " vec2 dn = p0 - nc; float fn = clamp(1.0 - dot(dn,dn)/(rx*rx*0.05), 0.0, 1.0); fn = fn*fn*(3.0-2.0*fn); p.x += dn.x * nose * 0.17 * fn * wFace;" // mac14 瘦鼻 0.17（mac11 0.15/mac13 0.20 之间），默认0.15 窄-2.5%
+            " vec2 dc = p0 - chinP; float fc = clamp(1.0 - dot(dc,dc)/(rx*rx*0.12), 0.0, 1.0); fc = fc*fc*(3.0-2.0*fc); p.y += chin * ry * 0.10 * fc * wFace;" // mac14 下巴 0.10ry（mac11 0.08ry/mac13 0.11ry 之间），默认0.10 +0.5%脸高
+            // mac14 总位移软上限：五项叠加/单项拉满时位移渐近 0.14rx 不硬截断，
+            // 默认档位移≈0.044rx 处缩放≈0.998 不受影响，防叠加扭脸/撕背景。
+            " vec2 disp = p - p0; float cap = rx*0.14;"
+            " float rr = dot(disp,disp)/(cap*cap);"
+            " p = p0 + disp * pow(1.0+rr*rr, -0.25);"
             " return p; }";
         kernel = [CIWarpKernel kernelWithString:src];
         LCBeautyLog(@"warp kernel=%@", kernel ? @"ok" : @"NIL");
@@ -1061,10 +1074,17 @@ static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
             if (sAt==0 || now-sAt>0.5 || jump>bb.size.width*0.6) {
                 sC=c;sJL=jl;sJR=jr;sEL=el;sER=er;sNC=nc;sChin=chinP;sBB=bb.size;
             } else {
-                double a=0.30;
-                #define LC_EMA(p,sp) sp=CGPointMake(sp.x+(p.x-sp.x)*a, sp.y+(p.y-sp.y)*a)
+                // mac14 自适应 EMA：小位移（检测微抖）alpha 0.12 + 0.2%脸宽死区
+                // 冻住锚点防画面呼吸；大位移（真转头/移动）alpha 升到 0.45 跟手
+                // 不拖影。旧固定 0.30 两头都不讨好。
+                #define LC_EMA(p,sp) do { double _dx=(p).x-(sp).x, _dy=(p).y-(sp).y; \
+                    double _dist=hypot(_dx,_dy); \
+                    if (_dist > bb.size.width*0.002) { \
+                        double _a=0.12+0.33*MIN(1.0,_dist/(bb.size.width*0.08)); \
+                        (sp)=CGPointMake((sp).x+_dx*_a, (sp).y+_dy*_a); } } while(0)
                 LC_EMA(c,sC);LC_EMA(jl,sJL);LC_EMA(jr,sJR);LC_EMA(el,sEL);LC_EMA(er,sER);LC_EMA(nc,sNC);LC_EMA(chinP,sChin);
-                sBB=CGSizeMake(sBB.width+(bb.size.width-sBB.width)*a, sBB.height+(bb.size.height-sBB.height)*a);
+                #undef LC_EMA
+                sBB=CGSizeMake(sBB.width+(bb.size.width-sBB.width)*0.20, sBB.height+(bb.size.height-sBB.height)*0.20);
                 c=sC;jl=sJL;jr=sJR;el=sEL;er=sER;nc=sNC;chinP=sChin;bb.size=sBB;
             }
             sAt=now;
@@ -1236,8 +1256,12 @@ static NSLock *LCVCamLock = nil;
             @" vec4 c = sample(s, samplerCoord(s));"
             @" float cb = 128.0 - 37.797*c.r - 74.203*c.g + 112.0*c.b;"
             @" float cr = 128.0 + 112.0*c.r - 93.786*c.g - 18.214*c.b;"
-            @" float p = smoothstep(73.0, 93.0, cb) * (1.0 - smoothstep(127.0, 147.0, cb))"
-            @"         * smoothstep(123.0, 143.0, cr) * (1.0 - smoothstep(172.0, 192.0, cr));"
+            // mac14 放宽软边+软增益 p*(1.6-0.6p)：旧范围下正常肤色 p 常只有
+            // 0.4-0.6，与径向/分割连乘后 mask 被压到近 0，磨皮美白等于没开。
+            // 唇色 cr>176 仍被压住，背景靠人物分割+径向双门挡。
+            @" float p = smoothstep(68.0, 90.0, cb) * (1.0 - smoothstep(130.0, 152.0, cb))"
+            @"         * smoothstep(118.0, 140.0, cr) * (1.0 - smoothstep(176.0, 198.0, cr));"
+            @" p = p * (1.6 - 0.6 * p);"
             @" return vec4(p, p, p, 1.0); }"];
     });
     if (!kernel) return [[CIImage imageWithColor:[CIColor whiteColor]]
@@ -1442,15 +1466,7 @@ static NSLock *LCVCamLock = nil;
                                              bb.size.height * ext0.size.height);
                 double faceSize = (faceRect.size.width + faceRect.size.height) / 2;
                 CGPoint center = CGPointMake(CGRectGetMidX(faceRect), CGRectGetMidY(faceRect));
-                // 1) 脸径向衰减：radius0=0.32*faceSize 内全白，0.55 外全黑
-                CIImage *mask = [[[CIFilter filterWithName:@"CIRadialGradient" keysAndValues:
-                    @"inputCenter", [CIVector vectorWithCGPoint:center],
-                    @"inputRadius0", @(faceSize * 0.32),
-                    @"inputRadius1", @(faceSize * 0.50),
-                    @"inputColor0", [CIColor whiteColor],
-                    @"inputColor1", [CIColor blackColor], nil] outputImage]
-                    imageByCroppingToRect:ext0];
-                // 2) 人物分割（挡背景/墙）；未就绪时退化为全白，只靠其余乘子
+                // 1) 人物分割（挡背景/墙）；未就绪时只靠径向+肤色，径向收紧防溢
                 CIImage *person = segSnapshot;
                 if (person && !CGRectEqualToRect(person.extent, ext0)) {
                     person = [[person imageByApplyingTransform:CGAffineTransformMakeScale(
@@ -1458,6 +1474,16 @@ static NSLock *LCVCamLock = nil;
                         ext0.size.height / MAX(1.0, person.extent.size.height))]
                         imageByCroppingToRect:ext0];
                 }
+                // 2) 脸径向衰减（mac14 放宽, 旧 0.32/0.50 把脸颊下颌压到 0.3 以下，
+                // 连乘后整脸 mask 近 0 是磨皮美白不明显的主因；有分割挡背景才
+                // 放到 0.44/0.64 覆盖全脸皮肤，无分割保持 0.34/0.52 防溢背景）
+                CIImage *mask = [[[CIFilter filterWithName:@"CIRadialGradient" keysAndValues:
+                    @"inputCenter", [CIVector vectorWithCGPoint:center],
+                    @"inputRadius0", @(faceSize * (person ? 0.44 : 0.34)),
+                    @"inputRadius1", @(faceSize * (person ? 0.64 : 0.52)),
+                    @"inputColor0", [CIColor whiteColor],
+                    @"inputColor1", [CIColor blackColor], nil] outputImage]
+                    imageByCroppingToRect:ext0];
                 if (person) mask = [self lcMultiplyMask:mask with:person extent:ext0];
                 // 3) 肤色软概率（挡衣服/唇色/背景肤色物）
                 mask = [self lcMultiplyMask:mask
@@ -1483,23 +1509,27 @@ static NSLock *LCVCamLock = nil;
                         imageByCroppingToRect:ext0];
                     mask = [self lcMultiplyMask:mask with:excl extent:ext0];
                 }
-                // mask 模糊 sigma=clamp(faceW*0.03,4,12) + 曲线收缩防溢边
+                // mask 模糊 sigma=clamp(faceW*0.022,3,9) + 曲线收缩防溢边
+                // （mac14 收缩放缓 0.45/0.75->0.28/0.60：旧曲线把连乘后的
+                // 中间值整段清零；边缘仍由 person/肤色概率的软边收口）
                 mask = [[mask imageByApplyingFilter:@"CIGaussianBlur"
                     withInputParameters:@{kCIInputRadiusKey:
-                        @(MAX(4.0, MIN(12.0, faceRect.size.width * 0.03)))}]
+                        @(MAX(3.0, MIN(9.0, faceRect.size.width * 0.022)))}]
                     imageByCroppingToRect:ext0];
                 mask = [[mask imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
                     @"inputPoint0":[CIVector vectorWithX:0 Y:0],
-                    @"inputPoint1":[CIVector vectorWithX:0.45 Y:0],
-                    @"inputPoint2":[CIVector vectorWithX:0.75 Y:1],
+                    @"inputPoint1":[CIVector vectorWithX:0.28 Y:0],
+                    @"inputPoint2":[CIVector vectorWithX:0.60 Y:1],
                     @"inputPoint3":[CIVector vectorWithX:1 Y:1]}]
                     imageByCroppingToRect:ext0];
                 self.maskCoverage = [self lcMaskCoverage:mask extent:ext0];
                 // 候选图：频率分离磨皮 + 美白曲线/去黄 + 候选内锐化
                 CIImage *cand = img;
                 if (smooth > 0.01) {
-                    double radius = MAX(4.0, MIN(12.0, 7.0 * ext0.size.width / 750.0));
-                    double amount = 0.30 + 0.55 * smooth; // s=0.5->0.575 近 0.65 锚点
+                    // mac14 半径按脸宽（旧按画幅宽，脸占画面小时半径过小磨不动）；
+                    // amount 默认 smooth0.55->0.67 对齐 YUCI 0.65-0.75 自然档锚点
+                    double radius = MAX(5.0, MIN(14.0, faceRect.size.width * 0.03));
+                    double amount = 0.38 + 0.52 * smooth;
                     CIImage *blur = [[[cand imageByClampingToExtent]
                         imageByApplyingFilter:@"CIGaussianBlur"
                         withInputParameters:@{kCIInputRadiusKey: @(radius)}]
@@ -1513,7 +1543,7 @@ static NSLock *LCVCamLock = nil;
                             @" vec4 b = sample(blur, samplerCoord(blur));"
                             @" vec3 d = c.rgb - b.rgb;"
                             @" float var = dot(d, d) / 3.0;"
-                            @" float k = amount * (1.0 - var / (var + 0.001));"
+                            @" float k = amount * (1.0 - var / (var + 0.0025));" // mac14 theta 0.001->0.0025：中等纹理/痘印也磨，强边缘(var>>theta)仍受保护；mix(c,blur,k)=频率分离(低频+高频*(1-k))，k 上限 0.85 保 15% 细节防塑料感
                             @" return vec4(mix(c.rgb, b.rgb, clamp(k, 0.0, 0.85)), c.a); }"];
                     });
                     if (smoothKernel) cand = [[smoothKernel applyWithExtent:ext0
@@ -1523,21 +1553,30 @@ static NSLock *LCVCamLock = nil;
                     cand = [cand imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
                         @"inputPoint0":[CIVector vectorWithX:0 Y:0],
                         @"inputPoint1":[CIVector vectorWithX:120.0/255
-                                                       Y:120.0/255 + (26.0/255) * amount],
+                                                       Y:120.0/255 + (20.0/255) * amount], // mac14 26->20：与下方加强的美白曲线分工，避免双曲线叠加洗白
                         @"inputPoint2":[CIVector vectorWithX:1 Y:1]}];
                 }
                 if (white > 0.01 || rosy > 0.01) {
                     double wht = white;
+                    // mac14 美白曲线抬升加大（旧默认 white0.30 中调只 +0.018
+                    // 肉眼无感；新默认 0.40 中调 +0.030，高光端收口防爆白）
                     cand = [cand imageByApplyingFilter:@"CIToneCurve" withInputParameters:@{
                         @"inputPoint0":[CIVector vectorWithX:0 Y:0],
-                        @"inputPoint1":[CIVector vectorWithX:0.25 Y:0.25 + 0.035 * wht],
-                        @"inputPoint2":[CIVector vectorWithX:0.5 Y:0.5 + 0.06 * wht],
-                        @"inputPoint3":[CIVector vectorWithX:0.75 Y:0.75 + 0.05 * wht],
+                        @"inputPoint1":[CIVector vectorWithX:0.25 Y:0.25 + 0.045 * wht],
+                        @"inputPoint2":[CIVector vectorWithX:0.5 Y:0.5 + 0.075 * wht],
+                        @"inputPoint3":[CIVector vectorWithX:0.75 Y:0.75 + 0.055 * wht],
                         @"inputPoint4":[CIVector vectorWithX:1 Y:1]}];
+                    // 去黄冷平衡：压 R 抬 B（只候选图、mask 内合成，不全图叠色），
+                    // 配合降饱和防提亮后发黄发红；rosy 只小幅回补血色
+                    cand = [cand imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{
+                        @"inputRVector":[CIVector vectorWithX:1.0 - 0.025 * wht Y:0 Z:0 W:0],
+                        @"inputGVector":[CIVector vectorWithX:0 Y:1 Z:0 W:0],
+                        @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:1.0 + 0.035 * wht W:0],
+                        @"inputAVector":[CIVector vectorWithX:0 Y:0 Z:0 W:1]}];
                     cand = [cand imageByApplyingFilter:@"CIColorControls" withInputParameters:@{
-                        kCIInputSaturationKey: @(1.0 - 0.12 * wht + 0.08 * rosy),
-                        kCIInputBrightnessKey: @(0.02 * wht),
-                        kCIInputContrastKey: @(1.0 - 0.03 * wht)}];
+                        kCIInputSaturationKey: @(1.0 - 0.15 * wht + 0.06 * rosy),
+                        kCIInputBrightnessKey: @(0.015 * wht),
+                        kCIInputContrastKey: @(1.0 - 0.02 * wht)}];
                 }
                 if (sharp > 0.01) { // 只候选内锐化，mask 外不溢光晕
                     cand = [[cand imageByApplyingFilter:@"CIUnsharpMask" withInputParameters:@{

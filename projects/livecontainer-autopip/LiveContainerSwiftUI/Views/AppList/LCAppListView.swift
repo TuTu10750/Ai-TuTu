@@ -53,6 +53,8 @@ struct LCAppGridCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             Text(model.displayName)
                 .font(.system(size: 12))
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity)
@@ -94,6 +96,146 @@ struct LCAppGridCell: View {
             } catch {
                 onError(error.localizedDescription)
             }
+        }
+    }
+}
+
+
+// MARK: - 仿真手机面板组件（mac15）
+// 隐藏应用扫脸快捷入口：锁形格子与主网格同规格（图标60圆角16/标签12pt），
+// 未解锁只露锁形与通用标签，不露任何隐藏应用的名字/图标/数量。
+struct LCHiddenLockCell: View {
+    var unlocked: Bool
+    var action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(0.22))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    )
+                Image(systemName: unlocked ? "lock.open.fill" : "lock.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .frame(width: 60, height: 60)
+            Text(unlocked ? "锁定隐藏" : "隐藏应用")
+                .font(.system(size: 12))
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { action() }
+        .accessibilityLabel(unlocked ? "锁定隐藏应用" : "解锁隐藏应用")
+    }
+}
+
+// 仿真状态栏：时间/信号/wifi/电量（电量读真机 UIDevice，信号为装饰格）。
+struct LCSimulatedStatusBar: View {
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 20)) { context in
+            HStack(spacing: 6) {
+                Text(Self.timeFormatter.string(from: context.date))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(0..<4, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(Color.white.opacity(i < 3 ? 1 : 0.4))
+                            .frame(width: 3, height: CGFloat(4 + i * 3))
+                    }
+                }
+                Image(systemName: "wifi")
+                    .font(.system(size: 13, weight: .semibold))
+                batteryView
+            }
+            .foregroundColor(.white)
+            .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+        }
+        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true }
+    }
+
+    private var batteryView: some View {
+        let level = UIDevice.current.batteryLevel
+        let percent = level < 0 ? nil : Int((level * 100).rounded())
+        let charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
+        return HStack(spacing: 3) {
+            if let percent {
+                Text("\(percent)%")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(Color.white.opacity(0.6), lineWidth: 1)
+                    .frame(width: 25, height: 12)
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(Color.white)
+                    .frame(width: max(2, 21 * CGFloat(percent ?? 100) / 100), height: 8)
+                    .padding(.leading, 2)
+                if charging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundColor(.black.opacity(0.65))
+                        .frame(width: 25)
+                }
+            }
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.white.opacity(0.6))
+                .frame(width: 2, height: 5)
+        }
+    }
+}
+
+// 时钟组件：大时间 + 日期 + 应用数，液态玻璃卡。
+struct LCClockWidget: View {
+    var subtitle: String
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "M月d日 EEEE"
+        return f
+    }()
+
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 20)) { context in
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.timeFormatter.string(from: context.date))
+                        .font(.system(size: 42, weight: .semibold, design: .rounded))
+                    Text(Self.dateFormatter.string(from: context.date))
+                        .font(.system(size: 14, weight: .medium))
+                        .opacity(0.9)
+                }
+                Spacer()
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .opacity(0.9)
+                    .multilineTextAlignment(.trailing)
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(Color.white.opacity(0.18))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(Color.white.opacity(0.3), lineWidth: 1)
+            )
         }
     }
 }
@@ -185,6 +327,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     var body: some View {
         NavigationView {
             ScrollView {
+                VStack(spacing: 12) {
+                    LCSimulatedStatusBar()
+                    if searchContext.query.isEmpty {
+                        LCClockWidget(subtitle: "\(filteredApps.count) 个应用")
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
                 NavigationLink(
                     destination: navigateTo,
                     isActive: $isNavigationActive,
@@ -202,73 +352,79 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                     }
                     .transition(.scale)
+                    if searchContext.debouncedQuery.isEmpty {
+                        LCHiddenLockCell(unlocked: sharedModel.isHiddenAppUnlocked) {
+                            toggleHiddenLock()
+                        }
+                        .transition(.scale)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
 
-                VStack {
-                    if LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
-                        if sharedModel.isHiddenAppUnlocked {
-                            LazyVStack {
-                                HStack {
-                                    Text("lc.appList.hiddenApps".loc)
-                                        .font(.system(.title2).bold())
-                                    Spacer()
-                                }
-                                
+                // 隐藏应用：未解锁什么都不露（入口只有主网格锁格子）；
+                // 解锁后同主屏 4 列网格显示，顺序走排序管理器的 sortedHiddenApps。
+                if sharedModel.isHiddenAppUnlocked {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Label("lc.appList.hiddenApps".loc, systemImage: "lock.open.fill")
+                                .font(.system(.title3).bold())
+                                .foregroundColor(.white)
+                                .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+                            Spacer()
+                            Button {
+                                lockHiddenApps()
+                            } label: {
+                                Label("锁定", systemImage: "lock.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.white.opacity(0.22))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        if filteredHiddenApps.isEmpty {
+                            Text("lc.appList.hideAppTip".loc)
+                                .foregroundColor(.white.opacity(0.85))
+                        } else {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
+                                      spacing: 20) {
                                 ForEach(filteredHiddenApps, id: \.self) { app in
-                                    LCAppBanner(appModel: app, delegate: self)
+                                    LCAppGridCell(model: app, delegate: self) { msg in
+                                        errorInfo = msg
+                                        errorShow = true
+                                    }
                                 }
                                 .transition(.scale)
-                                
                             }
-                            .padding()
-                            .transition(.opacity)
                             .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
-                            
-                            if sharedModel.hiddenApps.count == 0 {
-                                Text("lc.appList.hideAppTip".loc)
-                                    .foregroundStyle(.gray)
-                            }
                         }
-                    } else if sharedModel.hiddenApps.count > 0 {
-                        LazyVStack {
-                            HStack {
-                                Text("lc.appList.hiddenApps".loc)
-                                    .font(.system(.title2).bold())
-                                Spacer()
-                            }
-                            ForEach(filteredHiddenApps, id: \.self) { app in
-                                if sharedModel.isHiddenAppUnlocked {
-                                    LCAppBanner(appModel: app, delegate: self)
-                                } else {
-                                    LCAppSkeletonBanner()
-                                }
-                            }
-                            .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
-                            .onTapGesture {
-                                Task { await authenticateUser() }
-                            }
-                        }
-                        .padding()
-                        .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
                     }
-
-                    let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
-                    Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
-                        .padding(.horizontal)
-                        .foregroundStyle(.gray)
-                        .animation(searchContext.isTyping ? nil : .easeInOut, value: appCount)
-                        .onTapGesture(count: 3) {
-                            Task { await authenticateUser() }
-                        }
-                }.animation(searchContext.isTyping ? nil : .easeInOut, value: LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding"))
-
-                if sharedModel.multiLCStatus == 2 {
-                    Text("lc.appList.manageInPrimaryTip".loc).foregroundStyle(.gray).padding()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 28)
+                    .transition(.opacity)
                 }
 
+                let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
+                Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
+                    .padding(.horizontal)
+                    .padding(.top, 20)
+                    .foregroundColor(.white.opacity(0.85))
+                    .animation(searchContext.isTyping ? nil : .easeInOut, value: appCount)
+                    .onTapGesture(count: 3) {
+                        Task { await authenticateUser() }
+                    }
+
+                if sharedModel.multiLCStatus == 2 {
+                    Text("lc.appList.manageInPrimaryTip".loc).foregroundColor(.white.opacity(0.85)).padding()
+                }
+
+            }
+            .background(wallpaperBackground.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) {
+                dockAndPageDots
             }
             .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
             .coordinateSpace(name: "scroll")
@@ -502,6 +658,101 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     }
     
+
+    // 壁纸渐变背景（仿真手机面板）：深蓝紫渐变 + 两团柔光。
+    private var wallpaperBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.07, green: 0.10, blue: 0.34),
+                    Color(red: 0.24, green: 0.12, blue: 0.47),
+                    Color(red: 0.04, green: 0.34, blue: 0.44)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(Color.purple.opacity(0.35))
+                .frame(width: 320, height: 320)
+                .blur(radius: 60)
+                .offset(x: -130, y: -280)
+            Circle()
+                .fill(Color.cyan.opacity(0.26))
+                .frame(width: 300, height: 300)
+                .blur(radius: 60)
+                .offset(x: 150, y: 260)
+        }
+    }
+
+    // 分页点 + Dock 栏（常用入口切标签，与底部标签栏同目的地）。
+    private var dockAndPageDots: some View {
+        VStack(spacing: 8) {
+            if searchContext.query.isEmpty {
+                let pages = min(7, max(1, (filteredApps.count + 1 + 23) / 24))
+                HStack(spacing: 6) {
+                    ForEach(0..<pages, id: \.self) { page in
+                        Circle()
+                            .fill(Color.white.opacity(page == 0 ? 1 : 0.4))
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+            }
+            HStack(spacing: 4) {
+                dockItem(title: "lc.tabView.sources".loc, systemImage: "books.vertical", tab: .sources)
+                dockItem(title: "lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill", tab: .apps)
+                dockItem(title: "lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver", tab: .tweaks)
+                dockItem(title: "lc.tabView.settings".loc, systemImage: "gearshape.fill", tab: .settings)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.20))
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(Color.white.opacity(0.3), lineWidth: 1)
+            )
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 6)
+    }
+
+    private func dockItem(title: String, systemImage: String, tab: LCTabIdentifier) -> some View {
+        Button {
+            sharedModel.selectedTab = tab
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 22))
+                Text(title)
+                    .font(.system(size: 10))
+                    .lineLimit(1)
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(tab == .apps ? Color.white.opacity(0.22) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // 锁格子点按：未解锁走现有 FaceID/密码认证（成功后 LCUtils 置
+    // isHiddenAppUnlocked=true）；已解锁再点即重新锁定。
+    private func toggleHiddenLock() {
+        if sharedModel.isHiddenAppUnlocked {
+            lockHiddenApps()
+        } else {
+            Task { await authenticateUser() }
+        }
+    }
+
+    private func lockHiddenApps() {
+        withAnimation(.easeInOut) {
+            sharedModel.isHiddenAppUnlocked = false
+        }
+    }
+
     var JITEnablingModal : some View {
         NavigationView {
             ScrollViewReader { proxy in

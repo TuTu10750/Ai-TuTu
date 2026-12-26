@@ -150,12 +150,12 @@ struct LCSettingsView: View {
                 if #available(iOS 16.1, *) {
                     Section {
                         NavigationLink {
-                            LCMultitaskSettingView()
+                            LCFeatureSettingsView()
                         } label: {
-                            Text("lc.appBanner.multitask".loc)
+                            Text("功能设置")
                         }
                     } footer: {
-                        Text("lc.settings.multitaskDesc".loc)
+                        Text("多任务、画中画、美颜、音频、虚拟视频、保活、调试与终端分类设置。")
                     }
                 }
                 

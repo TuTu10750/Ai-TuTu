@@ -22,6 +22,11 @@
 @property(nonatomic) CGSize lastVirtualScreenSize;
 @property(nonatomic) CGRect resizeStartFrame;
 @property(nonatomic) CGFloat resizeStartScale;
+// 窗口工具栏隐藏式（mac15 爸爸定版）：默认隐藏不占空间，只留贴边小把手，
+// 点把手/向内滑出显示，几秒自动隐藏。windowBarRevealed=当前是否已滑出。
+@property(nonatomic, strong) UIView *windowBarHandleView;
+@property(nonatomic) BOOL windowBarRevealed;
+@property(nonatomic) NSInteger windowBarAutoHideGeneration;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -165,6 +170,8 @@
     [self.resizeHandle addGestureRecognizer:resizeGesture];
     self.resizeHandle.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     [self.view addSubview:self.resizeHandle];
+
+    [self setupWindowBarHandle];
     
     self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
     self.view.layer.borderColor = UIColor.secondarySystemBackgroundColor.CGColor;
@@ -284,6 +291,119 @@
     }];
 }
 
+#pragma mark - Window bar auto-hide (mac15)
+// 工具栏（关闭/全屏/最小化+App名条）默认隐藏：高度 0、客体铺满不占空间，
+// 只留贴边小把手浮在客体之上。点把手或向内滑动滑出工具栏，3.5 秒自动隐藏。
+// 逃生开关 LCAutoHideWindowBar（lcSharedDefaults，缺省开）：明确关掉恢复旧行为
+// （工具栏常显，仅 dock 折叠+最大化时隐藏）。麦克风/美颜不在此文件，不受影响。
+- (BOOL)windowBarAutoHideEnabled {
+    id stored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCAutoHideWindowBar"];
+    return stored == nil ? YES : [stored boolValue];
+}
+
+- (BOOL)windowBarIsBottom {
+    return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
+}
+
+- (void)setupWindowBarHandle {
+    UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 72, 22)];
+    handle.backgroundColor = [UIColor.systemBackgroundColor colorWithAlphaComponent:0.25];
+    handle.layer.cornerRadius = 11;
+    handle.layer.masksToBounds = YES;
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(16, 8.5, 40, 5)];
+    pill.backgroundColor = [UIColor.secondaryLabelColor colorWithAlphaComponent:0.55];
+    pill.layer.cornerRadius = 2.5;
+    pill.userInteractionEnabled = NO;
+    [handle addSubview:pill];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(windowBarHandleTapped:)];
+    [handle addGestureRecognizer:tap];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowBarHandlePanned:)];
+    pan.minimumNumberOfTouches = 1;
+    pan.maximumNumberOfTouches = 1;
+    [handle addGestureRecognizer:pan];
+    self.windowBarHandleView = handle;
+    [self.view addSubview:handle];
+    [self layoutWindowBarHandle];
+}
+
+// 把手贴工具栏所在边居中（底栏贴底、顶栏贴顶），浮层不进 stack 不占空间。
+- (void)layoutWindowBarHandle {
+    UIView *handle = self.windowBarHandleView;
+    if (!handle || handle.superview != self.view) return;
+    CGSize bounds = self.view.bounds.size;
+    if (bounds.width < 80 || bounds.height < 60) return;
+    CGFloat x = (bounds.width - 72) * 0.5;
+    CGFloat y = [self windowBarIsBottom] ? bounds.height - 22 : 0;
+    handle.frame = CGRectMake(x, y, 72, 22);
+    [self.view bringSubviewToFront:handle];
+    // 缩放把手在角落，窄窗时与居中把手可能重叠，角落优先。
+    if (self.resizeHandle.superview == self.view) {
+        [self.view bringSubviewToFront:self.resizeHandle];
+    }
+}
+
+- (void)windowBarHandleTapped:(UITapGestureRecognizer *)sender {
+    [self revealWindowBar];
+}
+
+- (void)windowBarHandlePanned:(UIPanGestureRecognizer *)sender {
+    CGPoint translation = [sender translationInView:self.view];
+    BOOL inward = [self windowBarIsBottom] ? translation.y < -10 : translation.y > 10;
+    if (inward) [self revealWindowBar];
+}
+
+- (void)revealWindowBar {
+    if (![self windowBarAutoHideEnabled]) return;
+    if (!self.windowBarRevealed) {
+        self.windowBarRevealed = YES;
+        [self updateVerticalConstraints];
+        [self pushSceneFrameForWindowBar];
+        LCPiPLog(@"window bar revealed: %@ bottom=%d maximized=%d",
+                 self.title, [self windowBarIsBottom], self.isMaximized);
+    }
+    [self scheduleWindowBarAutoHide];
+}
+
+- (void)hideWindowBar {
+    if (!self.windowBarRevealed) return;
+    self.windowBarRevealed = NO;
+    [self updateVerticalConstraints];
+    [self pushSceneFrameForWindowBar];
+    LCPiPLog(@"window bar auto-hidden: %@", self.title);
+}
+
+- (void)scheduleWindowBarAutoHide {
+    NSInteger generation = ++self.windowBarAutoHideGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        DecoratedAppSceneViewController *strongSelf = weakSelf;
+        if (!strongSelf || generation != strongSelf.windowBarAutoHideGeneration) return;
+        if (!strongSelf.windowBarRevealed || !strongSelf.view.superview) return;
+        [strongSelf hideWindowBar];
+    });
+}
+
+// 工具栏显隐改变客体可用高度：窗口化时 updateVerticalConstraints 不推 scene
+// settings，这里补推（最大化已在 updateVerticalConstraints 内推，不重复）。
+// 高度按目标状态算（显 44 / 隐 0），不等动画结束，避免客体底栏被压住。
+- (void)pushSceneFrameForWindowBar {
+    if (self.isMaximized || !self.appSceneVC.isAppRunning) return;
+    CGFloat navBarHeight = ([self windowBarAutoHideEnabled] && !self.windowBarRevealed) ? 0 : 44;
+    self.appSceneVC.shouldSkipDebounceOnce = YES;
+    __weak typeof(self) weakSelf = self;
+    [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.peripheryInsets = UIEdgeInsetsZero;
+        settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        CGRect newFrame = CGRectMake(0, 0, weakSelf.view.bounds.size.width,
+            weakSelf.view.bounds.size.height - navBarHeight / MAX(0.1, weakSelf.scaleRatio));
+        if (UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
+            settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
+        } else {
+            settings.frame = newFrame;
+        }
+    }];
+}
+
 - (void)closeWindow {
     _isAppTerminationRequested = true;
     if([_appSceneVC isAppRunning]) {
@@ -320,6 +440,9 @@
     // 底栏压进工具栏区 2026-12-25）。
     self.view.hidden = NO;
     self.view.alpha = 1;
+    // 回容器工具栏恢复默认隐藏，把手待命；作废 PiP 期间的自动隐藏计时。
+    self.windowBarRevealed = NO;
+    self.windowBarAutoHideGeneration++;
     [self updateVerticalConstraints];
     [self.view layoutIfNeeded];
     self.appSceneVC.shouldSkipDebounceOnce = YES;
@@ -344,6 +467,9 @@
 }
 
 - (void)unminimizeWindowPiP {
+    self.windowBarRevealed = NO;
+    self.windowBarAutoHideGeneration++;
+    [self updateVerticalConstraints];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.hidden = NO;
         self.view.alpha = 1;
@@ -351,6 +477,7 @@
 }
 
 - (void)maximizeWindow {
+    if (self.windowBarRevealed) [self scheduleWindowBarAutoHide];
     void (^updateSettingsBlock)(UIMutableApplicationSceneSettings *settings);
     
     [self.view layoutIfNeeded];
@@ -526,6 +653,7 @@
         }
         
         [self updateVerticalConstraints];
+        [self layoutWindowBarHandle];
         [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
         
         if(_isMaximized) {
@@ -538,6 +666,7 @@
 }
 
 - (void)moveWindow:(UIPanGestureRecognizer*)sender {
+    if (self.windowBarRevealed) [self scheduleWindowBarAutoHide];
     if(_isMaximized) return;
     
     CGPoint point = [sender translationInView:self.view];
@@ -628,10 +757,16 @@
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-        BOOL hideWindowBar = MultitaskDockManager.shared.isCollapsed && self.isMaximized;
+        // 隐藏式工具栏：默认隐藏（高度 0 不占空间），滑出后才占 44；
+        // 关掉 LCAutoHideWindowBar 时恢复旧口径（dock 折叠+最大化才隐藏）。
+        BOOL autoHideBar = [self windowBarAutoHideEnabled];
+        BOOL hideWindowBar = autoHideBar ? !self.windowBarRevealed
+                                         : (MultitaskDockManager.shared.isCollapsed && self.isMaximized);
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
+        // 把手只在工具栏隐藏时露面；工具栏滑出后把手收起不挡按钮/App名。
+        self.windowBarHandleView.hidden = !(autoHideBar && hideWindowBar);
         
         // Update safe area insets
         if(self.isMaximized) {
@@ -740,6 +875,7 @@
         [self applyContentScale];
     }
     [self applyVirtualScreenIfEnabled];
+    [self layoutWindowBarHandle];
 }
 
 // One place that decides how the guest picture is scaled and where it sits.

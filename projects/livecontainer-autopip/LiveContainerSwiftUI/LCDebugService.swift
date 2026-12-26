@@ -16,15 +16,24 @@
 //    GET /swipe?x1=&y1=&x2=&y2=  合成滑动
 //    GET /tree            视图树文本
 //    GET /log?lines=200   LC-AutoPiP.log 尾部
-//    GET /guests          运行中客体 + 已装应用列表
+//    GET /guests          运行中客体 + 已装应用列表（含隐藏）
+//    GET /status          中继状态 + 运行中客体
+//    GET /open?app=名字或bundleId[&multitask=0]  打开客体（隐藏的也开；
+//                         默认多任务窗口，multitask=0 按 App 默认/经典模式）
+//    GET /switch?app=     切到运行中客体
+//    GET /home            最小化全部客体、回宿主主界面并亮 Dock
+//    GET /close?app=      关客体（虚拟窗口：SIGTERM，3 秒后 SIGKILL 兜底）
+//  /tap /swipe 坐标 = 宿主窗口 pt（与 /screenshot、/tree 同一坐标系）；
+//  客体窗口是宿主窗口的子视图，点客体就按截图上看到的位置点。
 //
 
 import Foundation
 import UIKit
 import Network
 import Darwin
+import Combine
 
-final class LCDebugService {
+final class LCDebugService: ObservableObject {
     static let shared = LCDebugService()
     static let port: UInt16 = 8765
     static let enabledKey = "LCDebugServiceEnabled"
@@ -54,6 +63,24 @@ final class LCDebugService {
     }
 
     var isRunning: Bool { listener != nil }
+
+    /// 中继连接状态（设置页直接读/观察）：已连/连接中/重连中/未连 + 远程ID。
+    /// 只在主线程写（setRelayStatus 负责切），设置页和 /status 读。
+    @Published private(set) var relayStatusText: String =
+        "未连 · 远程ID \(LCDebugService.deviceID)"
+    private var relayAttemptedOnce = false
+
+    private func setRelayStatus(_ state: String) {
+        let text = "\(state) · 远程ID \(Self.deviceID)"
+        if Thread.isMainThread {
+            if relayStatusText != text { relayStatusText = text }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.relayStatusText != text else { return }
+                self.relayStatusText = text
+            }
+        }
+    }
 
     /// 设置页显示的本机地址：本机回环 + 局域网两个都给。
     /// 手机对手机（Minis 在同一台手机的安卓模拟器里）优先试 127.0.0.1；
@@ -114,6 +141,8 @@ final class LCDebugService {
             self?.listener = nil
             self?.relay?.cancel()
             self?.relay = nil
+            self?.relayAttemptedOnce = false
+            self?.setRelayStatus("未连")
             self?.log("debug service stopped")
         }
     }
@@ -165,8 +194,9 @@ final class LCDebugService {
     }
 
     private func respond(_ conn: NWConnection, status: Int, type: String, body: Data) {
-        let reason = [200: "OK", 400: "Bad Request", 404: "Not Found",
-                      405: "Method Not Allowed", 500: "Internal Server Error"][status] ?? "OK"
+        let reason = [200: "OK", 202: "Accepted", 400: "Bad Request", 404: "Not Found",
+                      405: "Method Not Allowed", 500: "Internal Server Error",
+                      501: "Not Implemented"][status] ?? "OK"
         var head = "HTTP/1.1 \(status) \(reason)\r\n"
         head += "Content-Type: \(type)\r\n"
         head += "Content-Length: \(body.count)\r\n"
@@ -224,6 +254,29 @@ final class LCDebugService {
             return t(404, "LC-AutoPiP.log not found yet\n")
         case "/guests":
             return t(200, guestsText())
+        case "/status":
+            return t(200, statusText())
+        case "/open":
+            guard let app = query["app"], !app.isEmpty else {
+                return t(400, "usage: /open?app=<name or bundleId>[&multitask=0]\n")
+            }
+            let (status, msg) = openApp(query: app, multitaskParam: query["multitask"])
+            return t(status, msg + "\n")
+        case "/switch":
+            guard let app = query["app"], !app.isEmpty else {
+                return t(400, "usage: /switch?app=<name or bundleId>\n")
+            }
+            let (status, msg) = switchApp(query: app)
+            return t(status, msg + "\n")
+        case "/home":
+            let (status, msg) = goHome()
+            return t(status, msg + "\n")
+        case "/close":
+            guard let app = query["app"], !app.isEmpty else {
+                return t(400, "usage: /close?app=<name or bundleId>\n")
+            }
+            let (status, msg) = closeApp(query: app)
+            return t(status, msg + "\n")
         default:
             return t(404, "unknown endpoint \(path)\ntry /\n")
         }
@@ -233,6 +286,8 @@ final class LCDebugService {
 
     private func startRelay() {
         guard relay == nil else { return }
+        setRelayStatus(relayAttemptedOnce ? "重连中" : "连接中")
+        relayAttemptedOnce = true
         let conn = NWConnection(host: NWEndpoint.Host(Self.relayHost),
                                 port: NWEndpoint.Port(rawValue: Self.relayPort)!,
                                 using: .tcp)
@@ -242,12 +297,21 @@ final class LCDebugService {
             guard let self else { return }
             switch state {
             case .ready:
+                self.setRelayStatus("已连")
                 self.log("debug relay connected id=\(Self.deviceID)")
                 conn.send(content: Data("HELLO \(Self.deviceID)\n".utf8),
                           completion: .contentProcessed { _ in })
                 self.relayReceive(conn)
+            case .waiting:
+                self.setRelayStatus("重连中")
             case .failed, .cancelled:
                 if self.relay === conn { self.relay = nil }
+                // stop() 主动取消也会走到这里：开关关/监听没了就不报重连中，
+                // 状态保持 stop() 写的「未连」。
+                if self.listener != nil,
+                   LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
+                    self.setRelayStatus("重连中")
+                }
                 self.scheduleRelayReconnect()
             default:
                 break
@@ -257,6 +321,10 @@ final class LCDebugService {
     }
 
     private func scheduleRelayReconnect() {
+        if listener != nil,
+           LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
+            setRelayStatus("重连中")
+        }
         queue.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self,
                   LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
@@ -291,8 +359,9 @@ final class LCDebugService {
             let parts = (raw.components(separatedBy: "\r\n").first ?? "").split(separator: " ")
             guard parts.count >= 2, String(parts[0]) == "GET" else { continue }
             let (status, type, body) = routeData(target: String(parts[1]))
-            let reason = [200: "OK", 400: "Bad Request", 404: "Not Found",
-                          500: "Internal Server Error"][status] ?? "OK"
+            let reason = [200: "OK", 202: "Accepted", 400: "Bad Request", 404: "Not Found",
+                          500: "Internal Server Error",
+                          501: "Not Implemented"][status] ?? "OK"
             var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: keep-alive\r\n\r\n".utf8)
             out.append(body)
             conn.send(content: out, completion: .contentProcessed { _ in })
@@ -309,6 +378,7 @@ final class LCDebugService {
         guest 127.0.0.1 is itself, then try the VM gateway IP (e.g. 10.0.2.2)
         or the LAN address above, same port \(Self.port).
         device: \(dev.name) / \(dev.model) / iOS \(dev.systemVersion)
+        relay: \(relayStatusText)
         endpoints:
           GET /screenshot
           GET /tap?x=&y=
@@ -316,7 +386,18 @@ final class LCDebugService {
           GET /tree
           GET /log?lines=200
           GET /guests
-        coordinates are screen points (pt).
+          GET /status
+          GET /open?app=<name or bundleId>[&multitask=0]
+              open guest app (hidden apps included); default multitask
+              window so this service stays alive, multitask=0 uses the
+              app default / classic mode. Async: 202, then poll /status,
+              launch errors land in /log.
+          GET /switch?app=<name or bundleId>   bring running guest to front
+          GET /home                            minimize guests, back to host
+          GET /close?app=<name or bundleId>    terminate guest (virtual window)
+        coordinates are host-window points (pt), same space as /screenshot
+        and /tree; guest windows are subviews of the host window, so tap a
+        guest at the position you see in the screenshot.
 
         """
     }
@@ -404,8 +485,192 @@ final class LCDebugService {
             for model in DataManager.shared.model.apps {
                 out += "  \(model.displayName) \(model.appInfo.bundleIdentifier() ?? "?")\n"
             }
+            let hidden = DataManager.shared.model.hiddenApps
+            if !hidden.isEmpty {
+                out += "hidden apps (still openable via /open):\n"
+                for model in hidden {
+                    out += "  \(model.displayName) \(model.appInfo.bundleIdentifier() ?? "?")\n"
+                }
+            }
             return out
         }
+    }
+
+    // MARK: - 语义命令（/open /switch /home /close /status）
+    //
+    // 启动链复用 LCAppModel.runApp（签名/JIT/多任务/经典模式全在里面），
+    // 查找范围含 DataManager 的 hiddenApps——隐藏 App 爸爸远程也能开。
+    // 注意 runApp 不查 isLocked，锁定的 App 经这里同样能开；本服务开关
+    // 默认关、开着才监听，等于开关就是这把钥匙，不用时关掉。
+
+    private enum AppResolve {
+        case found(LCAppModel, hidden: Bool)
+        case ambiguous([String])
+        case notFound
+    }
+
+    /// 按名字/bundleId 找已装 App（主线程调）。精确匹配优先，其次前缀、包含；
+    /// 同一档多个命中报 ambiguous 让调用方把名字写全，不瞎猜开哪个。
+    private func resolveApp(_ query: String) -> AppResolve {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        // arm32EmuApps 与 apps/hiddenApps 是同一批模型的重复登记，不并进来，
+        // 免得精确匹配命中两次误报 ambiguous。
+        let all: [(LCAppModel, Bool)] =
+            DataManager.shared.model.apps.map { ($0, false) }
+            + DataManager.shared.model.hiddenApps.map { ($0, true) }
+        func matches(_ tier: Int) -> [(LCAppModel, Bool)] {
+            all.filter { model, _ in
+                let name = model.displayName
+                let bundle = model.appInfo.bundleIdentifier() ?? ""
+                let rel = model.appInfo.relativeBundlePath ?? ""
+                switch tier {
+                case 0:
+                    return name == q
+                        || bundle.caseInsensitiveCompare(q) == .orderedSame
+                        || rel.caseInsensitiveCompare(q) == .orderedSame
+                case 1:
+                    return name.lowercased().hasPrefix(q.lowercased())
+                default:
+                    return name.lowercased().contains(q.lowercased())
+                        || bundle.lowercased().contains(q.lowercased())
+                }
+            }
+        }
+        for tier in 0...2 {
+            let hit = matches(tier)
+            if hit.count == 1 { return .found(hit[0].0, hidden: hit[0].1) }
+            if hit.count > 1 {
+                return .ambiguous(hit.map {
+                    "\($0.0.displayName) (\($0.0.appInfo.bundleIdentifier() ?? "?"))\($0.1 ? " [hidden]" : "")"
+                })
+            }
+        }
+        return .notFound
+    }
+
+    private func openApp(query: String, multitaskParam: String?) -> (Int, String) {
+        // 默认多任务窗口：经典模式会把宿主顶掉、调试服务跟着没，远程连不上后续。
+        // multitask=0 才按 App 自己的默认（可能经典模式）。
+        let multitask: Bool? = (multitaskParam == "0" || multitaskParam == "false") ? nil : true
+        let resolved = onMain { self.resolveApp(query) }
+        switch resolved {
+        case .notFound:
+            return (404, "app not found: \(query) (see /guests)")
+        case .ambiguous(let names):
+            return (400, "ambiguous app '\(query)', be specific:\n" + names.joined(separator: "\n"))
+        case .found(let model, let hidden):
+            let name = model.displayName
+            let bundle = model.appInfo.bundleIdentifier() ?? "?"
+            if model.isAppRunning {
+                return (200, "\(name) (\(bundle)) is already launching")
+            }
+            log("debug /open \(name) \(bundle) hidden=\(hidden) multitask=\(String(describing: multitask))")
+            Task { @MainActor [weak self] in
+                do {
+                    try await model.runApp(multitask: multitask)
+                    self?.log("debug /open done \(name)")
+                } catch {
+                    self?.log("debug /open failed \(name): \(error)")
+                }
+            }
+            return (202, "opening \(name) (\(bundle))\(hidden ? " [hidden]" : "")"
+                + " multitask=\(multitask == true ? "1" : "default");"
+                + " poll /status, errors land in /log")
+        }
+    }
+
+    /// 运行中客体的容器 UUID：先对 Dock（名字/bundleId/UUID 直配），
+    /// 再按已装 App 的容器对 orderedContainers/appDict。主线程调。
+    private func runningGuestUUID(query: String) -> (uuid: String, name: String)? {
+        if #available(iOS 16.0, *) {
+            for app in MultitaskDockManager.shared.apps {
+                if app.appUUID == query || app.appName == query
+                    || app.appInfo?.bundleIdentifier()?.caseInsensitiveCompare(query) == .orderedSame {
+                    return (app.appUUID, app.appName)
+                }
+            }
+        }
+        guard case .found(let model, _) = resolveApp(query) else { return nil }
+        var folders = model.uiContainers.map { $0.folderName }
+        if let def = model.uiDefaultDataFolder, !folders.contains(def) { folders.append(def) }
+        let running = Set(MultitaskManager.orderedContainers())
+        if #available(iOS 16.0, *) {
+            for app in MultitaskDockManager.shared.apps where folders.contains(app.appUUID) {
+                return (app.appUUID, app.appName)
+            }
+        }
+        for folder in folders where running.contains(folder) {
+            return (folder, model.displayName)
+        }
+        if #available(iOS 16.1, *) {
+            for folder in folders where MultitaskWindowManager.appDict[folder] != nil {
+                return (folder, model.displayName)
+            }
+        }
+        return nil
+    }
+
+    private func switchApp(query: String) -> (Int, String) {
+        onMain {
+            guard let guest = self.runningGuestUUID(query: query) else {
+                return (404, "guest not running: \(query) (use /open?app=... first, see /status)")
+            }
+            var found = false
+            if #available(iOS 16.1, *) {
+                found = MultitaskWindowManager.openExistingAppWindow(dataUUID: guest.uuid)
+            }
+            if !found, #available(iOS 16.0, *) {
+                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: guest.uuid)
+            }
+            if found {
+                self.log("debug /switch \(guest.name) uuid=\(guest.uuid)")
+                return (200, "switched to \(guest.name)")
+            }
+            return (500, "\(guest.name) is running but its window was not found to bring front")
+        }
+    }
+
+    private func goHome() -> (Int, String) {
+        onMain {
+            var minimized = 0
+            if #available(iOS 16.0, *) {
+                minimized = MultitaskDockManager.shared.apps.count
+                MultitaskDockManager.shared.minimizeAllWindows()
+                MultitaskDockManager.shared.showDockFromHidden()
+                MultitaskDockManager.shared.showDock()
+            }
+            self.mainWindow()?.makeKeyAndVisible()
+            self.log("debug /home minimized=\(minimized)")
+            return (200, "home: minimized \(minimized) guest window(s), host front, dock shown")
+        }
+    }
+
+    private func closeApp(query: String) -> (Int, String) {
+        onMain {
+            guard let guest = self.runningGuestUUID(query: query) else {
+                return (404, "guest not running: \(query) (see /status)")
+            }
+            // 虚拟窗口：Dock 里有视图 → DecoratedAppSceneViewController.appSceneVC
+            // .terminate()（SIGTERM，3 秒后 SIGKILL；退出清理走原有链摘 Dock）。
+            if #available(iOS 16.0, *),
+               let dockApp = MultitaskDockManager.shared.apps.first(where: { $0.appUUID == guest.uuid }),
+               let decorated = dockApp.view?._viewDelegate() as? DecoratedAppSceneViewController {
+                decorated.appSceneVC.terminate()
+                self.log("debug /close \(guest.name) uuid=\(guest.uuid)")
+                return (200, "closing \(guest.name): SIGTERM sent (SIGKILL after 3s if needed); poll /status")
+            }
+            // 原生窗口模式客体是独立 scene，本服务拿不到它的 session 销毁入口，
+            // 不假装关掉——切虚拟窗口模式或手动关。
+            return (501, "\(guest.name) runs in a native window; /close only wired for virtual-window guests")
+        }
+    }
+
+    private func statusText() -> String {
+        var out = "relay: \(relayStatusText)\n"
+        out += "listener: \(isRunning ? "listening port \(Self.port)" : "stopped")\n"
+        out += "address:\n\(displayAddress)\n"
+        out += guestsText()
+        return out
     }
 
     // MARK: - 合成触摸（HID，签名/流程照 TweakLoader/LCAutoClick.m LCSendTouch）
@@ -511,7 +776,8 @@ final class LCDebugService {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             _ = self?.sendTouch(window: window, point: point, down: false, id: id)
         }
-        return (true, "tap \(Int(point.x)),\(Int(point.y)) sent")
+        return (true, "tap \(Int(point.x)),\(Int(point.y)) sent"
+            + " (host window \(Int(window.bounds.width))x\(Int(window.bounds.height)) pt)")
     }
 
     private func swipe(from: CGPoint, to: CGPoint) -> (Bool, String) {
