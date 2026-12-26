@@ -965,6 +965,20 @@ public struct MultitaskDockSwiftView: View {
                     .font(.system(size: 20, weight: .medium))
                     .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
             }
+            // mac19 侧栏显式 PiP 按钮兜底（手势坏了也能开整容器画中画）。
+            Button {
+                guard !dockManager.fanLocked else { return }
+                let manager = PiPManager.shared!
+                if manager.isAutoPiPActive { manager.stopPiP() } else { manager.startAutoPiP() }
+                dockManager.armRailAutoHide()
+            } label: {
+                Image(systemName: "pip.enter")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .padding(4)
         .background(

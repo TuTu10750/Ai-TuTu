@@ -48,17 +48,15 @@ struct LCTabView: View {
             }
             rootPage(.settings) { LCSettingsView() }
         }
-        .overlay(alignment: .bottom) {
-            LCDockBar(selectedTab: $sharedModel.selectedTab,
-                      showTweaks: DataManager.shared.model.multiLCStatus != 2)
-                .padding(.bottom, 14)
-                .opacity(dockVisible ? 1 : 0)
-                .offset(y: dockVisible ? 0 : 110)
-                .allowsHitTesting(dockVisible)
-                .ignoresSafeArea(.keyboard, edges: .bottom)
-                .animation(.spring(response: 0.42, dampingFraction: 0.86), value: dockVisible)
+        // mac19 底栏彻底不要、右侧返回键去掉：三个固定图标+PiP 进侧栏，
+        // 设置从侧栏进。客体开着时侧栏轮盘（MultitaskDock）同款固定区接管。
+        .overlay(alignment: .leading) {
+            if dockState.subpageDepth == 0 && !dockState.overlayOpen {
+                LCSideRail(selectedTab: $sharedModel.selectedTab,
+                           showTweaks: DataManager.shared.model.multiLCStatus != 2)
+                    .padding(.leading, 6)
+            }
         }
-        .overlay(LCFloatingReturn())
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -105,6 +103,9 @@ struct LCTabView: View {
             }
         }
         .task {
+            // mac19 启动即实例化 PiPManager，三指双向手势立刻装上 keyWindow
+            // （旧版懒创建，没人碰 shared 就没手势）。
+            if #available(iOS 16.0, *) { _ = PiPManager.shared }
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkTeamId()
@@ -550,5 +551,56 @@ private struct LCGearMarkIcon: View {
         }
         .frame(width: 38, height: 38)
         .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+    }
+}
+
+// mac19 侧栏固定区：应用/模块/设置三固定图标竖排 + 画中画显式按钮。
+struct LCSideRail: View {
+    @Binding var selectedTab: LCTabIdentifier
+    var showTweaks: Bool
+    var body: some View {
+        VStack(spacing: 4) {
+            railButton(.apps, system: "square.grid.2x2.fill")
+            if showTweaks { railButton(.tweaks, system: "hexagon") }
+            railButton(.settings, system: "gearshape")
+            Divider().frame(width: 24)
+            Button {
+                if #available(iOS 16.0, *) {
+                    if PiPManager.shared.isAutoPiPActive {
+                        PiPManager.shared.stopPiP()
+                    } else {
+                        PiPManager.shared.startAutoPiP()
+                    }
+                }
+            } label: {
+                Image(systemName: "pip.enter")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("画中画")
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.ultraThinMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(Color.white.opacity(0.45), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+    }
+    private func railButton(_ tab: LCTabIdentifier, system: String) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.22)) { selectedTab = tab }
+        } label: {
+            Image(systemName: system)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selectedTab == tab ? Color.white.opacity(0.32) : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

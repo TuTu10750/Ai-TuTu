@@ -167,6 +167,11 @@ struct LCPiPSettingsView: View {
     @AppStorage("LCPiPWindowW", store: LCUtils.appGroupUserDefault) var pipWindowW: Double = 0.86
     @AppStorage("LCPiPWindowH", store: LCUtils.appGroupUserDefault) var pipWindowH: Double = 1.0
     @AppStorage("LCPiPLockPinch", store: LCUtils.appGroupUserDefault) var pipLockPinch = true
+    // mac19 宽画布比例/分辨率/详细日志
+    @AppStorage("LCWideLayout", store: LCUtils.appGroupUserDefault) var wideLayout = true
+    @AppStorage("LCCanvasAspect", store: LCUtils.appGroupUserDefault) var canvasAspect: Double = 1099.0 / 652.0
+    @AppStorage("LCCanvasScale", store: LCUtils.appGroupUserDefault) var canvasScale: Double = 1.0
+    @AppStorage("LCVerboseLog", store: LCUtils.appGroupUserDefault) var verboseLog = false
     @State private var pipDiagnostics = ""
     @State private var showPiPDiagnostics = false
 
@@ -331,11 +336,44 @@ struct LCPiPSettingsView: View {
                     Toggle(isOn: $autoEndPiP) {
                         Text("lc.settings.autoEndPiP".loc)
                     }
+                    // mac19 宽画布+分辨率可调一起上
+                    Toggle(isOn: $wideLayout) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("宽画布（整容器横窗铺满）")
+                            Text("容器扩成宽画布，竖屏等比居中适配，画中画吃宽画布铺满横窗，两侧是时钟/运行中真内容；宽了桌面放更多图标。GO Play 横屏排除不强制。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    Picker(selection: $canvasAspect) {
+                        Text("4:3").tag(4.0 / 3.0)
+                        Text("16:10").tag(16.0 / 10.0)
+                        Text("16:9.5（默认）").tag(1099.0 / 652.0)
+                        Text("16:9").tag(16.0 / 9.0)
+                        Text("21:9").tag(21.0 / 9.0)
+                    } label: { Text("宽画布比例") }
+                    .disabled(!wideLayout)
+                    Picker(selection: $canvasScale) {
+                        Text("省电 0.5×").tag(0.5)
+                        Text("均衡 0.75×").tag(0.75)
+                        Text("清晰 1.0×").tag(1.0)
+                        Text("超清 1.25×").tag(1.25)
+                    } label: { Text("画中画渲染分辨率") }
+                    Toggle(isOn: $verboseLog) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("详细日志（诊断）")
+                            Text("默认关：麦克风/美颜刷屏行只合并计数，日志尾能看到画中画帧/手势。排障时才开。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
                     Button {
                         if #available(iOS 16.0, *) {
                             PiPManager.shared.startAutoPiP()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                                if !PiPManager.shared.isAutoPiPActive {
+                                // mac19 只真失败才弹诊断，不挡画面：过渡期
+                                // accepted/started/visible 不弹。
+                                let info = PiPManager.shared.autoPiPStatusInfo() as? [String: Any]
+                                let state = info?["state"] as? String ?? ""
+                                if state == "failed" {
                                     pipDiagnostics = "文档/LC-AutoPiP.log 有完整日志。\n\n" + (PiPManager.shared.autoPiPDiagnostics() ?? "")
                                     showPiPDiagnostics = true
                                 }

@@ -897,7 +897,30 @@ static double LCBeautyParam(NSString *k) {
 // 统一探针日志（2026-12-24）：客体直写 AppGroup 共享文件 guest-probe.log，
 // 宿主 PiPManager 按偏移合并进 LC-AutoPiP.log；defaults 转打保留作兜底。
 // 开关值/安装无条件留痕，不再被探针开关门控吞掉。
+// mac19 日志限流：客体 mic/beauty 默认只记关键/错误，刷屏合并计数；
+// LCVerboseLog 开才详细。采集链不动，只掐日志。
+static BOOL LCGuestLogShouldWrite(NSString *line) {
+    if ([NSUserDefaults.lcSharedDefaults boolForKey:@"LCVerboseLog"]) return YES;
+    if ([line containsString:@"err"] || [line containsString:@"fail"] ||
+        [line containsString:@"denied"]) return YES;
+    static NSUInteger written = 0;
+    static NSTimeInterval lastAt = 0;
+    static NSUInteger suppressed = 0;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    @synchronized ([NSUserDefaults class]) {
+        if (written < 20) { written++; lastAt = now; return YES; }
+        if (now - lastAt >= 5.0) {
+            lastAt = now;
+            // 借这一行报被压计数，调用方照常写出。
+            suppressed = 0;
+            return YES;
+        }
+        suppressed++;
+        return NO;
+    }
+}
 static void LCGuestProbeAppend(NSString *line) {
+    if (!LCGuestLogShouldWrite(line)) return;
     @synchronized ([NSUserDefaults class]) {
         NSString *group = [NSUserDefaults lcAppGroupPath];
         if (!group.length) return;
@@ -2029,6 +2052,7 @@ static void LCMicProbeLog(NSString *format, ...) {
     va_list args; va_start(args, format);
     NSString *msg = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
+    if (!LCGuestLogShouldWrite(msg)) return;
     NSLog(@"[LCMicProbe] %@", msg);
     {   // 统一探针日志：直写 AppGroup guest-probe.log，宿主合并
         NSString *gp = [NSUserDefaults lcAppGroupPath];

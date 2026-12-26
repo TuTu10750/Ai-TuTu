@@ -296,6 +296,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // mac16 桌面编辑模式：长按抖动 + 拖动换位，顺序复用现有
     // 自定义排序机制（LCCustomSortOrder）持久化。
     @State private var isEditingDesktop = false
+    @State private var desktopPage = 0
     @State private var desktopOrder: [LCAppModel] = []
     @State private var draggingApp: LCAppModel?
     
@@ -344,12 +345,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     var body: some View {
         NavigationView {
-            ScrollView {
+            // mac19 桌面不上下滑动：时钟固定，应用左右分页，
+            // 应用多了自动增页，没满一页无小白点（pageDots 按实际页数）。
+            VStack(spacing: 0) {
                 LCClockWidget()
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
-                    // 长按时钟也能进编辑（桌面没应用时同样有入口）；
-                    // 三连点保留原隐藏应用认证入口。
+                    .padding(.leading, 44)
                     .onLongPressGesture(minimumDuration: 0.5) { enterDesktopEditMode() }
                     .onTapGesture(count: 3) {
                         Task { await authenticateUser() }
@@ -357,43 +359,69 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 NavigationLink(
                     destination: navigateTo,
                     isActive: $isNavigationActive,
-                    label: {
-                        EmptyView()
-                })
+                    label: { EmptyView() })
                 .hidden()
-                
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: (LCUtils.appGroupUserDefault.object(forKey: "LCWideLayout") as? Bool ?? true) ? 6 : 4),
-                          spacing: 20) {
-                    ForEach(Array(displayedApps.enumerated()), id: \.element) { index, app in
-                        desktopCell(app: app, index: index)
+                GeometryReader { geo in
+                    let wide = (LCUtils.appGroupUserDefault.object(forKey: "LCWideLayout") as? Bool ?? true)
+                    let columns = geo.size.width >= 700 ? 8 : (wide ? 5 : 4)
+                    let rows = max(3, Int((geo.size.height - 30) / 102))
+                    let perPage = max(1, columns * rows)
+                    let pages = max(1, (displayedApps.count + perPage - 1) / perPage)
+                    TabView(selection: $desktopPage) {
+                        ForEach(0..<pages, id: \.self) { page in
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns),
+                                      spacing: 20) {
+                                ForEach(Array(displayedApps.enumerated().filter {
+                                    $0.offset >= page * perPage && $0.offset < (page + 1) * perPage
+                                }), id: \.element) { index, app in
+                                    desktopCell(app: app, index: index)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.leading, 36)
+                            .padding(.top, 22)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .tag(page)
+                        }
                     }
-                    .transition(.scale)
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .onChange(of: pages) { newPages in
+                        if desktopPage >= newPages { desktopPage = max(0, newPages - 1) }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if pages > 1 {
+                            HStack(spacing: 6) {
+                                ForEach(0..<pages, id: \.self) { page in
+                                    Circle()
+                                        .fill(Color.white.opacity(page == desktopPage ? 1 : 0.4))
+                                        .frame(width: 7, height: 7)
+                                }
+                            }
+                            .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+                            .padding(.bottom, 10)
+                        }
+                    }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 22)
-                .animation(.easeInOut(duration: 0.22), value: displayedApps)
-
                 if displayedApps.isEmpty {
                     Text(sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc)
                         .padding(.horizontal)
-                        .padding(.top, 20)
                         .foregroundColor(.white.opacity(0.85))
                         .multilineTextAlignment(.center)
                 }
-
                 if sharedModel.multiLCStatus == 2 {
                     Text("lc.appList.manageInPrimaryTip".loc).foregroundColor(.white.opacity(0.85)).padding()
                 }
-
             }
             .background(wallpaperBackground.ignoresSafeArea())
-            .background(LCThreeFingerSwipeDown { Task { await authenticateUser() } })
+            // mac19 三指下滑统一在 PiPManager，发通知到这里扫脸（App 内也触发）。
+            .onReceive(NotificationCenter.default.publisher(
+                for: Notification.Name("LCHiddenAppsFaceIDRequest"))) { _ in
+                Task { await authenticateUser() }
+            }
             .overlay {
                 if sharedModel.isHiddenAppUnlocked { hiddenFloatingPanel }
             }
-            .safeAreaInset(edge: .bottom) {
-                pageDotsAndDockSpacer
-            }
+            // mac19 无底栏：分页点在网格区内 overlay，不再留 Dock 空间。
             .overlay(alignment: .top) {
                 if isEditingDesktop {
                     desktopEditBar

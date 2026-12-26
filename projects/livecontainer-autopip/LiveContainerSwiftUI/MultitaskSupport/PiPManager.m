@@ -202,9 +202,23 @@ static BOOL LCWideLayoutEnabled(void) {
     id v = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCWideLayout"];
     return v == nil ? YES : [NSUserDefaults.lcSharedDefaults boolForKey:@"LCWideLayout"];
 }
+// mac19 宽画布+分辨率可调：比例 LCCanvasAspect（默认 16:9.5≈1.685，
+// 设置里可选 4:3/16:10/16:9/21:9），渲染分辨率 LCCanvasScale
+// （0.5/0.75/1.0/1.25，乘镜像 format.scale）。竖屏宿主等比居中适配，
+// PiP 吃宽画布铺满横窗；宽了桌面列数随 LCWideLayout 放更多窗口/图标。
+static CGFloat LCCanvasAspect(void) {
+    double v = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCCanvasAspect"];
+    if (!(v >= 1.2 && v <= 2.6)) return 1099.0 / 652.0;
+    return (CGFloat)v;
+}
+static CGFloat LCCanvasScale(void) {
+    double v = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCCanvasScale"];
+    if (!(v >= 0.4 && v <= 1.5)) return 1.0;
+    return (CGFloat)v;
+}
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     // mac15 宽比例默认档：PiP preferred 16:10 宽窗，面积比竖档大，铺满跟随。
-    if (LCWideLayoutEnabled()) return CGSizeMake(1099.0, 652.0); // 16:9.5
+    if (LCWideLayoutEnabled()) return CGSizeMake(1099.0, 1099.0 / LCCanvasAspect());
     CGSize base = hostSize;
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
     if (base.width < 2 || base.height < 2) base = CGSizeMake(440, 956);
@@ -219,7 +233,7 @@ static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
 // 不再有 mac15 的两侧空白。宿主已是横屏或宽布局关时画布=宿主尺寸、偏移 0。
 static CGSize LCWideCanvasSize(CGSize hostSize) {
     if (!LCWideLayoutEnabled() || hostSize.width < 2 || hostSize.height < 2) return hostSize;
-    CGFloat canvasWidth = hostSize.height * (1099.0 / 652.0);
+    CGFloat canvasWidth = hostSize.height * LCCanvasAspect();
     if (canvasWidth <= hostSize.width) return hostSize;
     return CGSizeMake(canvasWidth, hostSize.height);
 }
@@ -234,11 +248,56 @@ static NSString *LCPiPOrientationName(CGSize size) {
 }
 
 void LCPiPLogString(NSString *message) { LCPiPLog(@"%@", message); }
+// mac19 日志精简限流（参考 Blued 探针整合）：mic/beauty/音频会话刷屏行
+// 默认不落盘，只计数合并，5 秒或关键事件时汇一行；诊断开关
+// LCVerboseLog 开才详细。错误/失败/拒绝行永远保留。连续重复行合并计数。
+// 这样日志尾能看到 PiP 帧/手势关键行，不被 1400 行/秒淹没。
+static BOOL LCVerboseLogEnabled(void) {
+    return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCVerboseLog"];
+}
+static BOOL LCLogIsNoisy(NSString *m) {
+    if ([m containsString:@"err"] || [m containsString:@"fail"] ||
+        [m containsString:@"denied"] || [m containsString:@"reject"]) return NO;
+    return [m hasPrefix:@"mic "] || [m containsString:@" mic "] ||
+           [m containsString:@"beauty"] || [m containsString:@"AVAudioSession"] ||
+           [m hasPrefix:@"guest mic"] || [m containsString:@"relay ring"] ||
+           [m containsString:@"hooks installed"];
+}
 void LCPiPLog(NSString *format, ...) {
     va_list args;
     va_start(args, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
+    static NSUInteger suppressedNoisy = 0;
+    static NSString *lastMessage = nil;
+    static NSUInteger duplicateCount = 0;
+    static NSTimeInterval lastSummaryAt = 0;
+    NSTimeInterval nowTs = [NSDate date].timeIntervalSince1970;
+    @synchronized (LCPiPDiagLines()) {
+        if (!LCVerboseLogEnabled() && LCLogIsNoisy(message)) {
+            suppressedNoisy++;
+            if (nowTs - lastSummaryAt < 5.0) return;
+            message = [NSString stringWithFormat:@"log-throttle: suppressed %lu mic/beauty lines (LCVerboseLog=1 for detail)",
+                       (unsigned long)suppressedNoisy];
+            suppressedNoisy = 0;
+            lastSummaryAt = nowTs;
+        } else if (suppressedNoisy > 0 && nowTs - lastSummaryAt >= 5.0) {
+            // 关键事件前先汇一行被压计数（走正常落盘路，递归深度 1）。
+            NSUInteger n = suppressedNoisy; suppressedNoisy = 0; lastSummaryAt = nowTs;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LCPiPLog(@"log-throttle: suppressed %lu mic/beauty lines", (unsigned long)n);
+            });
+        }
+        if (lastMessage && [message isEqualToString:lastMessage] && !LCVerboseLogEnabled()) {
+            duplicateCount++;
+            if (duplicateCount < 20) return;
+            message = [message stringByAppendingFormat:@" (x%lu merged)", (unsigned long)duplicateCount];
+            duplicateCount = 0;
+        } else {
+            lastMessage = [message copy];
+            duplicateCount = 0;
+        }
+    }
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.dateFormat = @"HH:mm:ss.SSS";
     NSString *line = [NSString stringWithFormat:@"[%@] %@", [formatter stringFromDate:[NSDate date]], message];
@@ -614,7 +673,9 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) NSUInteger guestFrameSeq;
 // 三指上滑开 PiP：手势挂 keyWindow，接现有 startAutoPiP 入口。
 @property(nonatomic, strong) UIPanGestureRecognizer *threeFingerSwipeUp;
+@property(nonatomic, strong) UIPanGestureRecognizer *threeFingerSwipeDown;
 @property(nonatomic) BOOL threeFingerFired;
+@property(nonatomic) BOOL threeFingerDownFired;
 @property(nonatomic, weak) UIWindow *threeFingerWindow;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
@@ -693,12 +754,30 @@ static PiPManager* sharedInstance = nil;
 
 - (NSString *)autoPiPDiagnostics {
     NSMutableString *text = [NSMutableString string];
-    [text appendFormat:@"supported=%d armed=%d active=%d possible=%d windows=%lu\n",
+    // mac19: active 报 controller 真值 + autoMode/pending 过渡态分开，
+    // 窗已出 active 还在过渡时不再误报失败。
+    CFTimeInterval lastPTS = MAX(self.hostMirrorLastGoodPTS, self.guestLastFramePTS);
+    double frameAge = lastPTS > 0 ? (double)(CACurrentMediaTime() - lastPTS) : -1;
+    BOOL staleNow = self.pipController.isPictureInPictureActive && frameAge > 1.0;
+    NSString *stateNow = staleNow ? @"stale" :
+        (self.pipController.isPictureInPictureActive && frameAge >= 0) ? @"frame_updated" :
+        self.pipController.isPictureInPictureActive ? @"started" :
+        (self.autoPendingStart || self.autoTransitionStarted) ? @"accepted" :
+        self.autoLastError.length ? @"failed" : @"idle";
+    [text appendFormat:@"supported=%d armed=%d active=%d autoActive=%d autoMode=%d pending=%d state=%@ possible=%d windows=%lu frameSeq=%lu guestSeq=%lu frameAge=%.2f stale=%d\n",
         [AVPictureInPictureController isPictureInPictureSupported],
         self.autoArmed,
+        self.pipController.isPictureInPictureActive,
         [self isAutoPiPActive],
+        self.autoPipMode,
+        self.autoPendingStart,
+        stateNow,
         self.pipController.isPictureInPicturePossible,
-        (unsigned long)self.autoItems.count];
+        (unsigned long)self.autoItems.count,
+        (unsigned long)self.hostMirrorFrameCount,
+        (unsigned long)self.guestFrameSeq,
+        frameAge,
+        staleNow];
     if (self.autoLastError.length) {
         [text appendFormat:@"lastError=%@\n", self.autoLastError];
     }
@@ -707,7 +786,10 @@ static PiPManager* sharedInstance = nil;
         NSArray *lines = [LCPiPDiagLines() copy];
         NSUInteger start = lines.count > 24 ? lines.count - 24 : 0;
         for (NSUInteger i = start; i < lines.count; i++) {
-            [text appendFormat:@"%@\n", lines[i]];
+            NSString *line = lines[i];
+            if ([line containsString:@"mic "] || [line containsString:@"beauty"] ||
+                [line containsString:@"AVAudioSession"]) continue;
+            [text appendFormat:@"%@\n", line];
         }
     }
     return text;
@@ -1126,7 +1208,7 @@ static PiPManager* sharedInstance = nil;
 - (void)installThreeFingerSwipeUp {
     UIWindow *window = [self lcKeyWindow];
     if (!window) return;
-    if (self.threeFingerSwipeUp && self.threeFingerSwipeUp.view == window) return;
+    if (self.threeFingerSwipeUp && self.threeFingerSwipeUp.view == window && self.threeFingerSwipeDown && self.threeFingerSwipeDown.view == window) return;
     if (self.threeFingerSwipeUp.view) {
         [self.threeFingerSwipeUp.view removeGestureRecognizer:self.threeFingerSwipeUp];
     }
@@ -1142,15 +1224,28 @@ static PiPManager* sharedInstance = nil;
         swipe.delegate = self;
         self.threeFingerSwipeUp = swipe;
     }
-    // REV3 A4 防重复：同名旧手势先摘再挂。
+    if (!self.threeFingerSwipeDown) {
+        UIPanGestureRecognizer *down = [[UIPanGestureRecognizer alloc]
+            initWithTarget:self action:@selector(handleThreeFingerSwipeDown:)];
+        down.name = @"LCThreeFingerDown";
+        down.minimumNumberOfTouches = 3;
+        down.maximumNumberOfTouches = 3;
+        down.cancelsTouchesInView = YES;
+        down.delegate = self;
+        self.threeFingerSwipeDown = down;
+    }
+    // mac19 防重复：同名旧手势先摘再挂（旧下滑在 AppList representable）。
     for (UIGestureRecognizer *old in [window.gestureRecognizers copy]) {
-        if ([old.name isEqualToString:@"LCThreeFingerUp"] &&
-            old != self.threeFingerSwipeUp) {
+        if (([old.name isEqualToString:@"LCThreeFingerUp"] && old != self.threeFingerSwipeUp) ||
+            ([old.name isEqualToString:@"LCThreeFingerDown"] && old != self.threeFingerSwipeDown)) {
             [window removeGestureRecognizer:old];
         }
     }
     if (self.threeFingerSwipeUp.view != window) {
         [window addGestureRecognizer:self.threeFingerSwipeUp];
+    }
+    if (self.threeFingerSwipeDown.view != window) {
+        [window addGestureRecognizer:self.threeFingerSwipeDown];
     }
     self.threeFingerWindow = window;
     LCPiPLog(@"three-finger swipe-up installed on keyWindow %.0fx%.0f",
@@ -1161,7 +1256,7 @@ static PiPManager* sharedInstance = nil;
     if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerFired = NO;
     if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerFired) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
-    if (t.y > -48 || fabs(t.y) < fabs(t.x) * 1.2) return;
+    if (t.y > -36 || fabs(t.y) < fabs(t.x) * 1.2) return;
     self.threeFingerFired = YES;
     if (self.pipController.isPictureInPictureActive) {
         LCPiPLog(@"three-finger swipe-up ignored: PiP already active (auto=%d)", self.autoPipMode);
@@ -1171,20 +1266,29 @@ static PiPManager* sharedInstance = nil;
     [self startAutoPiP];
 }
 
+- (void)handleThreeFingerSwipeDown:(UIPanGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerDownFired = NO;
+    if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerDownFired) return;
+    CGPoint t = [recognizer translationInView:recognizer.view];
+    if (t.y < 36 || fabs(t.y) < fabs(t.x) * 1.2) return;
+    self.threeFingerDownFired = YES;
+    LCPiPLog(@"three-finger swipe-down: hidden apps Face ID");
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCHiddenAppsFaceIDRequest" object:nil];
+}
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return NO; // mac17: 三指拖动独占，不与桌面滚动同时识别
+    return NO; // 三指拖动独占，客体/桌面收不到
 }
 
 // REV3 A4 方向门控：快速下滑（隐藏应用方向）不识别，留给三指下滑；
 // PiP 已开时也不识别。慢速判不了方向时放行，handler 按累计位移定夺。
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer != self.threeFingerSwipeUp) return YES;
-    if (self.pipController.isPictureInPictureActive) return NO;
-    UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gestureRecognizer;
-    CGPoint velocity = [pan velocityInView:pan.view];
-    if (hypot(velocity.x, velocity.y) < 60) return YES;
-    return velocity.y < 0 && fabs(velocity.y) > fabs(velocity.x) * 1.2;
+    // mac19: 去掉 velocity 门控（慢滑/初判错直接 fail 是三指没反应的根子），
+    // 方向由 handler 累计位移定夺；上滑在 PiP 已开时不识别。
+    if (gestureRecognizer == self.threeFingerSwipeUp &&
+        self.pipController.isPictureInPictureActive) return NO;
+    return YES;
 }
 
 - (void)resetLockPinchState {
@@ -1923,9 +2027,70 @@ static PiPManager* sharedInstance = nil;
                               state:(UIApplicationState)state
                                 pts:(CFTimeInterval)pts
                                 seq:(NSUInteger)seq {
-    (void)hostRect; (void)state; (void)pts; (void)seq;
-    [[UIColor colorWithRed:0.05 green:0.07 blue:0.14 alpha:1.0] setFill];
-    CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, canvasSize.height));
+    (void)state; (void)seq;
+    // mac19: 两侧不再深色空底——上一好帧放大铺满压暗作背景，
+    // 中间宿主画面原样不裁不变形；无好帧用桌面同系紫蓝渐变。
+    UIImage *bg = self.hostMirrorLastGoodImage;
+    if (bg && bg.size.width > 2 && bg.size.height > 2) {
+        CGFloat scale = MAX(canvasSize.width / bg.size.width,
+                            canvasSize.height / bg.size.height);
+        CGSize drawSize = CGSizeMake(bg.size.width * scale, bg.size.height * scale);
+        CGRect drawRect = CGRectMake((canvasSize.width - drawSize.width) / 2,
+                                     (canvasSize.height - drawSize.height) / 2,
+                                     drawSize.width, drawSize.height);
+        CGContextSaveGState(ctx);
+        CGContextSetAlpha(ctx, 0.55);
+        [bg drawInRect:drawRect];
+        CGContextRestoreGState(ctx);
+        [[UIColor colorWithRed:0.08 green:0.06 blue:0.20 alpha:0.45] setFill];
+        CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, canvasSize.height));
+    } else {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat colors[] = {0.16,0.10,0.38,1.0, 0.05,0.16,0.34,1.0};
+        CGFloat locs[] = {0.0, 1.0};
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, colors, locs, 2);
+        CGContextDrawLinearGradient(ctx, grad, CGPointZero,
+            CGPointMake(canvasSize.width, canvasSize.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+    }
+    // mac19 两侧真内容：左时钟/日期，右运行中窗口名单+帧状态，
+    // 不是深色空底；中间宿主画面随后原样贴上不裁不变形。
+    CGFloat sideW = hostRect.origin.x;
+    if (sideW > 70) {
+        NSDateFormatter *tf = [NSDateFormatter new]; tf.dateFormat = @"HH:mm";
+        NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"M月d日 EEEE";
+        NSDictionary *big = @{NSFontAttributeName: [UIFont systemFontOfSize:34 weight:UIFontWeightLight],
+                              NSForegroundColorAttributeName: UIColor.whiteColor};
+        NSDictionary *small = @{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightMedium],
+                                NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.9]};
+        NSString *time = [tf stringFromDate:[NSDate date]];
+        CGSize ts = [time sizeWithAttributes:big];
+        [time drawAtPoint:CGPointMake((sideW - ts.width) / 2, canvasSize.height * 0.30) withAttributes:big];
+        NSString *date = [df stringFromDate:[NSDate date]];
+        CGSize ds = [date sizeWithAttributes:small];
+        [date drawAtPoint:CGPointMake((sideW - ds.width) / 2, canvasSize.height * 0.30 + 44) withAttributes:small];
+        CGFloat rx = CGRectGetMaxX(hostRect);
+        CGFloat rw = canvasSize.width - rx;
+        if (rw > 70) {
+            [@"运行中" drawAtPoint:CGPointMake(rx + 16, canvasSize.height * 0.22) withAttributes:small];
+            CGFloat y = canvasSize.height * 0.22 + 26;
+            for (LCPiPWindowItem *item in self.autoItems) {
+                NSString *title = item.decorated.title ?: @"App";
+                if (title.length > 14) title = [[title substringToIndex:14] stringByAppendingString:@"…"];
+                [[@"• " stringByAppendingString:title]
+                    drawAtPoint:CGPointMake(rx + 16, y) withAttributes:small];
+                y += 22;
+                if (y > canvasSize.height * 0.8) break;
+            }
+            if (self.autoItems.count == 0) {
+                [@"桌面" drawAtPoint:CGPointMake(rx + 16, y) withAttributes:small];
+            }
+            BOOL stale = pts > 0 && (CACurrentMediaTime() - pts > 1.0);
+            [(stale ? @"非实时" : @"实时") drawAtPoint:CGPointMake(rx + 16, canvasSize.height * 0.86)
+                                        withAttributes:small];
+        }
+    }
 }
 
 // 白/空白帧检测：只采样中间宿主画面区（两侧面板有内容不能掩盖中间白屏），
@@ -2014,7 +2179,7 @@ static PiPManager* sharedInstance = nil;
                                  hostSize.width, hostSize.height);
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     // PiP 窗口远小于整画布，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
-    format.scale = MIN(1.0, 1200.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0));
+    format.scale = MIN(1.5, MAX(0.35, MIN(1.0, 1200.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale()));
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:canvasSize format:format];

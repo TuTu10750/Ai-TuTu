@@ -36,6 +36,7 @@
 @property(nonatomic, strong) UIButton *fanCloseButton;
 @property(nonatomic, strong) UIButton *fanMaxButton;
 @property(nonatomic, strong) UIButton *fanMinButton;
+@property(nonatomic, strong) UIButton *fanPiPButton;
 @property(nonatomic, strong) UIView *topDragStripView;
 @property(nonatomic, strong) NSMutableArray<UIView *> *cornerZoneViews;
 @property(nonatomic) BOOL fanOpen;
@@ -171,8 +172,16 @@
     CGFloat navBarHeight = 44;
     BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
     CGRect frame = CGRectMake(0, 0, isLandscape ? 480 : 320, (isLandscape ? 320 : 480) + navBarHeight);
-    CGPoint rootViewCenter = self.view.superview.center;
-    frame.origin = CGPointMake(rootViewCenter.x - frame.size.width / 2, rootViewCenter.y - frame.size.height / 2);
+    // mac19 窗口摆正：按 keyWindow safeArea 居中（init 时 superview.center
+    // 未布局不准，旧版窗口压桌面时钟/图标）。无 window 用屏幕 bounds。
+    UIWindow *kw = self.view.window;
+    CGRect safe = kw ? UIEdgeInsetsInsetRect(kw.bounds, kw.safeAreaInsets)
+                     : UIScreen.mainScreen.bounds;
+    if (safe.size.width < 100) safe = UIScreen.mainScreen.bounds;
+    frame.size.width = MIN(frame.size.width, safe.size.width);
+    frame.size.height = MIN(frame.size.height, safe.size.height);
+    frame.origin = CGPointMake(CGRectGetMidX(safe) - frame.size.width / 2,
+                               CGRectGetMidY(safe) - frame.size.height / 2);
     
     if(_isMaximized) {
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
@@ -553,7 +562,7 @@
         pan.maximumNumberOfTouches = 1;
         // REV3 A2/A5: 非斜向不识别（shouldBegin 方向门控放行客体），
         // 且不取消客体触摸，角区不再整块盖住客体点击。
-        pan.cancelsTouchesInView = NO;
+        pan.cancelsTouchesInView = YES; // mac19: 斜滑识别后客体收不到，防客体先赢
         pan.delegate = self;
         [zone addGestureRecognizer:pan];
         [self.view addSubview:zone];
@@ -587,9 +596,13 @@
         tint:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:0.45] action:@selector(fanMaxTapped:)];
     self.fanMinButton = [self makeFanButtonWithSymbol:@"minus"
         tint:[UIColor colorWithRed:1.0 green:0.80 blue:0.0 alpha:0.48] action:@selector(fanMinTapped:)];
+    // mac19 扇形第 4 键：整容器画中画显式入口（手势坏了按钮兜底）。
+    self.fanPiPButton = [self makeFanButtonWithSymbol:@"pip.enter"
+        tint:[UIColor colorWithRed:0.35 green:0.45 blue:1.0 alpha:0.48] action:@selector(fanPiPTapped:)];
     [fan addSubview:self.fanCloseButton];
     [fan addSubview:self.fanMaxButton];
     [fan addSubview:self.fanMinButton];
+    [fan addSubview:self.fanPiPButton];
     self.fanContainerView = fan;
     [self.view addSubview:fan];
     [self layoutFanChrome];
@@ -614,8 +627,9 @@
         // REV3 A2/A5: 窗内足迹缩到 28x28（不再盖客体四角），感应区向窗外
         // 外延 20pt（最大化安全区内缩时角区落在 bounds 外也摸得到；
         // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
-        zone.frame = CGRectMake(right ? size.width - 28 : -20,
-                                bottom ? size.height - 28 : -20, 48, 48);
+        // mac19 角区扩大到 64（窗内 44+外延 20），斜滑更容易摸到。
+        zone.frame = CGRectMake(right ? size.width - 44 : -20,
+                                bottom ? size.height - 44 : -20, 64, 64);
     }
     CGFloat stripInset = size.width * 0.18;
     self.topDragStripView.frame = CGRectMake(stripInset, 0, size.width - stripInset * 2, 26);
@@ -624,13 +638,13 @@
     // 容器覆盖扇形展开范围（锚点向内 110），空白透传只按键吃触摸。
     CGFloat fx = self.fanSideIsRight ? -1 : 1;
     CGFloat fy = self.fanVertIsBottom ? -1 : 1;
-    CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * 110),
-                                 MIN(anchor.y, anchor.y + fy * 110), 110, 110);
+    CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * 134),
+                                 MIN(anchor.y, anchor.y + fy * 134), 134, 134);
     self.fanContainerView.frame = fanFrame;
     CGPoint localAnchor = CGPointMake(anchor.x - fanFrame.origin.x, anchor.y - fanFrame.origin.y);
-    NSArray<UIButton *> *buttons = @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton];
-    CGPoint offsets[3] = {CGPointMake(4, 62), CGPointMake(45, 45), CGPointMake(62, 4)};
-    for (NSInteger i = 0; i < 3; i++) {
+    NSArray<UIButton *> *buttons = @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton];
+    CGPoint offsets[4] = {CGPointMake(4, 86), CGPointMake(34, 62), CGPointMake(62, 34), CGPointMake(86, 4)};
+    for (NSInteger i = 0; i < 4; i++) {
         UIButton *button = buttons[i];
         CGPoint center = self.fanOpen && !self.fanResizing
             ? CGPointMake(localAnchor.x + fx * offsets[i].x, localAnchor.y + fy * offsets[i].y)
@@ -650,6 +664,8 @@
                                                self.fanVertIsBottom ? size.height : 0);
         self.resizeHandle.alpha = 1;
     }
+    // mac19 层级：角区在客体之上、扇形键在角区之上。
+    for (UIView *zone in self.cornerZoneViews) [self.view bringSubviewToFront:zone];
     [self.view bringSubviewToFront:self.fanContainerView];
     [self.view bringSubviewToFront:self.resizeHandle];
 }
@@ -670,7 +686,7 @@
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LCFanLockChanged"
         object:self userInfo:@{@"open": @(open)}];
     void (^apply)(void) = ^{
-        for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton]) {
+        for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
             button.alpha = open ? 1 : 0;
             button.userInteractionEnabled = open && !self.fanResizing;
             button.transform = open ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.5, 0.5);
@@ -743,10 +759,10 @@
     CGPoint translation = [sender translationInView:self.view];
     CGFloat ix = right ? -translation.x : translation.x;
     CGFloat iy = bottom ? -translation.y : translation.y;
-    if (ix > 6 && iy > 6 && ix + iy > 18) {
+    if (ix > 4 && iy > 4 && ix + iy > 12) {
         self.cornerGestureFired = YES;
         if (!self.fanOpen) [self summonFanFromRight:right bottom:bottom];
-    } else if (ix < -6 && iy < -6 && ix + iy < -18) {
+    } else if (ix < -4 && iy < -4 && ix + iy < -12) {
         self.cornerGestureFired = YES;
         if (self.fanOpen) [self setFanOpen:NO animated:YES];
     }
@@ -808,6 +824,12 @@
     [self minimizeWindow];
 }
 
+- (void)fanPiPTapped:(UIButton *)sender {
+    [self setFanOpen:NO animated:NO];
+    LCPiPLog(@"fan pip button: startAutoPiP %@", self.title);
+    [PiPManager.shared startAutoPiP];
+}
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     // 「」标志长按+拖动、顶部拖条长按+拖动允许同时识别，其余互斥。
@@ -823,17 +845,9 @@
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if ([self.cornerZoneViews containsObject:gestureRecognizer.view] &&
         [gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) {
-        UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gestureRecognizer;
-        CGPoint velocity = [pan velocityInView:self.view];
-        CGFloat speed = hypot(velocity.x, velocity.y);
-        if (speed < 60) return YES; // 太慢判不了方向，交给累计位移阈值
-        BOOL right = (gestureRecognizer.view.tag == 1 || gestureRecognizer.view.tag == 3);
-        BOOL bottom = (gestureRecognizer.view.tag >= 2);
-        CGFloat ix = right ? -velocity.x : velocity.x;
-        CGFloat iy = bottom ? -velocity.y : velocity.y;
-        BOOL diagonalIn = ix > 0 && iy > 0 && MIN(ix, iy) > MAX(ix, iy) * 0.35;
-        BOOL diagonalOut = ix < 0 && iy < 0 && MIN(-ix, -iy) > MAX(-ix, -iy) * 0.35;
-        return diagonalIn || diagonalOut;
+        // mac19 去 velocity 门控：慢滑也触发，方向由累计位移定夺；
+        // 非斜向拖动累计分量凑不齐阈值不会呼出。
+        return YES;
     }
     if (gestureRecognizer == self.topStripPanGesture) {
         return self.fanOpen || self.topStripArmed;
@@ -972,6 +986,21 @@
     }];
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
+    // mac19 退出 PiP 恢复全量对账：位置钳回 safeArea、扇形/把手复位。
+    if (!self.isMaximized && self.view.window) {
+        CGRect safe = UIEdgeInsetsInsetRect(self.view.window.bounds,
+                                            self.view.window.safeAreaInsets);
+        CGRect f = self.view.frame;
+        if (f.size.width > 50 && safe.size.width > 100) {
+            f.origin.y = MAX(safe.origin.y,
+                             MIN(CGRectGetMaxY(safe) - MIN(f.size.height, safe.size.height), f.origin.y));
+            self.view.frame = f;
+        }
+    }
+    [self layoutFanChrome];
+    [self layoutWindowBarHandle];
+    LCPiPLog(@"window restoreAfterPiP reconcile: %@ maximized=%d frame=%@",
+             self.title, self.isMaximized, NSStringFromCGRect(self.view.frame));
 }
 
 - (void)unminimizeWindowPiP {
@@ -1205,7 +1234,7 @@
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.fanResizing = YES;
         [UIView animateWithDuration:0.25 animations:^{
-            for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton]) {
+            for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
                 button.alpha = 0;
                 button.userInteractionEnabled = NO;
             }
@@ -1222,7 +1251,7 @@
         self.resizeStartScale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
         [sender setTranslation:CGPointZero inView:self.view.superview];
         [UIView animateWithDuration:0.25 animations:^{
-            for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton]) {
+            for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
                 button.alpha = 0;
                 button.userInteractionEnabled = NO;
             }
@@ -1279,7 +1308,7 @@
             [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.4
                                 options:UIViewAnimationOptionCurveEaseOut
                              animations:^{
-                for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton]) {
+                for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
                     button.alpha = 1;
                     button.userInteractionEnabled = YES;
                 }
@@ -1519,6 +1548,10 @@
 // Experimental: hand the guest a display configuration that matches the window, so
 // apps reading UIScreen.main.bounds lay themselves out for this window size.
 - (void)applyVirtualScreenIfEnabled {
+    // mac19 GO Play 横屏排除：不强制虚拟分辨率/方向，原样跟随客体。
+    NSString *bidLower = [(self.appSceneVC.bundleId ?: @"") lowercaseString];
+    NSString *titleLower = [(self.title ?: @"") lowercaseString];
+    if ([bidLower containsString:@"goplay"] || [titleLower containsString:@"go play"]) return;
     NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
     NSString *bundleIdKey = self.appSceneVC.bundleId ?: @"";
     if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) {
@@ -1616,6 +1649,11 @@
             CGRect frame = CGRectMake(x, y, MIN(w, maxFrame.size.width), MIN(h, maxFrame.size.height));
             frame.origin.x = MAX(maxFrame.origin.x - MAX(30, frame.size.width - 30), MIN(CGRectGetMaxX(maxFrame) - frame.size.width + MAX(30, frame.size.width - 30), frame.origin.x));
             frame.origin.y = MAX(maxFrame.origin.y, MIN(CGRectGetMaxY(maxFrame) - frame.size.height, frame.origin.y));
+            // mac19 旧高位存档（贴 safeTop 压时钟图标）改垂直居中。
+            if (frame.origin.y <= maxFrame.origin.y + 2 &&
+                frame.size.height < maxFrame.size.height * 0.92) {
+                frame.origin.y = CGRectGetMidY(maxFrame) - frame.size.height / 2;
+            }
             self.view.frame = frame;
             self.originalFrame = CGRectMake(x / maxFrame.size.width, y / maxFrame.size.height, frame.size.width, frame.size.height);
             [self updateOriginalFrame];
@@ -1663,7 +1701,8 @@
     [self.fanContainerView.layer removeAllAnimations];
     for (UIButton *button in @[self.fanCloseButton ?: [UIButton new],
                                self.fanMaxButton ?: [UIButton new],
-                               self.fanMinButton ?: [UIButton new]]) {
+                               self.fanMinButton ?: [UIButton new],
+                               self.fanPiPButton ?: [UIButton new]]) {
         [button.layer removeAllAnimations];
     }
     self.view.transform = CGAffineTransformIdentity;
@@ -1682,6 +1721,19 @@
     self.windowBarAutoHideGeneration++;
     self.fanAutoHideGeneration++;
     [self updateVerticalConstraints];
+    // mac19 后台返回全量对账：非最大化窗口钳回 safeArea，不压时钟不沉底。
+    if (!self.isMaximized && !self.view.hidden && self.view.window) {
+        CGRect safe = UIEdgeInsetsInsetRect(self.view.window.bounds,
+                                            self.view.window.safeAreaInsets);
+        CGRect f = self.view.frame;
+        if (f.size.width > 50 && f.size.height > 50 && safe.size.width > 100) {
+            f.origin.x = MAX(safe.origin.x - MAX(0, f.size.width - 90),
+                             MIN(CGRectGetMaxX(safe) - 90, f.origin.x));
+            f.origin.y = MAX(safe.origin.y,
+                             MIN(CGRectGetMaxY(safe) - MIN(f.size.height, safe.size.height), f.origin.y));
+            self.view.frame = f;
+        }
+    }
     [self layoutFanChrome];
     [self layoutWindowBarHandle];
     LCPiPLog(@"window reconcile after becomeActive: %@ hidden=%d maximized=%d",
