@@ -13,11 +13,11 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY288"
+#define SWTAG @"076ALBUMCITY289"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
-static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v288 %@ tag=076ALBUMCITY288",w); } // EXP288 probes
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v289 %@ tag=076ALBUMCITY289",w); } // EXP289 probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
 // ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
@@ -1570,6 +1570,7 @@ static void SWAlbumStore160(long long uid,NSArray *urls,NSString *src){
     uniq=merged;
     gAlbumCache[@(uid)]=uniq; SWPicsV2Put(uid,uniq); SW163MarkDirty(); // EXP163/EXP181 persist
     if(g283ReadyCount) [g283ReadyCount removeObjectForKey:@(uid)];
+    if(g288NeedTotal) [g288NeedTotal removeObjectForKey:@(uid)]; // EXP289 recalc when URL set changes
     if(!g283CacheSrc) g283CacheSrc=[NSMutableDictionary dictionary];
     g283CacheSrc[@(uid)]=src?:@"unknown";
     if(g283StripFail) [g283StripFail removeObject:@(uid)];
