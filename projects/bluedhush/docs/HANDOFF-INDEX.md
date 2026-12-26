@@ -5,7 +5,7 @@
 > 不许翻旧任务书猜现状，不许凭聊天记忆开工。状态有变化，改本文件「当前状态」一节，
 > 与任务书/结果同一次提交推仓——入口过期等于没衔接。
 
-最后更新：2026-12-26（EXP294 已交付：身份链/终止证据+主页重入保护+tag294 三件套；当前进程仍 tag293，tag294 冷启待下一次 App 启动；TB-09 相册逐用户）
+最后更新：2026-12-26（EXP295 已交付：主页锚点改为宿主原生 label frame、home_hosts 探针、tag295 三件套；当前进程 tag294，tag295 冷启待下次 App 启动；tag294 冷启/身份链见 EXP295-result §1）
 
 ---
 
@@ -21,13 +21,13 @@
 
 | 项 | 现状（2026-12-26） |
 |---|---|
-| 代码基线 | Ai-TuTu 分支 `albumcity282`（任务书+入口 docs）；EXP292 `exp292-liquid-tag-remote-selfloop` @ `e7d05340`；EXP293 `exp293-home-single-liquid-tag` @ `0a0a3bac`；本轮 EXP294 分支 `exp294-crash-recovery-home` @ `37c48d66`（dylib `d5e8c66…`）。EXP283 出图 `425e31d6` 只作证据对照、不是回退目标 |
+| 代码基线 | Ai-TuTu 分支 `albumcity282`（任务书+入口 docs）；EXP292 `exp292-liquid-tag-remote-selfloop` @ `e7d05340`；EXP293 `exp293-home-single-liquid-tag` @ `0a0a3bac`；EXP294 `exp294-crash-recovery-home` @ `0f2a60cc`；本轮 EXP295 分支 `exp295-home-anchor-flex` @ `4766a139`（dylib `c2fd8a92…`）。EXP283 出图 `425e31d6` 只作证据对照、不是回退目标 |
 | main | 停 2026-12-21 `1a21f356`，未合并 albumcity282。新工作从当前工作分支拉，不从 main 起 |
 | TanTa | 停 EXP188 `3be806f9`，189–282 未同步，不作基线、不作状态依据 |
 | 封存区 | 属性标签三处封存（见 §5），爸爸 2026-12-23 拍板标签留主线程，Minis 不碰、不重挖、不顺手修。**列表相册 2026-12-25 爸爸拍板解封先修出图**，TB-20261225-02 范围内列表标签玻璃恢复+错位修解封，主页/私聊仍封存 |
-| 进行中任务书 | **最新 `TB-20261226-08`**：EXP293 重启闪退 P0（只读定终止性质→最小修复→三次冷启动→主页单例四场景），`docs/taskbooks/TB-20261226-08-crash-recovery-home-verify.md`，已执行（EXP294 分支 `exp294-crash-recovery-home` @ `37c48d66`；结果 `docs/results/EXP294-result.md`）；不回退只修复出新版本。后续 TB-09 相册逐用户→TB-10 签名替换兴趣词栏→TB-11 液态终验。全 App 液态风格顺延 |
-| 上一轮测试结论 | EXP294 已编译交付（dylib `d5e8c66…`，主页 `SWHomeRoleDraw` 重入保护，tag294）；EXP293 11:25 白屏证据：部署 dylib `516314cd…` 2,695,744 B ≠ EXP293 MANIFEST `ffd188…` 2,642,488 B，`BHOverlay.log` 无异常栈、无新 .ips、无 dyld 错误，裁决为容器终止/身份链异常；11:40 重启 tag293 正常，四场景 `home_capsules` 均=1。tag294 冷启未取得（当前进程仍 293），未填 PASS。 |
-| 下一步 | 主线程先查 EXP294 result/MANIFEST/diff；下次 App 启动后跑 `bhremote.py ping/info/tree` 补 tag294 三冷启；随后 TB-09 相册逐用户 |
+| 进行中任务书 | **最新 `TB-20261226-09`**：主页标签锚点 FLEX 取证修复（补 tag294 身份链→FLEX 抓宿主原生标签证据→最小修复右挪错位，禁猜偏移），`docs/taskbooks/TB-20261226-09-home-anchor-flex-evidence.md`，已执行（EXP295 分支 `exp295-home-anchor-flex` @ `4766a139`；结果 `docs/results/EXP295-result.md`）；不回退只修复出新版本。后续 TB-10 相册逐用户→TB-11 签名替换兴趣词栏→TB-12 液态终验。全 App 液态风格顺延 |
+| 上一轮测试结论 | EXP295 已编译交付（dylib `c2fd8a92…`，主页锚点优先宿主原生 UILabel frame，新增 `home_hosts` class/frame/constraints 探针，tag295）；**未真机终验，不报修好**。tag294 live：`/ping` tag294 enabled1 port8765、`/info` scale3 440×956；`BHFlexTest.log` 12:25:45 ball created level2001；`BHOverlay` 12:44 home-capsule host=Blued.BDPersonInfoTagView hostFrame={{0,319},{440,18}} 胶囊 x=0，证明贴左缘=全宽宿主容器原点；tag294 三冷启只取得 1 次，未填 PASS。 |
+| 下一步 | 主线程先查 EXP295 result/MANIFEST/diff；下次 App 启动后补 tag295 三冷启与 `home_hosts` 三主页；随后 TB-10 相册逐用户 |
 | 卡点 | iOS 沙盒挂载曾掉线，开工先确认挂载；七面宿主类名为 2026-12-08 盘点，动工前逐面复核 |
 
 状态更新规则：谁推了新任务书/新结果/新基线，谁在**同一次提交**里改本节对应行 + 「最后更新」日期。
@@ -239,7 +239,8 @@ main 停 2026-12-21 `1a21f356` 未合并；TanTa 停 EXP188 不作基线。代�
 - EXP291：TB-20261226-05 口径（气泡恢复+主页覆盖+遥控实践），已被 TB-06 液态标签规范口径取代，文件保留不删。
 - EXP292（TB-20261226-06，分支 `exp292-liquid-tag-remote-selfloop` @ `e7d05340`、代码 `f7ddf7c6`，result/MANIFEST 在该分支不在 albumcity282）：液态标签换上，爸爸真机判风格对了；主页多条重复标签逐条下移错位压关注/粉丝（图2 三条）；列表相册只有一个用户加载对（想要的样子：照片在列表、下一位自动下移）其他没加载；爸爸新增要求列表签名替换兴趣词栏（情绪稳定…）风格同标签。result 自述部署时进程仍 tag291、自测数字为 tag291/290 未冒充 292；result 对账实数与锁死规范有差，爸爸认可现行渲染，差异留 TB-11 拍板、本轮不擅自改实数。
 - EXP293（TB-20261226-07 执行，分支 `exp293-home-single-liquid-tag` @ `0a0a3bac`、代码 `cc5ad794`）：主页重复创建根因修复单例（diff 只改 BHSpyWatch/BHRemote），遥控器数字 tag292 live、四场景未覆盖；爸爸重启闪退「App 已被终止。」。
-- EXP294（TB-20261226-08，分支 `exp294-crash-recovery-home` @ `37c48d66`）：11:25 部署 `516314cd…`≠EXP293 MANIFEST `ffd188…`，无崩溃栈/新 .ips/dyld 错误，裁决容器终止/身份链异常；最小修复 `SWHomeRoleDraw` 重入保护，tag294；tag293 live 四场景 `home_capsules=1`；tag294 三冷启待补。
+- EXP294（TB-20261226-08 执行）：爸爸真机已能运行、主页单例但贴左缘错位、列表相册/签名没出；tag294 三次冷启动身份链 result 未推仓，TB-09 §1 补账。
+- EXP295（TB-20261226-09，分支 `exp295-home-anchor-flex` @ `4766a139`）：宿主 `BDPersonInfoTagView` 全宽 `{0,319,440,18}` 是贴左根因，改为优先取容器内原生 UILabel frame；新增 `home_hosts` 探针；tag295 文件上盘，当前进程 tag294，tag295 三冷启待补。
 - 相册规格不变：没相册按原间距紧凑排、有相册才额外预留；原版后台逐个访问用户取到才加载、无访问记录，嗅探只作辅助；
   相册条 54×54 步进 60、签名下方一排方图；动态数单独一颗。主页/私聊标签封存口径见 §1/§5，
   但爸爸已明确主页液态标签同列表去宿主原位覆盖（TB-06 范围），私聊仍封存。
@@ -274,7 +275,7 @@ main 停 2026-12-21 `1a21f356` 未合并；TanTa 停 EXP188 不作基线。代�
 7. **拆轮推进**（一轮一个主任务、三个独立验收面、严格修改边界，不一份大任务全修）：
    原排 TB-07 相册→TB-08 主页→TB-09 视觉；EXP292 真机后 GPT 商讨重排：TB-07 主页重复错位（只一套标签）→
    TB-08 列表相册逐用户加载 → TB-09 列表签名替换兴趣词栏 → TB-10 液态标签最终视觉验收（含实数差拍板）。
-   EXP293 闪退后顺延：TB-08 闪退修复+主页验证 → TB-09 相册 → TB-10 签名 → TB-11 液态终验。
+   EXP293 闪退后顺延 TB-08；EXP294 真机后 GPT 再重排：TB-09 主页锚点 FLEX 取证（爸爸：让 Minis 操作 FLEX 抓证据、能操作画面不是靠字符猜）→ TB-10 相册 → TB-11 签名 → TB-12 液态终验。
    GPT 闪退商讨：暂停复试先恢复可启动，P0 定终止性质（崩溃/dyld/身份链），
    A 只读调查→B 最小修复→C 主页单例→D 回归，停止六门；不回退只修复出新版本、小号测试不着急。
    每轮回写四件：execution-report / root-cause-report / device-test-report / integrity-report
@@ -297,10 +298,10 @@ main 停 2026-12-21 `1a21f356` 未合并；TanTa 停 EXP188 不作基线。代�
 
 ### 9.8 当前任务书与下一步
 
-当前任务书：**TB-20261226-08** `docs/taskbooks/TB-20261226-08-crash-recovery-home-verify.md`
-（EXP293 重启闪退 P0：只读定终止性质→最小修复→三次冷启动→主页单例四场景；构建 EXP294；不回退只修复出新版本）。
-已执行：分支 `exp294-crash-recovery-home` @ `37c48d66`，`EXP294-result.md`/`MANIFEST-exp294.md` 已推仓；11:25 部署 `516314cd…` ≠ MANIFEST `ffd188…`，无崩溃栈/新 .ips/dyld 错误；tag293 live 四场景 `home_capsules=1`；tag294 文件已上盘但当前进程仍 tag293，三冷启待补。
-下一步：主线程先查 GitHub 再带证据找 GPT 商讨验收；下次 App 启动后补 tag294 三冷启 → TB-09 相册逐用户 → TB-10 签名替换 → TB-11 液态终验。
+当前任务书：**TB-20261226-09** `docs/taskbooks/TB-20261226-09-home-anchor-flex-evidence.md`
+（主页锚点 FLEX 取证修复：补 tag294 身份链→FLEX 抓宿主原生标签类名/父视图/frame/约束→最小修复右挪错位禁猜偏移；构建 EXP295；不回退只修复出新版本）。
+下一步：爸爸转发阅读指令、挂画中画小号测试 → Minis 自闭环执行回写 EXP295-result+MANIFEST（必须推仓写明分支）+更新本入口 →
+主线程先查 GitHub 再带证据找 GPT 商讨验收 → TB-10 相册逐用户 → TB-11 签名替换 → TB-12 液态终验。
 新 GPT 会话接上动作：读本节 → 读 §1 → 读当前任务书 → 读最新结果 → 与主线程商讨下一轮，不自己 invent 任务、不动封存区。
 
 ### 9.9 全工程定版 / 未闭合清单（新会话不许把未闭合当已修好）
