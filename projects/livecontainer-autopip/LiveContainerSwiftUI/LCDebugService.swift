@@ -28,6 +28,13 @@
 //    GET /switch?app=     切到运行中客体
 //    GET /home            最小化全部客体、回宿主主界面并亮 Dock
 //    GET /close?app=      关客体（虚拟窗口：SIGTERM，3 秒后 SIGKILL 兜底）
+//    GET /pip?action=start|stop|status   整容器 PiP 远程控制+状态区分
+//    GET /window[?app=&action=maximize|restore|minimize|status]
+//    GET /settings?page=  切 tab / 进设置二级页
+//    GET /events[?limit=] 结构化事件（操作ID/时间戳/类型/详情）
+//    POST /write?path=&sha256=  body=内容（写开关默认关+逐文件批准）
+//    POST /delete?path=&sha256=        （同上，删除先移回收站）
+//    GET /approvals       批准队列状态
 //  /tap /swipe 坐标 = 宿主窗口 pt（与 /screenshot、/tree 同一坐标系）；
 //  客体窗口是宿主窗口的子视图，点客体就按截图上看到的位置点。
 //  path 写法（/files /file /logs）：相对路径以 Documents 为根，如
@@ -35,7 +42,8 @@
 //  LiveContainer 目录，grouproot: = AppGroup 容器根，home: = 宿主容器根，
 //  guest:<folder>/... = 该客体数据目录；也可给沙盒内绝对路径。
 //  解析后（含符号链接）必须落在宿主容器/AppGroup/客体数据目录内，
-//  穿越到沙盒外一律 403。只读，无写/删端点。
+//  穿越到沙盒外一律 403。写/删另有独立开关 LCDebugWriteEnabled
+//  （默认关，关时 403）+ 逐文件本机批准 + 审计日志，见 REV3 D。
 //
 
 import Foundation
@@ -43,11 +51,63 @@ import UIKit
 import Network
 import Darwin
 import Combine
+import CryptoKit
+
+/// REV3 E 结构化事件记录：统一操作ID、时间戳全量、类型、详情。
+/// 点击链/窗口状态/主线程卡顿/PiP帧/沙盒变化都记，/events 导出。
+final class LCEventLog {
+    static let shared = LCEventLog()
+    struct Event {
+        var opID: String
+        var timestamp: Date
+        var type: String
+        var detail: String
+    }
+    private var events: [Event] = []
+    private var counter: UInt64 = 0
+    private let lock = NSLock()
+    private init() {}
+
+    @discardableResult
+    func record(type: String, detail: String, opID: String? = nil) -> String {
+        lock.lock()
+        counter += 1
+        let id = opID ?? String(format: "op-%06llu", counter)
+        events.append(Event(opID: id, timestamp: Date(),
+                            type: type, detail: detail))
+        if events.count > 500 { events.removeFirst(events.count - 500) }
+        lock.unlock()
+        return id
+    }
+
+    func exportText(limit: Int) -> String {
+        lock.lock()
+        let slice = Array(events.suffix(max(1, min(limit, 500))))
+        lock.unlock()
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var out = "events=\(slice.count)\n"
+        for e in slice {
+            let detail = e.detail
+                .replacingOccurrences(of: "\n", with: "\\n")
+            out += "\(f.string(from: e.timestamp)) \(e.opID) \(e.type) \(detail)\n"
+        }
+        return out
+    }
+
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return events.count
+    }
+}
 
 final class LCDebugService: ObservableObject {
     static let shared = LCDebugService()
     static let port: UInt16 = 8765
     static let enabledKey = "LCDebugServiceEnabled"
+    /// REV3 D 沙盒改删独立开关，默认关。
+    static let writeEnabledKey = "LCDebugWriteEnabled"
+    static let maxWriteBytes = 4 * 1024 * 1024
 
     private var listener: NWListener?
     private var relay: NWConnection?
@@ -65,6 +125,28 @@ final class LCDebugService: ObservableObject {
     }
     private let queue = DispatchQueue(label: "com.kdt.lc.debugservice")
     private var touchID: UInt32 = 1
+
+    // REV3 D 逐文件批准队列（只在主线程读写，弹窗串行呈现）。
+    struct Approval {
+        var id: String
+        var op: String            // write / delete
+        var alias: String
+        var url: URL
+        var size: Int
+        var bodySHA256: String    // write: 新内容哈希；delete: 现文件哈希
+        var expectedSHA256: String
+        var status: String        // pending/approved/rejected/done/failed
+        var detail: String
+        var created: Date
+        var body: Data?
+    }
+    private var approvals: [Approval] = []
+    private var presentingApprovalID: String? = nil
+
+    // REV3 E 主线程卡顿探针：queue 每秒 ping 主线程，延迟>0.5s 记事件。
+    private var stallTimer: DispatchSourceTimer? = nil
+    private var lastMainPingSent: Date? = nil
+    private(set) var lastMainStallMs: Int = 0
 
     private init() {}
 
@@ -140,6 +222,7 @@ final class LCDebugService: ObservableObject {
                 self.listener = listener
                 listener.start(queue: self.queue)
                 self.startRelay()
+                self.startStallWatchdog()
             } catch {
                 self.log("debug service start error \(error.localizedDescription)")
             }
@@ -148,6 +231,8 @@ final class LCDebugService: ObservableObject {
 
     func stop() {
         queue.async { [weak self] in
+            self?.stallTimer?.cancel()
+            self?.stallTimer = nil
             self?.listener?.cancel()
             self?.listener = nil
             self?.relay?.cancel()
@@ -183,30 +268,72 @@ final class LCDebugService: ObservableObject {
 
     // MARK: - HTTP
 
+    // REV3 D: HTTP 扩 POST+body 解析（直连）。先读满 header，再按
+    // Content-Length 读满 body（上限 maxWriteBytes+64K），才路由。
     private func handle(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, _, _ in
-            guard let self else { conn.cancel(); return }
-            let raw = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let firstLine = raw.components(separatedBy: "\r\n").first ?? ""
-            let parts = firstLine.split(separator: " ")
-            guard parts.count >= 2 else {
-                self.respond(conn, status: 400, type: "text/plain; charset=utf-8", body: Data("bad request\n".utf8))
-                return
+        var buffer = Data()
+        func receiveMore() {
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
+                [weak self] data, _, isComplete, error in
+                guard let self else { conn.cancel(); return }
+                if let data { buffer.append(data) }
+                if buffer.count > Self.maxWriteBytes + 65536 {
+                    self.respond(conn, status: 413,
+                                 type: "text/plain; charset=utf-8",
+                                 body: Data("payload too large\n".utf8))
+                    return
+                }
+                if let parsed = Self.parseHTTPRequest(buffer) {
+                    self.route(conn, method: parsed.method,
+                               target: parsed.target, body: parsed.body)
+                    return
+                }
+                if isComplete || error != nil {
+                    self.respond(conn, status: 400,
+                                 type: "text/plain; charset=utf-8",
+                                 body: Data("bad request\n".utf8))
+                    return
+                }
+                receiveMore()
             }
-            let method = String(parts[0])
-            let target = String(parts[1])
-            guard method == "GET" else {
-                self.respond(conn, status: 405, type: "text/plain; charset=utf-8", body: Data("only GET\n".utf8))
-                return
-            }
-            self.route(conn, target: target)
         }
+        receiveMore()
+    }
+
+    /// 解析完整 HTTP 请求（header+body 齐了才返回，非 nil）。
+    private static func parseHTTPRequest(_ buffer: Data)
+        -> (method: String, target: String, body: Data, consumed: Int)? {
+        let sep = Data("\r\n\r\n".utf8)
+        guard let range = buffer.range(of: sep) else { return nil }
+        let head = String(data: buffer.subdata(in: 0..<range.lowerBound),
+                          encoding: .utf8) ?? ""
+        let lines = head.components(separatedBy: "\r\n")
+        let parts = (lines.first ?? "").split(separator: " ")
+        guard parts.count >= 2 else { return nil }
+        var contentLength = 0
+        for line in lines.dropFirst() {
+            let kv = line.split(separator: ":", maxSplits: 1)
+            if kv.count == 2,
+               kv[0].trimmingCharacters(in: .whitespaces).lowercased()
+                   == "content-length" {
+                contentLength = Int(kv[1].trimmingCharacters(
+                    in: .whitespaces)) ?? 0
+            }
+        }
+        let bodyStart = range.upperBound
+        guard buffer.count >= bodyStart + contentLength else { return nil }
+        let body = contentLength > 0
+            ? buffer.subdata(in: bodyStart..<(bodyStart + contentLength))
+            : Data()
+        return (String(parts[0]), String(parts[1]), body,
+                bodyStart + contentLength)
     }
 
     private static func reasonPhrase(_ status: Int) -> String {
         [200: "OK", 202: "Accepted", 400: "Bad Request", 403: "Forbidden",
-         404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large",
+         404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
+         413: "Payload Too Large",
          500: "Internal Server Error", 501: "Not Implemented"][status] ?? "OK"
     }
 
@@ -225,17 +352,22 @@ final class LCDebugService: ObservableObject {
         respond(conn, status: status, type: "text/plain; charset=utf-8", body: Data(s.utf8))
     }
 
-    private func route(_ conn: NWConnection, target: String) {
-        let (status, type, body) = routeData(target: target)
-        respond(conn, status: status, type: type, body: body)
+    private func route(_ conn: NWConnection, method: String,
+                       target: String, body: Data) {
+        let (status, type, respBody) = routeData(method: method,
+                                                 target: target, body: body)
+        respond(conn, status: status, type: type, body: respBody)
     }
 
-    private func routeData(target: String) -> (Int, String, Data) {
+    private func routeData(method: String, target: String,
+                           body: Data) -> (Int, String, Data) {
         let comps = URLComponents(string: target)
         let path = comps?.path ?? target
         var query: [String: String] = [:]
         for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-        log("debug GET \(path)")
+        let opID = LCEventLog.shared.record(
+            type: "http", detail: "\(method) \(path)")
+        log("debug \(method) \(path) \(opID)")
         func t(_ status: Int, _ s: String) -> (Int, String, Data) {
             (status, "text/plain; charset=utf-8", Data(s.utf8))
         }
@@ -306,6 +438,42 @@ final class LCDebugService: ObservableObject {
                 return t(400, "usage: /close?app=<name or bundleId>\n")
             }
             let (status, msg) = closeApp(query: app)
+            return t(status, msg + "\n")
+        case "/pip":
+            guard method == "GET" else { return t(405, "only GET\n") }
+            let (status, msg) = pipCommand(action: query["action"] ?? "status")
+            return t(status, msg + "\n")
+        case "/window":
+            guard method == "GET" else { return t(405, "only GET\n") }
+            let (status, msg) = windowCommand(app: query["app"],
+                                              action: query["action"] ?? "status")
+            return t(status, msg + "\n")
+        case "/settings":
+            guard method == "GET" else { return t(405, "only GET\n") }
+            let (status, msg) = settingsCommand(page: query["page"] ?? "")
+            return t(status, msg + "\n")
+        case "/events":
+            guard method == "GET" else { return t(405, "only GET\n") }
+            let limit = query["limit"].flatMap(Int.init) ?? 200
+            return t(200, LCEventLog.shared.exportText(limit: limit))
+        case "/approvals":
+            guard method == "GET" else { return t(405, "only GET\n") }
+            return t(200, approvalsText())
+        case "/write":
+            guard method == "POST" else {
+                return t(405, "only POST /write?path=&sha256= body=content\n")
+            }
+            let (status, msg) = enqueueWrite(path: query["path"],
+                                             expectedSHA: query["sha256"] ?? "",
+                                             body: body, opID: opID)
+            return t(status, msg + "\n")
+        case "/delete":
+            guard method == "POST" else {
+                return t(405, "only POST /delete?path=&sha256=\n")
+            }
+            let (status, msg) = enqueueDelete(path: query["path"],
+                                              expectedSHA: query["sha256"] ?? "",
+                                              opID: opID)
             return t(status, msg + "\n")
         default:
             return t(404, "unknown endpoint \(path)\ntry /\n")
@@ -380,15 +548,18 @@ final class LCDebugService: ObservableObject {
         }
     }
 
+    // REV3 D: 中继同样解析 POST+body（等 Content-Length 齐了再路由）。
     private func drainRelayRequests(_ conn: NWConnection) {
-        let sep = Data("\r\n\r\n".utf8)
-        while let range = relayBuffer.range(of: sep) {
-            let head = relayBuffer.subdata(in: 0..<range.upperBound)
-            relayBuffer.removeSubrange(0..<range.upperBound)
-            let raw = String(data: head, encoding: .utf8) ?? ""
-            let parts = (raw.components(separatedBy: "\r\n").first ?? "").split(separator: " ")
-            guard parts.count >= 2, String(parts[0]) == "GET" else { continue }
-            let (status, type, body) = routeData(target: String(parts[1]))
+        // 缓冲超上限仍解析不出完整请求 = 坏请求，清掉防中继卡死。
+        if relayBuffer.count > Self.maxWriteBytes + 65536 {
+            relayBuffer.removeAll()
+            return
+        }
+        while let parsed = Self.parseHTTPRequest(relayBuffer) {
+            relayBuffer.removeSubrange(0..<parsed.consumed)
+            let (status, type, body) = routeData(method: parsed.method,
+                                                 target: parsed.target,
+                                                 body: parsed.body)
             let reason = Self.reasonPhrase(status)
             var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: keep-alive\r\n\r\n".utf8)
             out.append(body)
@@ -444,6 +615,19 @@ final class LCDebugService: ObservableObject {
           GET /switch?app=<name or bundleId>   bring running guest to front
           GET /home                            minimize guests, back to host
           GET /close?app=<name or bundleId>    terminate guest (virtual window)
+          GET /pip?action=start|stop|status
+              whole-container PiP; status distinguishes accepted/started/
+              visible/frame_updated/stale/failed with last frame PTS/age.
+          GET /window[?app=<name or bundleId>&action=maximize|restore|minimize|status]
+              no app: list all guest windows (frame/hidden/pid/running).
+          GET /settings?page=apps|tweaks|sources|settings|多任务|画中画|美颜|音频|虚拟视频|保活|调试|终端|源
+          GET /events[?limit=200]  structured events (op id/timestamp/type)
+          POST /write?path=<path>&sha256=<expected current sha256|none>
+              body=content. Needs LCDebugWriteEnabled (default off, 403)
+              + per-file approval on device. 202 + approval id.
+          POST /delete?path=<path>&sha256=<expected current sha256>
+              same gate; approved delete moves file to LC-DebugTrash.
+          GET /approvals           approval queue status
         coordinates are host-window points (pt), same space as /screenshot
         and /tree; guest windows are subviews of the host window, so tap a
         guest at the position you see in the screenshot.
@@ -530,6 +714,21 @@ final class LCDebugService: ObservableObject {
                          stdDev: variance.squareRoot())
     }
 
+    /// REV3 B: 客区单独评分（裁客体 rect 区域再 scoreImage）。
+    private func scoreRegion(_ image: UIImage, rect: CGRect) -> ShotScore? {
+        guard let cg = image.cgImage else { return nil }
+        let scaleX = CGFloat(cg.width) / max(image.size.width, 1)
+        let scaleY = CGFloat(cg.height) / max(image.size.height, 1)
+        let px = CGRect(x: rect.origin.x * scaleX,
+                        y: rect.origin.y * scaleY,
+                        width: rect.size.width * scaleX,
+                        height: rect.size.height * scaleY)
+            .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard px.size.width >= 4, px.size.height >= 4,
+              let cropped = cg.cropping(to: px) else { return nil }
+        return scoreImage(UIImage(cgImage: cropped))
+    }
+
     private func screenshotResult(method: String?, debug: Bool) -> (Int, String, Data) {
         let allMethods = ["draw", "snapshot", "layer", "draw0"]
         let methods: [String]
@@ -566,7 +765,8 @@ final class LCDebugService: ObservableObject {
             format.scale = main.screen.scale
             format.opaque = true
             let renderer = UIGraphicsImageRenderer(bounds: main.bounds, format: format)
-            var best: (png: Data, score: ShotScore, method: String)?
+            var best: (png: Data, score: ShotScore, method: String,
+                       image: UIImage)?
             for m in methods {
                 let image = renderer.image { rctx in
                     (main.backgroundColor ?? .systemBackground).setFill()
@@ -602,12 +802,53 @@ final class LCDebugService: ObservableObject {
                 }
                 report += "method=\(m) bytes=\(png.count) \(score.text)\n"
                 if best == nil || score.quality > best!.score.quality {
-                    best = (png, score, m)
+                    best = (png, score, m, image)
                 }
                 if !score.isBlank { break }
             }
-            guard let best else { return (nil, report) }
+            guard var best else { return (nil, report) }
             report += "chosen=\(best.method) blank=\(best.score.isBlank)\n"
+            // REV3 B /screenshot 复用合成：宿主图 + 客体镜像缓存帧按
+            // rect 贴上，标注帧龄；白帧评分按客区单独算。
+            if #available(iOS 16.0, *) {
+                let frames = PiPManager.shared!.guestMirrorFrames() ?? []
+                var drawn = 0
+                for frame in frames {
+                    guard let guestImage = frame["image"] as? UIImage,
+                          let rectValue = frame["rect"] as? NSValue,
+                          (frame["hidden"] as? NSNumber)?.boolValue != true
+                    else { continue }
+                    let rect = rectValue.cgRectValue
+                    guard rect.size.width >= 2, rect.size.height >= 2
+                    else { continue }
+                    let age = (frame["age"] as? NSNumber)?.doubleValue ?? -1
+                    let seq = (frame["seq"] as? NSNumber)?.intValue ?? 0
+                    let bundle = frame["bundleId"] as? String ?? "?"
+                    if let guestScore = self.scoreRegion(guestImage,
+                        rect: CGRect(origin: .zero, size: guestImage.size)) {
+                        report += "guest \(bundle) seq=\(seq) "
+                            + "age=\(String(format: "%.2f", age))s "
+                            + "rect=(\(Int(rect.origin.x)),\(Int(rect.origin.y)),"
+                            + "\(Int(rect.size.width))x\(Int(rect.size.height))) "
+                            + "score \(guestScore.text)\n"
+                    }
+                    let renderer2 = UIGraphicsImageRenderer(
+                        bounds: CGRect(origin: .zero, size: best.image.size),
+                        format: format)
+                    let base = best.image
+                    best.image = renderer2.image { _ in
+                        base.draw(at: .zero)
+                        guestImage.draw(in: rect)
+                    }
+                    drawn += 1
+                }
+                if drawn > 0, let png = best.image.pngData() {
+                    best.png = png
+                    report += "composite guests=\(drawn)\n"
+                    LCEventLog.shared.record(type: "screenshot",
+                        detail: "composite guests=\(drawn) method=\(best.method)")
+                }
+            }
             return (best.png, report)
         }
         log("debug /screenshot " + result.report
@@ -1373,10 +1614,572 @@ final class LCDebugService: ObservableObject {
         }
     }
 
+    // MARK: - REV3 远程端点（/pip /window /settings /events）
+
+    private func pipCommand(action: String) -> (Int, String) {
+        onMain {
+            guard #available(iOS 16.0, *) else {
+                return (501, "PiP needs iOS 16+")
+            }
+            let manager = PiPManager.shared!
+            switch action {
+            case "start":
+                let reason: String? = manager.requestStartAutoPiP()
+                LCEventLog.shared.record(
+                    type: "pip",
+                    detail: "start \(reason == nil ? "accepted" : "rejected: \(reason!)")")
+                if let reason {
+                    return (409, "pip start rejected: \(reason)\n"
+                        + self.pipStatusText(manager))
+                }
+                return (202, "pip start accepted\n" + self.pipStatusText(manager))
+            case "stop":
+                let reason: String? = manager.requestStopPiP()
+                LCEventLog.shared.record(
+                    type: "pip",
+                    detail: "stop \(reason == nil ? "accepted" : "rejected: \(reason!)")")
+                if let reason {
+                    return (409, "pip stop rejected: \(reason)\n"
+                        + self.pipStatusText(manager))
+                }
+                return (202, "pip stop accepted\n" + self.pipStatusText(manager))
+            case "status":
+                return (200, self.pipStatusText(manager))
+            default:
+                return (400, "usage: /pip?action=start|stop|status")
+            }
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private func pipStatusText(_ manager: PiPManager) -> String {
+        let info = manager.autoPiPStatusInfo() ?? [:]
+        func v(_ key: String) -> String {
+            if let n = info[key] as? NSNumber {
+                return n.stringValue
+            }
+            return "\(info[key] ?? "-")"
+        }
+        var out = "pip state=\(v("state")) isAutoPiPActive=\(v("isAutoPiPActive"))"
+        out += " isPiPActive=\(v("isPiPActive")) possible=\(v("possible"))"
+        out += " supported=\(v("supported")) windows=\(v("windows"))\n"
+        out += "frame hostSeq=\(v("hostFrameSeq")) attemptSeq=\(v("hostAttemptSeq"))"
+        out += " guestSeq=\(v("guestFrameSeq")) lastPTS=\(v("lastFramePTS"))"
+        out += " frameAge=\(v("frameAge")) stale=\(v("stale"))\n"
+        let err = v("lastError")
+        if !err.isEmpty && err != "-" { out += "lastError=\(err)\n" }
+        out += "diagnostics:\n\(v("diagnostics"))"
+        return out
+    }
+
+    /// 运行中客体窗口快照（主线程）：名字/uuid/decorated。
+    @available(iOS 16.0, *)
+    private func guestWindows()
+        -> [(name: String, uuid: String, decorated: DecoratedAppSceneViewController)] {
+        MultitaskDockManager.shared.apps.compactMap { app in
+            guard let decorated = app.view?._viewDelegate()
+                as? DecoratedAppSceneViewController else { return nil }
+            return (app.appName, app.appUUID, decorated)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private func windowStatusLine(
+        _ w: (name: String, uuid: String,
+              decorated: DecoratedAppSceneViewController)) -> String {
+        let d = w.decorated
+        let f = d.view.frame
+        let svc = d.appSceneVC
+        return "\(w.name) uuid=\(w.uuid) bundle=\(svc?.bundleId ?? "?")"
+            + " pid=\(svc?.pid ?? 0) isAppRunning=\(svc?.isAppRunning ?? false)"
+            + " hidden=\(d.view.isHidden) alpha=\(String(format: "%.2f", d.view.alpha))"
+            + " maximized=\(d.isMaximized)"
+            + " frame=(\(Int(f.origin.x)),\(Int(f.origin.y)),"
+            + "\(Int(f.size.width))x\(Int(f.size.height)))"
+    }
+
+    private func windowCommand(app: String?, action: String) -> (Int, String) {
+        onMain {
+            guard #available(iOS 16.0, *) else {
+                return (501, "window control needs iOS 16+")
+            }
+            let windows = self.guestWindows()
+            guard let app, !app.isEmpty else {
+                if action != "status" {
+                    return (400, "usage: /window?app=<name or bundleId>"
+                        + "&action=maximize|restore|minimize|status")
+                }
+                if windows.isEmpty { return (200, "windows: (none running)") }
+                return (200, "windows:\n" + windows
+                    .map { "  " + self.windowStatusLine($0) }
+                    .joined(separator: "\n"))
+            }
+            let hits = windows.filter {
+                $0.name == app || $0.uuid == app
+                    || $0.decorated.appSceneVC?.bundleId?
+                        .caseInsensitiveCompare(app) == .orderedSame
+            }
+            guard hits.count == 1, let target = hits.first else {
+                if hits.isEmpty {
+                    return (404, "guest window not running: \(app) (see /window)")
+                }
+                return (400, "ambiguous app '\(app)': "
+                    + hits.map { $0.name }.joined(separator: ", "))
+            }
+            let d = target.decorated
+            switch action {
+            case "status":
+                return (200, self.windowStatusLine(target))
+            case "maximize":
+                // 先读 isMaximized 再决定调不调 toggle，避免反向缩小。
+                if d.isMaximized {
+                    return (200, "already maximized\n"
+                        + self.windowStatusLine(target))
+                }
+                d.view.isHidden = false
+                d.view.alpha = 1
+                d.maximizeWindow()
+                LCEventLog.shared.record(type: "window",
+                    detail: "maximize \(target.name)")
+                return (202, "maximizing \(target.name)\n"
+                    + self.windowStatusLine(target))
+            case "restore":
+                if !d.isMaximized && !d.view.isHidden {
+                    return (200, "already restored\n"
+                        + self.windowStatusLine(target))
+                }
+                d.view.isHidden = false
+                d.view.alpha = 1
+                if d.isMaximized { d.maximizeWindow() }
+                LCEventLog.shared.record(type: "window",
+                    detail: "restore \(target.name)")
+                return (202, "restoring \(target.name)\n"
+                    + self.windowStatusLine(target))
+            case "minimize":
+                if d.view.isHidden {
+                    return (200, "already minimized\n"
+                        + self.windowStatusLine(target))
+                }
+                d.minimizeWindow()
+                LCEventLog.shared.record(type: "window",
+                    detail: "minimize \(target.name)")
+                return (202, "minimizing \(target.name)\n"
+                    + self.windowStatusLine(target))
+            default:
+                return (400, "usage: /window?app=&action=maximize|restore|minimize|status")
+            }
+        }
+    }
+
+    private func settingsCommand(page: String) -> (Int, String) {
+        onMain {
+            let model = DataManager.shared.model
+            let subpages = ["多任务", "画中画", "美颜", "音频",
+                            "虚拟视频", "保活", "调试", "终端"]
+            switch page {
+            case "apps", "桌面", "应用":
+                model.selectedTab = .apps
+            case "tweaks", "模块":
+                model.selectedTab = .tweaks
+            case "sources", "源":
+                model.selectedTab = .sources
+            case "settings", "设置":
+                model.selectedTab = .settings
+            case let p where subpages.contains(p):
+                model.selectedTab = .settings
+                // selection 在 LCFeatureSettingsView，通知进二级页。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    NotificationCenter.default.post(
+                        name: Notification.Name("LCSettingsNavigate"),
+                        object: nil, userInfo: ["page": p])
+                }
+            default:
+                return (400, "usage: /settings?page=apps|tweaks|sources|settings|"
+                    + subpages.joined(separator: "|") + "|源")
+            }
+            LCEventLog.shared.record(type: "settings",
+                                     detail: "page=\(page)")
+            return (202, "settings page=\(page) accepted tab=\(model.selectedTab)")
+        }
+    }
+
+    // MARK: - REV3 D 沙盒改删（开关默认关 + 逐文件批准 + 审计）
+
+    private var writeEnabled: Bool {
+        LCUtils.appGroupUserDefault.bool(forKey: Self.writeEnabledKey)
+    }
+
+    private func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func fileSHA256(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return sha256Hex(data)
+    }
+
+    /// 禁改：.app bundle 内任何文件、LCContainerInfo.plist、证书/签名文件、
+    /// 审计日志与回收站本身。
+    private func forbiddenWriteReason(_ url: URL) -> String? {
+        let comps = url.pathComponents
+        if comps.contains(where: { $0.hasSuffix(".app") }) {
+            return "inside .app bundle"
+        }
+        if comps.contains("_CodeSignature") { return "code signature" }
+        let name = url.lastPathComponent
+        if name == "LCContainerInfo.plist" { return "LCContainerInfo.plist" }
+        if name == "LC-DebugAudit.log" { return "debug audit log" }
+        if comps.contains("LC-DebugTrash") { return "debug trash" }
+        let ext = url.pathExtension.lowercased()
+        if ["p12", "cer", "crt", "mobileprovision", "provisionprofile"]
+            .contains(ext) {
+            return "certificate/signing file"
+        }
+        if name.lowercased().contains("certificate")
+            || name.lowercased().contains("signing") {
+            return "certificate/signing file"
+        }
+        return nil
+    }
+
+    private func auditLog(_ line: String) {
+        let docs = LCPath.docPath
+        let url = docs.appendingPathComponent("LC-DebugAudit.log")
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let text = "\(f.string(from: Date())) \(line)\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(text.utf8))
+        } else {
+            try? Data(text.utf8).write(to: url, options: .atomic)
+        }
+    }
+
+    private func enqueueWrite(path: String?, expectedSHA: String,
+                              body: Data, opID: String) -> (Int, String) {
+        guard writeEnabled else {
+            LCEventLog.shared.record(type: "sandbox",
+                detail: "write rejected 403 write-disabled path=\(path ?? "")",
+                opID: opID)
+            return (403, "sandbox write disabled (LCDebugWriteEnabled off)")
+        }
+        guard let path, !path.isEmpty else {
+            return (400, "usage: POST /write?path=<path>&sha256=<expected|none> body=content")
+        }
+        guard body.count <= Self.maxWriteBytes else {
+            return (413, "body too large: \(body.count) > \(Self.maxWriteBytes)")
+        }
+        let (guests, _) = guestSnapshots()
+        let (url, error) = resolveSandboxPath(path, guests: guests)
+        if let error { return error }
+        guard let url else { return (500, "path resolution failed") }
+        if let reason = forbiddenWriteReason(url) {
+            return (403, "forbidden: \(reason): \(aliasPath(for: url))")
+        }
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(
+            atPath: url.path, isDirectory: &isDir)
+        if exists && isDir.boolValue {
+            return (400, "is a directory: \(aliasPath(for: url))")
+        }
+        // 期望 SHA256 前置校验：现有文件哈希须等于 sha256=，
+        // 新文件须 sha256=none（或不带）。
+        let expected = expectedSHA.lowercased()
+        if exists {
+            guard let current = fileSHA256(url) else {
+                return (500, "cannot hash existing file")
+            }
+            if !expected.isEmpty && expected != current {
+                return (409, "sha256 mismatch: expected=\(expected) "
+                    + "current=\(current) path=\(aliasPath(for: url))")
+            }
+        } else if !expected.isEmpty && expected != "none" {
+            return (409, "file does not exist but sha256=\(expected) "
+                + "(use sha256=none for new file)")
+        }
+        let approval = Approval(
+            id: opID, op: "write", alias: aliasPath(for: url), url: url,
+            size: body.count, bodySHA256: sha256Hex(body),
+            expectedSHA256: expected, status: "pending", detail: "",
+            created: Date(), body: body)
+        return enqueueApproval(approval)
+    }
+
+    private func enqueueDelete(path: String?, expectedSHA: String,
+                               opID: String) -> (Int, String) {
+        guard writeEnabled else {
+            LCEventLog.shared.record(type: "sandbox",
+                detail: "delete rejected 403 write-disabled path=\(path ?? "")",
+                opID: opID)
+            return (403, "sandbox write disabled (LCDebugWriteEnabled off)")
+        }
+        guard let path, !path.isEmpty else {
+            return (400, "usage: POST /delete?path=<path>&sha256=<expected>")
+        }
+        let (guests, _) = guestSnapshots()
+        let (url, error) = resolveSandboxPath(path, guests: guests)
+        if let error { return error }
+        guard let url else { return (500, "path resolution failed") }
+        if let reason = forbiddenWriteReason(url) {
+            return (403, "forbidden: \(reason): \(aliasPath(for: url))")
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(
+            atPath: url.path, isDirectory: &isDir) else {
+            return (404, "not found: \(aliasPath(for: url))")
+        }
+        guard !isDir.boolValue else {
+            return (400, "is a directory (per-file only): \(aliasPath(for: url))")
+        }
+        guard let current = fileSHA256(url) else {
+            return (500, "cannot hash existing file")
+        }
+        let expected = expectedSHA.lowercased()
+        if !expected.isEmpty && expected != current {
+            return (409, "sha256 mismatch: expected=\(expected) "
+                + "current=\(current) path=\(aliasPath(for: url))")
+        }
+        let size = Int(entryInfo(url).size)
+        let approval = Approval(
+            id: opID, op: "delete", alias: aliasPath(for: url), url: url,
+            size: size, bodySHA256: current,
+            expectedSHA256: expected, status: "pending", detail: "",
+            created: Date(), body: nil)
+        return enqueueApproval(approval)
+    }
+
+    private func enqueueApproval(_ approval: Approval) -> (Int, String) {
+        onMain {
+            self.approvals.append(approval)
+            if self.approvals.count > 50 {
+                self.approvals.removeFirst(self.approvals.count - 50)
+            }
+        }
+        LCEventLog.shared.record(type: "sandbox",
+            detail: "\(approval.op) queued id=\(approval.id) "
+                + "path=\(approval.alias) size=\(approval.size) "
+                + "sha256=\(approval.bodySHA256)",
+            opID: approval.id)
+        auditLog("\(approval.id) \(approval.op) QUEUED path=\(approval.alias) "
+            + "size=\(approval.size) sha256=\(approval.bodySHA256)")
+        DispatchQueue.main.async { [weak self] in
+            self?.presentNextApproval()
+        }
+        return (202, "queued for approval id=\(approval.id) "
+            + "op=\(approval.op) path=\(approval.alias) "
+            + "size=\(approval.size) sha256=\(approval.bodySHA256); "
+            + "approve on device, poll /approvals")
+    }
+
+    private func approvalsText() -> String {
+        onMain {
+            var out = "writeEnabled=\(self.writeEnabled) "
+                + "approvals=\(self.approvals.count)\n"
+            for a in self.approvals.suffix(50) {
+                out += "\(a.id) \(a.status) \(a.op) path=\(a.alias) "
+                    + "size=\(a.size) sha256=\(a.bodySHA256)"
+                    + (a.detail.isEmpty ? "" : " detail=\(a.detail)") + "\n"
+            }
+            return out
+        }
+    }
+
+    /// 宿主弹窗逐文件批准（串行，一个批完再弹下一个）。
+    private func presentNextApproval() {
+        guard presentingApprovalID == nil,
+              let next = approvals.first(where: { $0.status == "pending" }),
+              let window = mainWindow(),
+              var top = window.rootViewController else { return }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        // 顶层正弹着别的 alert 时等它关了再弹，避免批准弹窗被吞卡死队列。
+        if top is UIAlertController {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.presentNextApproval()
+            }
+            return
+        }
+        presentingApprovalID = next.id
+        let title = next.op == "write" ? "远程写文件批准" : "远程删文件批准"
+        let message = "路径：\(next.alias)\n操作：\(next.op)\n"
+            + "大小：\(next.size) 字节\nSHA256：\(next.bodySHA256)\n"
+            + (next.op == "delete" ? "批准后先移回收站，可恢复。" : "批准后原子写覆盖。")
+        let alert = UIAlertController(title: title, message: message,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "拒绝", style: .cancel) {
+            [weak self] _ in
+            self?.decideApproval(id: next.id, approved: false)
+        })
+        alert.addAction(UIAlertAction(
+            title: "批准",
+            style: next.op == "delete" ? .destructive : .default) {
+            [weak self] _ in
+            self?.decideApproval(id: next.id, approved: true)
+        })
+        top.present(alert, animated: true)
+    }
+
+    private func decideApproval(id: String, approved: Bool) {
+        presentingApprovalID = nil
+        guard let idx = approvals.firstIndex(where: { $0.id == id }) else {
+            presentNextApproval()
+            return
+        }
+        if !approved {
+            approvals[idx].status = "rejected"
+            approvals[idx].body = nil
+            auditLog("\(id) \(approvals[idx].op) REJECTED path=\(approvals[idx].alias)")
+            LCEventLog.shared.record(type: "sandbox",
+                detail: "\(approvals[idx].op) rejected id=\(id)",
+                opID: id)
+            presentNextApproval()
+            return
+        }
+        approvals[idx].status = "approved"
+        let approval = approvals[idx]
+        // 执行在调试队列做 IO，结果回主线程更新队列状态。
+        queue.async { [weak self] in
+            guard let self else { return }
+            let (ok, detail) = self.executeApproval(approval)
+            DispatchQueue.main.async {
+                if let i = self.approvals.firstIndex(
+                    where: { $0.id == id }) {
+                    self.approvals[i].status = ok ? "done" : "failed"
+                    self.approvals[i].detail = detail
+                    self.approvals[i].body = nil
+                }
+                self.presentNextApproval()
+            }
+        }
+    }
+
+    private func executeApproval(_ approval: Approval) -> (Bool, String) {
+        // 批准时复验：开关仍开、路径仍合法、期望哈希仍对得上。
+        guard writeEnabled else {
+            auditLog("\(approval.id) \(approval.op) FAILED write-disabled-at-execute")
+            return (false, "write disabled at execute time")
+        }
+        if let reason = forbiddenWriteReason(approval.url) {
+            auditLog("\(approval.id) \(approval.op) FAILED forbidden \(reason)")
+            return (false, "forbidden: \(reason)")
+        }
+        let fm = FileManager.default
+        let exists = fm.fileExists(atPath: approval.url.path)
+        if !approval.expectedSHA256.isEmpty
+            && approval.expectedSHA256 != "none" {
+            guard exists, fileSHA256(approval.url) == approval.expectedSHA256
+            else {
+                auditLog("\(approval.id) \(approval.op) FAILED sha256-changed")
+                LCEventLog.shared.record(type: "sandbox",
+                    detail: "\(approval.op) failed sha256-changed id=\(approval.id)",
+                    opID: approval.id)
+                return (false, "sha256 changed since queue (409 equivalent)")
+            }
+        }
+        do {
+            if approval.op == "write" {
+                guard let body = approval.body else {
+                    return (false, "body missing")
+                }
+                let dir = approval.url.deletingLastPathComponent()
+                try fm.createDirectory(at: dir,
+                                       withIntermediateDirectories: true)
+                // 原子写：同目录临时文件 + replace/move。
+                let tmp = dir.appendingPathComponent(
+                    ".lc-debug-write-\(approval.id).tmp")
+                try body.write(to: tmp, options: .atomic)
+                if exists {
+                    _ = try fm.replaceItemAt(approval.url,
+                                             withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: approval.url)
+                }
+                auditLog("\(approval.id) write DONE path=\(approval.alias) "
+                    + "size=\(body.count) sha256=\(approval.bodySHA256)")
+                LCEventLog.shared.record(type: "sandbox",
+                    detail: "write done id=\(approval.id) path=\(approval.alias)",
+                    opID: approval.id)
+                return (true, "written \(body.count) bytes")
+            } else {
+                // 删除先移回收站目录，不直接删。
+                let trash = LCPath.docPath
+                    .appendingPathComponent("LC-DebugTrash", isDirectory: true)
+                try fm.createDirectory(at: trash,
+                                       withIntermediateDirectories: true)
+                let stamp = Int(Date().timeIntervalSince1970)
+                let dest = trash.appendingPathComponent(
+                    "\(stamp)-\(approval.id)-\(approval.url.lastPathComponent)")
+                try fm.moveItem(at: approval.url, to: dest)
+                auditLog("\(approval.id) delete DONE path=\(approval.alias) "
+                    + "trash=\(dest.lastPathComponent) "
+                    + "sha256=\(approval.bodySHA256)")
+                LCEventLog.shared.record(type: "sandbox",
+                    detail: "delete done id=\(approval.id) "
+                        + "path=\(approval.alias) trash=\(dest.lastPathComponent)",
+                    opID: approval.id)
+                return (true, "moved to LC-DebugTrash/\(dest.lastPathComponent)")
+            }
+        } catch {
+            auditLog("\(approval.id) \(approval.op) FAILED \(error.localizedDescription)")
+            LCEventLog.shared.record(type: "sandbox",
+                detail: "\(approval.op) failed id=\(approval.id) \(error.localizedDescription)",
+                opID: approval.id)
+            return (false, error.localizedDescription)
+        }
+    }
+
+    // MARK: - REV3 E 主线程卡顿探针
+
+    private func startStallWatchdog() {
+        guard stallTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            if let sent = self.lastMainPingSent {
+                let delay = Date().timeIntervalSince(sent)
+                if delay > 0.5 {
+                    self.lastMainStallMs = Int(delay * 1000)
+                    LCEventLog.shared.record(type: "main-stall",
+                        detail: "main thread unresponsive \(self.lastMainStallMs)ms")
+                }
+            }
+            self.lastMainPingSent = Date()
+            let sent = self.lastMainPingSent
+            DispatchQueue.main.async { [weak self] in
+                if self?.lastMainPingSent == sent {
+                    self?.lastMainPingSent = nil
+                }
+            }
+        }
+        timer.resume()
+        stallTimer = timer
+    }
+
     private func statusText() -> String {
         var out = "relay: \(relayStatusText)\n"
         out += "listener: \(isRunning ? "listening port \(Self.port)" : "stopped")\n"
         out += "address:\n\(displayAddress)\n"
+        // REV3 E: /status 扩 PiP/窗口/主线程/沙盒写状态。
+        out += "writeEnabled=\(writeEnabled) events=\(LCEventLog.shared.count) "
+        out += "lastMainStallMs=\(lastMainStallMs)\n"
+        out += onMain { () -> String in
+            var extra = ""
+            if #available(iOS 16.0, *) {
+                extra += self.pipStatusText(PiPManager.shared!)
+                let windows = self.guestWindows()
+                extra += "windows=\(windows.count)\n"
+                for w in windows {
+                    extra += "  " + self.windowStatusLine(w) + "\n"
+                }
+            }
+            extra += "approvals pending="
+            extra += "\(self.approvals.filter { $0.status == "pending" }.count)\n"
+            return extra
+        }
         out += guestsText()
         return out
     }
@@ -1484,6 +2287,8 @@ final class LCDebugService: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             _ = self?.sendTouch(window: window, point: point, down: false, id: id)
         }
+        LCEventLog.shared.record(type: "tap",
+            detail: "tap \(Int(point.x)),\(Int(point.y))")
         return (true, "tap \(Int(point.x)),\(Int(point.y)) sent"
             + " (host window \(Int(window.bounds.width))x\(Int(window.bounds.height)) pt)")
     }
@@ -1509,6 +2314,8 @@ final class LCDebugService: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03 * Double(steps + 1)) { [weak self] in
             _ = self?.sendTouch(window: window, point: to, down: false, id: id)
         }
+        LCEventLog.shared.record(type: "swipe",
+            detail: "swipe \(Int(from.x)),\(Int(from.y))->\(Int(to.x)),\(Int(to.y))")
         return (true, "swipe \(Int(from.x)),\(Int(from.y)) -> \(Int(to.x)),\(Int(to.y)) sent")
     }
 }

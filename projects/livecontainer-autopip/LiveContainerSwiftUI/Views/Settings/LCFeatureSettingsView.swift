@@ -69,59 +69,69 @@ struct LCFeatureSettingsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
     // mac17: 卡片用 Button+selection 跳转。旧版三张 NavigationLink 挤在
     // Form 同一行，SwiftUI 只认行级跳转，除源(按钮)外全点不动。
+    // REV3 A9: 卡片组移出 Form（LCSettingsView 用 ScrollView 承载），
+    // LazyVGrid 固定列宽 104，跳转单 selection，不再被 Form 行压小左移。
     @State private var selection: String? = nil
 
+    private let columns = Array(
+        repeating: GridItem(.fixed(104), spacing: 12), count: 3)
+
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                cardLink(title: "多任务", systemImage: "rectangle.split.2x1",
-                         color: Color(red: 0.36, green: 0.55, blue: 1.0)) {
-                    LCMultitaskSettingView()
-                }
-                cardLink(title: "画中画", systemImage: "pip.enter",
-                         color: Color(red: 0.66, green: 0.33, blue: 0.97)) {
-                    LCPiPSettingsView()
-                }
-                cardLink(title: "美颜", systemImage: "wand.and.stars",
-                         color: Color(red: 0.93, green: 0.28, blue: 0.60)) {
-                    LCBeautySettingsView()
-                }
+        LazyVGrid(columns: columns, spacing: 12) {
+            cardLink(title: "多任务", systemImage: "rectangle.split.2x1",
+                     color: Color(red: 0.36, green: 0.55, blue: 1.0)) {
+                LCMultitaskSettingView()
             }
-            HStack(spacing: 12) {
-                cardLink(title: "音频", systemImage: "mic.fill",
-                         color: Color(red: 0.96, green: 0.62, blue: 0.04)) {
-                    LCAudioSettingsView()
-                }
-                cardLink(title: "虚拟视频", systemImage: "video.fill",
-                         color: Color(red: 0.02, green: 0.71, blue: 0.83)) {
-                    LCVCamSettingsView()
-                }
-                cardLink(title: "保活", systemImage: "bolt.fill",
-                         color: Color(red: 0.94, green: 0.27, blue: 0.27)) {
-                    LCKeepAliveSettingsView()
-                }
+            cardLink(title: "画中画", systemImage: "pip.enter",
+                     color: Color(red: 0.66, green: 0.33, blue: 0.97)) {
+                LCPiPSettingsView()
             }
-            HStack(spacing: 12) {
-                cardLink(title: "调试", systemImage: "ladybug.fill",
-                         color: Color(red: 0.39, green: 0.45, blue: 0.55)) {
-                    LCDebugSettingsView()
+            cardLink(title: "美颜", systemImage: "wand.and.stars",
+                     color: Color(red: 0.93, green: 0.28, blue: 0.60)) {
+                LCBeautySettingsView()
+            }
+            cardLink(title: "音频", systemImage: "mic.fill",
+                     color: Color(red: 0.96, green: 0.62, blue: 0.04)) {
+                LCAudioSettingsView()
+            }
+            cardLink(title: "虚拟视频", systemImage: "video.fill",
+                     color: Color(red: 0.02, green: 0.71, blue: 0.83)) {
+                LCVCamSettingsView()
+            }
+            cardLink(title: "保活", systemImage: "bolt.fill",
+                     color: Color(red: 0.94, green: 0.27, blue: 0.27)) {
+                LCKeepAliveSettingsView()
+            }
+            cardLink(title: "调试", systemImage: "ladybug.fill",
+                     color: Color(red: 0.39, green: 0.45, blue: 0.55)) {
+                LCDebugSettingsView()
+            }
+            cardLink(title: "终端", systemImage: "terminal.fill",
+                     color: Color(red: 0.06, green: 0.09, blue: 0.16)) {
+                LCTerminalView()
+            }
+            // 源收进设置：不再占 Dock，点卡切到源副页（无 Dock、边缘滑回设置）。
+            if sharedModel.multiLCStatus != 2 {
+                Button {
+                    sharedModel.selectedTab = .sources
+                } label: {
+                    LCSettingsSquareCard(title: "源", systemImage: "books.vertical",
+                                         color: Color(red: 0.05, green: 0.64, blue: 0.91))
+                        .frame(width: 104, height: 104)
                 }
-                cardLink(title: "终端", systemImage: "terminal.fill",
-                         color: Color(red: 0.06, green: 0.09, blue: 0.16)) {
-                    LCTerminalView()
-                }
-                // 源收进设置：不再占 Dock，点卡切到源副页（无 Dock、双边滑回设置）。
-                if sharedModel.multiLCStatus != 2 {
-                    Button {
-                        sharedModel.selectedTab = .sources
-                    } label: {
-                        LCSettingsSquareCard(title: "源", systemImage: "books.vertical",
-                                             color: Color(red: 0.05, green: 0.64, blue: 0.91))
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Color.clear.aspectRatio(1, contentMode: .fit)
-                }
+                .buttonStyle(.plain)
+            } else {
+                Color.clear.frame(width: 104, height: 104)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        // REV3 C: 远程 /settings?page= 经通知进二级页（单 selection）。
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name("LCSettingsNavigate"))) { note in
+            if let page = note.userInfo?["page"] as? String,
+               ["多任务", "画中画", "美颜", "音频", "虚拟视频",
+                "保活", "调试", "终端"].contains(page) {
+                selection = page
             }
         }
     }
@@ -133,6 +143,7 @@ struct LCFeatureSettingsView: View {
             selection = title
         } label: {
             LCSettingsSquareCard(title: title, systemImage: systemImage, color: color)
+                .frame(width: 104, height: 104)
         }
         .buttonStyle(.plain)
         .background(
@@ -634,6 +645,8 @@ struct LCKeepAliveSettingsView: View {
 
 struct LCDebugSettingsView: View {
     @AppStorage("LCDebugServiceEnabled", store: LCUtils.appGroupUserDefault) var debugServiceEnabled = false
+    // REV3 D: 沙盒改删独立开关，默认关；关时 /write /delete 一律 403。
+    @AppStorage("LCDebugWriteEnabled", store: LCUtils.appGroupUserDefault) var debugWriteEnabled = false
     @ObservedObject private var debugService = LCDebugService.shared
     @State private var debugAddress = ""
 
@@ -655,6 +668,14 @@ struct LCDebugSettingsView: View {
                     }
                     debugAddress = LCDebugService.shared.displayAddress
                 }
+                Toggle(isOn: $debugWriteEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("允许远程改删沙盒文件（逐文件批准）")
+                        Text("默认关闭。打开后远程 POST /write、/delete 才能入队，且每个文件都要在本机弹窗批准（路径/操作/大小/哈希）才执行；删除先移回收站，审计写 Documents/LC-DebugAudit.log。关掉时写端点直接 403。")
+                            .font(.footnote).foregroundColor(.gray)
+                    }
+                }
+                .disabled(!debugServiceEnabled)
                 HStack(alignment: .top) {
                     Text("中继连接")
                     Spacer()

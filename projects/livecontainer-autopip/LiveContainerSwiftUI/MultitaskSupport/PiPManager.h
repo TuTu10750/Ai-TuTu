@@ -28,5 +28,15 @@ API_AVAILABLE(ios(16.0))
 - (void)startPiPWithVC:(AppSceneViewController*)vc;
 - (void)startAutoPiP;
 - (void)stopAutoPiPIfNeeded;
+// REV3 远程端点/诊断：request* 返回 nil=已接受，非 nil=拒绝原因（如实回，不假装成功）。
+- (NSString *)requestStartAutoPiP;
+- (NSString *)requestStopPiP;
+// 状态区分 accepted/started/visible/frame_updated/stale/failed + 末帧 PTS/帧龄/序号。
+- (NSDictionary *)autoPiPStatusInfo;
+// 客体 JPEG 镜像帧缓存（/screenshot 合成复用）：image/rect(宿主坐标)/pts/seq/bundleId/pid。
+- (NSArray<NSDictionary *> *)guestMirrorFrames;
+// REV3 音频仲裁：有录音需求 PlayAndRecord；无需求且 PiP 开才 Playback；
+// 无需求 PiP 关不动会话。只修 PiP 降级，不改采集/路由链。
+- (void)applyAudioSessionMicDemand:(BOOL)micDemand pipActive:(BOOL)pipActive;
 
 @end

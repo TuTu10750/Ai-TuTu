@@ -23,9 +23,17 @@ struct LCFloatingReturn: View {
     private let capsuleHeight: CGFloat = 66
     private let edgeInset: CGFloat = 5
 
+    @ObservedObject private var dockState = LCDockState.shared
+
+    // REV3 A10: 胶囊避开开关列——设置页开关在右侧，胶囊强制贴左；
+    // 副页（二级设置）不显示，不压开关列。桌面/客体页保持原吸附侧。
+    private var effectiveOnRightSide: Bool {
+        sharedModel.selectedTab == .settings ? false : onRightSide
+    }
+
     var body: some View {
         GeometryReader { geo in
-            if sharedModel.selectedTab != .apps {
+            if sharedModel.selectedTab != .apps && dockState.subpageDepth == 0 {
                 capsule
                     .position(x: centerX(in: geo.size.width),
                               y: centerY(in: geo.size.height))
@@ -48,7 +56,7 @@ struct LCFloatingReturn: View {
                     Capsule(style: .continuous)
                         .stroke(Color.white.opacity(0.35), lineWidth: 1)
                 )
-            Image(systemName: onRightSide ? "chevron.left" : "chevron.right")
+            Image(systemName: effectiveOnRightSide ? "chevron.left" : "chevron.right")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundColor(.white)
         }
@@ -59,7 +67,7 @@ struct LCFloatingReturn: View {
     }
 
     private func centerX(in width: CGFloat) -> CGFloat {
-        let resting = onRightSide
+        let resting = effectiveOnRightSide
             ? width - edgeInset - capsuleWidth / 2
             : edgeInset + capsuleWidth / 2
         return resting + dragTranslation.width

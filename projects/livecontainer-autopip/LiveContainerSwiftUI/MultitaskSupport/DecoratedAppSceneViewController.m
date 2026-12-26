@@ -46,6 +46,14 @@
 @property(nonatomic) NSInteger fanAutoHideGeneration;
 @property(nonatomic, strong) UIPanGestureRecognizer *resizePanGesture;
 @property(nonatomic) CGPoint moveStripStartCenter;
+// REV3: 角区手势一次触发闩（累计位移判阈，不再每帧清零凑分量）；
+// 顶部拖条长按武装（扇形键开时也可直接拖），平时不抢客体顶部点击。
+@property(nonatomic) BOOL cornerGestureFired;
+@property(nonatomic) BOOL topStripArmed;
+@property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
+- (void)saveWindowStateWithFrame:(CGRect)frame maximized:(BOOL)maximized;
+- (void)saveWindowState;
+- (void)topStripLongPressed:(UILongPressGestureRecognizer *)sender;
 @end
 
 // 窗口根视图：子视图（「」标志半露在窗外、扇形键）允许溢出 bounds 并可点。
@@ -234,8 +242,9 @@
     [self.view addSubview:self.resizeHandle];
 
     [self setupWindowBarHandle];
-    // 旧贴边把手在定版里彻底退场（呼出改四角斜滑），留着只作逃生开关关闭时的旧路。
-    self.windowBarHandleView.hidden = YES;
+    // REV3 A1: 把手常显作逃生口（点按滑出工具栏），不再写死 hidden；
+    // 工具栏滑出时把手才藏（updateVerticalConstraints 统一管显隐）。
+    self.windowBarHandleView.hidden = NO;
     [self setupFanChrome];
     
     self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
@@ -251,6 +260,8 @@
     // 扇形键互斥与点别处回收：别的窗口呼出扇形键时本窗回收；
     // 侧栏管理器在 keyWindow 上装了全局点按，点到扇形键/标志/角区之外发回收通知。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fanSummonedByOtherWindow:) name:@"LCFanSummoned" object:nil];
+    // REV3 A7: 回前台对账（后台半截动画/扇形键/工具栏状态复位）。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reconcileAfterBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fanDismissRequested:) name:@"LCFanDismissRequested" object:nil];
     
     [self updateVerticalConstraints];
@@ -540,6 +551,10 @@
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cornerZonePanned:)];
         pan.minimumNumberOfTouches = 1;
         pan.maximumNumberOfTouches = 1;
+        // REV3 A2/A5: 非斜向不识别（shouldBegin 方向门控放行客体），
+        // 且不取消客体触摸，角区不再整块盖住客体点击。
+        pan.cancelsTouchesInView = NO;
+        pan.delegate = self;
         [zone addGestureRecognizer:pan];
         [self.view addSubview:zone];
         [self.cornerZoneViews addObject:zone];
@@ -551,7 +566,16 @@
     UIPanGestureRecognizer *stripPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(topStripPanned:)];
     stripPan.minimumNumberOfTouches = 1;
     stripPan.maximumNumberOfTouches = 1;
+    stripPan.cancelsTouchesInView = NO;
+    stripPan.delegate = self;
+    self.topStripPanGesture = stripPan;
     [strip addGestureRecognizer:stripPan];
+    // REV3 A5: 顶部拖条长按武装后才拖移位（扇形键开时免长按），
+    // 平时顶部 26pt 点击/滑动全归客体。
+    UILongPressGestureRecognizer *stripLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(topStripLongPressed:)];
+    stripLongPress.minimumPressDuration = 0.28;
+    stripLongPress.delegate = self;
+    [strip addGestureRecognizer:stripLongPress];
     self.topDragStripView = strip;
     [self.view addSubview:strip];
 
@@ -587,8 +611,11 @@
     for (UIView *zone in self.cornerZoneViews) {
         BOOL right = (zone.tag == 1 || zone.tag == 3);
         BOOL bottom = (zone.tag >= 2);
-        zone.frame = CGRectMake(right ? size.width - 68 : 0,
-                                bottom ? size.height - 68 : 0, 68, 68);
+        // REV3 A2/A5: 窗内足迹缩到 28x28（不再盖客体四角），感应区向窗外
+        // 外延 20pt（最大化安全区内缩时角区落在 bounds 外也摸得到；
+        // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
+        zone.frame = CGRectMake(right ? size.width - 28 : -20,
+                                bottom ? size.height - 28 : -20, 48, 48);
     }
     CGFloat stripInset = size.width * 0.18;
     self.topDragStripView.frame = CGRectMake(stripInset, 0, size.width - stripInset * 2, 26);
@@ -697,20 +724,45 @@
 }
 
 - (void)cornerZonePanned:(UIPanGestureRecognizer *)sender {
-    if (sender.state != UIGestureRecognizerStateChanged) return;
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        self.cornerGestureFired = NO;
+        return;
+    }
+    if (sender.state == UIGestureRecognizerStateEnded ||
+        sender.state == UIGestureRecognizerStateCancelled ||
+        sender.state == UIGestureRecognizerStateFailed) {
+        self.cornerGestureFired = NO;
+        return;
+    }
+    if (sender.state != UIGestureRecognizerStateChanged || self.cornerGestureFired) return;
     UIView *zone = sender.view;
     BOOL right = (zone.tag == 1 || zone.tag == 3);
     BOOL bottom = (zone.tag >= 2);
+    // REV3 A2: 累计方向判阈——translation 全程不清零，斜滑分量慢慢凑也算；
+    // 旧版每帧清零后双向分量永远凑不齐阈值，扇形键呼不出。
     CGPoint translation = [sender translationInView:self.view];
-    // 斜向内：横纵两个方向都得朝窗口中心；反向斜滑回收（预览阈值）。
     CGFloat ix = right ? -translation.x : translation.x;
     CGFloat iy = bottom ? -translation.y : translation.y;
-    if (ix > 9 && iy > 9 && ix + iy > 26) {
+    if (ix > 6 && iy > 6 && ix + iy > 18) {
+        self.cornerGestureFired = YES;
         if (!self.fanOpen) [self summonFanFromRight:right bottom:bottom];
-        [sender setTranslation:CGPointZero inView:self.view];
-    } else if (ix < -9 && iy < -9 && ix + iy < -26) {
+    } else if (ix < -6 && iy < -6 && ix + iy < -18) {
+        self.cornerGestureFired = YES;
         if (self.fanOpen) [self setFanOpen:NO animated:YES];
-        [sender setTranslation:CGPointZero inView:self.view];
+    }
+}
+
+- (void)topStripLongPressed:(UILongPressGestureRecognizer *)sender {
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        self.topStripArmed = YES;
+    } else if (sender.state == UIGestureRecognizerStateEnded ||
+               sender.state == UIGestureRecognizerStateCancelled ||
+               sender.state == UIGestureRecognizerStateFailed) {
+        // 拖移位 pan 还在进行时不提前解除，pan 结束分支负责复位。
+        if (self.topStripPanGesture.state != UIGestureRecognizerStateChanged &&
+            self.topStripPanGesture.state != UIGestureRecognizerStateBegan) {
+            self.topStripArmed = NO;
+        }
     }
 }
 
@@ -758,9 +810,38 @@
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // 只有「」标志上的长按+拖动允许同时识别，其余保持系统默认互斥。
-    return gestureRecognizer.view == self.resizeHandle &&
-           otherGestureRecognizer.view == self.resizeHandle;
+    // 「」标志长按+拖动、顶部拖条长按+拖动允许同时识别，其余互斥。
+    if (gestureRecognizer.view == self.resizeHandle &&
+        otherGestureRecognizer.view == self.resizeHandle) return YES;
+    if (gestureRecognizer.view == self.topDragStripView &&
+        otherGestureRecognizer.view == self.topDragStripView) return YES;
+    return NO;
+}
+
+// REV3 A2/A5 方向门控：角区只认斜向（内滑呼出/外滑回收），非斜向放行
+// 客体；顶部拖条只在扇形键开或长按武装后识别；缩放 pan 只在长按武装后。
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if ([self.cornerZoneViews containsObject:gestureRecognizer.view] &&
+        [gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) {
+        UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gestureRecognizer;
+        CGPoint velocity = [pan velocityInView:self.view];
+        CGFloat speed = hypot(velocity.x, velocity.y);
+        if (speed < 60) return YES; // 太慢判不了方向，交给累计位移阈值
+        BOOL right = (gestureRecognizer.view.tag == 1 || gestureRecognizer.view.tag == 3);
+        BOOL bottom = (gestureRecognizer.view.tag >= 2);
+        CGFloat ix = right ? -velocity.x : velocity.x;
+        CGFloat iy = bottom ? -velocity.y : velocity.y;
+        BOOL diagonalIn = ix > 0 && iy > 0 && MIN(ix, iy) > MAX(ix, iy) * 0.35;
+        BOOL diagonalOut = ix < 0 && iy < 0 && MIN(-ix, -iy) > MAX(-ix, -iy) * 0.35;
+        return diagonalIn || diagonalOut;
+    }
+    if (gestureRecognizer == self.topStripPanGesture) {
+        return self.fanOpen || self.topStripArmed;
+    }
+    if (gestureRecognizer == self.resizePanGesture) {
+        return self.markArmed;
+    }
+    return YES;
 }
 
 - (void)markLongPressed:(UILongPressGestureRecognizer *)sender {
@@ -799,7 +880,9 @@
     CGFloat newX = MIN(maxX, MAX(minX, self.moveStripStartCenter.x - winSize.width / 2 + translation.x));
     CGFloat newY = MIN(hostSize.height - 110, MAX(44, self.moveStripStartCenter.y - winSize.height / 2 + translation.y));
     self.view.frame = CGRectMake(newX, newY, winSize.width, winSize.height);
-    if (sender.state == UIGestureRecognizerStateEnded) {
+    if (sender.state == UIGestureRecognizerStateEnded ||
+        sender.state == UIGestureRecognizerStateCancelled) {
+        self.topStripArmed = NO;
         [self updateOriginalFrame];
         [self saveWindowState];
     }
@@ -914,17 +997,19 @@
         };
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
         CGRect newFrame = [self safeWindowedFrameInMaxFrame:maxFrame];
+        // REV3 A6 状态先行落盘再动画：旧版缩小分支标志在 completion 才翻，
+        // 动画被打断/后台返回时标志与 frame 对不上，didUpdate 又撑满。
+        self.isMaximized = NO;
+        [self saveWindowStateWithFrame:newFrame maximized:NO];
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
             self.view.frame = newFrame;
             self.view.layer.borderWidth = 1;
             self.appSceneVC.view.layer.cornerRadius = 10;
-            
+
             [self.appSceneVC updateSettingsWithBlock:updateSettingsBlock];
-            
+
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
-            self.isMaximized = NO;
-            [self saveWindowState];
             UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
             UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];
@@ -934,9 +1019,13 @@
             [self updateMaximizedFrameWithSettings:settings];
         };
         [self updateOriginalFrame];
+        // REV3 A6 状态先行：标志+落盘在动画前完成，动画只负责视觉过渡。
+        self.isMaximized = YES;
+        {
+            CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+            [self saveWindowStateWithFrame:maxFrame maximized:YES];
+        }
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-            self.isMaximized = YES;
-            [self saveWindowState];
             [self updateVerticalConstraints];
             
             self.view.layer.borderWidth = 0;
@@ -1224,16 +1313,20 @@
         // 隐藏式工具栏：默认隐藏（高度 0 不占空间），滑出后才占 44；
         // 关掉 LCAutoHideWindowBar 时恢复旧口径（dock 折叠+最大化才隐藏）。
         BOOL autoHideBar = [self windowBarAutoHideEnabled];
-        // mac16 定版：窗口只剩 App 内容，底栏/工具全隐藏、不占空间，呼出改
-        // 四角斜滑扇形键。仅当用户明确关掉 LCAutoHideWindowBar 逃生开关时
-        // 才恢复旧工具栏口径（dock 折叠+最大化时隐藏）。
-        BOOL hideWindowBar = autoHideBar ? YES
+        // REV3 A1: hideWindowBar = autoHideBar && !windowBarRevealed。
+        // 旧版 autoHide 时写死隐藏、把手写死 hidden，工具栏滑出也看不见、
+        // 没地方关/开。现滑出（revealed）即显示占 44，自动隐藏计时回收；
+        // 关掉 LCAutoHideWindowBar 逃生开关时恢复旧口径（dock 折叠+最大化隐藏）。
+        BOOL hideWindowBar = autoHideBar ? !self.windowBarRevealed
                                          : (MultitaskDockManager.shared.isCollapsed && self.isMaximized);
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
-        // 贴边把手定版退场，永不露面（扇形键替代）。
-        self.windowBarHandleView.hidden = YES;
+        // 常显小把手逃生口：工具栏藏着时把手露面点按滑出，滑出后把手藏。
+        self.windowBarHandleView.hidden = !hideWindowBar;
+        if (!self.windowBarHandleView.hidden) {
+            [self layoutWindowBarHandle];
+        }
         
         // Update safe area insets
         if(self.isMaximized) {
@@ -1299,7 +1392,11 @@
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, [self updateMaximizedSafeAreaWithSettings:settings]);
-    self.view.frame = maxFrame;
+    // REV3 A6: didUpdate 不无条件重设 frame——已是目标帧就别动，
+    // 免得动画中途被 didUpdate 拽回撑满/跳变。
+    if (!CGRectEqualToRect(self.view.frame, maxFrame)) {
+        self.view.frame = maxFrame;
+    }
 }
 
 // 还原悬浮窗时兜底：originalFrame 为空/过小（例如以最大化启动、从未记录悬浮尺寸）时，
@@ -1326,10 +1423,18 @@
     settings.peripheryInsets = UIEdgeInsetsZero;
     settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
     
-    CGRect frame = [self safeWindowedFrameInMaxFrame:maxFrame];
-    [UIView animateWithDuration:0.3 animations:^{
-        self.view.frame = frame;
-    }];
+    // REV3 A6: 窗口化 didUpdate 只推 settings，不无条件把 frame 动画回
+    // 保存位（莫名最大化/跳位根源）。仅当前帧无效（过小/整窗跑出宿主）
+    // 时才兜底落到安全帧。
+    CGRect current = self.view.frame;
+    BOOL invalid = current.size.width < 60 || current.size.height < 60 ||
+        CGRectGetMaxX(current) < CGRectGetMinX(maxFrame) + 30 ||
+        CGRectGetMinX(current) > CGRectGetMaxX(maxFrame) - 30 ||
+        CGRectGetMaxY(current) < CGRectGetMinY(maxFrame) + 30 ||
+        CGRectGetMinY(current) > CGRectGetMaxY(maxFrame) - 30;
+    if (invalid) {
+        self.view.frame = [self safeWindowedFrameInMaxFrame:maxFrame];
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1475,7 +1580,9 @@
     if (![self windowStateMemoryEnabled]) return;
     NSDictionary *st = [NSUserDefaults.lcSharedDefaults dictionaryForKey:[self windowStateKey]];
     if (!st) return;
-    self.hasRestoredWindowState = YES;
+    // REV3 A6: 没挂上 window 时不算恢复完成，viewDidLayoutSubviews 会再调；
+    // 旧版 init 时就标记完成，最大化标志改了 frame 没设，didUpdate 见标志撑满。
+    if (self.view.window) self.hasRestoredWindowState = YES;
     self.savedWindowState = st;
     CGFloat scale = [st[@"scale"] doubleValue];
     if (scale >= 0.3 && scale <= 2.5) {
@@ -1491,6 +1598,13 @@
     if (maximized != self.isMaximized) {
         self.isMaximized = maximized;
         self.maximizeButton.image = [UIImage systemImageNamed:(maximized ? @"arrow.down.right.and.arrow.up.left.circle" : @"arrow.up.left.and.arrow.down.right.circle")];
+    }
+    // REV3 A6: 标志与 frame 同步落位，不等 didUpdate 推。
+    if (maximized && self.view.window) {
+        CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+        self.view.frame = maxFrame;
+        self.view.layer.borderWidth = 0;
+        self.appSceneVC.view.layer.cornerRadius = 0;
     }
     if (!maximized && self.view.window) {
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
@@ -1510,19 +1624,68 @@
 }
 
 - (void)saveWindowState {
+    [self saveWindowStateWithFrame:self.view.frame maximized:self.isMaximized];
+}
+
+// REV3 A6: 按目标帧+目标标志落盘（动画开始前调用，状态先行）。
+- (void)saveWindowStateWithFrame:(CGRect)frame maximized:(BOOL)maximized {
     if (![self windowStateMemoryEnabled]) return;
     if (!self.view.window || self.dataUUID.length == 0) return;
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
     if (maxFrame.size.width < 1 || maxFrame.size.height < 1) return;
+    // 最大化时 x/y/w/h 存悬浮原帧（originalFrame 归一化原点），
+    // 还原缩小才有安全落点；窗口化存目标帧本身。
+    CGRect storeFrame = frame;
+    if (maximized && self.originalFrame.size.width >= 60 &&
+        self.originalFrame.size.height >= 60) {
+        storeFrame = CGRectMake(self.originalFrame.origin.x * maxFrame.size.width,
+                                self.originalFrame.origin.y * maxFrame.size.height,
+                                self.originalFrame.size.width,
+                                self.originalFrame.size.height);
+    }
     NSDictionary *st = @{
-        @"x": @(self.view.frame.origin.x / maxFrame.size.width),
-        @"y": @(self.view.frame.origin.y / maxFrame.size.height),
-        @"w": @(self.view.frame.size.width),
-        @"h": @(self.view.frame.size.height),
+        @"x": @(storeFrame.origin.x / maxFrame.size.width),
+        @"y": @(storeFrame.origin.y / maxFrame.size.height),
+        @"w": @(storeFrame.size.width),
+        @"h": @(storeFrame.size.height),
         @"scale": @(self.scaleRatio),
-        @"maximized": @(self.isMaximized)
+        @"maximized": @(maximized)
     };
     [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];
+}
+
+// REV3 A7 回前台对账：后台期间动画被冻结在半截（alpha/transform/hidden
+// 对不上）是返回卡死/白屏根源。取消动画、按终值复位、回收扇形键与
+// 工具栏、作废自动隐藏计时，再统一刷新约束与扇形布局。
+- (void)reconcileAfterBecomeActive {
+    [self.view.layer removeAllAnimations];
+    [self.navigationBar.layer removeAllAnimations];
+    [self.fanContainerView.layer removeAllAnimations];
+    for (UIButton *button in @[self.fanCloseButton ?: [UIButton new],
+                               self.fanMaxButton ?: [UIButton new],
+                               self.fanMinButton ?: [UIButton new]]) {
+        [button.layer removeAllAnimations];
+    }
+    self.view.transform = CGAffineTransformIdentity;
+    if (!self.view.hidden) {
+        self.view.alpha = 1;
+    }
+    self.fanResizing = NO;
+    self.markArmed = NO;
+    self.topStripArmed = NO;
+    self.cornerGestureFired = NO;
+    [(ResizeHandleView *)self.resizeHandle setArmed:NO];
+    if (self.fanOpen) {
+        [self setFanOpen:NO animated:NO];
+    }
+    self.windowBarRevealed = NO;
+    self.windowBarAutoHideGeneration++;
+    self.fanAutoHideGeneration++;
+    [self updateVerticalConstraints];
+    [self layoutFanChrome];
+    [self layoutWindowBarHandle];
+    LCPiPLog(@"window reconcile after becomeActive: %@ hidden=%d maximized=%d",
+             self.title, self.view.hidden, self.isMaximized);
 }
 
 - (void)dealloc {

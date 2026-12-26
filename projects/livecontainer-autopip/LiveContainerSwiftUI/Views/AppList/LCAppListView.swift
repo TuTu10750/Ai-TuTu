@@ -140,10 +140,17 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
         let v = UIView(); v.isUserInteractionEnabled = false
         DispatchQueue.main.async {
             guard let host = v.window ?? UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene }).first?.windows.first else { return }
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) else { return }
+            // REV3 A4 防重复：同名手势先摘旧再挂，视图重建不叠加。
+            for old in host.gestureRecognizers ?? []
+            where old.name == "LCThreeFingerDown" {
+                host.removeGestureRecognizer(old)
+            }
             // mac17: 三指拖动抢占桌面滚动（旧 UISwipe 识别不到、桌面在滑）。
             let g = UIPanGestureRecognizer(target: context.coordinator,
                                            action: #selector(Coordinator.fired(_:)))
+            g.name = "LCThreeFingerDown"
             g.minimumNumberOfTouches = 3; g.maximumNumberOfTouches = 3
             g.cancelsTouchesInView = true
             g.delegate = context.coordinator
@@ -153,6 +160,14 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.action = action }
+    // REV3 A4: 补 dismantle，视图拆除时摘手势，不再永挂 keyWindow
+    // 与三指上滑互相 fail。
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        if let g = coordinator.gesture {
+            g.view?.removeGestureRecognizer(g)
+            coordinator.gesture = nil
+        }
+    }
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var action: () -> Void; var gesture: UIPanGestureRecognizer?; var firedOnce = false
         init(action: @escaping () -> Void) { self.action = action }
@@ -166,6 +181,18 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
+        // REV3 A4 方向+上下文门控：只在桌面根页、非副页时认三指下滑；
+        // 快速上滑（开 PiP 方向）直接不识别，留给三指上滑手势。
+        func gestureRecognizerShouldBegin(
+            _ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if LCDockState.shared.subpageDepth > 0 { return false }
+            if DataManager.shared.model.selectedTab != .apps { return false }
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer
+            else { return true }
+            let v = pan.velocity(in: pan.view)
+            if hypot(v.x, v.y) < 60 { return true }
+            return v.y > 0 && abs(v.y) > abs(v.x) * 1.2
+        }
     }
 }
 
@@ -388,8 +415,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .onChange(of: sharedModel.selectedTab) { _ in
                 if isEditingDesktop { exitDesktopEditMode() }
             }
-            .onChange(of: sharedModel.isHiddenAppUnlocked) { unlocked in
-                LCDockState.shared.overlayOpen = unlocked
+            .onChange(of: sharedModel.isHiddenAppUnlocked) { _ in
+                // REV3 A10: overlayOpen 单写入者，经 Dock 合并断言。
+                if #available(iOS 16.0, *) {
+                    MultitaskDockManager.shared.syncBottomDock()
+                }
             }
             
             .navigationBarHidden(true)

@@ -39,8 +39,9 @@ struct LCTabView: View {
                 rootPage(.tweaks) { LCTweaksView() }
                 // 源页常驻但无 Dock 入口；从设置卡片切进来，双边滑返回设置。
                 rootPage(.sources) {
+                    // REV3 A3: 副页返回只挂边缘条带，不再全屏拖动三方抢手势。
                     LCSourcesView()
-                        .simultaneousGesture(edgeSwipeBackGesture {
+                        .overlay(LCEdgeSwipeBackStrips {
                             sharedModel.selectedTab = .settings
                         })
                 }
@@ -134,21 +135,6 @@ struct LCTabView: View {
             .zIndex(isSelected ? 1 : 0)
     }
 
-    // 副页双边滑返回：从左缘右滑或右缘左滑。只认边缘起手，
-    // 避免和列表滚动、滑杆、开关的横向拖动打架（预览定版同口径）。
-    private func edgeSwipeBackGesture(action: @escaping () -> Void) -> some Gesture {
-        DragGesture(minimumDistance: 24)
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard abs(dx) > 64, abs(dx) > abs(dy) * 1.4 else { return }
-                let startX = value.startLocation.x
-                let width = UIScreen.main.bounds.width
-                if (startX < 44 && dx > 0) || (startX > width - 44 && dx < 0) {
-                    action()
-                }
-            }
-    }
 
     func dispatchURL(url: URL) {
         repeat {
@@ -317,11 +303,54 @@ struct LCTabView: View {
 // 选中态只给一层淡白高光垫（预览 .on 态），不做图标底砖。
 
 /// Dock 显隐状态：副页（lcSubpage）计数 + 浮窗开关，任一成立 Dock 退场。
+/// REV3 A10: overlayOpen 单写入者——private(set)，只有 recomputeOverlay
+/// 合并三路输入（客体/扇形锁定/隐藏解锁）后写入，禁止各处直接赋值。
 final class LCDockState: ObservableObject {
     static let shared = LCDockState()
-    @Published var subpageDepth = 0
-    @Published var overlayOpen = false
+    @Published private(set) var subpageDepth = 0
+    @Published private(set) var overlayOpen = false
     private init() {}
+
+    func recomputeOverlay(hasGuests: Bool, fanLocked: Bool,
+                          hiddenUnlocked: Bool) {
+        let value = hasGuests || fanLocked || hiddenUnlocked
+        if overlayOpen != value { overlayOpen = value }
+    }
+
+    func enterSubpage() { subpageDepth += 1 }
+    func leaveSubpage() { subpageDepth = max(0, subpageDepth - 1) }
+    /// 回前台对账复位（计数卡死时 Dock 永远不回来）。
+    func resetSubpageDepth() { subpageDepth = 0 }
+}
+
+/// REV3 A3: 副页双边滑返回只挂左右 24pt 边缘条带，内容区拖动
+/// （列表滚动/滑杆/开关）不再被全屏 DragGesture 抢。
+struct LCEdgeSwipeBackStrips: View {
+    var action: () -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            strip(isLeft: true)
+            Spacer()
+            strip(isLeft: false)
+        }
+    }
+    private func strip(isLeft: Bool) -> some View {
+        Color.clear
+            .frame(width: 24)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > 48, abs(dx) > abs(dy) * 1.4 else { return }
+                        if (isLeft && dx > 0) || (!isLeft && dx < 0) {
+                            action()
+                        }
+                    }
+            )
+    }
 }
 
 /// 副页修饰：出现时 Dock 隐藏，双边滑返回上一页。
@@ -336,28 +365,19 @@ struct LCSubpageModifier: ViewModifier {
             .onAppear {
                 if !counted {
                     counted = true
-                    LCDockState.shared.subpageDepth += 1
+                    LCDockState.shared.enterSubpage()
                 }
             }
             .onDisappear {
                 if counted {
                     counted = false
-                    LCDockState.shared.subpageDepth = max(0, LCDockState.shared.subpageDepth - 1)
+                    LCDockState.shared.leaveSubpage()
                 }
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
-                    .onEnded { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        guard abs(dx) > 64, abs(dx) > abs(dy) * 1.4 else { return }
-                        let startX = value.startLocation.x
-                        let width = UIScreen.main.bounds.width
-                        if (startX < 44 && dx > 0) || (startX > width - 44 && dx < 0) {
-                            presentationMode.wrappedValue.dismiss()
-                        }
-                    }
-            )
+            // REV3 A3: 返回手势只挂边缘条带，不全屏抢拖动。
+            .overlay(LCEdgeSwipeBackStrips {
+                presentationMode.wrappedValue.dismiss()
+            })
     }
 }
 

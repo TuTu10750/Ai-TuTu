@@ -183,8 +183,42 @@ class AppInfoProvider {
     public var dockWidth: CGFloat { Constants.railWidth }
     public var adaptiveIconSize: CGFloat { 44 }
 
+    // REV3 A8: keyWindow 正确取法——前台 scene 里找 isKeyWindow，
+    // 不拿 connectedScenes.first/windows.first（可能是客体或后台 scene）。
     public var keyWindow: UIWindow? {
-        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let ordered = scenes.sorted {
+            ($0.activationState == .foregroundActive ? 0 : 1)
+                < ($1.activationState == .foregroundActive ? 0 : 1)
+        }
+        for scene in ordered {
+            if let key = scene.windows.first(where: { $0.isKeyWindow }) {
+                return key
+            }
+        }
+        return ordered.first?.windows.first
+    }
+
+    /// 客体是否在前台可见（宿主层置顶/边缘手势门控的共同判据）。
+    var hasForegroundGuest: Bool {
+        apps.contains { app in
+            guard let view = app.view else { return false }
+            return !view.isHidden && view.alpha > 0.05
+        }
+    }
+
+    // REV3 A8: 禁止无条件 bringToFront——只客体前台时宿主层置顶，
+    // 回桌面/设置时宿主层不盖宿主界面与开关。
+    func bringHostingToFrontIfGuestForeground() {
+        guard hasForegroundGuest, let kw = keyWindow else { return }
+        if windowHostingView.superview !== kw {
+            kw.addSubview(windowHostingView)
+        }
+        kw.bringSubviewToFront(windowHostingView)
+        if railVisible, let rail = hostingController?.view, rail.superview === kw {
+            kw.bringSubviewToFront(rail)
+        }
     }
 
     public var safeAreaInsets: UIEdgeInsets {
@@ -215,7 +249,17 @@ class AppInfoProvider {
         super.init()
         // mac17: 宿主层直接挂 keyWindow。旧版挂 SwiftUI 根视图第一个子视图，
         // mac16 根页面叠放后窗口被桌面盖住（侧栏显示开着、窗口看不见）。
-        keyWindow!.addSubview(self.windowHostingView)
+        // REV3 A8: 不强解 keyWindow（init 时窗口可能没建好），没窗口先不挂，
+        // 回前台对账/加客体时再挂。
+        if let kw = keyWindow {
+            kw.addSubview(self.windowHostingView)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reconcileAfterBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
         setupDockView()
         NotificationCenter.default.addObserver(
             self,
@@ -282,9 +326,37 @@ class AppInfoProvider {
 
     // 有 App 时底栏彻底不存在（三图标只在侧栏竖排），全部关闭才回来；
     // 扇形键显示期间底栏同样禁用防误触。
+    // REV3 A10: overlayOpen 单写入者——只有 LCDockState.recompute 能写，
+    // 这里把三路输入（客体/扇形锁定/隐藏解锁）合并后统一断言。
     func syncBottomDock() {
-        LCDockState.shared.overlayOpen = !apps.isEmpty || fanLocked
-            || DataManager.shared.model.isHiddenAppUnlocked
+        LCDockState.shared.recomputeOverlay(
+            hasGuests: !apps.isEmpty,
+            fanLocked: fanLocked,
+            hiddenUnlocked: DataManager.shared.model.isHiddenAppUnlocked)
+    }
+
+    // REV3 A7 回前台对账：重挂宿主层（仅客体前台置顶）+ 边缘手势，
+    // 复位 fanLocked/rail/subpageDepth，取消 rail 半截动画按终值落位。
+    @objc func reconcileAfterBecomeActive() {
+        DispatchQueue.main.async {
+            self.fanLocked = false
+            self.edgeGestureTriggered.removeAll()
+            self.railVisible = false
+            self.isDockHidden = true
+            self.railAutoHideGeneration += 1
+            self.hostingController?.view.layer.removeAllAnimations()
+            self.applyRailFrame(animated: false)
+            LCDockState.shared.resetSubpageDepth()
+            if let kw = self.keyWindow,
+               self.windowHostingView.superview !== kw {
+                kw.addSubview(self.windowHostingView)
+            }
+            self.bringHostingToFrontIfGuestForeground()
+            if !self.apps.isEmpty {
+                self.setupEdgeGestureRecognizers()
+            }
+            self.syncBottomDock()
+        }
     }
 
     private func setupDockView() {
@@ -417,6 +489,10 @@ class AppInfoProvider {
         left.edges = .left
         left.name = "LCRailEdgeLeft"
         left.isEnabled = !fanLocked
+        // REV3 A3: 不取消客体/开关触摸 + shouldBegin 上下文门控，
+        // 副页/设置/无客体前台时边缘 pan 不识别、不吞触摸。
+        left.cancelsTouchesInView = false
+        left.delegate = self
         keyWindow.addGestureRecognizer(left)
         leftEdgeGesture = left
 
@@ -424,6 +500,8 @@ class AppInfoProvider {
         right.edges = .right
         right.name = "LCRailEdgeRight"
         right.isEnabled = !fanLocked
+        right.cancelsTouchesInView = false
+        right.delegate = self
         keyWindow.addGestureRecognizer(right)
         rightEdgeGesture = right
 
@@ -500,13 +578,12 @@ class AppInfoProvider {
         DispatchQueue.main.async {
             self.apps.append(appModel)
             self.lastBroughtUUID = appUUID
-            if let kw = self.keyWindow {
-                if self.windowHostingView.superview !== kw { kw.addSubview(self.windowHostingView) }
-                kw.bringSubviewToFront(self.windowHostingView)
-                if let rail = self.hostingController?.view, rail.superview === kw {
-                    kw.bringSubviewToFront(rail)
-                }
+            if let kw = self.keyWindow,
+               self.windowHostingView.superview !== kw {
+                kw.addSubview(self.windowHostingView)
             }
+            // 新客体刚打开即前台，满足门控才置顶（REV3 A8）。
+            self.bringHostingToFrontIfGuestForeground()
             view?.isHidden = false
             view?.alpha = 1
             if self.apps.count == 1 {
@@ -680,9 +757,12 @@ class AppInfoProvider {
     }
 
     private func bringViewToFront(_ view: UIView, in window: UIWindow) {
-        if windowHostingView.superview === window {
+        // REV3 A8: 只客体前台置顶宿主层（目标窗正被拉回前台，视为前台）。
+        if windowHostingView.superview === window,
+           hasForegroundGuest || apps.contains(where: { $0.view === view }) {
             window.bringSubviewToFront(windowHostingView)
-            if let rail = hostingController?.view, rail.superview === window {
+            if railVisible, let rail = hostingController?.view,
+               rail.superview === window {
                 window.bringSubviewToFront(rail)
             }
         }
@@ -798,6 +878,21 @@ extension MultitaskDockManager: UIGestureRecognizerDelegate {
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         return gestureRecognizer.name == "LCFanDismissTap"
+    }
+
+    // REV3 A3: 边缘 pan 上下文门控——副页/源页/设置页/无客体前台/
+    // 扇形键锁定期间不识别，触摸原样留给开关、滑杆与客体。
+    public func gestureRecognizerShouldBegin(
+        _ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer.name == "LCRailEdgeLeft"
+                || gestureRecognizer.name == "LCRailEdgeRight" else {
+            return true
+        }
+        if fanLocked || apps.isEmpty || !hasForegroundGuest { return false }
+        if LCDockState.shared.subpageDepth > 0 { return false }
+        let tab = DataManager.shared.model.selectedTab
+        if tab == .sources || tab == .settings { return false }
+        return true
     }
 }
 

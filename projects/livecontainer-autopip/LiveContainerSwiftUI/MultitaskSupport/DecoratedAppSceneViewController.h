@@ -12,12 +12,19 @@ API_AVAILABLE(ios(16.0))
 
 @property(nonatomic) BOOL isMaximized;
 @property(nonatomic) CGFloat scaleRatio;
+// REV3: 远程 /window 端点与诊断只读暴露（实现仍在 .m 私有接口）。
+@property(nonatomic, readonly) NSString *dataUUID;
+@property(nonatomic, readonly) int pid;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
 - (void)minimizeWindow;
 - (void)minimizeWindowPiP;
 - (void)unminimizeWindowPiP;
 - (void)updateVerticalConstraints;
 - (void)restoreAfterPiP;
+// REV3: toggle 最大化/还原（/window 先读 isMaximized 再决定调不调）。
+- (void)maximizeWindow;
+// REV3: 回前台对账：取消半截动画、按终值复位、回收扇形键/工具栏。
+- (void)reconcileAfterBecomeActive;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
 @end
 

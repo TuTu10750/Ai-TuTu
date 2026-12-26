@@ -81,11 +81,10 @@ struct LCSettingsView: View {
     
     var body: some View {
         NavigationView {
-            Form {
-                // mac16 定版：正方形液态卡片一行 3 张置顶（功能分类 + 源），
-                // 原有证书/JIT/界面/存储等设置段保留在卡片下方滚动区，
-                // 不搬动其状态与弹窗逻辑，避免证书导入等流程被拆散。
-                Section {
+            VStack(spacing: 0) {
+                // REV3 A9: 卡片组移出 Form，ScrollView + LazyVGrid 固定列宽
+                // 承载（终端/源卡不再被 Form 行压小左移点不了）。
+                ScrollView {
                     Group {
                         if #available(iOS 16.1, *) {
                             LCFeatureSettingsView()
@@ -96,17 +95,19 @@ struct LCSettingsView: View {
                                 } label: {
                                     LCSettingsSquareCard(title: "源", systemImage: "books.vertical",
                                                          color: Color(red: 0.05, green: 0.64, blue: 0.91))
+                                        .frame(width: 104, height: 104)
                                 }
                                 .buttonStyle(.plain)
-                                Color.clear.aspectRatio(1, contentMode: .fit)
-                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                Color.clear.frame(width: 104, height: 104)
+                                Color.clear.frame(width: 104, height: 104)
                             }
                         }
                     }
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    .listRowBackground(Color.clear)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
-
+                .frame(height: 360)
+            Form {
                 DisclosureGroup("证书与 JIT") {
                 if sharedModel.multiLCStatus != 2 {
                     Section{
@@ -398,6 +399,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.injectLCItselfDesc".loc)
                     }
                 }
+            }
             }
             .navigationBarTitle("lc.tabView.settings".loc)
             .safeAreaInset(edge: .bottom) {

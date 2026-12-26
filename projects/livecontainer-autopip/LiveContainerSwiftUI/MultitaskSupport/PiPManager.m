@@ -403,6 +403,41 @@ static void LCMicHostDrainGuestLog(void) {
     }
     LCMicGuestLogSeen = log;
 }
+// REV3 B 音频仲裁（只修 PiP 降级，不改采集/路由链）：
+// 有录音需求 -> PlayAndRecord；无需求且 PiP 开 -> Playback；
+// 无需求 PiP 关 -> 不动会话（别把客体/系统会话踩成 Playback）。
+// LCMicPipActiveFlag 由 PiPManager 在开/关 PiP 时维护。
+static BOOL LCMicPipActiveFlag = NO;
+static void LCApplyAudioSessionArbitration(BOOL micDemand, BOOL pipActive) {
+    AVAudioSession *sess = [AVAudioSession sharedInstance];
+    NSError *err = nil;
+    if (micDemand) {
+        if (![sess.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
+            [sess setCategory:AVAudioSessionCategoryPlayAndRecord
+                         mode:AVAudioSessionModeDefault
+                      options:AVAudioSessionCategoryOptionMixWithOthers |
+                              AVAudioSessionCategoryOptionDefaultToSpeaker
+                        error:&err];
+            [sess setActive:YES error:&err];
+            LCPiPLog(@"audio arbitration: micDemand=1 pip=%d -> PlayAndRecord err=%@",
+                     pipActive, err.localizedDescription ?: @"-");
+        }
+        return;
+    }
+    if (pipActive) {
+        if (![sess.category isEqualToString:AVAudioSessionCategoryPlayback]) {
+            [sess setCategory:AVAudioSessionCategoryPlayback
+                         mode:AVAudioSessionModeMoviePlayback
+                      options:AVAudioSessionCategoryOptionMixWithOthers
+                        error:&err];
+            [sess setActive:YES error:&err];
+            LCPiPLog(@"audio arbitration: micDemand=0 pip=1 -> Playback err=%@",
+                     err.localizedDescription ?: @"-");
+        }
+        return;
+    }
+    LCPiPLog(@"audio arbitration: micDemand=0 pip=0 -> leave category=%@", sess.category);
+}
 static void LCMicHostStopCapture(void) {
     if (!LCMicHostEngine) return;
     LCMicHostSetBypass(1);
@@ -410,11 +445,8 @@ static void LCMicHostStopCapture(void) {
     [LCMicHostEngine stop];
     LCMicHostSetBypass(0);
     LCMicHostEngine = nil;
-    NSError *err = nil;
-    AVAudioSession *sess = [AVAudioSession sharedInstance];
-    [sess setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback
-              options:AVAudioSessionCategoryOptionMixWithOthers error:&err];
-    [sess setActive:YES error:&err];
+    // 停录后走仲裁：PiP 还开着才回 Playback，没开不动会话。
+    LCApplyAudioSessionArbitration(NO, LCMicPipActiveFlag);
     LCPiPLog(@"mic host capture stopped bytes=%llu", LCMicHostBytes);
 }
 static void LCMicHostSetBypass(int on) {
@@ -501,8 +533,20 @@ static void LCMicHostPoll(void) {
     LCMicHostDrainGuestLog(); // 统一日志无条件合并，探针关也留痕
     if (on) {
         if (!LCMicHostEngine) LCMicHostStartCapture();
+        // REV3: mic poll 校验 category——PiP 开启把会话降成 Playback 时
+        // 在这里重设回 PlayAndRecord（只改 category，不动采集链）。
+        else if (![[AVAudioSession sharedInstance].category
+                     isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
+            LCPiPLog(@"mic poll: category=%@ != PlayAndRecord, re-apply arbitration",
+                     [AVAudioSession sharedInstance].category);
+            LCApplyAudioSessionArbitration(YES, LCMicPipActiveFlag);
+        }
     } else if (LCMicHostEngine) {
         LCMicHostStopCapture();
+    } else if (LCMicPipActiveFlag &&
+               ![[AVAudioSession sharedInstance].category
+                   isEqualToString:AVAudioSessionCategoryPlayback]) {
+        LCApplyAudioSessionArbitration(NO, YES);
     }
 }
 static void LCMicHostStartPolling(void) {
@@ -521,10 +565,15 @@ static char kAutoPiPBoundsContext;
 #pragma mark - Per window frame slot
 @interface LCPiPWindowItem : NSObject
 @property(nonatomic, weak) DecoratedAppSceneViewController *decorated;
+// REV3 B: imageView 不再进容器当孤儿槽位，只作帧缓存载体；
+// 合成画布 draw 时按 rect/z 序把 image 贴上。帧序号/PTS 记账供 stale 判定。
 @property(nonatomic, strong) UIImageView *imageView;
 @property(nonatomic) BOOL requestInFlight;
 @property(nonatomic) CFTimeInterval requestStartedAt;
 @property(nonatomic) CFTimeInterval lastMirrorRequest;
+@property(nonatomic) CFTimeInterval lastFramePTS;
+@property(nonatomic) NSUInteger frameSeq;
+@property(nonatomic, copy) NSString *frameBundleId;
 @end
 
 @implementation LCPiPWindowItem
@@ -559,6 +608,10 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) NSUInteger hostMirrorAttemptSeq;
 @property(nonatomic, strong) UIImage *hostMirrorLastGoodImage;
 @property(nonatomic) CFTimeInterval hostMirrorLastGoodPTS;
+// REV3 B stale 标记：独立 overlay label，帧龄>1s 显示非实时+末帧时间。
+@property(nonatomic, strong) UILabel *staleOverlayLabel;
+@property(nonatomic) CFTimeInterval guestLastFramePTS;
+@property(nonatomic) NSUInteger guestFrameSeq;
 // 三指上滑开 PiP：手势挂 keyWindow，接现有 startAutoPiP 入口。
 @property(nonatomic, strong) UIPanGestureRecognizer *threeFingerSwipeUp;
 @property(nonatomic) BOOL threeFingerFired;
@@ -604,6 +657,10 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CGFloat lockLastPollLogArea;
 @property(nonatomic) CGFloat lockLastSyncArea;
 @property(nonatomic) CFTimeInterval lockLastSyncAt;
+- (void)updateStaleOverlay;
+- (void)syncAutoPiPItems;
+- (void)pollMirrorFiles;
+- (NSArray<DecoratedAppSceneViewController *> *)decoratedWindowsInHost;
 @end
 
 
@@ -665,9 +722,8 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (instancetype)init {
-    NSError* error = nil;
-    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback error:&error];
-    [[AVAudioSession sharedInstance] setActive:YES withOptions:1 error:&error];
+    // REV3 B: init 不再无条件踩成 Playback（会降级录音需求），走仲裁。
+    [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:NO];
     self.autoBackgroundTask = UIBackgroundTaskInvalid;
     self.autoFrameCache = [NSMutableDictionary dictionary];
     self.autoMirrorStamps = [NSMutableDictionary dictionary];
@@ -703,14 +759,122 @@ static PiPManager* sharedInstance = nil;
     return app.windows.firstObject;
 }
 
+- (void)applyAudioSessionMicDemand:(BOOL)micDemand pipActive:(BOOL)pipActive {
+    LCMicPipActiveFlag = pipActive;
+    LCApplyAudioSessionArbitration(micDemand, pipActive);
+}
+
 - (void)configurePiPAudioSession {
-    NSError *err = nil;
-    AVAudioSession *sess = [AVAudioSession sharedInstance];
-    [sess setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:AVAudioSessionCategoryOptionMixWithOthers error:&err];
-    [sess setActive:YES error:&err];
-    if (err) {
-        LCPiPLog(@"audio session: %@", err.localizedDescription);
+    // REV3 B: PiP 音频走仲裁——有录音需求保持 PlayAndRecord，
+    // 无需求才 Playback（旧版无条件 Playback 把录音降级）。
+    [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:YES];
+}
+
+// REV3 C: 远程 /pip 请求入口，拒绝原因如实返回（nil=已接受）。
+- (NSString *)requestStartAutoPiP {
+    if (![AVPictureInPictureController isPictureInPictureSupported]) {
+        self.autoLastError = @"PiP unsupported on this device";
+        return self.autoLastError;
     }
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        self.autoLastError = @"app not active (no background auto-start)";
+        return self.autoLastError;
+    }
+    if (self.pipController.isPictureInPictureActive && self.autoPipMode) {
+        return @"auto PiP already active";
+    }
+    if (self.pipController.isPictureInPictureActive && !self.autoPipMode) {
+        self.autoLastError = @"single-app PiP owns the session";
+        return self.autoLastError;
+    }
+    if (![self lcKeyWindow]) {
+        self.autoLastError = @"no key window yet";
+        return self.autoLastError;
+    }
+    if (![self autoHostView]) {
+        self.autoLastError = @"windowHostingView unavailable";
+        return self.autoLastError;
+    }
+    [self startAutoPiP];
+    // startAutoPiP 内部 1s 防抖/arm 失败都记 autoLastError 或日志；
+    // 已 arm/pending/active 才算 accepted。
+    if (self.autoPipMode || self.autoPendingStart ||
+        self.pipController.isPictureInPictureActive) {
+        return nil;
+    }
+    return self.autoLastError.length ? self.autoLastError
+                                     : @"start not accepted (debounced or arm failed, see /log)";
+}
+
+- (NSString *)requestStopPiP {
+    if (!self.pipController && !self.autoPipMode) {
+        return @"PiP not active";
+    }
+    [self stopPiP];
+    [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:NO];
+    return nil;
+}
+
+// REV3 C/E: PiP 状态区分 + 末帧 PTS/帧龄/序号。
+- (NSDictionary *)autoPiPStatusInfo {
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL active = self.pipController.isPictureInPictureActive;
+    CFTimeInterval lastPTS = MAX(self.hostMirrorLastGoodPTS, self.guestLastFramePTS);
+    double frameAge = lastPTS > 0 ? (double)(now - lastPTS) : -1;
+    BOOL visible = active && self.autoContainer &&
+        self.autoContainer.bounds.size.width >= 2 &&
+        self.pipVideoCallViewController.view.bounds.size.width >= 2;
+    NSString *state;
+    if (active && frameAge >= 0 && frameAge > 1.0) state = @"stale";
+    else if (active && frameAge >= 0) state = @"frame_updated";
+    else if (visible) state = @"visible";
+    else if (active) state = @"started";
+    else if (self.autoPendingStart || self.autoTransitionStarted) state = @"accepted";
+    else if (self.autoLastError.length) state = @"failed";
+    else state = @"idle";
+    return @{
+        @"state": state,
+        @"isAutoPiPActive": @([self isAutoPiPActive]),
+        @"isPiPActive": @(active),
+        @"autoPipMode": @(self.autoPipMode),
+        @"pendingStart": @(self.autoPendingStart),
+        @"transitionStarted": @(self.autoTransitionStarted),
+        @"possible": @(self.pipController.isPictureInPicturePossible),
+        @"supported": @([AVPictureInPictureController isPictureInPictureSupported]),
+        @"windows": @(self.autoItems.count),
+        @"hostFrameSeq": @(self.hostMirrorFrameCount),
+        @"hostAttemptSeq": @(self.hostMirrorAttemptSeq),
+        @"guestFrameSeq": @(self.guestFrameSeq),
+        @"lastFramePTS": @(lastPTS),
+        @"hostLastGoodPTS": @(self.hostMirrorLastGoodPTS),
+        @"guestLastFramePTS": @(self.guestLastFramePTS),
+        @"frameAge": @(frameAge),
+        @"stale": @(active && frameAge > 1.0),
+        @"lastError": self.autoLastError ?: @"",
+        @"diagnostics": [self autoPiPDiagnostics] ?: @"",
+    };
+}
+
+// REV3 B/C: 客体镜像帧缓存导出（/screenshot 合成复用，rect 为宿主坐标）。
+- (NSArray<NSDictionary *> *)guestMirrorFrames {
+    NSMutableArray<NSDictionary *> *frames = [NSMutableArray array];
+    CFTimeInterval now = CACurrentMediaTime();
+    for (LCPiPWindowItem *item in self.autoItems) {
+        UIImage *image = item.imageView.image;
+        if (!image) continue;
+        [frames addObject:@{
+            @"image": image,
+            @"rect": [NSValue valueWithCGRect:item.imageView.frame],
+            @"hidden": @(item.imageView.hidden),
+            @"pts": @(item.lastFramePTS),
+            @"age": @(item.lastFramePTS > 0 ? (double)(now - item.lastFramePTS) : -1),
+            @"seq": @(item.frameSeq),
+            @"bundleId": item.frameBundleId ?: (item.decorated.appSceneVC.bundleId ?: @""),
+            @"pid": @(item.decorated.appSceneVC.pid),
+            @"title": item.decorated.title ?: @"",
+        }];
+    }
+    return frames;
 }
 
 - (UIView *)findViewNamed:(NSString *)className inView:(UIView *)view depth:(NSInteger)depth {
@@ -945,6 +1109,18 @@ static PiPManager* sharedInstance = nil;
 // 与应用列表三指下滑（面容识别）方向相反，不冲突。
 - (void)handleDidBecomeActive:(NSNotification *)notification {
     [self installThreeFingerSwipeUp];
+    // REV3 A7: PiP 非 active 时清 shouldIgnoreSceneUpdates（后台返回
+    // 卡死对账），并按当前录音需求/PiP 状态重断言音频仲裁。
+    if (!self.pipController.isPictureInPictureActive) {
+        for (DecoratedAppSceneViewController *decorated in [self decoratedWindowsInHost]) {
+            decorated.appSceneVC.shouldIgnoreSceneUpdates = NO;
+            // 窗口自身已监听 didBecomeActive 做对账，这里不重复调。
+        }
+        if (self.displayingVC) {
+            self.displayingVC.shouldIgnoreSceneUpdates = NO;
+        }
+        [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:NO];
+    }
 }
 
 - (void)installThreeFingerSwipeUp {
@@ -959,13 +1135,23 @@ static PiPManager* sharedInstance = nil;
         // 三指上下滑只滚桌面；三指 Pan 抢占并取消触摸，桌面不再跟滑。
         UIPanGestureRecognizer *swipe = [[UIPanGestureRecognizer alloc]
             initWithTarget:self action:@selector(handleThreeFingerSwipeUp:)];
+        swipe.name = @"LCThreeFingerUp";
         swipe.minimumNumberOfTouches = 3;
         swipe.maximumNumberOfTouches = 3;
         swipe.cancelsTouchesInView = YES;
         swipe.delegate = self;
         self.threeFingerSwipeUp = swipe;
     }
-    [window addGestureRecognizer:self.threeFingerSwipeUp];
+    // REV3 A4 防重复：同名旧手势先摘再挂。
+    for (UIGestureRecognizer *old in [window.gestureRecognizers copy]) {
+        if ([old.name isEqualToString:@"LCThreeFingerUp"] &&
+            old != self.threeFingerSwipeUp) {
+            [window removeGestureRecognizer:old];
+        }
+    }
+    if (self.threeFingerSwipeUp.view != window) {
+        [window addGestureRecognizer:self.threeFingerSwipeUp];
+    }
     self.threeFingerWindow = window;
     LCPiPLog(@"three-finger swipe-up installed on keyWindow %.0fx%.0f",
              window.bounds.size.width, window.bounds.size.height);
@@ -988,6 +1174,17 @@ static PiPManager* sharedInstance = nil;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return NO; // mac17: 三指拖动独占，不与桌面滚动同时识别
+}
+
+// REV3 A4 方向门控：快速下滑（隐藏应用方向）不识别，留给三指下滑；
+// PiP 已开时也不识别。慢速判不了方向时放行，handler 按累计位移定夺。
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer != self.threeFingerSwipeUp) return YES;
+    if (self.pipController.isPictureInPictureActive) return NO;
+    UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gestureRecognizer;
+    CGPoint velocity = [pan velocityInView:pan.view];
+    if (hypot(velocity.x, velocity.y) < 60) return YES;
+    return velocity.y < 0 && fabs(velocity.y) > fabs(velocity.x) * 1.2;
 }
 
 - (void)resetLockPinchState {
@@ -1197,8 +1394,8 @@ static PiPManager* sharedInstance = nil;
     [self configurePiPAudioSession];
 
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, canvasSize.width, canvasSize.height)];
-    container.backgroundColor = canvasOffsetX > 1.0
-        ? [UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] : UIColor.blackColor;
+    // REV3 B: 两侧深色底（不再三页拼盘）。
+    container.backgroundColor = [UIColor colorWithRed:0.05 green:0.07 blue:0.14 alpha:1.0];
     container.clipsToBounds = YES;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
@@ -1220,6 +1417,20 @@ static PiPManager* sharedInstance = nil;
     mirrorView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [container addSubview:mirrorView];
     self.hostMirrorView = mirrorView;
+    // REV3 B stale overlay label（独立层，永远在镜像层之上）。
+    UILabel *staleLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 12, 260, 28)];
+    staleLabel.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+    staleLabel.textColor = UIColor.whiteColor;
+    staleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    staleLabel.textAlignment = NSTextAlignmentCenter;
+    staleLabel.layer.cornerRadius = 8;
+    staleLabel.layer.masksToBounds = YES;
+    staleLabel.hidden = YES;
+    staleLabel.userInteractionEnabled = NO;
+    [container addSubview:staleLabel];
+    self.staleOverlayLabel = staleLabel;
+    self.guestLastFramePTS = 0;
+    self.guestFrameSeq = 0;
     self.hostMirrorFrameCount = 0;
     self.hostMirrorSkipCount = 0;
     self.hostMirrorLastCaptureAt = 0;
@@ -1243,7 +1454,7 @@ static PiPManager* sharedInstance = nil;
         self.autoReportedAspect = window.bounds.size.width / window.bounds.size.height;
     }
     videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
-    videoCallVC.view.backgroundColor = LCWideLayoutEnabled() ? [UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] : UIColor.blackColor;
+    videoCallVC.view.backgroundColor = [UIColor colorWithRed:0.05 green:0.07 blue:0.14 alpha:1.0];
     videoCallVC.view.frame = CGRectMake(0, 0, canvasSize.width, canvasSize.height);
     [videoCallVC.view addSubview:container];
     self.pipVideoCallViewController = videoCallVC;
@@ -1618,6 +1829,13 @@ static PiPManager* sharedInstance = nil;
     }
     if (!target) return;
     target.imageView.image = image;
+    // REV3 B 帧序号/PTS 记账（stale 判定与 /pip status 用）。
+    target.lastFramePTS = CACurrentMediaTime();
+    target.frameSeq++;
+    target.frameBundleId = bundleId.length ? bundleId
+        : target.decorated.appSceneVC.bundleId;
+    self.guestLastFramePTS = target.lastFramePTS;
+    self.guestFrameSeq++;
     self.autoFrameCount++;
     if ((self.autoFrameCount % 300) == 1) {
         LCPiPLog(@"frames=%lu (pid=%d)", (unsigned long)self.autoFrameCount, pid);
@@ -1696,146 +1914,18 @@ static PiPManager* sharedInstance = nil;
                       visual.width, visual.height);
 }
 
-// mac16 宽画布两侧面板：真实容器内容绘制进镜像帧两侧（左=时钟/状态，
-// 右=运行中 App 列表），中间宿主画面原样不裁切不变形。数据每帧现取：
-// 时钟走秒、App 列表取 decorated 客窗标题/pid/运行态，后台也照常更新，
-// PiP 两侧不再是空白。只画在 hostRect 之外，不碰中间画面与挖洞区。
+// REV3 B 砍三页拼盘：两侧不再画时钟/状态/App 列表，统一合成画布一张图——
+// 深色底铺满，宿主快照等比 fit 居中（hostRect），每客体 JPEG 镜像帧
+// 按实际 rect/z 序贴上（renderHostMirror 内完成）。本方法只填深色底。
 - (void)drawWideSidePanelsInContext:(CGContextRef)ctx
                          canvasSize:(CGSize)canvasSize
                            hostRect:(CGRect)hostRect
                               state:(UIApplicationState)state
                                 pts:(CFTimeInterval)pts
                                 seq:(NSUInteger)seq {
-    CGFloat H = canvasSize.height;
-    // 背景渐变铺满整画布（中间随后被宿主快照盖住，挖洞处清透明透出 guest）。
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    NSArray *gradientColors = @[
-        (id)[UIColor colorWithRed:0.05 green:0.08 blue:0.20 alpha:1.0].CGColor,
-        (id)[UIColor colorWithRed:0.10 green:0.16 blue:0.36 alpha:1.0].CGColor];
-    CGFloat locations[2] = {0.0, 1.0};
-    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace,
-        (__bridge CFArrayRef)gradientColors, locations);
-    CGColorSpaceRelease(colorSpace);
-    if (gradient) {
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, 0),
-                                    CGPointMake(0, H), 0);
-        CGGradientRelease(gradient);
-    } else {
-        [[UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] setFill];
-        CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, H));
-    }
-    CGFloat margin = H * 0.032;
-    CGFloat inset = H * 0.026;
-    CGFloat sideWidth = CGRectGetMinX(hostRect);
-    if (sideWidth < margin * 2 + 40) return;
-    CGRect leftCard = CGRectMake(margin, margin, sideWidth - margin * 2, H - margin * 2);
-    CGRect rightCard = CGRectMake(CGRectGetMaxX(hostRect) + margin, margin,
-                                  canvasSize.width - CGRectGetMaxX(hostRect) - margin * 2,
-                                  H - margin * 2);
-    void (^drawCard)(CGRect) = ^(CGRect card) {
-        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:card
-                                                        cornerRadius:H * 0.028];
-        [[UIColor colorWithWhite:1.0 alpha:0.08] setFill];
-        [path fill];
-        [[UIColor colorWithWhite:1.0 alpha:0.20] setStroke];
-        path.lineWidth = 1.0;
-        [path stroke];
-    };
-    drawCard(leftCard);
-    drawCard(rightCard);
-    void (^drawText)(NSString *, CGRect, UIFont *, UIColor *) =
-        ^(NSString *text, CGRect rect, UIFont *font, UIColor *color) {
-        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-        style.lineBreakMode = NSLineBreakByTruncatingTail;
-        [text drawInRect:rect withAttributes:@{
-            NSFontAttributeName: font,
-            NSForegroundColorAttributeName: color,
-            NSParagraphStyleAttributeName: style}];
-    };
-    UIColor *primary = UIColor.whiteColor;
-    UIColor *secondary = [UIColor colorWithWhite:1.0 alpha:0.65];
-    UIFont *titleFont = [UIFont boldSystemFontOfSize:H * 0.036];
-    UIFont *clockFont = [UIFont monospacedDigitSystemFontOfSize:H * 0.078
-                                                         weight:UIFontWeightSemibold];
-    UIFont *bodyFont = [UIFont systemFontOfSize:H * 0.027];
-    UIFont *smallFont = [UIFont systemFontOfSize:H * 0.022];
-
-    static NSDateFormatter *clockFormatter = nil;
-    static NSDateFormatter *dateFormatter = nil;
-    static dispatch_once_t formatterOnce;
-    dispatch_once(&formatterOnce, ^{
-        clockFormatter = [NSDateFormatter new];
-        clockFormatter.dateFormat = @"HH:mm:ss";
-        dateFormatter = [NSDateFormatter new];
-        dateFormatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"];
-        dateFormatter.dateFormat = @"yyyy-MM-dd EEE";
-    });
-    NSDate *nowDate = [NSDate date];
-    CGFloat y = CGRectGetMinY(leftCard) + inset;
-    CGFloat leftX = CGRectGetMinX(leftCard) + inset;
-    CGFloat leftW = CGRectGetWidth(leftCard) - inset * 2;
-    drawText(@"LiveContainer", CGRectMake(leftX, y, leftW, H * 0.05), titleFont, primary);
-    y += H * 0.052;
-    drawText(@"容器画中画 · 整容器镜像", CGRectMake(leftX, y, leftW, H * 0.04), bodyFont, secondary);
-    y += H * 0.085;
-    drawText([clockFormatter stringFromDate:nowDate],
-             CGRectMake(leftX, y, leftW, H * 0.105), clockFont, primary);
-    y += H * 0.115;
-    drawText([dateFormatter stringFromDate:nowDate],
-             CGRectMake(leftX, y, leftW, H * 0.04), bodyFont, secondary);
-    y += H * 0.075;
-    NSString *stateText = state == UIApplicationStateActive ? @"前台运行"
-        : (state == UIApplicationStateBackground ? @"后台运行 · PiP 中" : @"失活 · PiP 中");
-    NSArray<DecoratedAppSceneViewController *> *windows = [self decoratedWindowsInHost];
-    NSMutableArray<NSString *> *statusLines = [NSMutableArray arrayWithObjects:
-        [NSString stringWithFormat:@"状态：%@", stateText],
-        [NSString stringWithFormat:@"运行窗口：%lu 个", (unsigned long)windows.count],
-        [NSString stringWithFormat:@"截帧序号：#%lu", (unsigned long)seq],
-        [NSString stringWithFormat:@"宿主画面：%.0f×%.0f（原样居中）",
-            hostRect.size.width, hostRect.size.height],
-        nil];
-    float battery = UIDevice.currentDevice.batteryLevel;
-    if (battery >= 0) {
-        [statusLines addObject:[NSString stringWithFormat:@"电量：%.0f%%", battery * 100.0]];
-    }
-    for (NSString *line in statusLines) {
-        drawText(line, CGRectMake(leftX, y, leftW, H * 0.04), bodyFont, primary);
-        y += H * 0.048;
-    }
-
-    CGFloat rightX = CGRectGetMinX(rightCard) + inset;
-    CGFloat rightW = CGRectGetWidth(rightCard) - inset * 2;
-    CGFloat ry = CGRectGetMinY(rightCard) + inset;
-    drawText([NSString stringWithFormat:@"运行中的 App（%lu）", (unsigned long)windows.count],
-             CGRectMake(rightX, ry, rightW, H * 0.05), titleFont, primary);
-    ry += H * 0.075;
-    if (windows.count == 0) {
-        drawText(@"暂无运行中的 App", CGRectMake(rightX, ry, rightW, H * 0.04), bodyFont, secondary);
-        ry += H * 0.048;
-        drawText(@"容器主界面在中间显示", CGRectMake(rightX, ry, rightW, H * 0.04), bodyFont, secondary);
-    }
-    CGFloat rowHeight = H * 0.088;
-    for (NSUInteger i = 0; i < windows.count; i++) {
-        if (ry + rowHeight > CGRectGetMaxY(rightCard) - inset) {
-            drawText([NSString stringWithFormat:@"+%lu 更多", (unsigned long)(windows.count - i)],
-                     CGRectMake(rightX, ry, rightW, H * 0.04), bodyFont, secondary);
-            break;
-        }
-        DecoratedAppSceneViewController *decorated = windows[i];
-        AppSceneViewController *svc = decorated.appSceneVC;
-        NSString *name = decorated.title.length ? decorated.title
-            : (svc.bundleId.length ? svc.bundleId : @"未命名 App");
-        drawText([NSString stringWithFormat:@"%@ %@", svc.isAppRunning ? @"●" : @"○", name],
-                 CGRectMake(rightX, ry, rightW, H * 0.042),
-                 [UIFont boldSystemFontOfSize:H * 0.028], primary);
-        ry += H * 0.042;
-        drawText([NSString stringWithFormat:@"pid %d · %@%@",
-                     svc.pid, svc.isAppRunning ? @"运行中" : @"已暂停",
-                     svc.bundleId.length ? [@" · " stringByAppendingString:svc.bundleId] : @""],
-                 CGRectMake(rightX, ry, rightW, H * 0.036), smallFont, secondary);
-        ry += rowHeight - H * 0.042;
-    }
-    (void)pts;
+    (void)hostRect; (void)state; (void)pts; (void)seq;
+    [[UIColor colorWithRed:0.05 green:0.07 blue:0.14 alpha:1.0] setFill];
+    CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, canvasSize.height));
 }
 
 // 白/空白帧检测：只采样中间宿主画面区（两侧面板有内容不能掩盖中间白屏），
@@ -1949,6 +2039,18 @@ static PiPManager* sharedInstance = nil;
         } else {
             drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:NO];
         }
+        // REV3 B 统一合成：客体 JPEG 镜像帧按实际 rect（宿主坐标 +
+        // canvasOffsetX）/z 序（autoItems 顺序 = host subviews 顺序）贴上。
+        // 有帧的客体不再挖洞；无帧客体的洞由调用方传入透出 live view。
+        for (LCPiPWindowItem *item in self.autoItems) {
+            UIImage *guestImage = item.imageView.image;
+            if (!guestImage || item.imageView.hidden) continue;
+            CGRect rect = item.imageView.frame;
+            rect.origin.x += self.hostMirrorCanvasOffsetX;
+            rect = CGRectIntersection(rect, hostRect);
+            if (rect.size.width < 2 || rect.size.height < 2) continue;
+            [guestImage drawInRect:rect];
+        }
         for (NSValue *holeValue in holes) {
             CGContextClearRect(ctx, holeValue.CGRectValue);
         }
@@ -1964,6 +2066,34 @@ static PiPManager* sharedInstance = nil;
 // drawViewHierarchy 失败或白/空白帧则 layer renderInContext 兜底重渲，
 // 两路都空白才保留上一好帧不刷屏；日志带帧序号/PTS/state/采样统计。
 // PiP 没开且不在前台时仍跳过（不给系统后台自动起留口子，底线不变）。
+// REV3 B stale 标记：帧龄>1s 显示「非实时 · 末帧 HH:mm:ss」，恢复撤标记。
+- (void)updateStaleOverlay {
+    if (!self.staleOverlayLabel) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval lastPTS = MAX(self.hostMirrorLastGoodPTS, self.guestLastFramePTS);
+    double age = lastPTS > 0 ? (double)(now - lastPTS) : -1;
+    BOOL stale = self.pipController.isPictureInPictureActive &&
+        (lastPTS <= 0 || age > 1.0);
+    self.staleOverlayLabel.hidden = !stale;
+    if (stale) {
+        NSDate *lastDate = lastPTS > 0
+            ? [NSDate dateWithTimeIntervalSinceNow:-(age)] : nil;
+        static NSDateFormatter *formatter = nil;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            formatter = [NSDateFormatter new];
+            formatter.dateFormat = @"HH:mm:ss";
+        });
+        self.staleOverlayLabel.text = lastDate
+            ? [NSString stringWithFormat:@"非实时 · 末帧 %@",
+                  [formatter stringFromDate:lastDate]]
+            : @"非实时 · 暂无帧";
+        if (self.staleOverlayLabel.superview == self.autoContainer) {
+            [self.autoContainer bringSubviewToFront:self.staleOverlayLabel];
+        }
+    }
+}
+
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
@@ -1995,15 +2125,32 @@ static PiPManager* sharedInstance = nil;
     UIView *host = [self autoHostView];
     CGRect hostInWindow = host ? [host convertRect:host.bounds toView:nil] : window.bounds;
     NSMutableArray<NSValue *> *holes = [NSMutableArray array];
+    // REV3 B: 有 JPEG 帧的客体走合成贴图，不挖洞；无帧才挖洞透 live view。
+    NSMutableSet<NSNumber *> *framedPids = [NSMutableSet set];
+    for (LCPiPWindowItem *item in self.autoItems) {
+        if (item.imageView.image && !item.imageView.hidden) {
+            [framedPids addObject:@(item.decorated.appSceneVC.pid)];
+        }
+    }
     for (NSDictionary *entry in self.autoAttachedViews) {
+        UIView *content = entry[@"view"];
+        BOOL hasFrame = NO;
+        for (LCPiPWindowItem *item in self.autoItems) {
+            if (item.decorated.appSceneVC.contentView == content &&
+                item.imageView.image && !item.imageView.hidden) {
+                hasFrame = YES;
+                break;
+            }
+        }
+        if (hasFrame) continue;
         CGRect hole = [self hostMirrorHoleRectForEntry:entry];
         if (CGRectIsNull(hole)) continue;
-        // 挖洞只清中间宿主区，绝不吃掉两侧面板。
         hole = CGRectIntersection(CGRectInset(hole, -1, -1), hostRect);
         if (!CGRectIsNull(hole) && hole.size.width >= 2 && hole.size.height >= 2) {
             [holes addObject:[NSValue valueWithCGRect:hole]];
         }
     }
+    (void)framedPids;
     BOOL drew = NO;
     UIImage *image = [self renderHostMirrorWithWindow:window hostInWindow:hostInWindow
                                                 holes:holes useLayerRender:NO
@@ -2052,12 +2199,14 @@ static PiPManager* sharedInstance = nil;
                      (unsigned long)self.hostMirrorFrameCount, self.hostMirrorLastGoodPTS,
                      (unsigned long)self.hostMirrorSkipCount);
         }
-        return; // 保留上一好帧（含两侧面板与挖洞），绝不刷白
+        [self updateStaleOverlay];
+        return; // 保留上一好帧，绝不刷白；stale 标记如实显示帧龄
     }
     self.hostMirrorView.image = image;
     self.hostMirrorLastGoodImage = image;
     self.hostMirrorLastGoodPTS = now;
     [self.autoContainer bringSubviewToFront:self.hostMirrorView];
+    [self updateStaleOverlay];
     self.hostMirrorFrameCount++;
     if (self.hostMirrorFrameCount == 1 || (self.hostMirrorFrameCount % 60) == 0) {
         LCPiPLog(@"host mirror frame=%lu seq=%lu pts=%.3f state=%ld pipActive=%d method=%@ canvas=%.0fx%.0f host=%.0fx%.0f offsetX=%.0f holes=%lu white=%.3f opaque=%.3f",
@@ -2093,9 +2242,14 @@ static PiPManager* sharedInstance = nil;
         self.autoLastOrientationCheck = now;
         [self refreshAutoPiPOrientationIfNeeded:@"tick" force:NO];
     }
+    // REV3 B: 每 tick 读 decorated 列表跟随客体开/关/移动（sync 增删
+    // item 并更新 rect/z 序），并轮询镜像文件补帧。
+    [self syncAutoPiPItems];
+    [self pollMirrorFiles];
     // 整容器镜像：前台实时截宿主整窗；PiP active 时后台也截（方法内判定+日志，
     // 白/空白帧保留上一好帧），不再后台冻结。
     [self captureHostMirrorFrameForce:NO];
+    [self updateStaleOverlay];
     if (now - self.autoLastProbe > 5.0) {
         self.autoLastProbe = now;
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -2343,8 +2497,11 @@ static PiPManager* sharedInstance = nil;
     [self.autoItems removeAllObjects];
     self.autoLoggedFirstFrame = NO;
     self.autoItems = nil;
+    [self.staleOverlayLabel removeFromSuperview];
+    self.staleOverlayLabel = nil;
     [self.hostMirrorView removeFromSuperview];
     self.hostMirrorView = nil;
+    [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:NO];
     self.hostMirrorFrameCount = 0;
     self.hostMirrorSkipCount = 0;
     self.hostMirrorLastCaptureAt = 0;
