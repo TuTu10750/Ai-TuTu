@@ -13,11 +13,11 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY293"
+#define SWTAG @"076ALBUMCITY294"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
-static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v293 %@ tag=076ALBUMCITY293",w); } // EXP293 probes
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v294 %@ tag=076ALBUMCITY294",w); } // EXP294 probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
 // ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
@@ -3339,7 +3339,10 @@ static void SW292RestoreHomeKids(UIView *hdr){
     if([hv isKindOfClass:[UIView class]]) ((UIView*)hv).hidden=NO;
     objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+static BOOL gHomeRoleBusy294=NO;
 static void SWHomeRoleDraw(UIView *hdr){
+    if(gHomeRoleBusy294) return; // EXP294: prevent layoutSubviews re-entry from remove/add subview
+    gHomeRoleBusy294=YES;
     @try{
         if(!hdr || !BHSwitchEnabled(BHKeyShowAttr)) return;
         NSString *attr=objc_getAssociatedObject(hdr,(__bridge const void*)@"swHomeAttr255");
@@ -3397,6 +3400,7 @@ static void SWHomeRoleDraw(UIView *hdr){
         }
         SWLog284([NSString stringWithFormat:@"home-capsule '%@' x=%.0f y=%.0f w=%.0f h=18 host=%@ hostFrame=%@ removed=%d",txt,x,y,cap.bounds.size.width,hostTag?NSStringFromClass([hostTag class]):@"nick",NSStringFromCGRect(cr),removedCaps]);
     }@catch(NSException *e){ SWLog284([NSString stringWithFormat:@"home-capsule exc %@",e.name]); }
+    @finally { gHomeRoleBusy294=NO; }
 }
 static IMP gOrigAllowRole=NULL;
 static long sw_allowRole(id self,SEL _cmd){
