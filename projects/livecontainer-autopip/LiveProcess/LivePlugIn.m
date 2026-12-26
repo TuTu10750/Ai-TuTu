@@ -20,6 +20,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/Tweaks/Tweaks.h"
 #import "../SideStoreSupport/XPCServer.h"
@@ -169,15 +170,11 @@ static void LCMicProbeLog(NSString *format, ...) {
 // guest lifecycle background 出现=盾没拦住（diff 旁路），下轮对症。
 static NSUInteger LCFgPinRewriteCount = 0;
 static CFTimeInterval LCFgPinLastLogAt = 0;
-@interface FBSSceneParameters : NSObject
-- (instancetype)initWithXPCDictionary:(NSDictionary *)dict;
-@end
-@interface FBSSceneParameters (LCFgPinShield)
-- (instancetype)lc_hook_initWithXPCDictionary:(NSDictionary *)dict;
-@end
-@implementation FBSSceneParameters (LCFgPinShield)
-- (instancetype)lc_hook_initWithXPCDictionary:(NSDictionary *)dict {
-    id ans = [self lc_hook_initWithXPCDictionary:dict];
+// FBSSceneParameters 是私有类，category 会产生 _OBJC_CLASS_$_FBSSceneParameters
+// 链接符号（LiveProcess 无 dynamic_lookup，mac12 首编实锤）。改运行时
+// class_addMethod 把 hook IMP 装到该类上再 exchange，不留链接引用。
+static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
+    id ans = ((id (*)(id, SEL, NSDictionary *))objc_msgSend)(self, @selector(lc_hook_initWithXPCDictionary:), dict);
     if (!ans || !LCKeepAliveEnabled()) return ans;
     @try {
         id settings = [ans valueForKey:@"settings"];
@@ -200,7 +197,6 @@ static CFTimeInterval LCFgPinLastLogAt = 0;
     } @catch (__unused NSException *e) {}
     return ans;
 }
-@end
 @interface UIApplication (LCFgPinShield)
 - (NSInteger)lc_hook_applicationState;
 @end
@@ -226,6 +222,8 @@ static void LCInstallForegroundShield(void) {
     dispatch_once(&once, ^{
         Class params = NSClassFromString(@"FBSSceneParameters");
         if (params && [params instancesRespondToSelector:@selector(initWithXPCDictionary:)]) {
+            class_addMethod(params, @selector(lc_hook_initWithXPCDictionary:),
+                            (IMP)LCFgPinInitWithXPC, "@@:@");
             swizzle(params, @selector(initWithXPCDictionary:), @selector(lc_hook_initWithXPCDictionary:));
         }
         swizzle(UIApplication.class, @selector(applicationState), @selector(lc_hook_applicationState));
