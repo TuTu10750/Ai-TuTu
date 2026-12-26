@@ -102,36 +102,29 @@ struct LCAppGridCell: View {
 
 
 // MARK: - 仿真手机面板组件（mac15）
-// 隐藏应用扫脸快捷入口：锁形格子与主网格同规格（图标60圆角16/标签12pt），
-// 未解锁只露锁形与通用标签，不露任何隐藏应用的名字/图标/数量。
-struct LCHiddenLockCell: View {
-    var unlocked: Bool
+// 隐藏应用：主页面不显示任何信息，三指下滑触发面容识别，
+// 识别对了出现浮窗面板，里面隐藏App网格（爸爸定版，取消锁图标）。
+struct LCThreeFingerSwipeDown: UIViewRepresentable {
     var action: () -> Void
-
-    var body: some View {
-        VStack(spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.22))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color.white.opacity(0.45), lineWidth: 1)
-                    )
-                Image(systemName: unlocked ? "lock.open.fill" : "lock.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundColor(.white)
-            }
-            .frame(width: 60, height: 60)
-            Text(unlocked ? "锁定隐藏" : "隐藏应用")
-                .font(.system(size: 12))
-                .foregroundColor(.white)
-                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(); v.isUserInteractionEnabled = false
+        DispatchQueue.main.async {
+            guard let host = v.window ?? UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first?.windows.first else { return }
+            let g = UISwipeGestureRecognizer(target: context.coordinator,
+                                             action: #selector(Coordinator.fired))
+            g.direction = .down; g.numberOfTouchesRequired = 3
+            host.addGestureRecognizer(g)
+            context.coordinator.gesture = g
         }
-        .contentShape(Rectangle())
-        .onTapGesture { action() }
-        .accessibilityLabel(unlocked ? "锁定隐藏应用" : "解锁隐藏应用")
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.action = action }
+    final class Coordinator: NSObject {
+        var action: () -> Void; var gesture: UISwipeGestureRecognizer?
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func fired() { action() }
     }
 }
 
@@ -352,62 +345,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                     }
                     .transition(.scale)
-                    if searchContext.debouncedQuery.isEmpty {
-                        LCHiddenLockCell(unlocked: sharedModel.isHiddenAppUnlocked) {
-                            toggleHiddenLock()
-                        }
-                        .transition(.scale)
-                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
 
-                // 隐藏应用：未解锁什么都不露（入口只有主网格锁格子）；
-                // 解锁后同主屏 4 列网格显示，顺序走排序管理器的 sortedHiddenApps。
-                if sharedModel.isHiddenAppUnlocked {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Label("lc.appList.hiddenApps".loc, systemImage: "lock.open.fill")
-                                .font(.system(.title3).bold())
-                                .foregroundColor(.white)
-                                .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
-                            Spacer()
-                            Button {
-                                lockHiddenApps()
-                            } label: {
-                                Label("锁定", systemImage: "lock.fill")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Color.white.opacity(0.22))
-                                    .clipShape(Capsule())
-                            }
-                        }
-                        if filteredHiddenApps.isEmpty {
-                            Text("lc.appList.hideAppTip".loc)
-                                .foregroundColor(.white.opacity(0.85))
-                        } else {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: (LCUtils.appGroupUserDefault.object(forKey: "LCWideLayout") as? Bool ?? true) ? 6 : 4),
-                                      spacing: 20) {
-                                ForEach(filteredHiddenApps, id: \.self) { app in
-                                    LCAppGridCell(model: app, delegate: self) { msg in
-                                        errorInfo = msg
-                                        errorShow = true
-                                    }
-                                }
-                                .transition(.scale)
-                            }
-                            .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 28)
-                    .transition(.opacity)
-                }
-
-                let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
+                let appCount = filteredApps.count
                 Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
                     .padding(.horizontal)
                     .padding(.top, 20)
@@ -423,6 +366,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
             }
             .background(wallpaperBackground.ignoresSafeArea())
+            .background(LCThreeFingerSwipeDown { Task { await authenticateUser() } })
+            .overlay {
+                if sharedModel.isHiddenAppUnlocked { hiddenFloatingPanel }
+            }
             .safeAreaInset(edge: .bottom) {
                 dockAndPageDots
             }
@@ -738,6 +685,45 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     // 锁格子点按：未解锁走现有 FaceID/密码认证（成功后 LCUtils 置
+    @ViewBuilder var hiddenFloatingPanel: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+                .onTapGesture { lockHiddenApps() }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label("隐藏应用", systemImage: "lock.open.fill")
+                        .font(.system(.title3).bold()).foregroundColor(.white)
+                    Spacer()
+                    Button { lockHiddenApps() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 24)).foregroundColor(.white.opacity(0.85))
+                    }
+                }
+                if filteredHiddenApps.isEmpty {
+                    Text("lc.appList.hideAppTip".loc).foregroundColor(.white.opacity(0.85))
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4), spacing: 20) {
+                            ForEach(filteredHiddenApps, id: \.self) { app in
+                                LCAppGridCell(model: app, delegate: self) { msg in
+                                    errorInfo = msg; errorShow = true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 520, maxHeight: 620)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(Color.white.opacity(0.35), lineWidth: 1))
+            .padding(.horizontal, 18)
+            .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+    }
+
     // isHiddenAppUnlocked=true）；已解锁再点即重新锁定。
     private func toggleHiddenLock() {
         if sharedModel.isHiddenAppUnlocked {
