@@ -30,6 +30,19 @@ final class LCDebugService {
     static let enabledKey = "LCDebugServiceEnabled"
 
     private var listener: NWListener?
+    private var relay: NWConnection?
+    private var relayBuffer = Data()
+    static let relayHost = "18.180.69.110"
+    static let relayPort: UInt16 = 8766
+
+    /// 本机随机设备 ID（每台机器各的，存 AppGroup，设置页显示给助手认机器）。
+    static var deviceID: String {
+        let d = LCUtils.appGroupUserDefault
+        if let id = d.string(forKey: "LCDebugDeviceID"), !id.isEmpty { return id }
+        let id = String(format: "%08x", UInt32.random(in: 0...UInt32.max))
+        d.set(id, forKey: "LCDebugDeviceID")
+        return id
+    }
     private let queue = DispatchQueue(label: "com.kdt.lc.debugservice")
     private var touchID: UInt32 = 1
 
@@ -53,6 +66,7 @@ final class LCDebugService {
         } else {
             lines.append("局域网 http://<本机局域网IP>:\(Self.port)（没枚举到 en0，先连 Wi-Fi）")
         }
+        lines.append("远程ID \(Self.deviceID)（助手经东京中继连，不用同 Wi-Fi）")
         return lines.joined(separator: "\n")
     }
 
@@ -87,6 +101,7 @@ final class LCDebugService {
                 }
                 self.listener = listener
                 listener.start(queue: self.queue)
+                self.startRelay()
             } catch {
                 self.log("debug service start error \(error.localizedDescription)")
             }
@@ -97,6 +112,8 @@ final class LCDebugService {
         queue.async { [weak self] in
             self?.listener?.cancel()
             self?.listener = nil
+            self?.relay?.cancel()
+            self?.relay = nil
             self?.log("debug service stopped")
         }
     }
@@ -164,52 +181,121 @@ final class LCDebugService {
     }
 
     private func route(_ conn: NWConnection, target: String) {
+        let (status, type, body) = routeData(target: target)
+        respond(conn, status: status, type: type, body: body)
+    }
+
+    private func routeData(target: String) -> (Int, String, Data) {
         let comps = URLComponents(string: target)
         let path = comps?.path ?? target
         var query: [String: String] = [:]
         for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
         log("debug GET \(path)")
-
+        func t(_ status: Int, _ s: String) -> (Int, String, Data) {
+            (status, "text/plain; charset=utf-8", Data(s.utf8))
+        }
         switch path {
         case "/", "/help":
-            text(conn, 200, helpText())
+            return t(200, helpText())
         case "/screenshot":
-            if let png = screenshotPNG() {
-                respond(conn, status: 200, type: "image/png", body: png)
-            } else {
-                text(conn, 500, "screenshot failed: no window\n")
-            }
+            if let png = screenshotPNG() { return (200, "image/png", png) }
+            return t(500, "screenshot failed: no window\n")
         case "/tap":
             guard let x = query["x"].flatMap(Double.init),
                   let y = query["y"].flatMap(Double.init) else {
-                text(conn, 400, "usage: /tap?x=100&y=200 (pt)\n")
-                return
+                return t(400, "usage: /tap?x=100&y=200 (pt)\n")
             }
             let (ok, msg) = tap(at: CGPoint(x: x, y: y))
-            text(conn, ok ? 200 : 500, msg + "\n")
+            return t(ok ? 200 : 500, msg + "\n")
         case "/swipe":
             guard let x1 = query["x1"].flatMap(Double.init),
                   let y1 = query["y1"].flatMap(Double.init),
                   let x2 = query["x2"].flatMap(Double.init),
                   let y2 = query["y2"].flatMap(Double.init) else {
-                text(conn, 400, "usage: /swipe?x1=100&y1=600&x2=100&y2=200 (pt)\n")
-                return
+                return t(400, "usage: /swipe?x1=100&y1=600&x2=100&y2=200 (pt)\n")
             }
             let (ok, msg) = swipe(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2))
-            text(conn, ok ? 200 : 500, msg + "\n")
+            return t(ok ? 200 : 500, msg + "\n")
         case "/tree":
-            text(conn, 200, viewTreeText())
+            return t(200, viewTreeText())
         case "/log":
             let lines = query["lines"].flatMap(Int.init) ?? 200
-            if let tail = logTail(lines: max(1, min(lines, 2000))) {
-                text(conn, 200, tail)
-            } else {
-                text(conn, 404, "LC-AutoPiP.log not found yet\n")
-            }
+            if let tail = logTail(lines: max(1, min(lines, 2000))) { return t(200, tail) }
+            return t(404, "LC-AutoPiP.log not found yet\n")
         case "/guests":
-            text(conn, 200, guestsText())
+            return t(200, guestsText())
         default:
-            text(conn, 404, "unknown endpoint \(path)\ntry /\n")
+            return t(404, "unknown endpoint \(path)\ntry /\n")
+        }
+    }
+
+    // MARK: - 远程中继（助手不在局域网：本机主动外连东京机，助手经服务器转发命令）
+
+    private func startRelay() {
+        guard relay == nil else { return }
+        let conn = NWConnection(host: NWEndpoint.Host(Self.relayHost),
+                                port: NWEndpoint.Port(rawValue: Self.relayPort)!,
+                                using: .tcp)
+        relay = conn
+        relayBuffer = Data()
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.log("debug relay connected id=\(Self.deviceID)")
+                conn.send(content: Data("HELLO \(Self.deviceID)\n".utf8),
+                          completion: .contentProcessed { _ in })
+                self.relayReceive(conn)
+            case .failed, .cancelled:
+                if self.relay === conn { self.relay = nil }
+                self.scheduleRelayReconnect()
+            default:
+                break
+            }
+        }
+        conn.start(queue: queue)
+    }
+
+    private func scheduleRelayReconnect() {
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self,
+                  LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
+                  self.listener != nil else { return }
+            self.startRelay()
+        }
+    }
+
+    private func relayReceive(_ conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.relayBuffer.append(data)
+                self.drainRelayRequests(conn)
+            }
+            if isComplete || error != nil {
+                conn.cancel()
+                if self.relay === conn { self.relay = nil }
+                self.scheduleRelayReconnect()
+                return
+            }
+            self.relayReceive(conn)
+        }
+    }
+
+    private func drainRelayRequests(_ conn: NWConnection) {
+        let sep = Data("\r\n\r\n".utf8)
+        while let range = relayBuffer.range(of: sep) {
+            let head = relayBuffer.subdata(in: 0..<range.upperBound)
+            relayBuffer.removeSubrange(0..<range.upperBound)
+            let raw = String(data: head, encoding: .utf8) ?? ""
+            let parts = (raw.components(separatedBy: "\r\n").first ?? "").split(separator: " ")
+            guard parts.count >= 2, String(parts[0]) == "GET" else { continue }
+            let (status, type, body) = routeData(target: String(parts[1]))
+            let reason = [200: "OK", 400: "Bad Request", 404: "Not Found",
+                          500: "Internal Server Error"][status] ?? "OK"
+            var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: keep-alive\r\n\r\n".utf8)
+            out.append(body)
+            conn.send(content: out, completion: .contentProcessed { _ in })
         }
     }
 
@@ -286,7 +372,8 @@ final class LCDebugService {
                 for sub in view.subviews { walk(sub, depth + 1) }
             }
             walk(window, 0)
-            return lines.joined(separator: "\n") + "\n"
+            lines.append("远程ID \(Self.deviceID)（助手经东京中继连，不用同 Wi-Fi）")
+        return lines.joined(separator: "\n") + "\n"
         }
     }
 

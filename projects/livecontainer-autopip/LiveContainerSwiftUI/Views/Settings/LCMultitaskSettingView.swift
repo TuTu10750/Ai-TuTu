@@ -464,7 +464,7 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $debugServiceEnabled) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("调试服务（实验）")
-                        Text("默认关闭。打开后本机 8765 端口提供截屏/点击/滑动/视图树/日志/客体列表，免口令，只给自己调试用；不用时关掉。手机对手机（Minis 在模拟器里）先试本机 127.0.0.1，不通试模拟器网关地址或局域网地址。地址按本机当前网络显示，换机器/换 Wi-Fi 自动变。")
+                        Text("默认关闭。打开后本机 8765 端口提供截屏/点击/滑动/视图树/日志/客体列表，免口令，只给自己调试用；不用时关掉。手机对手机（Minis 在模拟器里）先试本机 127.0.0.1，不通试模拟器网关地址或局域网地址；助手远程连走东京中继，把下面远程ID告诉助手即可，不用同 Wi-Fi。地址按本机当前网络显示，换机器/换 Wi-Fi 自动变。")
                             .font(.footnote).foregroundColor(.gray)
                     }
                 }
