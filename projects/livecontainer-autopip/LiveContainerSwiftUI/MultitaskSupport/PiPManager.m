@@ -204,7 +204,7 @@ static BOOL LCWideLayoutEnabled(void) {
 }
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     // mac15 宽比例默认档：PiP preferred 16:10 宽窗，面积比竖档大，铺满跟随。
-    if (LCWideLayoutEnabled()) return CGSizeMake(1099.0, 687.0);
+    if (LCWideLayoutEnabled()) return CGSizeMake(1099.0, 652.0); // 16:9.5
     CGSize base = hostSize;
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
     if (base.width < 2 || base.height < 2) base = CGSizeMake(440, 956);
@@ -1367,7 +1367,10 @@ static PiPManager* sharedInstance = nil;
     // 结束 PiP 容器销毁、live view 恢复原位，平时使用不受影响。
     CGFloat fitScale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
     CGFloat scaleX, scaleY;
-    if (LCPiPZoomAutoEnabled()) {
+    if (LCWideLayoutEnabled()) {
+        // 竖屏手机用横版容器：整画面等比 fit 完整显示，不裁切不变形。
+        scaleX = fitScale; scaleY = fitScale;
+    } else if (LCPiPZoomAutoEnabled()) {
         scaleX = MAX(fitScale, bounds.size.width / rect.size.width);
         scaleY = fitScale;
     } else {
