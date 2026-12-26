@@ -469,7 +469,7 @@ private struct LCModuleMarkIcon: View {
             func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 CGPoint(x: x / 100 * w, y: y / 100 * h)
             }
-            ZStack {
+            return ZStack {
                 Path { path in
                     path.move(to: pt(50, 14)); path.addLine(to: pt(84, 33))
                     path.addLine(to: pt(84, 67)); path.addLine(to: pt(50, 86))
@@ -504,7 +504,7 @@ private struct LCGearMarkIcon: View {
             func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 CGPoint(x: x / 100 * w, y: y / 100 * h)
             }
-            ZStack {
+            return ZStack {
                 Circle()
                     .stroke(Color.white, lineWidth: 2.4)
                     .frame(width: w * 0.34, height: h * 0.34)

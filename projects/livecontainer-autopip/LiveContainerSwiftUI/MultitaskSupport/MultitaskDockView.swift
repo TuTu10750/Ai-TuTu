@@ -774,6 +774,7 @@ class AppInfoProvider {
     }
 }
 
+@available(iOS 16.0, *)
 extension MultitaskDockManager: UIGestureRecognizerDelegate {
     // 全局点按只旁听：与客体/按钮的手势同时识别，不拦截任何触摸。
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
