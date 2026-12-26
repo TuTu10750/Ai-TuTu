@@ -3,6 +3,7 @@
 #import "BHSettings.h"
 #import "BHSpyWatch.h"
 #import <UIKit/UIKit.h>
+#import <objc/message.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
 #import <arpa/inet.h>
@@ -83,12 +84,12 @@ static void BHRHandleClient(int fd){
     BOOL needsSwitch=([path isEqualToString:@"/tree"]||[path isEqualToString:@"/screenshot"]||[path isEqualToString:@"/tap"]);
     if(needsSwitch && !BHSwitchEnabled(@"BHSwitch_remote_control")){ BHRSend(fd,403,@"application/json",[@"{\"ok\":0,\"err\":\"switch-off\"}" dataUsingEncoding:NSUTF8StringEncoding]); return; }
     if([path isEqualToString:@"/ping"]){
-        NSString *s=[NSString stringWithFormat:@"{\"ok\":1,\"tag\":\"076ALBUMCITY290\",\"enabled\":%d,\"port\":%ld}",BHSwitchEnabled(@"BHSwitch_remote_control")?1:0,(long)gRemotePort];
+        NSString *s=[NSString stringWithFormat:@"{\"ok\":1,\"tag\":\"076ALBUMCITY291\",\"enabled\":%d,\"port\":%ld}",BHSwitchEnabled(@"BHSwitch_remote_control")?1:0,(long)gRemotePort];
         BHRSend(fd,200,@"application/json",[s dataUsingEncoding:NSUTF8StringEncoding]); return;
     }
     if([path isEqualToString:@"/info"]){
         UIScreen *sc=[UIScreen mainScreen];
-        NSString *s=[NSString stringWithFormat:@"{\"ok\":1,\"tag\":\"076ALBUMCITY290\",\"port\":%ld,\"scale\":%.1f,\"width\":%.0f,\"height\":%.0f,\"token_set\":%d}",(long)gRemotePort,sc.scale,sc.bounds.size.width,sc.bounds.size.height,BHRToken().length?1:0];
+        NSString *s=[NSString stringWithFormat:@"{\"ok\":1,\"tag\":\"076ALBUMCITY291\",\"port\":%ld,\"scale\":%.1f,\"width\":%.0f,\"height\":%.0f,\"token_set\":%d}",(long)gRemotePort,sc.scale,sc.bounds.size.width,sc.bounds.size.height,BHRToken().length?1:0];
         BHRSend(fd,200,@"application/json",[s dataUsingEncoding:NSUTF8StringEncoding]); return;
     }
     if([path isEqualToString:@"/tree"]){
@@ -134,8 +135,16 @@ static void BHRHandleClient(int fd){
             if(hit){
                 desc=NSStringFromClass([hit class]);
                 UIView *p=hit;
-                while(p && ![p isKindOfClass:[UIControl class]]) p=p.superview;
-                if([p isKindOfClass:[UIControl class]]) [(UIControl*)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+                UIView *cellView=nil;
+                while(p){ if([p isKindOfClass:[UITableViewCell class]]){ cellView=p; break; } p=p.superview; }
+                if(cellView){
+                    UITableView *tv=nil; UIView *q=cellView.superview;
+                    while(q){ if([q isKindOfClass:[UITableView class]]){ tv=(UITableView*)q; break; } q=q.superview; }
+                    if(tv){ NSIndexPath *ip=[tv indexPathForCell:(UITableViewCell*)cellView]; id del=tv.delegate; SEL sel=NSSelectorFromString(@"tableView:didSelectRowAtIndexPath:"); if(ip&&del&&[del respondsToSelector:sel]) ((void(*)(id,SEL,id,id))objc_msgSend)(del,sel,tv,ip); }
+                } else {
+                    UIView *q=hit; while(q && ![q isKindOfClass:[UIControl class]]) q=q.superview;
+                    if([q isKindOfClass:[UIControl class]]) [(UIControl*)q sendActionsForControlEvents:UIControlEventTouchUpInside];
+                }
             }
         });
         NSString *s=[NSString stringWithFormat:@"{\"ok\":1,\"x\":%.0f,\"y\":%.0f,\"hit\":\"%@\"}",x,y,desc];
@@ -153,7 +162,7 @@ void BHRemoteStart(void){
             while(1){
                 BOOL on=BHSwitchEnabled(@"BHSwitch_remote_control");
                 if(!on){
-                    if(fd>=0){ close(fd); fd=-1; BHLog(@"[BHRemote] v290 stopped (switch off)"); }
+                    if(fd>=0){ close(fd); fd=-1; BHLog(@"[BHRemote] v291 stopped (switch off)"); }
                     [NSThread sleepForTimeInterval:0.8]; continue;
                 }
                 if(fd<0){
@@ -164,9 +173,9 @@ void BHRemoteStart(void){
                         if(bind(sfd,(struct sockaddr*)&a,sizeof(a))==0){ fd=sfd; actual=tryp; break; }
                         close(sfd);
                     }
-                    if(fd<0){ BHLog(@"[BHRemote] v290 bind failed start=%ld",(long)base); [NSThread sleepForTimeInterval:1.0]; continue; }
+                    if(fd<0){ BHLog(@"[BHRemote] v291 bind failed start=%ld",(long)base); [NSThread sleepForTimeInterval:1.0]; continue; }
                     listen(fd,8); gRemoteFD=fd; gRemotePort=actual;
-                    BHLog(@"[BHRemote] v290 listening port=%ld token=%d",(long)actual,BHRToken().length?1:0);
+                    BHLog(@"[BHRemote] v291 listening port=%ld token=%d",(long)actual,BHRToken().length?1:0);
                 }
                 fd_set rs; FD_ZERO(&rs); FD_SET(fd,&rs); struct timeval tv={0,300000};
                 int sel=select(fd+1,&rs,NULL,NULL,&tv);
