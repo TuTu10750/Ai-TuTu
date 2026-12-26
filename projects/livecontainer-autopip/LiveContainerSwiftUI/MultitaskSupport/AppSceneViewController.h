@@ -29,6 +29,12 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) id<AppSceneViewControllerDelegate> delegate;
 @property(nonatomic) BOOL isAppRunning;
 @property(nonatomic) BOOL shouldIgnoreSceneUpdates, shouldSkipDebounceOnce;
+// mac12 客体真运行：pin=YES 时宿主持续把 guest scene 钉在
+// foreground=YES/deactivationReasons=0，PiP/切后台不让客体 scene 冻结。
+// 默认跟 LCKeepAlive（默认开）；关保活才恢复原版后台通知行为。
+@property(nonatomic) BOOL lcPinForeground;
+- (void)lcAssertForegroundPinned:(NSString *)reason;
+- (NSString *)lcSceneDiag;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;
 @property(nonatomic) _UIScenePresenter *presenter;

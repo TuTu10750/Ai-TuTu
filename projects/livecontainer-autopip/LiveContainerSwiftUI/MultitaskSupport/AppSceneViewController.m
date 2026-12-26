@@ -27,7 +27,27 @@
 @property(nonatomic) NSString *sceneID;
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic) bool isAppTerminationCleanUpCalled;
+@property(nonatomic) NSUInteger lcPinAssertCount;
+@property(nonatomic) CFTimeInterval lcPinLastLogAt;
 @end
+
+// mac12 客体真运行（2026-12-26 爸爸：Andarium 里 Google 登录挂 PiP 去邮件
+// 回来要重输，客体没死是 scene 被冻结/后台化）：
+// 原版链路三处漏气——①PiP 时 shouldIgnoreSceneUpdates=YES 只冻 LC 自己的
+// frame 更新，挡不住系统 _UISceneHostingActivationStateExtension 把宿主
+// resign/background 传播给客体；②hosting 路径 setBackgroundNotificationEnabled
+// 忽略 enabled、只写一次 foreground=YES，系统随后照样覆写成后台；
+// ③Decorated didUpdate 里写的 settings.foreground=YES 在 hosting 路径的
+// updateSettingsWithBlock 里被丢弃（只落 contentView.frame）。
+// 修法：pin 开时在 scene diff 到达、宿主生命周期、PiP tick 三个时机把
+// presenter.scene 直接重钉 foreground=YES/deactivationReasons=0（绕开
+// updateSettingsWithBlock 的 frame-only 路径）；客体侧 LivePlugIn 再改写
+// FBSSceneParameters 让客体 UIKit 根本看不到后台转换。双保险，日志定层。
+static BOOL LCKeepAliveEnabledScene(void) {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if ([defaults objectForKey:@"LCKeepAlive"]) return [defaults boolForKey:@"LCKeepAlive"];
+    return YES;
+}
 
 @implementation AppSceneViewController
 
@@ -38,6 +58,7 @@
     self.dataUUID = dataUUID;
     self.bundleId = bundleId;
     self.scaleRatio = 1.0;
+    self.lcPinForeground = LCKeepAliveEnabledScene();
     self.isAppTerminationCleanUpCalled = false;
     self.isNativeWindow = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode" ] == 1;
     
@@ -236,6 +257,40 @@
     self.contentView.layer.position = CGPointMake(0, 0);
     
     [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    [self lcAssertForegroundPinned:@"scene-setup"];
+}
+
+- (NSString *)lcSceneDiag {
+    id settings = self.presenter.scene.settings;
+    if (!settings) return [NSString stringWithFormat:@"pid=%d pin=%d ignore=%d scene=nil", self.pid, self.lcPinForeground, self.shouldIgnoreSceneUpdates];
+    BOOL fg = [settings respondsToSelector:@selector(isForeground)] ? [settings isForeground] : NO;
+    NSUInteger deact = [[settings valueForKey:@"deactivationReasons"] unsignedIntegerValue];
+    CGRect frame = [settings respondsToSelector:@selector(frame)] ? [settings frame] : CGRectZero;
+    return [NSString stringWithFormat:@"pid=%d pin=%d ignore=%d fg=%d deact=%lu frame=%.0fx%.0f running=%d",
+            self.pid, self.lcPinForeground, self.shouldIgnoreSceneUpdates, fg,
+            (unsigned long)deact, frame.size.width, frame.size.height, self.isAppRunning];
+}
+
+- (void)lcAssertForegroundPinned:(NSString *)reason {
+    if (!self.lcPinForeground) return;
+    FBScene *scene = self.presenter.scene;
+    if (!scene) return;
+    id settings = scene.settings;
+    BOOL fg = settings && [settings respondsToSelector:@selector(isForeground)] ? [settings isForeground] : NO;
+    NSUInteger deact = settings ? [[settings valueForKey:@"deactivationReasons"] unsignedIntegerValue] : 0;
+    if (fg && deact == 0) return;
+    [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *s) {
+        s.foreground = YES;
+        s.deactivationReasons = 0;
+    }];
+    self.lcPinAssertCount++;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (self.lcPinAssertCount <= 3 || now - self.lcPinLastLogAt > 10.0) {
+        self.lcPinLastLogAt = now;
+        LCPiPLog(@"scene fg-pin assert #%lu reason=%@ was fg=%d deact=%lu %@",
+                 (unsigned long)self.lcPinAssertCount, reason ?: @"-", fg,
+                 (unsigned long)deact, [self lcSceneDiag]);
+    }
 }
 
 - (void)terminate {
@@ -257,6 +312,15 @@
     UIApplicationSceneTransitionContext *newContext = [context copy];
     newContext.actions = nil;
     [self.delegate appSceneVC:self didUpdateFromSettings:baseSettings transitionContext:newContext lifecycleActionType:actionType];
+    // 系统把宿主后台态传播进客体 scene 时 diff 里 fg=0/deact!=0：记一行定层，
+    // 随即重钉。delegate 的 frame 更新照常走，不受 pin 影响。
+    if (!baseSettings.isForeground || baseSettings.deactivationReasons != 0) {
+        LCPiPLog(@"scene diff background pid=%d fg=%d deact=%lu action=%u pin=%d ignore=%d",
+                 self.pid, baseSettings.isForeground,
+                 (unsigned long)baseSettings.deactivationReasons, actionType,
+                 self.lcPinForeground, self.shouldIgnoreSceneUpdates);
+    }
+    [self lcAssertForegroundPinned:@"scene-diff"];
 }
 
 - (void)viewWillLayoutSubviews {
@@ -300,7 +364,9 @@
 }
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))updateSettingsBlock {
     if(_shouldIgnoreSceneUpdates) {
-        // Ignore all updates when in PiP mode
+        // PiP 期间冻 frame/方向（客体尺寸不跟宿主推下屏），但前台钉不冻：
+        // 真运行要求 scene 一直 foreground，只冻几何不冻激活态。
+        [self lcAssertForegroundPinned:@"ignore-updates"];
         return;
     }
     
@@ -317,6 +383,15 @@
         tempSettings = [UIMutableApplicationSceneSettings new];
     }
     updateSettingsBlock(tempSettings);
+    // hosting 路径下面只落 frame，调用方写的 foreground/deactivationReasons
+    // 以前全被丢弃（Decorated didUpdate 写 fg=YES 从没生效过）。pin 开时
+    // 把前台态直写 presenter.scene，让它真的落到客体。
+    if (self.lcPinForeground) {
+        [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *s) {
+            s.foreground = YES;
+            s.deactivationReasons = 0;
+        }];
+    }
     CGRect frame = tempSettings.frame;
     if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
         frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
@@ -365,6 +440,15 @@
 }
 
 - (void)setBackgroundNotificationEnabled:(bool)enabled {
+    // mac12：enabled=NO（进 PiP）开钉；enabled=YES（出 PiP）时保活开着就
+    // 继续钉（客体真运行不因关 PiP 断），保活关了才解钉回原版行为。
+    // 以前 hosting 路径忽略 enabled 恒写一次 fg=YES，写完系统照样覆写后台。
+    if (!enabled) {
+        self.lcPinForeground = YES;
+    } else if (!LCKeepAliveEnabledScene()) {
+        self.lcPinForeground = NO;
+    }
+    LCPiPLog(@"scene bg-notify enabled=%d pin=%d %@", enabled, self.lcPinForeground, [self lcSceneDiag]);
     if(self.usesHostingControllerAPI) {
         /// Issue with new API: FBSSceneObserver takes priority over to send UIApplicationWillResignActiveNotification regressed #942,
         /// so here we make it foreground (UIApplicationDidBecomeActiveNotification) again.
@@ -374,6 +458,7 @@
         }];
         return;
     }
+    [self lcAssertForegroundPinned:@"bg-notify"];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     if(enabled) {
         // Re-add UIApplicationDidEnterBackgroundNotification

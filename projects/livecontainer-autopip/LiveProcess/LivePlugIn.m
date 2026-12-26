@@ -157,6 +157,111 @@ static void LCMicProbeLog(NSString *format, ...) {
         [d synchronize];
     }
 }
+// mac12 客体真运行盾（2026-12-26 爸爸：Andarium Google 登录挂 PiP 去邮件
+// 回来重输，客体活着但 scene 被后台化冻结）：宿主钉 foreground 之外，客体侧
+// 再拦一层——FrontBoard/host 推给客体的每次 scene 参数都经
+// FBSSceneParameters initWithXPCDictionary: 进客体 UIKit（原版方向锁 hook
+// 已证此路），把 foreground 改回 YES、deactivationReasons 清 0，客体
+// UIKit 就不发 resign/background，WebView/模拟器/挂机计时不冻结。
+// 开关跟 LCKeepAlive（默认开），关保活即恢复原版后台行为。applicationState/
+// activationState 同步掩成 active，防客体轮询状态自冻。日志走 guest-probe.log
+// 宿主合并进 LC-AutoPiP.log 定层：fg-pin rewrite 出现=盾在拦，
+// guest lifecycle background 出现=盾没拦住（diff 旁路），下轮对症。
+static NSUInteger LCFgPinRewriteCount = 0;
+static CFTimeInterval LCFgPinLastLogAt = 0;
+@interface FBSSceneParameters : NSObject
+- (instancetype)initWithXPCDictionary:(NSDictionary *)dict;
+@end
+@interface FBSSceneParameters (LCFgPinShield)
+- (instancetype)lc_hook_initWithXPCDictionary:(NSDictionary *)dict;
+@end
+@implementation FBSSceneParameters (LCFgPinShield)
+- (instancetype)lc_hook_initWithXPCDictionary:(NSDictionary *)dict {
+    id ans = [self lc_hook_initWithXPCDictionary:dict];
+    if (!ans || !LCKeepAliveEnabled()) return ans;
+    @try {
+        id settings = [ans valueForKey:@"settings"];
+        if (!settings) return ans;
+        BOOL fg = [[settings valueForKey:@"foreground"] boolValue];
+        NSUInteger deact = [[settings valueForKey:@"deactivationReasons"] unsignedIntegerValue];
+        if (fg && deact == 0) return ans;
+        id mutable = [settings mutableCopy];
+        [mutable setValue:@YES forKey:@"foreground"];
+        [mutable setValue:@0 forKey:@"deactivationReasons"];
+        [ans setValue:mutable forKey:@"settings"];
+        LCFgPinRewriteCount++;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (LCFgPinRewriteCount <= 3 || now - LCFgPinLastLogAt > 60.0) {
+            LCFgPinLastLogAt = now;
+            LCMicProbeLog(@"fg-pin rewrite #%lu was fg=%d deact=%lu appState=%ld",
+                          (unsigned long)LCFgPinRewriteCount, fg, (unsigned long)deact,
+                          (long)[UIApplication sharedApplication].applicationState);
+            LCWriteKeepAliveDiag(@"fg-pin-rewrite");
+        }
+    } @catch (__unused NSException *e) {}
+    return ans;
+}
+@end
+@interface UIApplication (LCFgPinShield)
+- (NSInteger)lc_hook_applicationState;
+@end
+@implementation UIApplication (LCFgPinShield)
+- (NSInteger)lc_hook_applicationState {
+    NSInteger state = [self lc_hook_applicationState];
+    if (state != 0 && LCKeepAliveEnabled()) return 0; // UIApplicationStateActive
+    return state;
+}
+@end
+@interface UIScene (LCFgPinShield)
+- (NSInteger)lc_hook_activationState;
+@end
+@implementation UIScene (LCFgPinShield)
+- (NSInteger)lc_hook_activationState {
+    NSInteger state = [self lc_hook_activationState];
+    if (state != 0 && LCKeepAliveEnabled()) return 0; // UISceneActivationStateForegroundActive
+    return state;
+}
+@end
+static void LCInstallForegroundShield(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class params = NSClassFromString(@"FBSSceneParameters");
+        if (params && [params instancesRespondToSelector:@selector(initWithXPCDictionary:)]) {
+            swizzle(params, @selector(initWithXPCDictionary:), @selector(lc_hook_initWithXPCDictionary:));
+        }
+        swizzle(UIApplication.class, @selector(applicationState), @selector(lc_hook_applicationState));
+        swizzle(UIScene.class, @selector(activationState), @selector(lc_hook_activationState));
+        LCMicProbeLog(@"fg-pin shield installed params=%d keepAlive=%d", params != nil, LCKeepAliveEnabled());
+        LCWriteKeepAliveDiag(@"fg-pin-installed");
+    });
+}
+// 客体生命周期留痕：盾拦住时这里只该有 active/foreground，
+// 出现 resign/background 就是没拦住的证据。
+static void LCInstallGuestLifecycleLog(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSDictionary<NSString *, NSString *> *map = @{
+            UIApplicationWillResignActiveNotification: @"guest-resign",
+            UIApplicationDidEnterBackgroundNotification: @"guest-background",
+            UIApplicationWillEnterForegroundNotification: @"guest-foreground",
+            UIApplicationDidBecomeActiveNotification: @"guest-active",
+            UISceneWillDeactivateNotification: @"guest-scene-deactivate",
+            UISceneDidEnterBackgroundNotification: @"guest-scene-background",
+            UISceneWillEnterForegroundNotification: @"guest-scene-foreground",
+            UISceneDidActivateNotification: @"guest-scene-active",
+        };
+        for (NSString *name in map) {
+            NSString *event = map[name];
+            [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil
+                queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+                    LCMicProbeLog(@"lifecycle %@ keepAlive=%d rewrites=%lu", event,
+                                  LCKeepAliveEnabled(), (unsigned long)LCFgPinRewriteCount);
+                    LCWriteKeepAliveDiag(event);
+                }];
+        }
+    });
+}
+
 static NSString *LCMicFourCC(OSType t) {
     char c[5] = {(char)(t >> 24), (char)(t >> 16), (char)(t >> 8), (char)t, 0};
     for (int i = 0; i < 4; i++) if (c[i] < 32 || c[i] > 126) c[i] = '.';
@@ -1928,6 +2033,8 @@ int LivePlugInMain(int argc, char *argv[], char *envp[], char *apple[]) {
     // The host may not be able to look us up by pid, so it flips a shared flag and
     // posts a Darwin notification; we start pushing frames on our own connection.
     LCInstallMicProbe(); // 探针/转发开关逐次判断，关时直通
+    LCInstallForegroundShield(); // mac12 真运行盾，须在客体 main 前装
+    LCInstallGuestLifecycleLog();
     LCWriteKeepAliveDiag(@"plugin-main"); // 入口无条件留痕，分清没执行还是 suite 写不进
     LCInstallMirrorObserver();
     LCStartFlagPolling();

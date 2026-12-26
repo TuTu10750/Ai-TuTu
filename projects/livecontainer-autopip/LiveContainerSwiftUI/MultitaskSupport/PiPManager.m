@@ -19,7 +19,7 @@
 #import <unistd.h>
 #import <math.h>
 #import <dlfcn.h>
-static void LCPiPLog(NSString *format, ...);
+void LCPiPLog(NSString *format, ...);
 
 #pragma mark - Diagnostics
 // Written to Documents/LC-AutoPiP.log so the file can be pulled out through Files.app
@@ -200,7 +200,7 @@ static NSString *LCPiPOrientationName(CGSize size) {
     return @"square";
 }
 
-static void LCPiPLog(NSString *format, ...) {
+void LCPiPLog(NSString *format, ...) {
     va_list args;
     va_start(args, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
@@ -534,6 +534,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) NSInteger autoPreferredSetCount;
 @property(nonatomic) NSInteger autoPreferredSkippedCount;
 @property(nonatomic) CFTimeInterval autoLastOrientationCheck;
+@property(nonatomic) CFTimeInterval autoLastFgPinCheck;
 // 锁定捏大实验状态：baseline=松手后固定档，peak=捏大峰值，lockWant=锁定重报值。
 @property(nonatomic) CGSize lockBaselineSize;
 @property(nonatomic) CGSize lockPeakSize;
@@ -620,6 +621,7 @@ static PiPManager* sharedInstance = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrame:) name:@"LCLivePlugInFrame" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleLiveFrameError:) name:@"LCLivePlugInFrameError" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleWillResignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleMemoryWarning) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataUnavailable) name:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
@@ -749,6 +751,23 @@ static PiPManager* sharedInstance = nil;
              [defaults objectForKey:@"LCKeepAliveGuestTimerStarted"] ?: @"-",
              [defaults boolForKey:@"LCMirrorLowPower"],
              [defaults boolForKey:@"LCMirrorOn"], [defaults boolForKey:@"LCMirrorActive"]);
+    // scene/foreground 状态行（mac12）：fg/deact/pin/ignore 一眼定层。
+    NSMutableSet<NSNumber *> *seenScene = [NSMutableSet set];
+    for (DecoratedAppSceneViewController *decorated in windows) {
+        AppSceneViewController *svc = decorated.appSceneVC;
+        if (!svc || [seenScene containsObject:@(svc.pid)]) continue;
+        [seenScene addObject:@(svc.pid)];
+        LCPiPLog(@"scene state %@ %@", event, [svc lcSceneDiag]);
+    }
+}
+
+// mac12 客体真运行：宿主 resign/background/foreground/PiP tick 时把所有
+// 客体 scene 重钉前台。只写需要写的（assert 内部查 fg/deact），不刷屏。
+- (void)assertAllGuestsForeground:(NSString *)reason {
+    for (DecoratedAppSceneViewController *decorated in [self decoratedWindowsInHost]) {
+        [decorated.appSceneVC lcAssertForegroundPinned:reason];
+    }
+    if (self.displayingVC) [self.displayingVC lcAssertForegroundPinned:reason];
 }
 
 - (void)broadcastMirrorActive:(BOOL)active {
@@ -1523,6 +1542,11 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     [self pollLockPinchSize];
+    // PiP 期间每 1s 查客体 scene 前台钉（系统覆写了就重钉，assert 内部节流日志）。
+    if (now - self.autoLastFgPinCheck > 1.0) {
+        self.autoLastFgPinCheck = now;
+        [self assertAllGuestsForeground:@"pip-tick"];
+    }
     // 跟随方向：PiP 开着时每 0.5s 看客窗比例，feed 竖 -> 视频横就动态改报。
     if (self.pipController.isPictureInPictureActive && now - self.autoLastOrientationCheck > 0.5) {
         self.autoLastOrientationCheck = now;
@@ -1711,10 +1735,17 @@ static PiPManager* sharedInstance = nil;
                                          CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
     [self logKeepAliveDiag:@"screen-on"];
 }
+- (void)handleWillResignActive {
+    // 宿主将失活（切邮件/下拉等）：先把客体 scene 钉住再让系统传播。
+    [self assertAllGuestsForeground:@"host-resign"];
+    [self logKeepAliveDiag:@"resign"];
+}
 - (void)handleWillEnterForeground {
+    [self assertAllGuestsForeground:@"host-foreground"];
     [self logKeepAliveDiag:@"foreground"];
 }
 - (void)handleDidEnterBackground {
+    [self assertAllGuestsForeground:@"host-background"];
     [self logKeepAliveDiag:@"background"];
     if (!self.pipController || self.pipController.isPictureInPictureActive || self.autoTransitionStarted) return;
     LCPiPLog(@"didEnterBackground: PiP not active, destroying idle controller (auto=%d)", self.autoPipMode);
