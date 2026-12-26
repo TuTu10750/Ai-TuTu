@@ -12,7 +12,7 @@
 |---|---|---|
 | ① EXP295 身份链 | **FAIL/缺账** | EXP295 分支 `exp295-home-anchor-flex` @ `eb3ae780` 有 result/MANIFEST，产物 `c2fd8a92...`；但当前设备 tag295 实际 dylib `1d0213e7d87fde4735a53660e3f46f4895b9958053dd2443f6ceed1369a5ec9e`（2,695,520 B）≠ `c2fd8a92...`（2,642,264 B）；`BHFlexTest.log 13:37:34` 只有 ball created。三次 tag295 冷启未取得，未填 PASS。 |
 | ② 主页标签 FLEX 取证对齐 | **FAIL/未完成** | tag295 日志真实原文：`home-capsule '43岁 · 172cm · 90kg · 其他' x=187 ... anchor=刚刚 hostFrame={{187,342},{28,18}}`；另一个 `anchor=IP 上海 hostFrame={{385,343},{40,17}}`。证明 EXP295 的“第一可见 UILabel”选中了顶部时间/IP 标签，不是年龄/身高/体重；胶囊被推到 x=187/246，正是图1贴右根因。EXP296 已改成只选含“岁”/CM/KG/身材的宿主原生 label；tag296 尚未加载。 |
-| ③ 功能开关 | **PASS（key/状态已查）** | 真实 key：`BHSwitch_show_attr=True`、`BHSwitch_nearby_album=True`、`BHSwitch_list_album=True`、`BHSwitch_167_album_dual=True`、`BHSwitch_remote_control=True`、`BHSwitch_flex_debug=True`、`BHSwitch_reveal_privacy=True`（来源 `com.danlan.xiaolanLL.plist`，见 `switch-values.txt`）；tag295 的 `liquid-capsule/inline-capsule` 日志证明标签实际绘制，不是只开关状态。 |
+| ③ 功能开关 | **PARTIAL（key 真实/当前全开；开前关后对照未做）** | 真实 key：`BHSwitch_show_attr=True`、`BHSwitch_nearby_album=True`、`BHSwitch_list_album=True`、`BHSwitch_167_album_dual=True`、`BHSwitch_remote_control=True`、`BHSwitch_flex_debug=True`、`BHSwitch_reveal_privacy=True`（来源 `com.danlan.xiaolanLL.plist`，见 `switch-values.txt`）；tag295 `liquid-capsule/inline-capsule` 日志证明标签实际绘制，但本次未制造关→开对照，不能算完整生效证明。 |
 | ④ 相册/签名诊断 | **FAIL（只诊断）** | tag295: `[Album283] summary visible=13 cacheHit=0 fetchReq=0 fetchOk=0 fetchFail=0 empty=0 stripShow=0 stripSkip=0 thumbs=0...`；`strip=nil`，无相册条；列表签名仍是兴趣词栏，未接线。只给 TB-11 定位，不实现。 |
 
 ## 1. ② 主页证据与修复
