@@ -5,7 +5,7 @@
 > 不许翻旧任务书猜现状，不许凭聊天记忆开工。状态有变化，改本文件「当前状态」一节，
 > 与任务书/结果同一次提交推仓——入口过期等于没衔接。
 
-最后更新：2026-12-26（EXP289 已交付：遥控器模块上仓/胶囊紧凑/用户间隔/相册计数/玻璃细节对账恢复；遥控器 live 自验待爸爸开 App 开关）
+最后更新：2026-12-26（EXP290 已编译交付：列表+主页共用胶囊/遥控器模块上仓/相册计数探针；遥控器 live 自证待 App 启动后补）
 
 ---
 
@@ -21,14 +21,14 @@
 
 | 项 | 现状（2026-12-25） |
 |---|---|
-| 代码基线 | Ai-TuTu 分支 `albumcity282`（任务书+入口 docs）；代码基线 EXP288 分支 `exp288-capsule-unify-album` @ `8e1ef9bc`；本轮 EXP289 分支 `exp289-capsule-remote-fix` @ `2dda77c3`（dylib `b08f07f7…`）。EXP283 出图 `425e31d6` 只作证据对照、不是回退目标 |
+| 代码基线 | Ai-TuTu 分支 `albumcity282`（任务书+入口 docs）；代码基线 EXP288 `exp288-capsule-unify-album` @ `8e1ef9bc`；EXP289 分支 `exp289-capsule-remote-fix` @ `5f02056c`（已有遥控器+候选胶囊，远端存在）；本轮 EXP290 分支 `exp290-capsule-unify-home-remote` @ `3dc31a66`（dylib `c7c96134…`）。EXP283 出图 `425e31d6` 只作证据对照 |
 | main | 停 2026-12-21 `1a21f356`，未合并 albumcity282。新工作从当前工作分支拉，不从 main 起 |
 | TanTa | 停 EXP188 `3be806f9`，189–282 未同步，不作基线、不作状态依据 |
 | 封存区 | 属性标签三处封存（见 §5），爸爸 2026-12-23 拍板标签留主线程，Minis 不碰、不重挖、不顺手修。**列表相册 2026-12-25 爸爸拍板解封先修出图**，TB-20261225-02 范围内列表标签玻璃恢复+错位修解封，主页/私聊仍封存 |
-| 进行中任务书 | **最新 `TB-20261226-03`**：遥控器上仓自证+frame 数字对账、标签风格对齐图3实数、用户间隔统一、相册计数定层、玻璃三层/高光扫过等完整细节逐项对账零删除恢复缺一不交付，`docs/taskbooks/TB-20261226-03-remote-verify-capsule-spacing-album.md`，已执行（构建轮次 EXP289，分支 `exp289-capsule-remote-fix`）。结果见 `docs/results/EXP289-result.md`；全 App 液态风格顺延 |
-| 上一轮测试结论 | EXP289 已编译交付（dylib `b08f07f7…`，遥控器模块 `BHRemote`/`bhremote.py` 上仓，胶囊 10pt/14pt/无空格、g288NeedTotal 清理、胶囊内玻璃三层+边缘色散+扫光），**未真机确认，不报修好**；遥控器 live 自验尚未执行（部署后设备未启动 Blued，`/ping` 端口无监听），需爸爸开 App/遥控器开关后补 `/ping`/`/info`/`/screenshot`/`/tap`/`/tree`；EXP287 基线 `visible=15 cacheHit=1 fetchReq=4 fetchOk=4 stripShow=0 no-room=22/no-urls=62` 已写 EXP289 result |
-| 下一步 | 爸爸真机开「遥控器」开关后先跑 `tools/bhremote.py ping/info/tree` 补自验，再对照图3验 EXP289：胶囊紧凑同规格/无空格、行距统一、相册出图、玻璃细节；结论回主线程回写 EXP289-result |
-| 卡点 | 当前挂载 `546CB868…`，设备 dylib 已换 `b08f07f7…`（旧 `a0c50f6b…` 已备份）；遥控器 live 自验需 Blued 进程启动后端口 8765 才可连通 |
+| 进行中任务书 | **最新 `TB-20261226-04`**：遥控器先自证+自测闭环、列表与主页统一恢复之前满意胶囊风格（同实数玻璃三层/高光扫过）、相册出图，`docs/taskbooks/TB-20261226-04-capsule-unify-home-remote-selftest.md`，已执行（构建轮次 EXP290，分支 `exp290-capsule-unify-home-remote`）。结果见 `docs/results/EXP290-result.md`；全 App 液态风格顺延 |
+| 上一轮测试结论 | EXP290 已编译交付（dylib `c7c96134…`，`SW289MakeCapsule` 列表/主页共用，玻璃三层+边缘色散+扫光，主页 `SWHomeRoleDraw` 接线），**未真机确认，不报修好**；EXP289 真机 08:59/09:00 反馈仍为胶囊假/主页不生效/相册无，EXP289 分支 `5f02056c` 已在远端可对账。遥控器 live 自证仍未取得（设备 App 未启动，8765 无监听），待爸爸开开关后补 `/ping`/`/info`/`/tree`。 |
+| 下一步 | 爸爸开 Blued + 「遥控器」开关后先跑 `tools/bhremote.py ping/info/tree` 补自证；再对照图3验 EXP290 列表+主页同胶囊/玻璃高光/行距/相册；结论回主线程回写 EXP290-result |
+| 卡点 | 当前挂载 `546CB868…`，设备 dylib 已换 `c7c96134…`（旧 `b08f07f7…` 已备份）；遥控器 live 自证需 App 进程启动；Exp289 分支已上仓（`5f02056c`），EXP290 从其上继续 |
 
 状态更新规则：谁推了新任务书/新结果/新基线，谁在**同一次提交**里改本节对应行 + 「最后更新」日期。
 只推代码不更新状态 = 衔接断裂，下一会话有权停下先对账。
