@@ -1,7 +1,7 @@
 # EXP293 结果 — 主页只允许一套液态标签（TB-20261226-07）
 
 - 分支：`exp293-home-single-liquid-tag`
-- 代码：`cc5ad794`
+- 代码：`cc5ad794`；结果文档提交：`f99a04a8`
 - 三件套：dylib `ffd188ed6e34315c7212c1808543418dba008626e45f780f2270d963362a2237`（2,642,488 B）/ deb `bd850d853c3b2614b294d5bcca6728adc22da575454424df92f5e1e5837044c9`（1,247,658 B）/ plist `8c97ffce1adcec7c29106f5b4bcea8bbb633a6202b4eb52bef54217f727dd1b5`
 - 部署：`546CB868-.../Tweaks/HushC/BluedHush.dylib`；旧 `70b94a23...` 备份在 `BACKUP_before_EXP293_70b94a23.dylib`。
 - 身份链：EXP292 基线 `e7d05340`，EXP293 代码 `cc5ad794`；dylib tag `076ALBUMCITY293`。**当前设备运行进程仍 tag292**（文件替换未触发热重载），以下实测数字明确标 tag292 live，不冒充 293。
