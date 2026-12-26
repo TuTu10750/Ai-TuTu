@@ -2,66 +2,136 @@
 //  LCFeatureSettingsView.swift
 //  LiveContainer
 //
-//  mac15 设置拆分类：分类列表页 + 每类独立页（画中画/美颜/音频/
-//  虚拟视频/保活/调试），终端页链接 LCTerminalView（另一线新建）。
-//  多任务本身在 LCMultitaskSettingView。所有开关 key/绑定/门控
-//  （virtualWindow）与拆分前原样保留，只是换了页面归属。
+//  mac15 设置拆分类：每类独立页（画中画/美颜/音频/虚拟视频/
+//  保活/调试），终端页链接 LCTerminalView，多任务在
+//  LCMultitaskSettingView。所有开关 key/绑定/门控（virtualWindow）
+//  原样保留。
+//  mac16 定版：分类入口改正方形液态卡片一行 3 张（嵌在设置页顶部），
+//  「源」也收进这里做一张卡；每类详情是副页（无 Dock、双边滑返回）。
 //
 
 import SwiftUI
 import UniformTypeIdentifiers
 import PhotosUI
 
-struct LCFeatureSettingsView: View {
+// 正方形液态卡片（对照预览 .scard）：圆角 26、液态渐变+描边，
+// 图标砖 44 圆角 14、标题在下。设置页其他卡片共用同一件。
+struct LCSettingsSquareCard: View {
+    var title: String
+    var systemImage: String
+    var color: Color
+
     var body: some View {
-        List {
-            Section {
-                NavigationLink {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .background(color, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.35), lineWidth: 0.8)
+                )
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+            Text(title)
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .aspectRatio(1, contentMode: .fit)
+        .background(
+            .ultraThinMaterial,
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.16, green: 0.20, blue: 0.55).opacity(0.72),
+                                              Color(red: 0.35, green: 0.16, blue: 0.62).opacity(0.58),
+                                              Color(red: 0.05, green: 0.35, blue: 0.50).opacity(0.66)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(LinearGradient(colors: [Color.white.opacity(0.65),
+                                                Color.white.opacity(0.15),
+                                                Color.white.opacity(0.40)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
+        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+}
+
+struct LCFeatureSettingsView: View {
+    @EnvironmentObject private var sharedModel: SharedModel
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                cardLink(title: "多任务", systemImage: "rectangle.split.2x1",
+                         color: Color(red: 0.36, green: 0.55, blue: 1.0)) {
                     LCMultitaskSettingView()
-                } label: {
-                    Label("多任务与窗口", systemImage: "rectangle.split.2x1")
                 }
-                NavigationLink {
+                cardLink(title: "画中画", systemImage: "pip.enter",
+                         color: Color(red: 0.66, green: 0.33, blue: 0.97)) {
                     LCPiPSettingsView()
-                } label: {
-                    Label("画中画 PiP", systemImage: "pip.enter")
                 }
-                NavigationLink {
+                cardLink(title: "美颜", systemImage: "wand.and.stars",
+                         color: Color(red: 0.93, green: 0.28, blue: 0.60)) {
                     LCBeautySettingsView()
-                } label: {
-                    Label("美颜", systemImage: "wand.and.stars")
                 }
-                NavigationLink {
+            }
+            HStack(spacing: 12) {
+                cardLink(title: "音频", systemImage: "mic.fill",
+                         color: Color(red: 0.96, green: 0.62, blue: 0.04)) {
                     LCAudioSettingsView()
-                } label: {
-                    Label("音频", systemImage: "mic.fill")
                 }
-                NavigationLink {
+                cardLink(title: "虚拟视频", systemImage: "video.fill",
+                         color: Color(red: 0.02, green: 0.71, blue: 0.83)) {
                     LCVCamSettingsView()
-                } label: {
-                    Label("虚拟视频", systemImage: "video.fill")
                 }
-                NavigationLink {
+                cardLink(title: "保活", systemImage: "bolt.fill",
+                         color: Color(red: 0.94, green: 0.27, blue: 0.27)) {
                     LCKeepAliveSettingsView()
-                } label: {
-                    Label("保活", systemImage: "bolt.fill")
                 }
-                NavigationLink {
+            }
+            HStack(spacing: 12) {
+                cardLink(title: "调试", systemImage: "ladybug.fill",
+                         color: Color(red: 0.39, green: 0.45, blue: 0.55)) {
                     LCDebugSettingsView()
-                } label: {
-                    Label("调试", systemImage: "ladybug.fill")
                 }
-                NavigationLink {
+                cardLink(title: "终端", systemImage: "terminal.fill",
+                         color: Color(red: 0.06, green: 0.09, blue: 0.16)) {
                     LCTerminalView()
-                } label: {
-                    Label("终端", systemImage: "terminal.fill")
                 }
-            } footer: {
-                Text("各分类独立成页，开关与拆分前完全一致。")
+                // 源收进设置：不再占 Dock，点卡切到源副页（无 Dock、双边滑回设置）。
+                if sharedModel.multiLCStatus != 2 {
+                    Button {
+                        sharedModel.selectedTab = .sources
+                    } label: {
+                        LCSettingsSquareCard(title: "源", systemImage: "books.vertical",
+                                             color: Color(red: 0.05, green: 0.64, blue: 0.91))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                }
             }
         }
-        .navigationTitle("功能设置")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func cardLink<Destination: View>(title: String, systemImage: String,
+                                             color: Color,
+                                             @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink {
+            destination().lcSubpage()
+        } label: {
+            LCSettingsSquareCard(title: title, systemImage: systemImage, color: color)
+        }
+        .buttonStyle(.plain)
     }
 }
 

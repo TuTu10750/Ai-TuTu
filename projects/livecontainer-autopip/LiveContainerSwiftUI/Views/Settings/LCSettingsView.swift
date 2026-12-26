@@ -82,6 +82,33 @@ struct LCSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                // mac16 定版：正方形液态卡片一行 3 张置顶（功能分类 + 源），
+                // 原有证书/JIT/界面/存储等设置段保留在卡片下方滚动区，
+                // 不搬动其状态与弹窗逻辑，避免证书导入等流程被拆散。
+                Section {
+                    Group {
+                        if #available(iOS 16.1, *) {
+                            LCFeatureSettingsView()
+                        } else if sharedModel.multiLCStatus != 2 {
+                            HStack(spacing: 12) {
+                                Button {
+                                    sharedModel.selectedTab = .sources
+                                } label: {
+                                    LCSettingsSquareCard(title: "源", systemImage: "books.vertical",
+                                                         color: Color(red: 0.05, green: 0.64, blue: 0.91))
+                                }
+                                .buttonStyle(.plain)
+                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                Color.clear.aspectRatio(1, contentMode: .fit)
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color.clear)
+                } footer: {
+                    Text("多任务、画中画、美颜、音频、虚拟视频、保活、调试、终端与源，点卡片进入；详情页左右滑边缘返回。")
+                }
+
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {
@@ -110,7 +137,7 @@ struct LCSettingsView: View {
                         }
                         
                         NavigationLink {
-                            LCJITLessDiagnoseView()
+                            LCJITLessDiagnoseView().lcSubpage()
                         } label: {
                             Text("lc.settings.jitlessDiagnose".loc)
                         }
@@ -124,7 +151,7 @@ struct LCSettingsView: View {
                 if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
                     Section{
                         NavigationLink {
-                            LCMultiLCManagementView()
+                            LCMultiLCManagementView().lcSubpage()
                         } label: {
                             if sharedModel.multiLCStatus == 0 {
                                 Text("lc.settings.multiLC".loc)
@@ -137,7 +164,7 @@ struct LCSettingsView: View {
                         
                         if(sharedModel.multiLCStatus == 2) {
                             NavigationLink {
-                                LCJITLessDiagnoseView()
+                                LCJITLessDiagnoseView().lcSubpage()
                             } label: {
                                 Text("lc.settings.jitlessDiagnose".loc)
                             }
@@ -147,18 +174,7 @@ struct LCSettingsView: View {
                     }
                 }
                 
-                if #available(iOS 16.1, *) {
-                    Section {
-                        NavigationLink {
-                            LCFeatureSettingsView()
-                        } label: {
-                            Text("功能设置")
-                        }
-                    } footer: {
-                        Text("多任务、画中画、美颜、音频、虚拟视频、保活、调试与终端分类设置。")
-                    }
-                }
-                
+
                 Section {
                     if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
                         HStack {
@@ -271,13 +287,13 @@ struct LCSettingsView: View {
                 Section {
                     if sharedModel.multiLCStatus != 2 {
                         NavigationLink {
-                            LCStorageManagementView()
+                            LCStorageManagementView().lcSubpage()
                         } label: {
                             Text("lc.settings.storageManagement".loc)
                         }
                     }
                     NavigationLink {
-                        LCDataManagementView()
+                        LCDataManagementView().lcSubpage()
                     } label: {
                         Text("lc.settings.dataManagement".loc)
                     }
@@ -378,6 +394,10 @@ struct LCSettingsView: View {
                 }
             }
             .navigationBarTitle("lc.tabView.settings".loc)
+            .safeAreaInset(edge: .bottom) {
+                // 给悬浮 Dock 让位，最后一行不被盖住。
+                Color.clear.frame(height: 84)
+            }
             .alert("lc.common.error".loc, isPresented: $errorShow){
             } message: {
                 Text(errorInfo)

@@ -42,7 +42,15 @@ struct LCAppGridCell: View {
     @ObservedObject var model: LCAppModel
     var delegate: LCAppBannerDelegate
     var onError: (String) -> Void
+    // mac16 编辑模式：抖动 + 长按进编辑 + 编辑态点按进应用设置
+    // （原长按菜单的「打开/应用设置」由此承接，桌面不再弹菜单）。
+    var isEditing = false
+    var jiggleAlternate = false
+    var onLongPress: () -> Void = {}
+    var onEditTap: () -> Void = {}
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+    @State private var jiggling = false
+    @State private var longPressFiredAt: Date?
 
     var body: some View {
         VStack(spacing: 6) {
@@ -51,6 +59,8 @@ struct LCAppGridCell: View {
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 60, height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 5, y: 3)
+                .rotationEffect(.degrees(isEditing ? (jiggling ? 1.4 : -1.4) : 0))
             Text(model.displayName)
                 .font(.system(size: 12))
                 .foregroundColor(.white)
@@ -60,12 +70,30 @@ struct LCAppGridCell: View {
                 .frame(maxWidth: .infinity)
         }
         .contentShape(Rectangle())
-        .onTapGesture { runTapped() }
-        .contextMenu {
-            Button { runTapped() } label: { Label("打开", systemImage: "play.fill") }
-            Button {
-                delegate.openNavigationView(view: AnyView(LCAppSettingsView(model: model)))
-            } label: { Label("应用设置", systemImage: "gearshape") }
+        .onTapGesture {
+            // 长按进编辑后松手的那一下不算点按，避免误进设置/误启动。
+            if let firedAt = longPressFiredAt, Date().timeIntervalSince(firedAt) < 0.6 { return }
+            if isEditing { onEditTap() } else { runTapped() }
+        }
+        .onLongPressGesture(minimumDuration: 0.5) {
+            guard !isEditing else { return }
+            longPressFiredAt = Date()
+            onLongPress()
+        }
+        .onAppear { if isEditing { startJiggle() } }
+        .onChange(of: isEditing) { editing in
+            if editing {
+                startJiggle()
+            } else {
+                withAnimation(.easeInOut(duration: 0.15)) { jiggling = false }
+            }
+        }
+    }
+
+    private func startJiggle() {
+        jiggling = jiggleAlternate
+        withAnimation(.easeInOut(duration: 0.14).repeatForever(autoreverses: true)) {
+            jiggling = !jiggleAlternate
         }
     }
 
@@ -101,9 +129,10 @@ struct LCAppGridCell: View {
 }
 
 
-// MARK: - 仿真手机面板组件（mac15）
+// MARK: - 桌面组件（mac16 定版）
 // 隐藏应用：主页面不显示任何信息，三指下滑触发面容识别，
 // 识别对了出现浮窗面板，里面隐藏App网格（爸爸定版，取消锁图标）。
+// 桌面不做仿真状态栏、不做大标题、不做下滑搜索。
 struct LCThreeFingerSwipeDown: UIViewRepresentable {
     var action: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
@@ -128,71 +157,8 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
     }
 }
 
-// 仿真状态栏：时间/信号/wifi/电量（电量读真机 UIDevice，信号为装饰格）。
-struct LCSimulatedStatusBar: View {
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    var body: some View {
-        TimelineView(.periodic(from: Date(), by: 20)) { context in
-            HStack(spacing: 6) {
-                Text(Self.timeFormatter.string(from: context.date))
-                    .font(.system(size: 15, weight: .semibold))
-                Spacer()
-                HStack(alignment: .bottom, spacing: 2) {
-                    ForEach(0..<4, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.white.opacity(i < 3 ? 1 : 0.4))
-                            .frame(width: 3, height: CGFloat(4 + i * 3))
-                    }
-                }
-                Image(systemName: "wifi")
-                    .font(.system(size: 13, weight: .semibold))
-                batteryView
-            }
-            .foregroundColor(.white)
-            .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
-        }
-        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true }
-    }
-
-    private var batteryView: some View {
-        let level = UIDevice.current.batteryLevel
-        let percent = level < 0 ? nil : Int((level * 100).rounded())
-        let charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
-        return HStack(spacing: 3) {
-            if let percent {
-                Text("\(percent)%")
-                    .font(.system(size: 12, weight: .medium))
-            }
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(Color.white.opacity(0.6), lineWidth: 1)
-                    .frame(width: 25, height: 12)
-                RoundedRectangle(cornerRadius: 2.5)
-                    .fill(Color.white)
-                    .frame(width: max(2, 21 * CGFloat(percent ?? 100) / 100), height: 8)
-                    .padding(.leading, 2)
-                if charging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(.black.opacity(0.65))
-                        .frame(width: 25)
-                }
-            }
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Color.white.opacity(0.6))
-                .frame(width: 2, height: 5)
-        }
-    }
-}
-
-// 时钟组件：大时间 + 日期 + 应用数，液态玻璃卡。
+// 时钟卡片：时间 + 日期居中，液态玻璃，不显示应用数。
 struct LCClockWidget: View {
-    var subtitle: String
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
@@ -206,29 +172,37 @@ struct LCClockWidget: View {
 
     var body: some View {
         TimelineView(.periodic(from: Date(), by: 20)) { context in
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.timeFormatter.string(from: context.date))
-                        .font(.system(size: 42, weight: .semibold, design: .rounded))
-                    Text(Self.dateFormatter.string(from: context.date))
-                        .font(.system(size: 14, weight: .medium))
-                        .opacity(0.9)
-                }
-                Spacer()
-                Text(subtitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .opacity(0.9)
-                    .multilineTextAlignment(.trailing)
+            VStack(spacing: 4) {
+                Text(Self.timeFormatter.string(from: context.date))
+                    .font(.system(size: 44, weight: .light))
+                    .monospacedDigit()
+                Text(Self.dateFormatter.string(from: context.date))
+                    .font(.system(size: 14, weight: .medium))
+                    .opacity(0.95)
             }
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
             .foregroundColor(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background(Color.white.opacity(0.18))
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color.white.opacity(0.3), lineWidth: 1)
+            .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.30),
+                                                  Color.white.opacity(0.10),
+                                                  Color.white.opacity(0.20)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(LinearGradient(colors: [Color.white.opacity(0.60),
+                                                    Color.white.opacity(0.15),
+                                                    Color.white.opacity(0.40)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.28), radius: 20, y: 8)
         }
     }
 }
@@ -279,6 +253,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     
     @State private var isViewAppeared = false
+
+    // mac16 桌面编辑模式：长按抖动 + 拖动换位，顺序复用现有
+    // 自定义排序机制（LCCustomSortOrder）持久化。
+    @State private var isEditingDesktop = false
+    @State private var desktopOrder: [LCAppModel] = []
+    @State private var draggingApp: LCAppModel?
     
     @ObservedObject var searchContext: SearchContext = SearchContext()
     var sortedApps: [LCAppModel] {
@@ -301,6 +281,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
     
+    // 桌面实际显示顺序：编辑/拖动期间以本地顺序为准，
+    // 非编辑态由下方 onChange 与排序结果同步。
+    var displayedApps: [LCAppModel] {
+        desktopOrder.isEmpty ? filteredApps : desktopOrder
+    }
+
     var filteredHiddenApps: [LCAppModel] {
         let apps = sortedHiddenApps
         if searchContext.debouncedQuery.isEmpty || !sharedModel.isHiddenAppUnlocked {
@@ -320,14 +306,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(spacing: 12) {
-                    LCSimulatedStatusBar()
-                    if searchContext.query.isEmpty {
-                        LCClockWidget(subtitle: "\(filteredApps.count) 个应用")
+                LCClockWidget()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    // 长按时钟也能进编辑（桌面没应用时同样有入口）；
+                    // 三连点保留原隐藏应用认证入口。
+                    .onLongPressGesture(minimumDuration: 0.5) { enterDesktopEditMode() }
+                    .onTapGesture(count: 3) {
+                        Task { await authenticateUser() }
                     }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
                 NavigationLink(
                     destination: navigateTo,
                     isActive: $isNavigationActive,
@@ -338,27 +325,22 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: (LCUtils.appGroupUserDefault.object(forKey: "LCWideLayout") as? Bool ?? true) ? 6 : 4),
                           spacing: 20) {
-                    ForEach(filteredApps, id: \.self) { app in
-                        LCAppGridCell(model: app, delegate: self) { msg in
-                            errorInfo = msg
-                            errorShow = true
-                        }
+                    ForEach(Array(displayedApps.enumerated()), id: \.element) { index, app in
+                        desktopCell(app: app, index: index)
                     }
                     .transition(.scale)
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
+                .padding(.top, 22)
+                .animation(.easeInOut(duration: 0.22), value: displayedApps)
 
-                let appCount = filteredApps.count
-                Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
-                    .padding(.horizontal)
-                    .padding(.top, 20)
-                    .foregroundColor(.white.opacity(0.85))
-                    .animation(searchContext.isTyping ? nil : .easeInOut, value: appCount)
-                    .onTapGesture(count: 3) {
-                        Task { await authenticateUser() }
-                    }
+                if displayedApps.isEmpty {
+                    Text(sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc)
+                        .padding(.horizontal)
+                        .padding(.top, 20)
+                        .foregroundColor(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                }
 
                 if sharedModel.multiLCStatus == 2 {
                     Text("lc.appList.manageInPrimaryTip".loc).foregroundColor(.white.opacity(0.85)).padding()
@@ -371,89 +353,34 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 if sharedModel.isHiddenAppUnlocked { hiddenFloatingPanel }
             }
             .safeAreaInset(edge: .bottom) {
-                dockAndPageDots
+                pageDotsAndDockSpacer
+            }
+            .overlay(alignment: .top) {
+                if isEditingDesktop {
+                    desktopEditBar
+                } else if installprogressVisible {
+                    installProgressCapsule
+                }
             }
             .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
             .coordinateSpace(name: "scroll")
             .onAppear {
+                if desktopOrder.isEmpty { desktopOrder = filteredApps }
                 if !didAppear {
                     onAppear()
                 }
             }
-            
-            .navigationTitle("lc.appList.myApps".loc)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if sharedModel.multiLCStatus != 2 {
-                        if !installprogressVisible {
-                            Menu {
-                                
-                                Button("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus", action: {
-                                    choosingIPA = true
-                                })
-                                Button("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus", action: {
-                                    Task{ await startInstallFromUrl() }
-                                })
-                            } label: {
-                                Label("add", systemImage: "plus")
-                            }
-                            
-                        } else {
-                            ProgressView().progressViewStyle(.circular).padding(.horizontal, 8)
-                        }
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    if(UserDefaults.sideStoreExist()) {
-                        Button {
-                            LCUtils.openSideStore(delegate: self)
-                        } label: {
-                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
-
-                        }
-                    } else {
-                        Button("Help", systemImage: "questionmark") {
-                            helpPresent = true
-                        }
-                    }
-                    
-
-                }
-                
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("lc.appList.openLink".loc, systemImage: "link", action: {
-                        Task { await onOpenWebViewTapped() }
-                    })
-                }
-                
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                            ForEach(AppSortType.allCases, id: \.self) { sortType in
-                                Label(sortType.displayName, systemImage: sortType.systemImage)
-                                    .tag(sortType)
-                            }
-                        }
-                        .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                            if sharedAppSortManager.appSortType == .custom {
-                                customSortViewPresent = true
-                            }
-                        }
-                        if sharedAppSortManager.appSortType == .custom {
-                            Divider()
-                            
-                            Button {
-                                customSortViewPresent = true
-                            } label: {
-                                Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
-                            }
-                        }
-                    } label: {
-                        Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
-                    }
-                }
+            .onChange(of: filteredApps.map(\.displayName)) { _ in
+                if !isEditingDesktop { desktopOrder = filteredApps }
             }
+            .onChange(of: sharedModel.selectedTab) { _ in
+                if isEditingDesktop { exitDesktopEditMode() }
+            }
+            .onChange(of: sharedModel.isHiddenAppUnlocked) { unlocked in
+                LCDockState.shared.overlayOpen = unlocked
+            }
+            
+            .navigationBarHidden(true)
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -601,7 +528,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 Task { await installFromUrl(urlStr: installUrl.absoluteString) }
             }
         }
-        .searchable(text: $searchContext.query)
 
     }
     
@@ -631,57 +557,175 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
 
-    // 分页点 + Dock 栏（常用入口切标签，与底部标签栏同目的地）。
-    private var dockAndPageDots: some View {
+    // 分页点 + 给悬浮 Dock（LCTabView 层）让出的底部空间。
+    // Dock 本体已收进 LCTabView，桌面只留分页点。
+    private var pageDotsAndDockSpacer: some View {
         VStack(spacing: 8) {
-            if searchContext.query.isEmpty {
-                let pages = min(7, max(1, (filteredApps.count + 1 + 23) / 24))
-                HStack(spacing: 6) {
-                    ForEach(0..<pages, id: \.self) { page in
-                        Circle()
-                            .fill(Color.white.opacity(page == 0 ? 1 : 0.4))
-                            .frame(width: 7, height: 7)
-                    }
+            let pages = min(7, max(1, (displayedApps.count + 23) / 24))
+            HStack(spacing: 6) {
+                ForEach(0..<pages, id: \.self) { page in
+                    Circle()
+                        .fill(Color.white.opacity(page == 0 ? 1 : 0.4))
+                        .frame(width: 7, height: 7)
                 }
-                .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
             }
-            HStack(spacing: 4) {
-                dockItem(title: "lc.tabView.sources".loc, systemImage: "books.vertical", tab: .sources)
-                dockItem(title: "lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill", tab: .apps)
-                dockItem(title: "lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver", tab: .tweaks)
-                dockItem(title: "lc.tabView.settings".loc, systemImage: "gearshape.fill", tab: .settings)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.20))
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(Color.white.opacity(0.3), lineWidth: 1)
-            )
-            .padding(.horizontal, 16)
+            .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
+            Color.clear.frame(height: 82)
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 4)
     }
 
-    private func dockItem(title: String, systemImage: String, tab: LCTabIdentifier) -> some View {
-        Button {
-            sharedModel.selectedTab = tab
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 22))
-                Text(title)
-                    .font(.system(size: 10))
-                    .lineLimit(1)
+    // 编辑模式顶栏：原导航栏角落入口（安装/链接/帮助/排序）收进这里，
+    // 桌面常态不露任何角落按钮；右侧「完成」退出（对照预览）。
+    private var desktopEditBar: some View {
+        HStack(spacing: 14) {
+            if sharedModel.multiLCStatus != 2 {
+                Menu {
+                    Button("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus", action: {
+                        choosingIPA = true
+                    })
+                    Button("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus", action: {
+                        Task { await startInstallFromUrl() }
+                    })
+                } label: {
+                    Image(systemName: "plus")
+                }
             }
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(tab == .apps ? Color.white.opacity(0.22) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            if UserDefaults.sideStoreExist() {
+                Button {
+                    LCUtils.openSideStore(delegate: self)
+                } label: {
+                    IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                        .frame(width: 20, height: 20)
+                }
+            } else {
+                Button {
+                    helpPresent = true
+                } label: {
+                    Image(systemName: "questionmark")
+                }
+            }
+            Button {
+                Task { await onOpenWebViewTapped() }
+            } label: {
+                Image(systemName: "link")
+            }
+            Menu {
+                Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
+                    ForEach(AppSortType.allCases, id: \.self) { sortType in
+                        Label(sortType.displayName, systemImage: sortType.systemImage)
+                            .tag(sortType)
+                    }
+                }
+                .onChange(of: sharedAppSortManager.appSortType) { newValue in
+                    if newValue == .custom {
+                        customSortViewPresent = true
+                    }
+                }
+                if sharedAppSortManager.appSortType == .custom {
+                    Divider()
+                    Button {
+                        customSortViewPresent = true
+                    } label: {
+                        Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
+                    }
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+            }
+            Spacer()
+            Text("拖动摆放 · 点按进设置")
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .opacity(0.85)
+            Button("完成") { exitDesktopEditMode() }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.black)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.92), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .font(.system(size: 17, weight: .semibold))
+        .foregroundColor(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 1))
+        .shadow(color: .black.opacity(0.30), radius: 18, y: 6)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private var installProgressCapsule: some View {
+        HStack(spacing: 10) {
+            ProgressView().progressViewStyle(.circular)
+            Text("\(Int(installProgressPercentage * 100))%")
+                .font(.system(size: 14, weight: .semibold))
+                .monospacedDigit()
+        }
+        .foregroundColor(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 1))
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private func desktopCell(app: LCAppModel, index: Int) -> some View {
+        let cell = LCAppGridCell(model: app, delegate: self, onError: { msg in
+            errorInfo = msg
+            errorShow = true
+        }, isEditing: isEditingDesktop,
+           jiggleAlternate: index % 2 == 1,
+           onLongPress: { enterDesktopEditMode() },
+           onEditTap: {
+               openNavigationView(view: AnyView(LCAppSettingsView(model: app)))
+           })
+        if isEditingDesktop {
+            cell
+                .opacity(draggingApp == app ? 0.35 : 1)
+                .onDrag {
+                    draggingApp = app
+                    let id = sharedAppSortManager.getUniqueIdentifier(for: app) ?? app.displayName
+                    return NSItemProvider(object: id as NSString)
+                }
+                .onDrop(of: [.text], delegate: LCDesktopReorderDropDelegate(
+                    item: app,
+                    items: $desktopOrder,
+                    dragging: $draggingApp,
+                    onReorder: { persistDesktopOrder() }
+                ))
+        } else {
+            cell
+        }
+    }
+
+    private func enterDesktopEditMode() {
+        guard !isEditingDesktop else { return }
+        desktopOrder = filteredApps
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation(.easeInOut(duration: 0.22)) { isEditingDesktop = true }
+    }
+
+    private func exitDesktopEditMode() {
+        persistDesktopOrder()
+        draggingApp = nil
+        withAnimation(.easeInOut(duration: 0.22)) { isEditingDesktop = false }
+    }
+
+    // 拖动换位即时落盘：复用现有自定义排序（LCCustomSortOrder）。
+    // 桌面可见应用排前面，原顺序里其余 id（隐藏应用等）相对次序保留在后面。
+    private func persistDesktopOrder() {
+        let visibleIds = desktopOrder.compactMap { sharedAppSortManager.getUniqueIdentifier(for: $0) }
+        guard !visibleIds.isEmpty else { return }
+        let restIds = sharedAppSortManager.customSortOrder.filter { !visibleIds.contains($0) }
+        sharedAppSortManager.customSortOrder = visibleIds + restIds
+        if sharedAppSortManager.appSortType != .custom {
+            sharedAppSortManager.appSortType = .custom
+        }
     }
 
     // 锁格子点按：未解锁走现有 FaceID/密码认证（成功后 LCUtils 置
@@ -1433,7 +1477,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
     
     func openNavigationView(view: AnyView) {
-        navigateTo = view
+        navigateTo = AnyView(view.lcSubpage())
         isNavigationActive = true
     }
     
@@ -1525,4 +1569,33 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
 extension View {
     func apply<V: View>(@ViewBuilder _ block: (Self) -> V) -> V { block(self) }
+}
+
+// 桌面编辑模式拖动换位：拖过目标格子即换位并落盘（iOS 主屏同手感）。
+struct LCDesktopReorderDropDelegate: DropDelegate {
+    let item: LCAppModel
+    @Binding var items: [LCAppModel]
+    @Binding var dragging: LCAppModel?
+    var onReorder: () -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != item,
+              let from = items.firstIndex(of: dragging),
+              let to = items.firstIndex(of: item) else { return }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            items.move(fromOffsets: IndexSet(integer: from),
+                       toOffset: to > from ? to + 1 : to)
+        }
+        onReorder()
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        onReorder()
+        return true
+    }
 }

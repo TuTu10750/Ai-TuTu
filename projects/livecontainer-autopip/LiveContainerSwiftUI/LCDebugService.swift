@@ -16,6 +16,11 @@
 //    GET /swipe?x1=&y1=&x2=&y2=  合成滑动
 //    GET /tree            视图树文本
 //    GET /log?lines=200   LC-AutoPiP.log 尾部
+//    GET /files?path=[&depth=1&limit=500]  列目录（path 见下，缺省 Documents）
+//    GET /file?path=[&offset=&max=&truncate=1&base64=1]  读文件（限大小）
+//    GET /logs            列已知日志；/logs?name=LC-AutoPiP.log&lines=200 读尾部
+//                         （也可 /logs?path=...&lines=200）
+//    GET /sandbox         容器根目录 + 每个 Guest App 的 bundle/数据目录
 //    GET /guests          运行中客体 + 已装应用列表（含隐藏）
 //    GET /status          中继状态 + 运行中客体
 //    GET /open?app=名字或bundleId[&multitask=0]  打开客体（隐藏的也开；
@@ -25,6 +30,12 @@
 //    GET /close?app=      关客体（虚拟窗口：SIGTERM，3 秒后 SIGKILL 兜底）
 //  /tap /swipe 坐标 = 宿主窗口 pt（与 /screenshot、/tree 同一坐标系）；
 //  客体窗口是宿主窗口的子视图，点客体就按截图上看到的位置点。
+//  path 写法（/files /file /logs）：相对路径以 Documents 为根，如
+//  Data/Application/<folder>/Documents/x.log；group: 前缀 = AppGroup 里的
+//  LiveContainer 目录，grouproot: = AppGroup 容器根，home: = 宿主容器根，
+//  guest:<folder>/... = 该客体数据目录；也可给沙盒内绝对路径。
+//  解析后（含符号链接）必须落在宿主容器/AppGroup/客体数据目录内，
+//  穿越到沙盒外一律 403。只读，无写/删端点。
 //
 
 import Foundation
@@ -193,10 +204,14 @@ final class LCDebugService: ObservableObject {
         }
     }
 
+    private static func reasonPhrase(_ status: Int) -> String {
+        [200: "OK", 202: "Accepted", 400: "Bad Request", 403: "Forbidden",
+         404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large",
+         500: "Internal Server Error", 501: "Not Implemented"][status] ?? "OK"
+    }
+
     private func respond(_ conn: NWConnection, status: Int, type: String, body: Data) {
-        let reason = [200: "OK", 202: "Accepted", 400: "Bad Request", 404: "Not Found",
-                      405: "Method Not Allowed", 500: "Internal Server Error",
-                      501: "Not Implemented"][status] ?? "OK"
+        let reason = Self.reasonPhrase(status)
         var head = "HTTP/1.1 \(status) \(reason)\r\n"
         head += "Content-Type: \(type)\r\n"
         head += "Content-Length: \(body.count)\r\n"
@@ -228,8 +243,8 @@ final class LCDebugService: ObservableObject {
         case "/", "/help":
             return t(200, helpText())
         case "/screenshot":
-            if let png = screenshotPNG() { return (200, "image/png", png) }
-            return t(500, "screenshot failed: no window\n")
+            return screenshotResult(method: query["method"],
+                                    debug: query["debug"] == "1")
         case "/tap":
             guard let x = query["x"].flatMap(Double.init),
                   let y = query["y"].flatMap(Double.init) else {
@@ -252,6 +267,21 @@ final class LCDebugService: ObservableObject {
             let lines = query["lines"].flatMap(Int.init) ?? 200
             if let tail = logTail(lines: max(1, min(lines, 2000))) { return t(200, tail) }
             return t(404, "LC-AutoPiP.log not found yet\n")
+        case "/files":
+            return filesResult(path: query["path"],
+                               depth: query["depth"].flatMap(Int.init) ?? 1,
+                               limit: query["limit"].flatMap(Int.init) ?? 500)
+        case "/file":
+            return fileResult(path: query["path"],
+                              offset: query["offset"].flatMap(Int64.init) ?? 0,
+                              maxBytes: query["max"].flatMap(Int64.init),
+                              truncate: query["truncate"] == "1",
+                              base64: query["base64"] == "1")
+        case "/logs":
+            return logsResult(name: query["name"], path: query["path"],
+                              lines: query["lines"].flatMap(Int.init) ?? 200)
+        case "/sandbox":
+            return t(200, sandboxText())
         case "/guests":
             return t(200, guestsText())
         case "/status":
@@ -359,9 +389,7 @@ final class LCDebugService: ObservableObject {
             let parts = (raw.components(separatedBy: "\r\n").first ?? "").split(separator: " ")
             guard parts.count >= 2, String(parts[0]) == "GET" else { continue }
             let (status, type, body) = routeData(target: String(parts[1]))
-            let reason = [200: "OK", 202: "Accepted", 400: "Bad Request", 404: "Not Found",
-                          500: "Internal Server Error",
-                          501: "Not Implemented"][status] ?? "OK"
+            let reason = Self.reasonPhrase(status)
             var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: keep-alive\r\n\r\n".utf8)
             out.append(body)
             conn.send(content: out, completion: .contentProcessed { _ in })
@@ -380,11 +408,32 @@ final class LCDebugService: ObservableObject {
         device: \(dev.name) / \(dev.model) / iOS \(dev.systemVersion)
         relay: \(relayStatusText)
         endpoints:
-          GET /screenshot
+          GET /screenshot[?method=draw|draw0|snapshot|layer][&debug=1]
+              multi-method capture, blank/white frames are detected and
+              the next method is tried; debug=1 returns per-method scores
+              as text instead of PNG.
           GET /tap?x=&y=
           GET /swipe?x1=&y1=&x2=&y2=
           GET /tree
           GET /log?lines=200
+          GET /files[?path=<path>&depth=1..3&limit=500]
+              list a directory (default Documents). path: relative to
+              Documents (e.g. Data/Application/<folder>/Documents), or
+              group:<rel> (AppGroup LiveContainer dir), grouproot:<rel>,
+              home:<rel>, guest:<folder>/<rel>, or an absolute path
+              inside the sandbox. Escaping the sandbox (incl. symlinks)
+              is 403. Read-only.
+          GET /file?path=<path>[&offset=0&max=1048576&truncate=1&base64=1]
+              read a file, raw bytes. Default max 1MiB, hard cap 2MiB;
+              bigger files are 413 unless you slice with offset/max or
+              pass truncate=1.
+          GET /logs[?name=<log file name>|path=<path>&lines=200]
+              no params: list known logs (host LC-AutoPiP.log, AppGroup
+              guest-probe.log, each guest's Documents/*.log, ...).
+              With name/path: tail of that log (max 2000 lines / 1MiB).
+          GET /sandbox
+              container roots + every guest app's bundle and data
+              directories, with ready-to-use /files?path= values.
           GET /guests
           GET /status
           GET /open?app=<name or bundleId>[&multitask=0]
@@ -418,15 +467,159 @@ final class LCDebugService: ObservableObject {
         }
     }
 
-    private func screenshotPNG() -> Data? {
-        guard let window = mainWindow() else { return nil }
-        return onMain {
-            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-            let image = renderer.image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-            }
-            return image.pngData()
+    // MARK: - 截图（多路兜底 + 白帧检测）
+    //
+    // 白屏常见成因：afterScreenUpdates:false 时画面还没上屏；客体是远程
+    // layer（多任务虚拟窗口），drawHierarchy 画不到、只剩宿主白底；
+    // 客体在另一个 window 里，只截 key window 截不到。所以四路依次试：
+    // drawHierarchy(true) → snapshotView(true) → layer.render →
+    // drawHierarchy(false)，每路把当前 scene 的全部可见 window 按
+    // windowLevel 合成到一张图，缩采样测白/黑占比与颜色数，判白帧就
+    // 换下一路；全白也返回质量最高的一张（真白页不误报失败），
+    // 各路分数进日志，?debug=1 直接回文本分数方便远程定层。
+
+    private struct ShotScore {
+        var whiteRatio: Double
+        var blackRatio: Double
+        var distinctColors: Int
+        var stdDev: Double
+        var isBlank: Bool {
+            whiteRatio > 0.98 || blackRatio > 0.98
+                || (distinctColors <= 2 && stdDev < 2)
         }
+        var quality: Double {
+            (1 - whiteRatio - blackRatio) * 1000
+                + Double(min(distinctColors, 512)) + stdDev
+        }
+        var text: String {
+            String(format: "white=%.3f black=%.3f colors=%d std=%.1f blank=%@",
+                   whiteRatio, blackRatio, distinctColors, stdDev,
+                   isBlank ? "yes" : "no")
+        }
+    }
+
+    private func scoreImage(_ image: UIImage) -> ShotScore? {
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let w = 64
+        let h = max(1, min(64, 64 * cg.height / cg.width))
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &pixels, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var white = 0, black = 0
+        var colors = Set<UInt32>()
+        var sum = 0.0, sumSq = 0.0
+        let n = w * h
+        for i in 0..<n {
+            let r = pixels[i * 4], g = pixels[i * 4 + 1], b = pixels[i * 4 + 2]
+            if r > 245, g > 245, b > 245 { white += 1 }
+            if r < 10, g < 10, b < 10 { black += 1 }
+            colors.insert((UInt32(r >> 4) << 8) | (UInt32(g >> 4) << 4) | UInt32(b >> 4))
+            let lum = 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)
+            sum += lum
+            sumSq += lum * lum
+        }
+        let mean = sum / Double(n)
+        let variance = max(0, sumSq / Double(n) - mean * mean)
+        return ShotScore(whiteRatio: Double(white) / Double(n),
+                         blackRatio: Double(black) / Double(n),
+                         distinctColors: colors.count,
+                         stdDev: variance.squareRoot())
+    }
+
+    private func screenshotResult(method: String?, debug: Bool) -> (Int, String, Data) {
+        let allMethods = ["draw", "snapshot", "layer", "draw0"]
+        let methods: [String]
+        if let method, !method.isEmpty {
+            guard allMethods.contains(method) else {
+                return (400, "text/plain; charset=utf-8",
+                        Data("usage: /screenshot?method=draw|snapshot|layer|draw0[&debug=1]\n".utf8))
+            }
+            methods = [method]
+        } else {
+            methods = allMethods
+        }
+        let result: (png: Data?, report: String) = onMain {
+            let scenes = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+            let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+            guard let scene else { return (nil, "no window scene") }
+            let windows = scene.windows
+                .filter { !$0.isHidden && $0.alpha > 0.01
+                    && $0.bounds.width > 0 && $0.bounds.height > 0 }
+                .sorted { $0.windowLevel.rawValue < $1.windowLevel.rawValue }
+            guard let main = windows.first(where: { $0.isKeyWindow }) ?? windows.first
+            else { return (nil, "no visible window") }
+            var report = "windows=\(windows.count) canvas="
+                + "\(Int(main.bounds.width))x\(Int(main.bounds.height))pt\n"
+            for (i, win) in windows.enumerated() {
+                let f = win.frame
+                report += "  window[\(i)] \(type(of: win)) "
+                    + "frame=(\(Int(f.origin.x)),\(Int(f.origin.y)),"
+                    + "\(Int(f.size.width))x\(Int(f.size.height))) "
+                    + "level=\(win.windowLevel.rawValue) key=\(win.isKeyWindow)\n"
+            }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = main.screen.scale
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(bounds: main.bounds, format: format)
+            var best: (png: Data, score: ShotScore, method: String)?
+            for m in methods {
+                let image = renderer.image { rctx in
+                    (main.backgroundColor ?? .systemBackground).setFill()
+                    rctx.fill(main.bounds)
+                    for win in windows {
+                        rctx.cgContext.saveGState()
+                        rctx.cgContext.translateBy(
+                            x: win.frame.origin.x - main.frame.origin.x,
+                            y: win.frame.origin.y - main.frame.origin.y)
+                        switch m {
+                        case "draw":
+                            win.drawHierarchy(in: win.bounds, afterScreenUpdates: true)
+                        case "draw0":
+                            win.drawHierarchy(in: win.bounds, afterScreenUpdates: false)
+                        case "snapshot":
+                            if let snap = win.snapshotView(afterScreenUpdates: true) {
+                                snap.drawHierarchy(in: snap.bounds,
+                                                   afterScreenUpdates: false)
+                            } else {
+                                win.drawHierarchy(in: win.bounds,
+                                                  afterScreenUpdates: true)
+                            }
+                        default: // layer
+                            win.layer.render(in: rctx.cgContext)
+                        }
+                        rctx.cgContext.restoreGState()
+                    }
+                }
+                guard let png = image.pngData(), let score = self.scoreImage(image)
+                else {
+                    report += "method=\(m) failed to render\n"
+                    continue
+                }
+                report += "method=\(m) bytes=\(png.count) \(score.text)\n"
+                if best == nil || score.quality > best!.score.quality {
+                    best = (png, score, m)
+                }
+                if !score.isBlank { break }
+            }
+            guard let best else { return (nil, report) }
+            report += "chosen=\(best.method) blank=\(best.score.isBlank)\n"
+            return (best.png, report)
+        }
+        log("debug /screenshot " + result.report
+            .components(separatedBy: "\n").filter { !$0.isEmpty }
+            .joined(separator: " | "))
+        if debug {
+            return (result.png == nil ? 500 : 200,
+                    "text/plain; charset=utf-8", Data(result.report.utf8))
+        }
+        if let png = result.png { return (200, "image/png", png) }
+        return (500, "text/plain; charset=utf-8",
+                Data("screenshot failed: \(result.report)\n".utf8))
     }
 
     private func viewTreeText() -> String {
@@ -494,6 +687,521 @@ final class LCDebugService: ObservableObject {
             }
             return out
         }
+    }
+
+    // MARK: - 沙盒文件（/files /file /logs /sandbox，只读）
+    //
+    // 数据目录结构（查 Shared.swift / LCContainer.swift）：私有客体在
+    // Documents/Data/Application/<folder>，共享客体在 AppGroup 的
+    // LiveContainer/Data/Application/<folder>，folder 即容器 folderName；
+    // 客体 home 就是该目录（Documents/Library/tmp 在其下）。少数容器
+    // 用书签指到外部目录（resolvedContainerURL），按客体数据目录放行。
+    // 模型快照在主线程取，文件 IO 在调试队列做，不挡窗口/主线程。
+
+    private struct ContainerSnapshot {
+        var folderName: String
+        var name: String
+        var isShared: Bool
+        var isDefault: Bool
+        var isSelected: Bool
+        var isBookmark: Bool
+        var url: URL
+    }
+
+    private struct GuestSnapshot {
+        var name: String
+        var bundleID: String
+        var hidden: Bool
+        var shared: Bool
+        var relativeBundlePath: String?
+        var bundlePath: String?
+        var containers: [ContainerSnapshot]
+    }
+
+    private func guestSnapshots() -> (guests: [GuestSnapshot], running: Set<String>) {
+        onMain {
+            var running = Set(MultitaskManager.orderedContainers())
+            if #available(iOS 16.0, *) {
+                for app in MultitaskDockManager.shared.apps { running.insert(app.appUUID) }
+            }
+            func snap(_ model: LCAppModel, hidden: Bool) -> GuestSnapshot {
+                GuestSnapshot(
+                    name: model.displayName,
+                    bundleID: model.appInfo.bundleIdentifier() ?? "?",
+                    hidden: hidden,
+                    shared: model.uiIsShared,
+                    relativeBundlePath: model.appInfo.relativeBundlePath,
+                    bundlePath: model.appInfo.bundlePath(),
+                    containers: model.uiContainers.map { c in
+                        ContainerSnapshot(
+                            folderName: c.folderName,
+                            name: c.name,
+                            isShared: c.isShared,
+                            isDefault: c.folderName == model.uiDefaultDataFolder,
+                            isSelected: c.folderName == model.uiSelectedContainer?.folderName,
+                            isBookmark: c.resolvedContainerURL != nil,
+                            url: c.containerURL)
+                    })
+            }
+            let guests = DataManager.shared.model.apps.map { snap($0, hidden: false) }
+                + DataManager.shared.model.hiddenApps.map { snap($0, hidden: true) }
+            return (guests, running)
+        }
+    }
+
+    private var homeURL: URL { URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true) }
+    private var groupRootURL: URL? { LCSharedUtils.appGroupPath() }
+
+    /// 规范化：先词法标准化，再把已存在的最长前缀解符号链接后拼回剩余
+    /// 部分——目标不存在时也能挡住「链接目录 + 新文件名」式穿越。
+    private func canonicalURL(_ url: URL) -> URL {
+        let std = url.standardizedFileURL
+        var existing = std
+        var rest: [String] = []
+        while !FileManager.default.fileExists(atPath: existing.path),
+              existing.path != "/" {
+            rest.insert(existing.lastPathComponent, at: 0)
+            existing = existing.deletingLastPathComponent()
+        }
+        var resolved = existing.resolvingSymlinksInPath().standardizedFileURL
+        for comp in rest { resolved.appendPathComponent(comp) }
+        return resolved.standardizedFileURL
+    }
+
+    private func isUnder(_ url: URL, _ root: URL) -> Bool {
+        let u = url.pathComponents
+        let r = root.pathComponents
+        return u.count >= r.count && Array(u.prefix(r.count)) == r
+    }
+
+    /// 允许的根：宿主容器、AppGroup 容器、每个客体数据目录（书签外部
+    /// 目录靠这一条）。全部规范化后去重。
+    private func allowedRoots(guests: [GuestSnapshot]) -> [URL] {
+        var roots = [canonicalURL(homeURL)]
+        if let group = groupRootURL { roots.append(canonicalURL(group)) }
+        for guest in guests {
+            for c in guest.containers { roots.append(canonicalURL(c.url)) }
+        }
+        var seen = Set<String>()
+        return roots.filter { seen.insert($0.path).inserted }
+    }
+
+    /// path 参数 → 沙盒内 URL。返回 (url, nil) 或 (nil, (状态码, 说明))。
+    private func resolveSandboxPath(_ raw: String?,
+                                    guests: [GuestSnapshot])
+        -> (URL?, (Int, String)?) {
+        let path = (raw ?? "").trimmingCharacters(in: .whitespaces)
+        if path.contains("\0") { return (nil, (400, "path contains NUL")) }
+        let candidate: URL
+        if path.isEmpty || path == "." || path == "/" {
+            candidate = LCPath.docPath
+        } else if path.hasPrefix("guest:") {
+            let rest = String(path.dropFirst("guest:".count))
+            let folder = rest.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+            guard let container = guests.flatMap({ $0.containers })
+                .first(where: { $0.folderName == folder }) else {
+                return (nil, (404, "no guest container folder '\(folder)' (see /sandbox)"))
+            }
+            let tail = rest.dropFirst(folder.count).drop(while: { $0 == "/" })
+            candidate = tail.isEmpty ? container.url
+                : container.url.appendingPathComponent(String(tail))
+        } else if let colon = path.firstIndex(of: ":"),
+                  ["doc", "docs", "group", "grouproot", "home", "tmp", "library"]
+                    .contains(String(path[..<colon]).lowercased()) {
+            let key = String(path[..<colon]).lowercased()
+            let tail = path[path.index(after: colon)...].drop(while: { $0 == "/" })
+            let base: URL
+            switch key {
+            case "doc", "docs": base = LCPath.docPath
+            case "group": base = LCPath.lcGroupDocPath
+            case "grouproot":
+                guard let group = groupRootURL else {
+                    return (nil, (404, "no app group container on this install"))
+                }
+                base = group
+            case "tmp": base = homeURL.appendingPathComponent("tmp")
+            case "library": base = homeURL.appendingPathComponent("Library")
+            default: base = homeURL
+            }
+            candidate = tail.isEmpty ? base
+                : base.appendingPathComponent(String(tail))
+        } else if path == "~" || path.hasPrefix("~/") {
+            let tail = path.dropFirst(path == "~" ? 1 : 2)
+            candidate = tail.isEmpty ? homeURL
+                : homeURL.appendingPathComponent(String(tail))
+        } else if path.hasPrefix("/") {
+            candidate = URL(fileURLWithPath: path)
+        } else {
+            candidate = LCPath.docPath.appendingPathComponent(path)
+        }
+        let resolved = canonicalURL(candidate)
+        guard allowedRoots(guests: guests).contains(where: { isUnder(resolved, $0) })
+        else {
+            return (nil, (403, "path escapes sandbox: \(path)\n"
+                + "allowed: host container, app group, guest data dirs (see /sandbox)"))
+        }
+        return (resolved, nil)
+    }
+
+    /// 给人复制的 path= 写法：优先 Documents 相对，其次 group:/home:/grouproot:，
+    /// 都套不上（书签外部目录）就给绝对路径。
+    private func aliasPath(for url: URL) -> String {
+        let target = canonicalURL(url)
+        let bases: [(URL, String)] = [
+            (LCPath.docPath, ""),
+            (LCPath.lcGroupDocPath, "group:"),
+            (homeURL, "home:"),
+            (groupRootURL ?? homeURL, "grouproot:"),
+        ]
+        for (base, prefix) in bases {
+            let root = canonicalURL(base)
+            guard isUnder(target, root) else { continue }
+            let rel = target.pathComponents.dropFirst(root.pathComponents.count)
+                .joined(separator: "/")
+            if prefix.isEmpty && rel.isEmpty { return "." }
+            return prefix + rel
+        }
+        return target.path
+    }
+
+    private func encodedQueryValue(_ s: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~/:")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+    }
+
+    private func isoDate(_ date: Date?) -> String {
+        guard let date else { return "-" }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f.string(from: date)
+    }
+
+    private func entryInfo(_ url: URL)
+        -> (isDir: Bool, isLink: Bool, size: Int64, modified: Date?) {
+        let values = try? url.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
+            .contentModificationDateKey])
+        return (values?.isDirectory ?? false,
+                values?.isSymbolicLink ?? false,
+                Int64(values?.fileSize ?? 0),
+                values?.contentModificationDate)
+    }
+
+    private func filesResult(path: String?, depth: Int, limit: Int)
+        -> (Int, String, Data) {
+        func t(_ status: Int, _ s: String) -> (Int, String, Data) {
+            (status, "text/plain; charset=utf-8", Data(s.utf8))
+        }
+        let (guests, _) = guestSnapshots()
+        let (url, error) = resolveSandboxPath(path, guests: guests)
+        if let error { return t(error.0, error.1 + "\n") }
+        guard let url else { return t(500, "path resolution failed\n") }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        else { return t(404, "not found: \(url.path)\n") }
+        guard isDir.boolValue else {
+            return t(400, "not a directory: \(url.path)\n"
+                + "read it with /file?path=\(encodedQueryValue(aliasPath(for: url)))\n")
+        }
+        let maxDepth = max(1, min(depth, 3))
+        let maxEntries = max(1, min(limit, 2000))
+        var lines = ["dir: \(url.path)",
+                     "path=\(aliasPath(for: url)) depth=\(maxDepth) limit=\(maxEntries)"]
+        var count = 0
+        var truncated = false
+        func walk(_ dir: URL, _ level: Int, _ prefix: String) {
+            guard !truncated else { return }
+            let entries = (try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey,
+                                             .fileSizeKey, .contentModificationDateKey],
+                options: [])) ?? []
+            let sorted = entries
+                .map { (url: $0, info: entryInfo($0)) }
+                .sorted {
+                    if $0.info.isDir != $1.info.isDir { return $0.info.isDir }
+                    return $0.url.lastPathComponent
+                        .localizedStandardCompare($1.url.lastPathComponent)
+                        == .orderedAscending
+                }
+            for (entry, info) in sorted {
+                if count >= maxEntries { truncated = true; return }
+                count += 1
+                let kind = info.isLink ? "l" : (info.isDir ? "d" : "f")
+                let size = info.isDir ? "-" : "\(info.size)"
+                var line = "\(kind) \(size) \(isoDate(info.modified)) "
+                    + String(repeating: "  ", count: level - 1)
+                    + prefix + entry.lastPathComponent + (info.isDir ? "/" : "")
+                if info.isLink,
+                   let dest = try? FileManager.default
+                       .destinationOfSymbolicLink(atPath: entry.path) {
+                    line += " -> \(dest)"
+                }
+                lines.append(line)
+                if info.isDir && !info.isLink && level < maxDepth {
+                    walk(entry, level + 1, prefix + entry.lastPathComponent + "/")
+                }
+            }
+        }
+        walk(url, 1, "")
+        lines.append("entries=\(count)\(truncated ? " truncated (raise limit, max 2000)" : "")")
+        return t(200, lines.joined(separator: "\n") + "\n")
+    }
+
+    private func fileResult(path: String?, offset: Int64, maxBytes: Int64?,
+                            truncate: Bool, base64: Bool) -> (Int, String, Data) {
+        func t(_ status: Int, _ s: String) -> (Int, String, Data) {
+            (status, "text/plain; charset=utf-8", Data(s.utf8))
+        }
+        guard let path, !path.isEmpty else {
+            return t(400, "usage: /file?path=<path>[&offset=0&max=1048576"
+                + "&truncate=1&base64=1] (paths: see /sandbox)\n")
+        }
+        let (guests, _) = guestSnapshots()
+        let (url, error) = resolveSandboxPath(path, guests: guests)
+        if let error { return t(error.0, error.1 + "\n") }
+        guard let url else { return t(500, "path resolution failed\n") }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        else { return t(404, "not found: \(url.path)\n") }
+        guard !isDir.boolValue else {
+            return t(400, "is a directory: \(url.path)\n"
+                + "list it with /files?path=\(encodedQueryValue(aliasPath(for: url)))\n")
+        }
+        let size = entryInfo(url).size
+        let cap: Int64 = 2 * 1024 * 1024
+        let limit = max(1, min(maxBytes ?? 1024 * 1024, cap))
+        guard offset >= 0 else { return t(400, "offset must be >= 0\n") }
+        if size > 0 && offset >= size {
+            return t(400, "offset \(offset) beyond end of file (size=\(size))\n")
+        }
+        let available = size - offset
+        if available > limit && !truncate {
+            return t(413, "file too large: size=\(size) offset=\(offset) "
+                + "max=\(limit) (hard cap \(cap))\n"
+                + "slice it: /file?path=\(encodedQueryValue(aliasPath(for: url)))"
+                + "&offset=\(offset)&max=\(limit)&truncate=1\n"
+                + "or read the tail of a log with /logs?path=...&lines=200\n")
+        }
+        let toRead = Int(min(available, limit))
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return t(500, "cannot open: \(url.path)\n")
+        }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+            let data = try handle.read(upToCount: toRead) ?? Data()
+            if base64 {
+                return t(200, data.base64EncodedString() + "\n")
+            }
+            let ext = url.pathExtension.lowercased()
+            let types = ["txt": "text/plain; charset=utf-8",
+                         "log": "text/plain; charset=utf-8",
+                         "json": "application/json",
+                         "plist": "application/x-plist",
+                         "xml": "application/xml",
+                         "png": "image/png", "jpg": "image/jpeg",
+                         "jpeg": "image/jpeg", "gif": "image/gif",
+                         "pdf": "application/pdf"]
+            let isBinary = data.prefix(8192).contains(0)
+            let type = types[ext] ?? (isBinary
+                ? "application/octet-stream" : "text/plain; charset=utf-8")
+            return (200, type, data)
+        } catch {
+            return t(500, "read failed: \(error.localizedDescription)\n")
+        }
+    }
+
+    /// 已知日志：宿主 LC-AutoPiP.log、AppGroup guest-probe.log、各客体
+    /// Documents/*.log 等浅层扫描，去重后按修改时间倒序。
+    private func discoveredLogs(guests: [GuestSnapshot]) -> [URL] {
+        var candidates: [URL] = [LCPath.docPath.appendingPathComponent("LC-AutoPiP.log")]
+        if let group = groupRootURL {
+            candidates.append(group.appendingPathComponent("guest-probe.log"))
+        }
+        func scanLogs(in dir: URL) {
+            let entries = (try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil, options: [])) ?? []
+            candidates += entries.filter { $0.pathExtension.lowercased() == "log" }
+        }
+        scanLogs(in: LCPath.docPath)
+        scanLogs(in: LCPath.lcGroupDocPath)
+        if let group = groupRootURL { scanLogs(in: group) }
+        for guest in guests {
+            for c in guest.containers {
+                scanLogs(in: c.url)
+                scanLogs(in: c.url.appendingPathComponent("Documents"))
+                scanLogs(in: c.url.appendingPathComponent("Library/Logs"))
+            }
+        }
+        var seen = Set<String>()
+        return candidates
+            .map { canonicalURL($0) }
+            .filter { url in
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: url.path,
+                                                      isDirectory: &isDir)
+                    && !isDir.boolValue && seen.insert(url.path).inserted
+            }
+            .sorted {
+                (entryInfo($0).modified ?? .distantPast)
+                    > (entryInfo($1).modified ?? .distantPast)
+            }
+    }
+
+    private func logsResult(name: String?, path: String?, lines: Int)
+        -> (Int, String, Data) {
+        func t(_ status: Int, _ s: String) -> (Int, String, Data) {
+            (status, "text/plain; charset=utf-8", Data(s.utf8))
+        }
+        let (guests, _) = guestSnapshots()
+        if (name ?? "").isEmpty && (path ?? "").isEmpty {
+            let logs = discoveredLogs(guests: guests)
+            var out = "known logs (\(logs.count)), newest first; "
+                + "read tail: /logs?name=<name>&lines=200 "
+                + "or /logs?path=<path>&lines=200\n"
+            if logs.isEmpty { out += "  (none found yet)\n" }
+            for url in logs {
+                let info = entryInfo(url)
+                out += "\(url.lastPathComponent) size=\(info.size) "
+                    + "modified=\(isoDate(info.modified)) "
+                    + "path=\(aliasPath(for: url))\n"
+            }
+            return t(200, out)
+        }
+        let url: URL
+        if let path, !path.isEmpty {
+            let (resolved, error) = resolveSandboxPath(path, guests: guests)
+            if let error { return t(error.0, error.1 + "\n") }
+            guard let resolved else { return t(500, "path resolution failed\n") }
+            url = resolved
+        } else {
+            let wanted = name ?? ""
+            let hits = discoveredLogs(guests: guests)
+                .filter { $0.lastPathComponent == wanted }
+            if hits.isEmpty {
+                return t(404, "log not found: \(wanted) (see /logs)\n")
+            }
+            if hits.count > 1 {
+                return t(400, "ambiguous log name '\(wanted)', use path=:\n"
+                    + hits.map { "  path=\(aliasPath(for: $0))" }
+                        .joined(separator: "\n") + "\n")
+            }
+            url = hits[0]
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+              !isDir.boolValue else {
+            return t(404, "log not found: \(url.path)\n")
+        }
+        let wantLines = max(1, min(lines, 2000))
+        let size = entryInfo(url).size
+        let readBytes = Int(min(size, 1024 * 1024))
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return t(500, "cannot open: \(url.path)\n")
+        }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(size - Int64(readBytes)))
+            let data = try handle.read(upToCount: readBytes) ?? Data()
+            var text = String(decoding: data, as: UTF8.self)
+            if size > Int64(readBytes), let nl = text.firstIndex(of: "\n") {
+                text = String(text[text.index(after: nl)...])
+            }
+            let all = text.components(separatedBy: "\n")
+            let tail = all.suffix(wantLines).joined(separator: "\n")
+            let header = "[log \(url.lastPathComponent) size=\(size) "
+                + "path=\(aliasPath(for: url)) tail lines<=\(wantLines) "
+                + "bytes<=\(readBytes)]\n"
+            return t(200, header + tail + (tail.hasSuffix("\n") ? "" : "\n"))
+        } catch {
+            return t(500, "read failed: \(error.localizedDescription)\n")
+        }
+    }
+
+    private func sandboxText() -> String {
+        let (guests, running) = guestSnapshots()
+        let fm = FileManager.default
+        func describe(_ label: String, _ url: URL) -> String {
+            let exists = fm.fileExists(atPath: url.path)
+            return "\(label): \(url.path) exists=\(exists) "
+                + "path=\(aliasPath(for: url))\n"
+        }
+        var out = "sandbox roots:\n"
+        out += describe("  host home", homeURL)
+        out += describe("  documents", LCPath.docPath)
+        if let group = groupRootURL {
+            out += describe("  app group", group)
+        } else {
+            out += "  app group: (none)\n"
+        }
+        out += describe("  group livecontainer", LCPath.lcGroupDocPath)
+        out += "key directories:\n"
+        for (label, url) in [
+            ("applications (private)", LCPath.bundlePath),
+            ("guest data (private)", LCPath.dataPath),
+            ("guest appgroup (private)", LCPath.appGroupPath),
+            ("tweaks (private)", LCPath.tweakPath),
+            ("applications (shared)", LCPath.lcGroupBundlePath),
+            ("guest data (shared)", LCPath.lcGroupDataPath),
+            ("guest appgroup (shared)", LCPath.lcGroupAppGroupPath),
+            ("tweaks (shared)", LCPath.lcGroupTweakPath),
+        ] {
+            out += describe("  " + label, url)
+        }
+        out += "guest apps (\(guests.count)):\n"
+        if guests.isEmpty { out += "  (none installed)\n" }
+        var claimedFolders = Set<String>()
+        for guest in guests {
+            out += "- \(guest.name) \(guest.bundleID)"
+                + "\(guest.hidden ? " [hidden]" : "")"
+                + "\(guest.shared ? " [shared]" : " [private]")\n"
+            if let bundlePath = guest.bundlePath {
+                let bundleURL = URL(fileURLWithPath: bundlePath)
+                out += "    bundle: \(bundlePath) "
+                    + "exists=\(fm.fileExists(atPath: bundlePath)) "
+                    + "path=\(aliasPath(for: bundleURL))\n"
+            } else if let rel = guest.relativeBundlePath {
+                out += "    bundle: Applications/\(rel)\n"
+            }
+            if guest.containers.isEmpty {
+                out += "    containers: (none yet, created on first launch)\n"
+            }
+            for c in guest.containers {
+                claimedFolders.insert(c.folderName)
+                let exists = fm.fileExists(atPath: c.url.path)
+                out += "    container folder=\(c.folderName) name=\(c.name)"
+                    + "\(c.isDefault ? " [default]" : "")"
+                    + "\(c.isSelected ? " [selected]" : "")"
+                    + "\(c.isShared ? " [shared]" : "")"
+                    + "\(c.isBookmark ? " [bookmark]" : "")"
+                    + "\(running.contains(c.folderName) ? " [running]" : "")\n"
+                out += "      data: \(c.url.path) exists=\(exists) "
+                    + "path=\(aliasPath(for: c.url))\n"
+                out += "      list: /files?path="
+                    + "\(encodedQueryValue(aliasPath(for: c.url)))\n"
+                if exists {
+                    let top = ((try? fm.contentsOfDirectory(atPath: c.url.path)) ?? [])
+                        .sorted()
+                    out += "      top: \(top.prefix(30).joined(separator: " "))"
+                        + "\(top.count > 30 ? " …(\(top.count) total)" : "")\n"
+                }
+            }
+        }
+        var orphans: [String] = []
+        for root in [LCPath.dataPath, LCPath.lcGroupDataPath] {
+            let names = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+            for name in names.sorted() where !claimedFolders.contains(name) {
+                orphans.append("\(aliasPath(for: root))/\(name)")
+            }
+        }
+        out += "unclaimed data folders (\(orphans.count)):\n"
+        out += orphans.isEmpty ? "  (none)\n"
+            : orphans.prefix(100).map { "  path=\($0)\n" }.joined()
+        out += "read: /files?path=<path>  /file?path=<path>  "
+            + "/logs?name=<name>&lines=200\n"
+        return out
     }
 
     // MARK: - 语义命令（/open /switch /home /close /status）

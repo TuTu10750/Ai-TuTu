@@ -125,168 +125,91 @@ class AppInfoProvider {
     }
 }
 
-// MARK: - MultitaskDockView Manager
+
+// MARK: - MultitaskDockView Manager（mac16 定版：侧栏左轮圆盘）
+// 有 App 开着时底栏彻底变侧栏：固定三小图标竖排贴边不转 + 左轮圆盘扇形露
+// 3 个 App，上下滑转盘切换；侧边全长灵敏呼出，贴边真隐形无提示，轮盘第一层。
+// 扇形键显示期间（LCFanLockChanged）侧栏禁用防误触。持机手：设置
+// LCHoldingHand 优先，否则触摸侧推断 LCHoldingHandInferred；从非持机侧呼出
+// 260ms 后自动跑到持机侧。对照 lc-full-ui-preview.html。
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
     @objc public static let shared = MultitaskDockManager()
-    
+
     @Published var apps: [DockAppModel] = []
     @Published var isVisible: Bool = false
     @Published @objc var isCollapsed: Bool = false
-    @Published var isDockHidden: Bool = false
+    @Published var isDockHidden: Bool = true
     // mac13 面板 P0：最近拉到前台的客体 UUID（右边缘滑切换/恢复按钮的锚点）。
     var lastBroughtUUID: String? = nil
     @Published var settingsChanged: Bool = false
+
+    // 侧栏轮盘状态
+    @Published var railVisible: Bool = false
+    @Published var railSideRight: Bool = true
+    @Published var wheelPos: Double = 0
+    @Published var fanLocked: Bool = false
+    var wheelDragged: Bool = false
+    private var railAutoHideGeneration: Int = 0
+    private var edgeGestureTriggered: Set<String> = []
+    private var leftEdgeGesture: UIScreenEdgePanGestureRecognizer?
+    private var rightEdgeGesture: UIScreenEdgePanGestureRecognizer?
+    private var windowTapGesture: UITapGestureRecognizer?
+    private var cancellables: Set<AnyCancellable> = []
 
     @objc public var windowHostingView = VirtualWindowsHostView()
     internal var hostingController: UIHostingController<AnyView>?
 
     public struct Constants {
-        // MARK: - Layout & Sizing
-        static let defaultDockWidth: CGFloat = 90.0
-        static let minAdaptiveDockWidth: CGFloat = 50.0
-        static let minAdaptiveIconSize: CGFloat = 10.0
-        static let maxIconSize: CGFloat = 100.0
-        static let minCollapsedHeight: CGFloat = 60.0
-        static let minCollapsedButtonSize: CGFloat = 44.0
-        static let maxCollapsedButtonSize: CGFloat = 80.0
-        static let initialDockShowHeight: CGFloat = 120.0
-
-        // MARK: - Margins & Padding
-        static let adaptiveWidthVerticalMargin: CGFloat = 20.0
-        static let dockVerticalMargin: CGFloat = 30.0
-        static let dockContentSpacing: CGFloat = 8.0
-        static let dockVerticalPadding: CGFloat = 30.0
-        // Extra padding is derived from dockVerticalPadding to match the SwiftUI layout exactly
-        
-        // MARK: - Ratios & Factors
-        static let iconToWidthRatio: CGFloat = 0.75
-        static let collapsedButtonToWidthRatio: CGFloat = 0.7
-        static let maxHeightRatioOfAvailableArea: CGFloat = 0.85
-        
-        // MARK: - Animation & Interaction
-        static var dockHiddenOffset: CGFloat {
-            get {
-                let ans = LCUtils.appGroupUserDefault.double(forKey: "LCDockWidth")
-                if ans != 0 {
-                    return ans * 2 / 3
-                } else {
-                    return 50
-                }
-            }
-        }
-        static var hideGestureThreshold: CGFloat {
-            get {
-                let ans = LCUtils.appGroupUserDefault.double(forKey: "LCDockWidth")
-                if ans != 0 {
-                    return ans / 5
-                } else {
-                    return 16
-                }
-            }
-        }
-        static let edgeSwipeThreshold: CGFloat = 30.0
-        
+        static let railWidth: CGFloat = 132
+        static let railHeight: CGFloat = 440
+        static let wheelHeight: CGFloat = 252
+        static let wheelRadius: CGFloat = 92
+        static let wheelStepDegrees: Double = 48
+        static let edgeSwipeThreshold: CGFloat = 14
         static let standardAnimationDuration: TimeInterval = 0.3
         static let longAnimationDuration: TimeInterval = 0.4
         static let shortAnimationDuration1: TimeInterval = 0.15
         static let shortAnimationDuration2: TimeInterval = 0.1
-        
         static let standardSpringDamping: CGFloat = 0.8
         static let showHideSpringDamping: CGFloat = 0.7
         static let standardSpringVelocity: CGFloat = 0.3
         static let showHideSpringVelocity: CGFloat = 0.5
-        
         static let initialScale: CGFloat = 0.8
         static let bringToFrontScale: CGFloat = 1.02
     }
-    
-    // Original dock width from user settings (without auto-adjustment)
-    private var originalDockWidth: CGFloat {
-        let storedValue = LCUtils.appGroupUserDefault.double(forKey: "LCDockWidth")
-        return storedValue > 0 ? CGFloat(storedValue) : Constants.defaultDockWidth
-    }
-    
-    // Calculate adaptive dock width (auto-adjust when exceeding safe area)
-    public var dockWidth: CGFloat {
-        guard !apps.isEmpty else { return originalDockWidth }
-        
-        let totalVerticalMargin = Constants.adaptiveWidthVerticalMargin * 2
-        let availableHeight = self.safeAreaHeight - totalVerticalMargin
-        
-        let maxSafeHeight = availableHeight * Constants.maxHeightRatioOfAvailableArea
-        
-        let userWidth = originalDockWidth
-        let iconSize = calculateIconSize(for: userWidth)
-        let requiredHeight = expandedDockHeight(for: userWidth, iconSize: iconSize)
-        
-        if requiredHeight > maxSafeHeight && !apps.isEmpty {
-            let buttonSize = calculateButtonSize(for: userWidth)
-            let baseHeight = expandedDockBaseHeight(for: userWidth, buttonSize: buttonSize)
-            let availableForIcons = maxSafeHeight - baseHeight
-            let maxAllowedIconSize = availableForIcons / CGFloat(apps.count)
-            
-            let targetIconSize = max(Constants.minAdaptiveIconSize, maxAllowedIconSize)
-            
-            let targetWidth = targetIconSize / Constants.iconToWidthRatio
-            
-            return max(Constants.minAdaptiveDockWidth, targetWidth)
-        }
-        
-        return userWidth
-    }
-    
-    // Calculate icon size based on dock width
-    private func calculateIconSize(for width: CGFloat) -> CGFloat {
-        let iconSize = width * Constants.iconToWidthRatio
-        return max(Constants.minAdaptiveIconSize, min(Constants.maxIconSize, iconSize))
-    }
 
-    private func calculateButtonSize(for width: CGFloat) -> CGFloat {
-        let targetSize = width * Constants.collapsedButtonToWidthRatio
-        return max(Constants.minCollapsedButtonSize, min(Constants.maxCollapsedButtonSize, targetSize))
-    }
-
-    private func expandedDockBaseHeight(for width: CGFloat, buttonSize: CGFloat) -> CGFloat {
-        // 按钮行 4 个（收起/最小化全部/恢复/PiP，mac13 加恢复后对齐实际行数）。
-        let spacingCount = max(self.apps.count + 3, 0)
-        let totalSpacingHeight = CGFloat(spacingCount) * Constants.dockContentSpacing
-        return Constants.dockVerticalPadding + buttonSize * 4 + totalSpacingHeight
-    }
-
-    private func expandedDockHeight(for width: CGFloat, iconSize: CGFloat) -> CGFloat {
-        let buttonSize = calculateButtonSize(for: width)
-        let baseHeight = expandedDockBaseHeight(for: width, buttonSize: buttonSize)
-        let iconHeight = CGFloat(self.apps.count) * iconSize
-        return baseHeight + iconHeight
-    }
-
-    private func collapsedDockHeight(for width: CGFloat) -> CGFloat {
-        let buttonSize = calculateButtonSize(for: width)
-        return Constants.dockVerticalPadding + buttonSize
-    }
-    
-
-    // Calculate adaptive icon size
-    public var adaptiveIconSize: CGFloat {
-        return calculateIconSize(for: dockWidth)
-    }
+    // 旧 Dock 宽度设置（LCDockWidth）在定版轮盘里不再生效，宽度固定 132。
+    public var dockWidth: CGFloat { Constants.railWidth }
+    public var adaptiveIconSize: CGFloat { 44 }
 
     public var keyWindow: UIWindow? {
         (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first
     }
 
     public var safeAreaInsets: UIEdgeInsets {
-        if #available(iOS 11.0, *) {
-            return keyWindow?.safeAreaInsets ?? .zero
-        }
-        return .zero
+        keyWindow?.safeAreaInsets ?? .zero
     }
 
-    private var safeAreaHeight: CGFloat {
-        keyWindow!.bounds.height - safeAreaInsets.top - safeAreaInsets.bottom
+    // 持机手：设置优先，其次触摸侧推断，缺省右手（预览定版）。
+    var handSideRight: Bool {
+        let defaults = LCUtils.appGroupUserDefault
+        if let setting = defaults.string(forKey: "LCHoldingHand") {
+            return setting != "left"
+        }
+        if let inferred = defaults.string(forKey: "LCHoldingHandInferred") {
+            return inferred != "left"
+        }
+        return true
     }
-    
+
+    private func noteTouchSide(right: Bool) {
+        let defaults = LCUtils.appGroupUserDefault
+        guard defaults.string(forKey: "LCHoldingHand") == nil,
+              defaults.string(forKey: "LCHoldingHandInferred") == nil else { return }
+        defaults.set(right ? "right" : "left", forKey: "LCHoldingHandInferred")
+    }
+
     override init() {
         super.init()
         keyWindow!.rootViewController!.view.subviews.first!.addSubview(self.windowHostingView)
@@ -303,11 +226,25 @@ class AppInfoProvider {
             name: UIDevice.orientationDidChangeNotification,
             object: nil
         )
+        // 扇形键显示期间禁用侧栏防误触，回收才恢复。
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(fanLockChanged(_:)),
+            name: Notification.Name("LCFanLockChanged"),
+            object: nil
+        )
+        // 底栏显隐借 LCDockState.overlayOpen（LCTabView 的 dockVisible 已读它）：
+        // 有 App / 扇形键锁定 / 隐藏应用已解锁，任一成立底栏退场。
+        // LCAppListView 会在解锁变化时覆写 overlayOpen，这里订阅后重新断言。
+        DataManager.shared.model.$isHiddenAppUnlocked
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.syncBottomDock() }
+            }
+            .store(in: &cancellables)
     }
-    
+
     deinit {
         NotificationCenter.default.removeObserver(self)
-        NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
     }
 
     @objc private func deviceOrientationDidChange() {
@@ -317,7 +254,7 @@ class AppInfoProvider {
             }
         }
     }
-    
+
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
             self.settingsChanged.toggle()
@@ -326,277 +263,337 @@ class AppInfoProvider {
             }
         }
     }
-    
+
+    @objc private func fanLockChanged(_ note: Notification) {
+        let open = (note.userInfo?["open"] as? NSNumber)?.boolValue ?? false
+        DispatchQueue.main.async {
+            self.fanLocked = open
+            self.leftEdgeGesture?.isEnabled = !open
+            self.rightEdgeGesture?.isEnabled = !open
+            if open {
+                self.hideRail()
+            }
+            self.syncBottomDock()
+        }
+    }
+
+    // 有 App 时底栏彻底不存在（三图标只在侧栏竖排），全部关闭才回来；
+    // 扇形键显示期间底栏同样禁用防误触。
+    func syncBottomDock() {
+        LCDockState.shared.overlayOpen = !apps.isEmpty || fanLocked
+            || DataManager.shared.model.isHiddenAppUnlocked
+    }
+
     private func setupDockView() {
         DispatchQueue.main.async {
             let dockView = AnyView(MultitaskDockSwiftView()
                 .environmentObject(self))
-            
             self.hostingController = UIHostingController(rootView: dockView)
-            self.hostingController?.view.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin, .flexibleBottomMargin]
             self.hostingController?.view.backgroundColor = .clear
+            self.hostingController?.view.alpha = 0
+            self.hostingController?.view.isUserInteractionEnabled = false
         }
+    }
+
+    // MARK: - 侧栏轮盘显隐
+
+    private func railFrame(visible: Bool, right: Bool) -> CGRect {
+        guard let keyWindow else { return .zero }
+        let screen = keyWindow.bounds
+        let width = Constants.railWidth
+        let height = min(Constants.railHeight, screen.height)
+        let y = max(safeAreaInsets.top, (screen.height - height) / 2)
+        let x: CGFloat
+        if visible {
+            x = right ? screen.width - width : 0
+        } else {
+            // 贴边真隐形：整栏滑出屏外，不留任何提示标志。
+            x = right ? screen.width + 30 : -width - 38
+        }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func applyRailFrame(animated: Bool) {
+        guard let hostingController else { return }
+        let frame = railFrame(visible: railVisible, right: railSideRight)
+        if animated {
+            UIView.animate(withDuration: 0.5, delay: 0,
+                           usingSpringWithDamping: 0.86, initialSpringVelocity: 0.3,
+                           options: [.curveEaseOut, .beginFromCurrentState]) {
+                hostingController.view.frame = frame
+                hostingController.view.alpha = self.railVisible ? 1 : 0
+            }
+        } else {
+            hostingController.view.frame = frame
+            hostingController.view.alpha = railVisible ? 1 : 0
+        }
+        hostingController.view.isUserInteractionEnabled = railVisible
     }
 
     private func updateDockFrame(animated: Bool = true) {
-        guard let hostingController = hostingController else { return }
-
-        let screenBounds = keyWindow!.bounds
-        let currentDockWidth = self.dockWidth
-        
-        let dockHeight = calculateTargetDockHeight(forWidth: currentDockWidth)
-
-        let currentFrame = hostingController.view.frame
-        let isOnRightSide = (currentFrame.midX > screenBounds.width / 2) || (currentFrame.isEmpty)
-        let targetX = calculateTargetX(isDockHidden: self.isDockHidden, 
-                                    isOnRightSide: isOnRightSide, 
-                                    dockWidth: currentDockWidth, 
-                                    screenWidth: screenBounds.width)
-
-        let targetY = calculateTargetY(for: currentFrame, 
-                                    dockHeight: dockHeight, 
-                                    screenHeight: screenBounds.height)
-        
-        let newFrame = CGRect(x: targetX, y: targetY, width: currentDockWidth, height: dockHeight)
-        
-        applyNewFrame(newFrame, for: hostingController, animated: animated)
+        applyRailFrame(animated: animated)
     }
 
-    // MARK: - Frame Calculation Helpers
+    // 第一个 App 打开时装好侧栏（贴边隐形待命，不自动弹出）+ 两侧全长感应。
+    private func installRail() {
+        guard let keyWindow, let hostingController else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                if let self, !self.apps.isEmpty, !self.isVisible {
+                    self.installRail()
+                }
+            }
+            return
+        }
+        if hostingController.view.superview == nil {
+            keyWindow.addSubview(hostingController.view)
+        }
+        isVisible = true
+        applyRailFrame(animated: false)
+        setupEdgeGestureRecognizers()
+        syncBottomDock()
+    }
 
-    private func calculateTargetDockHeight(forWidth width: CGFloat) -> CGFloat {
-        if isCollapsed {
-            let collapsedHeight = collapsedDockHeight(for: width)
-            return max(Constants.minCollapsedHeight, collapsedHeight)
-        } else {
-            let currentIconSize = calculateIconSize(for: width)
-            return expandedDockHeight(for: width, iconSize: currentIconSize)
+    func showRail(fromRight: Bool) {
+        guard !fanLocked, !apps.isEmpty else { return }
+        noteTouchSide(right: fromRight)
+        // 轮盘对准当前前台 App。
+        if let uuid = lastBroughtUUID,
+           let index = apps.firstIndex(where: { $0.appUUID == uuid }), !wheelDragged {
+            wheelPos = Double(index)
+        }
+        wheelPos = min(max(wheelPos, 0), Double(max(apps.count - 1, 0)))
+        railSideRight = fromRight
+        railVisible = true
+        isDockHidden = false
+        if let keyWindow, let hostingController {
+            if hostingController.view.superview == nil {
+                keyWindow.addSubview(hostingController.view)
+            }
+            // 轮盘第一层：盖住所有 App 窗口。
+            keyWindow.bringSubviewToFront(hostingController.view)
+        }
+        applyRailFrame(animated: true)
+        // 感应持机手：从非持机侧呼出，260ms 后自动跑到持机侧。
+        let handRight = handSideRight
+        if fromRight != handRight {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
+                guard let self, self.railVisible else { return }
+                self.railSideRight = handRight
+                self.applyRailFrame(animated: true)
+            }
+        }
+        armRailAutoHide()
+    }
+
+    func hideRail() {
+        guard railVisible else { return }
+        railVisible = false
+        isDockHidden = true
+        railAutoHideGeneration += 1
+        applyRailFrame(animated: true)
+    }
+
+    func armRailAutoHide() {
+        railAutoHideGeneration += 1
+        let generation = railAutoHideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            guard let self, generation == self.railAutoHideGeneration else { return }
+            self.hideRail()
         }
     }
 
-    func calculateTargetX(isDockHidden: Bool, isOnRightSide: Bool, dockWidth: CGFloat, screenWidth: CGFloat) -> CGFloat {
+    // MARK: - 边缘感应与全局点按
 
-        let safeInsets = self.safeAreaInsets
-        var ans : CGFloat
-        if isOnRightSide {
-            ans = screenWidth - dockWidth
-            if self.hostingController?.view.window?.windowScene?.interfaceOrientation == UIInterfaceOrientation.landscapeLeft {
-                ans -= safeInsets.right
-            }
-            
-            if isDockHidden {
-                // mac13 真隐藏：整宽+8 移出屏幕，不再露边（恢复靠左边缘滑）。
-                ans += dockWidth + 8
-            }
-        } else {
-            ans = 0
-            if self.hostingController?.view.window?.windowScene?.interfaceOrientation == UIInterfaceOrientation.landscapeRight {
-                ans += safeInsets.left
-            }
-            if isDockHidden {
-                ans -= dockWidth + 8
-            }
-        }
-        
-        return ans;
+    // 侧边全长灵敏呼出：两侧屏幕边缘 pan，内滑超 14pt 且横向占优即呼出。
+    // 全局点按不拦截触摸，只负责扇形键点别处回收 + 点侧栏外收栏。
+    private func setupEdgeGestureRecognizers() {
+        guard let keyWindow else { return }
+        removeEdgeGestureRecognizers()
 
+        let left = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
+        left.edges = .left
+        left.name = "LCRailEdgeLeft"
+        left.isEnabled = !fanLocked
+        keyWindow.addGestureRecognizer(left)
+        leftEdgeGesture = left
+
+        let right = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
+        right.edges = .right
+        right.name = "LCRailEdgeRight"
+        right.isEnabled = !fanLocked
+        keyWindow.addGestureRecognizer(right)
+        rightEdgeGesture = right
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleWindowTap(_:)))
+        tap.name = "LCFanDismissTap"
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delegate = self
+        keyWindow.addGestureRecognizer(tap)
+        windowTapGesture = tap
     }
 
-    private func calculateTargetY(for currentFrame: CGRect, dockHeight: CGFloat, screenHeight: CGFloat) -> CGFloat {
-        let safeAreaMinY = self.safeAreaInsets.top + Constants.dockVerticalMargin
-        let safeAreaMaxY = screenHeight - self.safeAreaInsets.bottom - dockHeight - Constants.dockVerticalMargin
-        
-        if currentFrame.height > 0 {
-            let desiredY = currentFrame.midY - dockHeight / 2
-            return max(safeAreaMinY, min(safeAreaMaxY, desiredY))
-        } else {
-            let safeAreaCenterY = safeAreaMinY + (safeAreaMaxY - safeAreaMinY) / 2
-            return max(safeAreaMinY, min(safeAreaMaxY, safeAreaCenterY - dockHeight / 2))
+    private func removeEdgeGestureRecognizers() {
+        for gesture in [leftEdgeGesture, rightEdgeGesture, windowTapGesture] {
+            if let gesture {
+                gesture.view?.removeGestureRecognizer(gesture)
+            }
+        }
+        leftEdgeGesture = nil
+        rightEdgeGesture = nil
+        windowTapGesture = nil
+    }
+
+    @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        let name = gesture.name ?? ""
+        switch gesture.state {
+        case .changed:
+            guard !fanLocked, !edgeGestureTriggered.contains(name) else { return }
+            let translation = gesture.translation(in: gesture.view)
+            let fromRight = gesture.edges == .right
+            let inward = fromRight ? -translation.x : translation.x
+            let onSubpage = LCDockState.shared.subpageDepth > 0
+                || DataManager.shared.model.selectedTab == .sources
+            if !onSubpage && inward > Constants.edgeSwipeThreshold && inward > abs(translation.y) * 1.4 {
+                edgeGestureTriggered.insert(name)
+                showRail(fromRight: fromRight)
+            }
+        case .ended, .cancelled, .failed:
+            edgeGestureTriggered.remove(name)
+        default:
+            break
         }
     }
 
-    private func applyNewFrame(_ newFrame: CGRect, for hostingController: UIHostingController<AnyView>, animated: Bool) {
-        if animated {
-            UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
-                delay: 0,
-                usingSpringWithDamping: Constants.standardSpringDamping,
-                initialSpringVelocity: Constants.standardSpringVelocity,
-                options: .curveEaseOut
-            ) {
-                hostingController.view.frame = newFrame
-            }
-        } else {
-            hostingController.view.frame = newFrame
+    @objc private func handleWindowTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, let view = gesture.view else { return }
+        let point = gesture.location(in: view)
+        // 扇形键点别处回收：窗口自己判断点是否落在键/标志/角区上。
+        NotificationCenter.default.post(
+            name: Notification.Name("LCFanDismissRequested"),
+            object: nil,
+            userInfo: ["point": NSValue(cgPoint: point)]
+        )
+        if railVisible, let hostingController,
+           !hostingController.view.frame.contains(point) {
+            hideRail()
         }
     }
-    
+
+    // MARK: - Running apps
+
     @objc public func addRunningApp(_ appName: String, appUUID: String, view: UIView?) {
         let appInfo = AppInfoProvider.shared.findAppInfo(appName: appName, dataUUID: appUUID)
         addRunningAppWithInfo(appInfo, appUUID: appUUID, view: view)
     }
-    
+
+    @objc public func addRunningAppWithInfo(_ appInfo: LCAppInfo?, appUUID: String, view: UIView?) {
+        guard isDockEnabled() else { return }
+        if apps.contains(where: { $0.appUUID == appUUID }) {
+            return
+        }
+        let appName = appInfo?.displayName() ?? "Unknown App"
+        let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
+        DispatchQueue.main.async {
+            self.apps.append(appModel)
+            self.lastBroughtUUID = appUUID
+            if self.apps.count == 1 {
+                self.installRail()
+            } else if self.isVisible {
+                self.updateDockFrame()
+            }
+            self.syncBottomDock()
+        }
+    }
+
     @objc public func removeRunningApp(_ appUUID: String) {
         guard isDockEnabled() else { return }
-        
         DispatchQueue.main.async {
             self.apps.removeAll { $0.appUUID == appUUID }
-            
+            if self.lastBroughtUUID == appUUID {
+                self.lastBroughtUUID = self.apps.last?.appUUID
+            }
+            self.wheelPos = min(self.wheelPos, Double(max(self.apps.count - 1, 0)))
             if self.apps.isEmpty {
                 self.hideDock()
             } else if self.isVisible {
                 self.updateDockFrame()
             }
+            self.syncBottomDock()
         }
     }
-    
+
+    // 外部显式呼出（调试服务等）：从持机侧滑出轮盘。
     @objc public func showDock() {
         guard isDockEnabled() else { return }
-        guard !isVisible, let hostingController = hostingController else { return }
-        
-        guard let keyWindow = self.keyWindow else { return }
-        
         DispatchQueue.main.async {
-            self.isVisible = true
-            
-            let screenBounds = keyWindow.bounds
-            let currentDockWidth = self.dockWidth
-            let initialHeight = Constants.initialDockShowHeight
-            
-            // If not already in view hierarchy, add it
-            if hostingController.view.superview == nil {
-                keyWindow.addSubview(hostingController.view)
-                hostingController.view.frame = CGRect(
-                    x: screenBounds.width - currentDockWidth,
-                    y: (screenBounds.height - initialHeight) / 2,
-                    width: currentDockWidth,
-                    height: initialHeight
-                )
+            if !self.isVisible {
+                self.installRail()
             }
-            
-            self.updateDockFrame(animated: false) 
-            
-            self.setupEdgeGestureRecognizers()
-            
-            hostingController.view.alpha = 0
-            let initialScale = Constants.initialScale
-            hostingController.view.transform = CGAffineTransform(scaleX: initialScale, y: initialScale)
-            
-            UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
-                delay: 0,
-                usingSpringWithDamping: Constants.showHideSpringDamping,
-                initialSpringVelocity: Constants.showHideSpringVelocity,
-                options: .curveEaseOut
-            ) {
-                hostingController.view.alpha = 1
-                hostingController.view.transform = .identity
-            }
+            self.showRail(fromRight: self.handSideRight)
         }
     }
-    
+
+    // 全部 App 关闭：侧栏滑出屏外、摘掉边缘感应，底栏回来。
     @objc public func hideDock() {
-        guard isVisible, let hostingController = hostingController else { return }
-        
         DispatchQueue.main.async {
-            UIView.animate(
-                withDuration: Constants.standardAnimationDuration,
-                delay: 0,
-                usingSpringWithDamping: Constants.showHideSpringDamping,
-                initialSpringVelocity: Constants.showHideSpringVelocity,
-                options: .curveEaseOut
-            ) {
-                hostingController.view.alpha = 0
-                let finalScale = Constants.initialScale
-                hostingController.view.transform = CGAffineTransform(scaleX: finalScale, y: finalScale)
-                // Move off-screen to hide, but keep in view hierarchy
-                let screenBounds = self.keyWindow!.bounds
-                let currentDockWidth = self.dockWidth
-                let targetX = self.calculateTargetX(isDockHidden: true, isOnRightSide: hostingController.view.frame.midX > screenBounds.width / 2, dockWidth: currentDockWidth, screenWidth: screenBounds.width)
-                let targetY = hostingController.view.frame.origin.y // Keep current Y
-                hostingController.view.frame.origin = CGPoint(x: targetX, y: targetY)
-            } completion: { _ in
-                self.isVisible = false
-                hostingController.view.transform = .identity
-            }
+            self.railVisible = false
+            self.isDockHidden = true
+            self.applyRailFrame(animated: true)
+            self.isVisible = false
+            self.removeEdgeGestureRecognizers()
+            self.syncBottomDock()
         }
     }
 
     @objc public func animateFrame(to finalFrame: CGRect) {
         guard let hostingController = self.hostingController else { return }
-        
-        UIView.animate(
-            withDuration: Constants.standardAnimationDuration,
-            delay: 0,
-            usingSpringWithDamping: Constants.standardSpringDamping,
-            initialSpringVelocity: Constants.standardSpringVelocity,
-            options: .curveEaseOut
-        ) {
+        UIView.animate(withDuration: Constants.standardAnimationDuration) {
             hostingController.view.frame = finalFrame
         }
     }
 
     @objc public func updateFrameAfterAnimation(finalOffset: CGSize) {
         guard let hostingController = self.hostingController else { return }
-        
-        let newFrame = hostingController.view.frame.offsetBy(dx: finalOffset.width, dy: finalOffset.height)
-        
-        hostingController.view.frame = newFrame
+        hostingController.view.frame = hostingController.view.frame.offsetBy(dx: finalOffset.width, dy: finalOffset.height)
     }
 
-    func handleSwipeToHideOrShowGesture(for originalFrame: CGRect, translation: CGSize) -> Bool {
-        let screenWidth = keyWindow!.bounds.width
-        let isOnRightSide = originalFrame.origin.x > screenWidth / 2
-        let isSwipingAway = (isOnRightSide && translation.width > 0) || (!isOnRightSide && translation.width < 0)
-        
-        if isSwipingAway {
-            guard !self.isDockHidden else { return false }
-            self.hideDockToSide()
-            let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
-            impactFeedback.impactOccurred()
-            return true
-        } else {
-            guard self.isDockHidden else { return false }
-            self.showDockFromHidden()
-            let impactFeedback = UIImpactFeedbackGenerator(style: .light)
-            impactFeedback.impactOccurred()
-            return true
-        }
-    }
-    
-    // Check if gesture is for cross-screen movement (left to right or vice versa)
-    func isPositionChangeGesture(for originalFrame: CGRect, translation: CGSize) -> Bool {
-        let horizontalDistance = abs(translation.width)
-        let verticalDistance = abs(translation.height)
-        
-        guard !self.isDockHidden, horizontalDistance > verticalDistance else {
-            return false
-        }
-        
-        let screenWidth = keyWindow!.bounds.width
-        let isOnRightSide = originalFrame.origin.x > screenWidth / 2
-        
-        guard !self.isDockHidden else { return false }
-        
-        let isMovingToOtherSide = (isOnRightSide && translation.width < 0) || (!isOnRightSide && translation.width > 0)
-        guard isMovingToOtherSide else { return false }
-        
-        let draggedX = originalFrame.origin.x + translation.width
-        let screenCenter = screenWidth / 2
-        
+    func calculateTargetX(isDockHidden: Bool, isOnRightSide: Bool, dockWidth: CGFloat, screenWidth: CGFloat) -> CGFloat {
         if isOnRightSide {
-            return draggedX < screenCenter
+            return isDockHidden ? screenWidth + 30 : screenWidth - dockWidth
         } else {
-            return (draggedX + originalFrame.width) > screenCenter
+            return isDockHidden ? -dockWidth - 38 : 0
         }
     }
-    
+
+    // MARK: - 轮盘/固定区动作
+
+    func selectWheelApp(at index: Int) {
+        guard apps.indices.contains(index) else { return }
+        wheelPos = Double(index)
+        _ = bringMultitaskViewToFront(uuid: apps[index].appUUID)
+        armRailAutoHide()
+    }
+
+    // 固定三图标：直接进该页，窗口最小化保留，底栏仍彻底不存在。
+    func fixedTabTapped(_ tab: LCTabIdentifier) {
+        minimizeAllWindows()
+        DataManager.shared.model.selectedTab = tab
+        hideRail()
+    }
+
+    // 回桌面：窗口全部最小化保留。
+    func homeTapped() {
+        minimizeAllWindows()
+        DataManager.shared.model.selectedTab = .apps
+        hideRail()
+    }
+
     // Find and bring corresponding multitask view to front
     func bringMultitaskViewToFront(uuid: String, from center: CGPoint? = nil) -> Bool {
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
             return false
         }
-
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
                 lastBroughtUUID = uuid
@@ -605,7 +602,6 @@ class AppInfoProvider {
                 return true
             }
         }
-        
         return false
     }
 
@@ -622,12 +618,12 @@ class AppInfoProvider {
         let isHidden = view.isHidden || view.alpha < 0.1
         let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
-        
+
         // when a fullscreen multitask app is brought to front, optionally hide other windows
         if UserDefaults.lcShared().bool(forKey: "LCMaxOneAppOnStage") && isMaximized {
             MultitaskDockManager.shared.minimizeAllWindows(except: decoratedVC)
         }
-        
+
         if isHidden {
             view.layer.removeAllAnimations()
             view.isHidden = true
@@ -643,7 +639,7 @@ class AppInfoProvider {
                 view.frame.size = CGSize(width: smaller, height: smaller)
                 if let center { view.center = center }
             }
-            
+
             self.bringViewToFront(view, in: window)
             UIView.animate(
                 withDuration: Constants.standardAnimationDuration,
@@ -659,7 +655,7 @@ class AppInfoProvider {
             )
         } else {
             bringViewToFront(view, in: window)
-            
+
             UIView.animate(withDuration: Constants.shortAnimationDuration1, animations: {
                 let scale = Constants.bringToFrontScale
                 view.transform = CGAffineTransform(scaleX: scale, y: scale)
@@ -679,48 +675,11 @@ class AppInfoProvider {
             windowSuperview.bringSubviewToFront(window)
         }
     }
-    
-    // Recursively find multitask view
+
     private func findMultitaskView(in view: UIView, withUUID uuid: String) -> UIView? {
         apps.first { $0.appUUID == uuid }?.view
     }
-    
-    // Get view's dataUUID property through reflection
-    private func getDataUUID(from view: UIView) -> String? {
-        let mirror = Mirror(reflecting: view)
-        
-        if let child = (mirror.children.first { $0.label == "dataUUID" })?.value as? String {
-            return child
-        }
-        
-        if view.responds(to: NSSelectorFromString("dataUUID")) {
-            return view.value(forKey: "dataUUID") as? String
-        }
-        
-        return nil
-    }
-    
-    @objc public func addRunningAppWithInfo(_ appInfo: LCAppInfo?, appUUID: String, view: UIView?) {
-        guard isDockEnabled() else { return }
-        
-        if apps.contains(where: { $0.appUUID == appUUID }) {
-            return
-        }
-        
-        let appName = appInfo?.displayName() ?? "Unknown App"
-        let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
-        
-        DispatchQueue.main.async {
-            self.apps.append(appModel)
-            
-            if self.apps.count == 1 {
-                self.showDock()
-            } else if self.isVisible {
-                self.updateDockFrame()
-            }
-        }
-    }
-    
+
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
         DispatchQueue.main.async {
             self.apps.forEach { app in
@@ -732,17 +691,15 @@ class AppInfoProvider {
             }
         }
     }
-    
+
     @objc public func toggleDockCollapse() {
         DispatchQueue.main.async {
             self.isCollapsed.toggle()
-            self.updateDockFrame()
             self.notifyDockCollapseChanged()
         }
     }
-    
+
     @objc public func notifyDockCollapseChanged() {
-        self.updateDockFrame()
         // find fullscreen apps and hide its UINavigationBar
         self.apps.forEach { app in
             if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController, vc.isMaximized {
@@ -750,66 +707,26 @@ class AppInfoProvider {
             }
         }
     }
-    
-    // Toggle dock hide/show state
+
     @objc public func toggleDockVisibility() {
         DispatchQueue.main.async {
-            self.isDockHidden.toggle()
-            self.updateDockFrame()
+            if self.railVisible {
+                self.hideRail()
+            } else {
+                self.showRail(fromRight: self.handSideRight)
+            }
         }
     }
-    
+
     @objc public func showDockFromHidden() {
         DispatchQueue.main.async {
-            self.isDockHidden = false
-            self.updateDockFrame()
-            self.setupEdgeGestureRecognizers()
+            self.showRail(fromRight: self.handSideRight)
         }
     }
-    
+
     @objc public func hideDockToSide() {
         DispatchQueue.main.async {
-            self.isDockHidden = true
-            self.updateDockFrame()
-            self.setupEdgeGestureRecognizers()
-        }
-    }
-    
-    // Add edge gesture recognition areas: right edge cycles guests (mac13 面板 P0),
-    // left edge restores the dock while it is truly hidden.
-    private func setupEdgeGestureRecognizers() {
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let keyWindow = windowScene.windows.first else { return }
-
-        keyWindow.gestureRecognizers?.removeAll { gesture in
-            return gesture.name == "LCDockEdgeSwipe"
-        }
-
-        let rightEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
-        rightEdgeGesture.edges = .right
-        rightEdgeGesture.name = "LCDockEdgeSwipe"
-        rightEdgeGesture.cancelsTouchesInView = false
-        keyWindow.addGestureRecognizer(rightEdgeGesture)
-
-        if isDockHidden {
-            let leftEdgeGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipe(_:)))
-            leftEdgeGesture.edges = .left
-            leftEdgeGesture.name = "LCDockEdgeSwipe"
-            leftEdgeGesture.cancelsTouchesInView = false
-            keyWindow.addGestureRecognizer(leftEdgeGesture)
-        }
-    }
-
-    @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard gesture.state == .ended else { return }
-        let translation = gesture.translation(in: gesture.view)
-        guard abs(translation.x) > Constants.edgeSwipeThreshold else { return }
-        if gesture.edges == .right {
-            // 右边缘向内滑：循环切换到下一个客体。
-            cycleToNextGuest()
-        } else if isDockHidden {
-            // 左边缘向内滑：恢复真隐藏的 dock。
-            showDockFromHidden()
+            self.hideRail()
         }
     }
 
@@ -838,17 +755,9 @@ class AppInfoProvider {
         }
     }
 
-    // mac13 面板 P0 恢复按钮：展开 dock、取消真隐藏、把最近客体拉回前台
-    // （最小化全部之后一键回来）。
+    // mac13 面板 P0 恢复按钮：把最近客体拉回前台（最小化全部之后一键回来）。
     @objc public func restoreGuests() {
         DispatchQueue.main.async {
-            if self.isCollapsed {
-                self.isCollapsed = false
-                self.notifyDockCollapseChanged()
-            }
-            if self.isDockHidden {
-                self.showDockFromHidden()
-            }
             let target = self.lastBroughtUUID.flatMap { uuid in
                 self.apps.first { $0.appUUID == uuid }?.appUUID
             } ?? self.apps.first?.appUUID
@@ -857,7 +766,7 @@ class AppInfoProvider {
             }
         }
     }
-    
+
     // MARK: - Multitask Mode Check
     private func isDockEnabled() -> Bool {
         let multitaskMode = MultitaskMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow
@@ -865,178 +774,365 @@ class AppInfoProvider {
     }
 }
 
-// MARK: - SwiftUI Dock View
+extension MultitaskDockManager: UIGestureRecognizerDelegate {
+    // 全局点按只旁听：与客体/按钮的手势同时识别，不拦截任何触摸。
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                  shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return gestureRecognizer.name == "LCFanDismissTap"
+    }
+}
+
+// MARK: - 侧栏左轮圆盘（mac16 定版）
+// 圆盘半藏在屏幕边缘外，侧滑扇形露出 3 个 App，上下滑转盘切换；固定三小
+// 图标竖排贴边不转（有 App 时底栏三图标只在这里）；贴边真隐形无提示。
+// 尺寸/角度逐项对照 lc-full-ui-preview.html：栏宽 132、轮盘高 252、盘径
+// 224、半径 92、步进 48°、App 钮 44、固定钮 34。
 @available(iOS 16.0, *)
 public struct MultitaskDockSwiftView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
-    @State private var dragOffset = CGSize.zero
-    @State private var isMoving: Bool = false
-    @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
-    
-    // Calculate dynamic padding based on user settings
-    private var dynamicPadding: CGFloat {
-        let basePadding: CGFloat = 4
-        let extraPadding = (dockManager.dockWidth - MultitaskDockManager.Constants.defaultDockWidth) * 0.2
-        return max(basePadding, basePadding + extraPadding)
-    }
-    
+    @ObservedObject private var sharedModel = DataManager.shared.model
+    @State private var wheelDragStartPos: Double? = nil
+    @State private var wheelDragMoved: CGFloat = 0
+
+    private var right: Bool { dockManager.railSideRight }
+    private var edgeAlignment: Alignment { right ? .trailing : .leading }
+
     public var body: some View {
-        GeometryReader { g in
-            VStack(spacing: 8) {
-                if dockManager.isCollapsed {
-                    CollapsedDockView(isHidden: dockManager.isDockHidden)
-                        .onTapGesture {
-                            dockManager.toggleDockCollapse()
-                        }
-                } else {
-                    VStack(spacing: 8) {
-                        CollapseButtonView()
-                            .onTapGesture {
-                                dockManager.toggleDockCollapse()
-                            }
-                        
-                        MinimizeAllButtonView()
-                            .onTapGesture {
-                                dockManager.minimizeAllWindows()
-                            }
-
-                        RestoreButtonView()
-                            .onTapGesture {
-                                dockManager.restoreGuests()
-                            }
-
-                        PiPButtonView()
-                        
-                        ForEach(dockManager.apps) { app in
-                            AppIconView(app: app)
-                        }
-                    }
-                }
+        VStack(spacing: 0) {
+            if !dockManager.apps.isEmpty {
+                fixedIcons
+                separator
             }
-            .padding(dynamicPadding)
-            .modifier { content in
-                if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-                    content.glassEffect(.regular, in: .rect(cornerRadius: 15))
-                } else {
-                    content.background(
-                        RoundedRectangle(cornerRadius: 15)
-                            .fill(Color.black.opacity(dockManager.isDockHidden ? 0.3 : 0.7))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 15)
-                                    .stroke(Color.white.opacity(dockManager.isDockHidden ? 0.1 : 0.3), lineWidth: 1)
-                            )
-                    )
-                }
-            }
-            .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
-            // mac13 真隐藏：隐藏时完全透明且不吃触摸（旧 0.4 还露着），
-            // 恢复靠左边缘滑；hideCollapsedDock 旧开关语义被真隐藏覆盖。
-            .opacity(dockManager.isDockHidden ? 0 : 1.0)
-            .allowsHitTesting(!dockManager.isDockHidden)
-            .offset(dragOffset)
-            .position(x: g.size.width / 2, y: g.size.height / 2)
+            wheel
+            separator
+            homeButton
         }
-
-
-
-        .ignoresSafeArea()
-        .gesture(
-            DragGesture(minimumDistance: 5)
-            .onChanged { value in
-                self.isMoving = true
-                self.dragOffset = value.translation
-            }
-            .onEnded { value in
-                self.isMoving = true
-
-                let hcFrame = dockManager.hostingController?.view.frame ?? .zero
-                
-                let currentPhysicalFrame = hcFrame.offsetBy(dx: self.dragOffset.width, dy: self.dragOffset.height)
-                
-                if dockManager.isPositionChangeGesture(for: hcFrame, translation: value.translation) {
-                    let screenBounds = dockManager.keyWindow!.bounds
-                    let targetX = dockManager.calculateTargetX(isDockHidden: false, isOnRightSide: currentPhysicalFrame.midX > screenBounds.width / 2, dockWidth: dockManager.dockWidth, screenWidth: screenBounds.width)
-                    
-                    let safeAreaInsets = dockManager.safeAreaInsets
-                    let dockVerticalMargin = MultitaskDockManager.Constants.dockVerticalMargin
-                    let minY = safeAreaInsets.top + dockVerticalMargin
-                    let maxY = screenBounds.height - safeAreaInsets.bottom - currentPhysicalFrame.height - dockVerticalMargin
-                    let targetY = max(minY, min(maxY, currentPhysicalFrame.origin.y))
-                    
-                    let finalPhysicalPosition = CGPoint(x: targetX, y: targetY)
-                    
-                    let newOffset = CGSize(
-                        width: finalPhysicalPosition.x - hcFrame.origin.x,
-                        height: finalPhysicalPosition.y - hcFrame.origin.y
-                    )
-                    
-                    let animationDuration = MultitaskDockManager.Constants.longAnimationDuration
-                    
-                    withAnimation(.spring(response: animationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping)) {
-                        self.dragOffset = newOffset
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .frame(width: MultitaskDockManager.Constants.railWidth,
+               height: MultitaskDockManager.Constants.railHeight)
+        // 往外滑回收（轮盘上下滑是旋转，横向占优才回收）。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) > 24, abs(dx) > abs(dy) else { return }
+                    if (right && dx > 0) || (!right && dx < 0) {
+                        dockManager.hideRail()
                     }
-                    
-                    DispatchQueue.main.asyncAfter(deadline: .now() + animationDuration) {
-                        dockManager.updateFrameAfterAnimation(finalOffset: newOffset)
-                        
-                        self.dragOffset = .zero
-                        
-                        self.isMoving = false
-                    }
-                    return
                 }
-                
-                if dockManager.handleSwipeToHideOrShowGesture(for: hcFrame, translation: value.translation) {
-                    withAnimation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping)) {
-                        self.dragOffset = .zero
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + MultitaskDockManager.Constants.longAnimationDuration) {
-                        self.isMoving = false
-                    }
-                    return
-                }
-                
-                let screenBounds = dockManager.keyWindow!.bounds
-                let safeAreaInsets = dockManager.safeAreaInsets
-                let dockVerticalMargin = MultitaskDockManager.Constants.dockVerticalMargin
-                let minY = safeAreaInsets.top + dockVerticalMargin
-                let maxY = screenBounds.height - safeAreaInsets.bottom - currentPhysicalFrame.height - dockVerticalMargin
-                let targetY = max(minY, min(maxY, currentPhysicalFrame.origin.y))
-                
-                let targetX: CGFloat
-
-                let isOnRightSide = hcFrame.origin.x > screenBounds.width / 2
-                targetX = dockManager.calculateTargetX(isDockHidden: dockManager.isDockHidden, isOnRightSide: isOnRightSide, dockWidth: currentPhysicalFrame.width, screenWidth: screenBounds.width)
-                
-                let finalPhysicalPosition = CGPoint(x: targetX, y: targetY)
-                
-                let newOffset = CGSize(
-                    width: finalPhysicalPosition.x - hcFrame.origin.x,
-                    height: finalPhysicalPosition.y - hcFrame.origin.y
-                )
-                
-                let animationDuration = MultitaskDockManager.Constants.longAnimationDuration
-                
-                withAnimation(.spring(response: animationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping)) {
-                    self.dragOffset = newOffset
-                }
-                
-                DispatchQueue.main.asyncAfter(deadline: .now() + animationDuration) {
-                    dockManager.updateFrameAfterAnimation(finalOffset: newOffset)
-                    
-                    self.dragOffset = .zero
-                    
-                    self.isMoving = false
-                }
-            }
         )
-        .animation(.spring(response: MultitaskDockManager.Constants.standardAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.isCollapsed)
-        .animation(.spring(response: MultitaskDockManager.Constants.standardAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.isDockHidden)
-        .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockWidth)
-        .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.settingsChanged)
+        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: dockManager.railSideRight)
     }
-    
+
+    private var separator: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.5))
+            .frame(width: 28, height: 1)
+            .padding(.top, 7)
+            .padding(right ? .trailing : .leading, 12)
+            .frame(maxWidth: .infinity, alignment: edgeAlignment)
+    }
+
+    // 固定三图标：应用/模块/设置竖排贴边，不跟轮盘转。
+    private var fixedIcons: some View {
+        VStack(spacing: 2) {
+            fixedButton(.apps) { RailAppMarkIcon() }
+            if DataManager.shared.model.multiLCStatus != 2 {
+                fixedButton(.tweaks) {
+                    Image(systemName: "hexagon")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
+                }
+            }
+            fixedButton(.settings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .fill(.ultraThinMaterial)
+        )
+        .background(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .fill(LinearGradient(colors: [Color.white.opacity(0.34),
+                                              Color.white.opacity(0.13),
+                                              Color.white.opacity(0.24)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .stroke(Color.white.opacity(0.55), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .padding(right ? .trailing : .leading, 2)
+        .frame(maxWidth: .infinity, alignment: edgeAlignment)
+    }
+
+    private func fixedButton<Icon: View>(_ tab: LCTabIdentifier,
+                                         @ViewBuilder icon: () -> Icon) -> some View {
+        Button {
+            guard !dockManager.fanLocked else { return }
+            dockManager.fixedTabTapped(tab)
+            dockManager.armRailAutoHide()
+        } label: {
+            icon()
+                .frame(width: 34, height: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(sharedModel.selectedTab == tab ? Color.white.opacity(0.32) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var homeButton: some View {
+        Button {
+            guard !dockManager.fanLocked else { return }
+            dockManager.homeTapped()
+        } label: {
+            Image(systemName: "house")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(.ultraThinMaterial))
+                .background(Circle().fill(Color.white.opacity(0.25)))
+                .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 1))
+                .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .padding(right ? .trailing : .leading, 6)
+        .frame(maxWidth: .infinity, alignment: edgeAlignment)
+    }
+
+    // 左轮圆盘：盘心在栏外（右侧栏 cx=164、左侧栏 cx=-32，相对轮盘宽 132），
+    // 只扇形露出 3 个 App；上下滑转盘，松手吸附并选中。
+    private var wheel: some View {
+        let cx: CGFloat = right ? 164 : -32
+        let cy: CGFloat = 126
+        return ZStack {
+            disc
+                .position(x: cx, y: cy)
+            ForEach(Array(dockManager.apps.enumerated()), id: \.element.id) { index, app in
+                wheelAppButton(index: index, app: app, cx: cx, cy: cy)
+            }
+            if dockManager.apps.indices.contains(Int(dockManager.wheelPos.rounded())) {
+                Text(dockManager.apps[Int(dockManager.wheelPos.rounded())].appName)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
+                    .lineLimit(1)
+                    .position(x: 66, y: 246)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: MultitaskDockManager.Constants.railWidth,
+               height: MultitaskDockManager.Constants.wheelHeight)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard !dockManager.fanLocked else { return }
+                    if wheelDragStartPos == nil {
+                        wheelDragStartPos = dockManager.wheelPos
+                        wheelDragMoved = 0
+                        dockManager.wheelDragged = false
+                    }
+                    let dy = value.translation.height
+                    wheelDragMoved = max(wheelDragMoved, abs(dy))
+                    if wheelDragMoved > 6 {
+                        dockManager.wheelDragged = true
+                    }
+                    let count = dockManager.apps.count
+                    guard count > 0, let start = wheelDragStartPos else { return }
+                    // 上滑轮盘上转选下一个，下滑反之（预览 dy/52）。
+                    dockManager.wheelPos = min(max(start - Double(dy) / 52, 0), Double(count - 1))
+                    dockManager.armRailAutoHide()
+                }
+                .onEnded { _ in
+                    guard wheelDragStartPos != nil else { return }
+                    wheelDragStartPos = nil
+                    let snapped = Int(dockManager.wheelPos.rounded())
+                    dockManager.wheelPos = Double(snapped)
+                    if dockManager.wheelDragged {
+                        dockManager.selectWheelApp(at: snapped)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        dockManager.wheelDragged = false
+                    }
+                }
+        )
+    }
+
+    private var disc: some View {
+        ZStack {
+            Circle()
+                .fill(.ultraThinMaterial)
+            Circle()
+                .fill(LinearGradient(colors: [Color.white.opacity(0.32),
+                                              Color.white.opacity(0.10),
+                                              Color.white.opacity(0.22)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            // 盘面刻度（预览 repeating-conic 48° 一格）
+            ForEach(0..<8, id: \.self) { i in
+                Rectangle()
+                    .fill(Color.white.opacity(0.16))
+                    .frame(width: 2, height: 224)
+                    .rotationEffect(.degrees(Double(i) * 48))
+            }
+            Circle()
+                .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                .padding(10)
+            Circle()
+                .stroke(Color.white.opacity(0.07), lineWidth: 9)
+                .padding(5)
+            // 盘心轮毂
+            Circle()
+                .fill(RadialGradient(colors: [Color.white.opacity(0.85),
+                                              Color.white.opacity(0.25),
+                                              Color.black.opacity(0.18)],
+                                     center: UnitPoint(x: 0.35, y: 0.3),
+                                     startRadius: 0, endRadius: 18))
+                .frame(width: 30, height: 30)
+                .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+        }
+        .frame(width: 224, height: 224)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
+        .rotationEffect(.degrees((right ? 1 : -1) * dockManager.wheelPos * MultitaskDockManager.Constants.wheelStepDegrees))
+        .allowsHitTesting(false)
+    }
+
+    private func wheelAppButton(index: Int, app: DockAppModel, cx: CGFloat, cy: CGFloat) -> some View {
+        let d = Double(index) - dockManager.wheelPos
+        let ad = abs(d)
+        let angle = (right ? 180 - d * 48 : d * 48) * Double.pi / 180
+        let x = cx + CGFloat(cos(angle)) * MultitaskDockManager.Constants.wheelRadius
+        let y = cy + CGFloat(sin(angle)) * MultitaskDockManager.Constants.wheelRadius
+        let scale = max(0.76, 1.1 - ad * 0.18)
+        let opacity = ad <= 1.15 ? 1.0 : max(0, 1 - (ad - 1.15) * 2.2)
+        let isCurrent = Int(dockManager.wheelPos.rounded()) == index
+        let isMinimized = app.view?.isHidden ?? false
+        return Button {
+            guard !dockManager.fanLocked, !dockManager.wheelDragged else { return }
+            dockManager.selectWheelApp(at: index)
+        } label: {
+            WheelAppIconView(app: app)
+                .frame(width: 44, height: 44)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
+                .overlay(
+                    Circle()
+                        .stroke(isCurrent ? Color.white : Color.clear, lineWidth: 2.5)
+                        .padding(-4)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+                .saturation(isMinimized ? 0.5 : 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(scale)
+        .opacity(opacity)
+        .position(x: x, y: y)
+        .zIndex(Double(20 - Int((ad * 2).rounded())))
+        .allowsHitTesting(ad <= 1.4)
+    }
+
     public init() {}
+}
+
+// 应用几何标志小图（坐标对照预览 SVG / 底栏同款，LCTabView 里是 private 故此处重绘）。
+private struct RailAppMarkShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 100, sy = rect.height / 100
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var path = Path()
+        path.move(to: pt(54, 10)); path.addLine(to: pt(87, 29))
+        path.addLine(to: pt(87, 68)); path.addLine(to: pt(70, 78))
+        path.addLine(to: pt(70, 45)); path.addLine(to: pt(54, 54))
+        path.closeSubpath()
+        path.move(to: pt(46, 90)); path.addLine(to: pt(13, 71))
+        path.addLine(to: pt(13, 32)); path.addLine(to: pt(30, 22))
+        path.addLine(to: pt(30, 55)); path.addLine(to: pt(46, 46))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct RailAppMarkIcon: View {
+    var body: some View {
+        ZStack {
+            RailAppMarkShape()
+                .fill(LinearGradient(colors: [Color(red: 0.23, green: 0.25, blue: 0.30),
+                                              Color(red: 0.07, green: 0.08, blue: 0.11),
+                                              Color(red: 0.02, green: 0.03, blue: 0.04)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            RailAppMarkShape()
+                .stroke(Color.white.opacity(0.9), lineWidth: 1.1)
+            Circle()
+                .fill(Color.white.opacity(0.92))
+                .frame(width: 2, height: 2)
+        }
+        .frame(width: 22, height: 22)
+        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+    }
+}
+
+// 轮盘 App 图标：复用图标缓存与 AppInfoProvider，与旧 Dock 图标同加载路。
+@available(iOS 16.0, *)
+struct WheelAppIconView: View {
+    let app: DockAppModel
+    @State private var appIcon: UIImage?
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+
+    var body: some View {
+        Group {
+            if let icon = appIcon {
+                Image(uiImage: icon)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    Color(red: 0.20, green: 0.26, blue: 0.38)
+                    Text(String(app.appName.prefix(1)))
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                }
+            }
+        }
+        .onAppear { loadAppIcon() }
+    }
+
+    private func loadAppIcon() {
+        let cacheKey = "\(app.appName)_\(app.appUUID)"
+        if let cachedIcon = IconCacheManager.shared.getIcon(for: cacheKey) {
+            appIcon = cachedIcon
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var finalIcon: UIImage?
+            if let appInfo = app.appInfo {
+                finalIcon = appInfo.iconIsDarkIcon(darkModeIcon)
+            } else if let foundAppInfo = AppInfoProvider.shared.findAppInfo(appName: app.appName, dataUUID: app.appUUID) {
+                finalIcon = foundAppInfo.iconIsDarkIcon(darkModeIcon)
+            }
+            DispatchQueue.main.async {
+                if let icon = finalIcon {
+                    appIcon = icon
+                    IconCacheManager.shared.setIcon(icon, for: cacheKey)
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Collapsed Dock View

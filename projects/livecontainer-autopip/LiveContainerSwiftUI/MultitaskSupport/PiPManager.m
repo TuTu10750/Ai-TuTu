@@ -212,6 +212,21 @@ static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     return CGSizeMake(base.width * factor, base.height * factor);
 }
 
+// mac16 宽画布：容器坐标系本身扩成 16:9.5（与 preferred 同比例），
+// 宿主竖屏画面原样居中占用（不裁切不变形），两侧留给真实容器信息面板
+// （时钟/状态/运行中 App 列表，绘制进镜像帧两侧）。guest live view 与
+// 挖洞矩形整体右移 offsetX 与中间宿主画面对齐；fit 进 PiP 窗即整窗铺满，
+// 不再有 mac15 的两侧空白。宿主已是横屏或宽布局关时画布=宿主尺寸、偏移 0。
+static CGSize LCWideCanvasSize(CGSize hostSize) {
+    if (!LCWideLayoutEnabled() || hostSize.width < 2 || hostSize.height < 2) return hostSize;
+    CGFloat canvasWidth = hostSize.height * (1099.0 / 652.0);
+    if (canvasWidth <= hostSize.width) return hostSize;
+    return CGSizeMake(canvasWidth, hostSize.height);
+}
+static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
+    return MAX(0.0, (canvasSize.width - hostSize.width) * 0.5);
+}
+
 static NSString *LCPiPOrientationName(CGSize size) {
     if (size.width > size.height * 1.05) return @"landscape";
     if (size.height > size.width * 1.05) return @"portrait";
@@ -516,7 +531,7 @@ static char kAutoPiPBoundsContext;
 @end
 
 API_AVAILABLE(ios(16.0))
-@interface PiPManager() <AVPictureInPictureSampleBufferPlaybackDelegate>
+@interface PiPManager() <AVPictureInPictureSampleBufferPlaybackDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIView *pipVideoCallContentView;
 @property(nonatomic, strong) AVPictureInPictureVideoCallViewController *pipVideoCallViewController;
 @property(nonatomic, strong) AVPictureInPictureController *pipController;
@@ -536,6 +551,17 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval hostMirrorLastSkipLogAt;
 @property(nonatomic) NSUInteger hostMirrorFrameCount;
 @property(nonatomic) NSUInteger hostMirrorSkipCount;
+// mac16 宽画布几何 + 帧账本：hostSize=宿主原尺寸，offsetX=中间宿主画面
+// 在画布中的左偏移（guest 位置/挖洞同偏移）；attemptSeq=截帧尝试序号，
+// lastGood=上一好帧（白/空白帧拒绝时保留它不刷屏）及其 PTS。
+@property(nonatomic) CGSize hostMirrorHostSize;
+@property(nonatomic) CGFloat hostMirrorCanvasOffsetX;
+@property(nonatomic) NSUInteger hostMirrorAttemptSeq;
+@property(nonatomic, strong) UIImage *hostMirrorLastGoodImage;
+@property(nonatomic) CFTimeInterval hostMirrorLastGoodPTS;
+// 三指上滑开 PiP：手势挂 keyWindow，接现有 startAutoPiP 入口。
+@property(nonatomic, strong) UISwipeGestureRecognizer *threeFingerSwipeUp;
+@property(nonatomic, weak) UIWindow *threeFingerWindow;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *autoMirrorStamps;
@@ -652,7 +678,10 @@ static PiPManager* sharedInstance = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataUnavailable) name:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     LCMicHostStartPolling();
+    // 三指上滑入口：init 时窗口可能还没建好，didBecomeActive 时再补装一次。
+    dispatch_async(dispatch_get_main_queue(), ^{ [self installThreeFingerSwipeUp]; });
     return self;
 }
 
@@ -907,6 +936,52 @@ static PiPManager* sharedInstance = nil;
     [self.pipController stopPictureInPicture];
 }
 
+#pragma mark - 三指上滑开 PiP
+// 已有入口是 startAutoPiP（dock/设置页同款，内部 arm+手动 start，
+// 自带 1s 防抖与单 App PiP 占用保护），这里只在本文件内加手势接通它。
+// 手势挂 keyWindow：容器主界面和客窗区域三指上滑都能触发；
+// cancelsTouchesInView=NO + 同时识别，不抢宿主/客体的正常手势。
+// 与应用列表三指下滑（面容识别）方向相反，不冲突。
+- (void)handleDidBecomeActive:(NSNotification *)notification {
+    [self installThreeFingerSwipeUp];
+}
+
+- (void)installThreeFingerSwipeUp {
+    UIWindow *window = [self lcKeyWindow];
+    if (!window) return;
+    if (self.threeFingerSwipeUp && self.threeFingerSwipeUp.view == window) return;
+    if (self.threeFingerSwipeUp.view) {
+        [self.threeFingerSwipeUp.view removeGestureRecognizer:self.threeFingerSwipeUp];
+    }
+    if (!self.threeFingerSwipeUp) {
+        UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc]
+            initWithTarget:self action:@selector(handleThreeFingerSwipeUp:)];
+        swipe.direction = UISwipeGestureRecognizerDirectionUp;
+        swipe.numberOfTouchesRequired = 3;
+        swipe.cancelsTouchesInView = NO;
+        swipe.delegate = self;
+        self.threeFingerSwipeUp = swipe;
+    }
+    [window addGestureRecognizer:self.threeFingerSwipeUp];
+    self.threeFingerWindow = window;
+    LCPiPLog(@"three-finger swipe-up installed on keyWindow %.0fx%.0f",
+             window.bounds.size.width, window.bounds.size.height);
+}
+
+- (void)handleThreeFingerSwipeUp:(UISwipeGestureRecognizer *)recognizer {
+    if (self.pipController.isPictureInPictureActive) {
+        LCPiPLog(@"three-finger swipe-up ignored: PiP already active (auto=%d)", self.autoPipMode);
+        return;
+    }
+    LCPiPLog(@"three-finger swipe-up: startAutoPiP");
+    [self startAutoPiP];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return gestureRecognizer == self.threeFingerSwipeUp;
+}
+
 - (void)resetLockPinchState {
     self.lockBaselineSize = CGSizeZero;
     self.lockPeakSize = CGSizeZero;
@@ -1097,28 +1172,35 @@ static PiPManager* sharedInstance = nil;
 
     CGSize size = host.bounds.size;
     if (size.width < 2 || size.height < 2) size = window.bounds.size;
-    // 整容器 PiP：内容矩形 = 整个容器，比例跟宿主窗口走，铺满无黑边。
-    self.autoContentRect = CGRectMake(0, 0, size.width, size.height);
-    self.autoReportedAspect = 0;
-    [self resetLockPinchState];
     if (size.width < 2 || size.height < 2) {
         LCPiPLog(@"arm: host has zero size");
         return NO;
     }
+    // mac16 宽画布：容器扩成 16:9.5，宿主画面原样居中、两侧填信息面板，
+    // 内容矩形 = 整画布，fit 进 PiP 窗即铺满（mac15 两侧空白的根治）。
+    CGSize canvasSize = LCWideCanvasSize(size);
+    CGFloat canvasOffsetX = LCWideCanvasOffsetX(size, canvasSize);
+    self.hostMirrorHostSize = size;
+    self.hostMirrorCanvasOffsetX = canvasOffsetX;
+    self.autoContentRect = CGRectMake(0, 0, canvasSize.width, canvasSize.height);
+    self.autoReportedAspect = 0;
+    [self resetLockPinchState];
 
     [self configurePiPAudioSession];
 
-    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
-    container.backgroundColor = UIColor.blackColor;
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, canvasSize.width, canvasSize.height)];
+    container.backgroundColor = canvasOffsetX > 1.0
+        ? [UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] : UIColor.blackColor;
     container.clipsToBounds = YES;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
 
-    // 层级（下到上）：纯色占位 -> 客体 live view（attach 时加入）-> 整容器镜像层。
-    // 镜像层是宿主 keyWindow 实时快照（主屏/设置/客体切换实时可见），
+    // 层级（下到上）：纯色占位 -> 客体 live view（attach 时加入，右移 offsetX）
+    // -> 整容器镜像层。镜像层是宽画布合成帧：中间宿主 keyWindow 实时快照
+    // （主屏/设置/客体切换实时可见）+ 两侧时钟/状态/运行 App 面板，
     // 客体区域挖洞，下层客体实时画面透出，不被快照盖住。
     UIView *placeholder = [[UIView alloc] initWithFrame:container.bounds];
-    placeholder.backgroundColor = UIColor.blackColor;
+    placeholder.backgroundColor = container.backgroundColor;
     placeholder.userInteractionEnabled = NO;
     placeholder.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [container addSubview:placeholder];
@@ -1134,7 +1216,12 @@ static PiPManager* sharedInstance = nil;
     self.hostMirrorSkipCount = 0;
     self.hostMirrorLastCaptureAt = 0;
     self.hostMirrorLastSkipLogAt = 0;
-    LCPiPLog(@"host mirror layer added: %.0fx%.0f", mirrorView.bounds.size.width, mirrorView.bounds.size.height);
+    self.hostMirrorAttemptSeq = 0;
+    self.hostMirrorLastGoodImage = nil;
+    self.hostMirrorLastGoodPTS = 0;
+    LCPiPLog(@"host mirror layer added: canvas=%.0fx%.0f host=%.0fx%.0f offsetX=%.0f wide=%d",
+             canvasSize.width, canvasSize.height, size.width, size.height,
+             canvasOffsetX, LCWideLayoutEnabled());
     self.autoContainer = container;
     self.autoItems = [NSMutableArray array];
     self.pipVideoCallContentView = container;
@@ -1149,7 +1236,7 @@ static PiPManager* sharedInstance = nil;
     }
     videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
     videoCallVC.view.backgroundColor = LCWideLayoutEnabled() ? [UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] : UIColor.blackColor;
-    videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
+    videoCallVC.view.frame = CGRectMake(0, 0, canvasSize.width, canvasSize.height);
     [videoCallVC.view addSubview:container];
     self.pipVideoCallViewController = videoCallVC;
 
@@ -1186,7 +1273,7 @@ static PiPManager* sharedInstance = nil;
     [self refreshAutoPiPOrientationIfNeeded:@"arm" force:YES];
     // 开窗前先截一帧整容器，PiP 打开即是 LiveContainer 界面而不是黑占位。
     [self captureHostMirrorFrameForce:YES];
-    LCPiPLog(@"armed: %.0fx%.0f windows=%lu possible=%d large=%d hostMirror=1 want=%.0fx%.0f", size.width, size.height,
+    LCPiPLog(@"armed: host=%.0fx%.0f canvas=%.0fx%.0f offsetX=%.0f windows=%lu possible=%d large=%d hostMirror=1 want=%.0fx%.0f", size.width, size.height, canvasSize.width, canvasSize.height, canvasOffsetX,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible,
              LCLargeWindowEnabled(),
              videoCallVC.preferredContentSize.width, videoCallVC.preferredContentSize.height);
@@ -1261,12 +1348,16 @@ static PiPManager* sharedInstance = nil;
                                             @"bounds": [NSValue valueWithCGRect:content.bounds],
                                             @"anchor": [NSValue valueWithCGPoint:content.layer.anchorPoint],
                                             @"transform": [NSValue valueWithCGAffineTransform:content.transform],
+                                            @"canvasOffsetX": @(self.hostMirrorCanvasOffsetX),
                                             @"index": @([originalSuper.subviews indexOfObject:content])}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
         [decorated minimizeWindowPiP];
         [self.autoContainer addSubview:content];
-        content.layer.position = CGPointMake(CGRectGetMinX(rect) + rect.size.width * anchor.x,
+        // mac16 宽画布：guest 整体右移 offsetX，落进中间宿主画面区；
+        // 挖洞矩形读当前 position，自动同偏移对齐。detach 恢复存的原 position，
+        // 不受偏移影响。
+        content.layer.position = CGPointMake(self.hostMirrorCanvasOffsetX + CGRectGetMinX(rect) + rect.size.width * anchor.x,
                                              CGRectGetMinY(rect) + rect.size.height * anchor.y);
         moved++;
     }
@@ -1276,9 +1367,10 @@ static PiPManager* sharedInstance = nil;
     }
     NSInteger hidden = 0;
     for (UIView *v in host.subviews) if (v.hidden) hidden++;
-    LCPiPLog(@"live views attached: %ld (moved=%ld already=%ld host subviews=%lu hidden=%ld autoContainer=%d)",
+    LCPiPLog(@"live views attached: %ld (moved=%ld already=%ld host subviews=%lu hidden=%ld autoContainer=%d canvasOffsetX=%.0f)",
              (long)(moved + already), (long)moved, (long)already,
-             (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil);
+             (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil,
+             self.hostMirrorCanvasOffsetX);
     return moved + already;
 }
 
@@ -1355,8 +1447,8 @@ static PiPManager* sharedInstance = nil;
     UIView *pipView = self.pipVideoCallViewController.view;
     if (!container || !pipView) return;
     CGRect bounds = pipView.bounds;
-    // 整容器矩形等比 fit 进 PiP 窗：preferred 已是宿主窗口比例，
-    // fit 即铺满无黑边；矩形无效时退回整容器。
+    // mac16 宽画布矩形（16:9.5）等比 fit 进 PiP 窗：与 preferred 同比例，
+    // fit 即整窗铺满、中间宿主画面不裁切不变形；矩形无效时退回整画布。
     CGRect rect = self.autoContentRect;
     if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
@@ -1596,76 +1688,376 @@ static PiPManager* sharedInstance = nil;
                       visual.width, visual.height);
 }
 
-// 整容器实时镜像：tick 里截宿主 keyWindow 整窗喂镜像层（约 5fps，
-// 客体下层 live view 本身是实时画面，镜像只负责宿主界面部分）。
-// 后台/失活时宿主窗口不渲染、截出来会白屏或冻结帧：直接跳过、
-// 保留上一帧不刷白，节流打日志。截取失败同理保留上一帧。
+// mac16 宽画布两侧面板：真实容器内容绘制进镜像帧两侧（左=时钟/状态，
+// 右=运行中 App 列表），中间宿主画面原样不裁切不变形。数据每帧现取：
+// 时钟走秒、App 列表取 decorated 客窗标题/pid/运行态，后台也照常更新，
+// PiP 两侧不再是空白。只画在 hostRect 之外，不碰中间画面与挖洞区。
+- (void)drawWideSidePanelsInContext:(CGContextRef)ctx
+                         canvasSize:(CGSize)canvasSize
+                           hostRect:(CGRect)hostRect
+                              state:(UIApplicationState)state
+                                pts:(CFTimeInterval)pts
+                                seq:(NSUInteger)seq {
+    CGFloat H = canvasSize.height;
+    // 背景渐变铺满整画布（中间随后被宿主快照盖住，挖洞处清透明透出 guest）。
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    NSArray *gradientColors = @[
+        (id)[UIColor colorWithRed:0.05 green:0.08 blue:0.20 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.10 green:0.16 blue:0.36 alpha:1.0].CGColor];
+    CGFloat locations[2] = {0.0, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace,
+        (__bridge CFArrayRef)gradientColors, locations);
+    CGColorSpaceRelease(colorSpace);
+    if (gradient) {
+        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, 0),
+                                    CGPointMake(0, H), 0);
+        CGGradientRelease(gradient);
+    } else {
+        [[UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] setFill];
+        CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, H));
+    }
+    CGFloat margin = H * 0.032;
+    CGFloat inset = H * 0.026;
+    CGFloat sideWidth = CGRectGetMinX(hostRect);
+    if (sideWidth < margin * 2 + 40) return;
+    CGRect leftCard = CGRectMake(margin, margin, sideWidth - margin * 2, H - margin * 2);
+    CGRect rightCard = CGRectMake(CGRectGetMaxX(hostRect) + margin, margin,
+                                  canvasSize.width - CGRectGetMaxX(hostRect) - margin * 2,
+                                  H - margin * 2);
+    void (^drawCard)(CGRect) = ^(CGRect card) {
+        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:card
+                                                        cornerRadius:H * 0.028];
+        [[UIColor colorWithWhite:1.0 alpha:0.08] setFill];
+        [path fill];
+        [[UIColor colorWithWhite:1.0 alpha:0.20] setStroke];
+        path.lineWidth = 1.0;
+        [path stroke];
+    };
+    drawCard(leftCard);
+    drawCard(rightCard);
+    void (^drawText)(NSString *, CGRect, UIFont *, UIColor *) =
+        ^(NSString *text, CGRect rect, UIFont *font, UIColor *color) {
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        [text drawInRect:rect withAttributes:@{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: color,
+            NSParagraphStyleAttributeName: style}];
+    };
+    UIColor *primary = UIColor.whiteColor;
+    UIColor *secondary = [UIColor colorWithWhite:1.0 alpha:0.65];
+    UIFont *titleFont = [UIFont boldSystemFontOfSize:H * 0.036];
+    UIFont *clockFont = [UIFont monospacedDigitSystemFontOfSize:H * 0.078
+                                                         weight:UIFontWeightSemibold];
+    UIFont *bodyFont = [UIFont systemFontOfSize:H * 0.027];
+    UIFont *smallFont = [UIFont systemFontOfSize:H * 0.022];
+
+    static NSDateFormatter *clockFormatter = nil;
+    static NSDateFormatter *dateFormatter = nil;
+    static dispatch_once_t formatterOnce;
+    dispatch_once(&formatterOnce, ^{
+        clockFormatter = [NSDateFormatter new];
+        clockFormatter.dateFormat = @"HH:mm:ss";
+        dateFormatter = [NSDateFormatter new];
+        dateFormatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"];
+        dateFormatter.dateFormat = @"yyyy-MM-dd EEE";
+    });
+    NSDate *nowDate = [NSDate date];
+    CGFloat y = CGRectGetMinY(leftCard) + inset;
+    CGFloat leftX = CGRectGetMinX(leftCard) + inset;
+    CGFloat leftW = CGRectGetWidth(leftCard) - inset * 2;
+    drawText(@"LiveContainer", CGRectMake(leftX, y, leftW, H * 0.05), titleFont, primary);
+    y += H * 0.052;
+    drawText(@"容器画中画 · 整容器镜像", CGRectMake(leftX, y, leftW, H * 0.04), bodyFont, secondary);
+    y += H * 0.085;
+    drawText([clockFormatter stringFromDate:nowDate],
+             CGRectMake(leftX, y, leftW, H * 0.105), clockFont, primary);
+    y += H * 0.115;
+    drawText([dateFormatter stringFromDate:nowDate],
+             CGRectMake(leftX, y, leftW, H * 0.04), bodyFont, secondary);
+    y += H * 0.075;
+    NSString *stateText = state == UIApplicationStateActive ? @"前台运行"
+        : (state == UIApplicationStateBackground ? @"后台运行 · PiP 中" : @"失活 · PiP 中");
+    NSArray<DecoratedAppSceneViewController *> *windows = [self decoratedWindowsInHost];
+    NSMutableArray<NSString *> *statusLines = [NSMutableArray arrayWithObjects:
+        [NSString stringWithFormat:@"状态：%@", stateText],
+        [NSString stringWithFormat:@"运行窗口：%lu 个", (unsigned long)windows.count],
+        [NSString stringWithFormat:@"截帧序号：#%lu", (unsigned long)seq],
+        [NSString stringWithFormat:@"宿主画面：%.0f×%.0f（原样居中）",
+            hostRect.size.width, hostRect.size.height],
+        nil];
+    float battery = UIDevice.currentDevice.batteryLevel;
+    if (battery >= 0) {
+        [statusLines addObject:[NSString stringWithFormat:@"电量：%.0f%%", battery * 100.0]];
+    }
+    for (NSString *line in statusLines) {
+        drawText(line, CGRectMake(leftX, y, leftW, H * 0.04), bodyFont, primary);
+        y += H * 0.048;
+    }
+
+    CGFloat rightX = CGRectGetMinX(rightCard) + inset;
+    CGFloat rightW = CGRectGetWidth(rightCard) - inset * 2;
+    CGFloat ry = CGRectGetMinY(rightCard) + inset;
+    drawText([NSString stringWithFormat:@"运行中的 App（%lu）", (unsigned long)windows.count],
+             CGRectMake(rightX, ry, rightW, H * 0.05), titleFont, primary);
+    ry += H * 0.075;
+    if (windows.count == 0) {
+        drawText(@"暂无运行中的 App", CGRectMake(rightX, ry, rightW, H * 0.04), bodyFont, secondary);
+        ry += H * 0.048;
+        drawText(@"容器主界面在中间显示", CGRectMake(rightX, ry, rightW, H * 0.04), bodyFont, secondary);
+    }
+    CGFloat rowHeight = H * 0.088;
+    for (NSUInteger i = 0; i < windows.count; i++) {
+        if (ry + rowHeight > CGRectGetMaxY(rightCard) - inset) {
+            drawText([NSString stringWithFormat:@"+%lu 更多", (unsigned long)(windows.count - i)],
+                     CGRectMake(rightX, ry, rightW, H * 0.04), bodyFont, secondary);
+            break;
+        }
+        DecoratedAppSceneViewController *decorated = windows[i];
+        AppSceneViewController *svc = decorated.appSceneVC;
+        NSString *name = decorated.title.length ? decorated.title
+            : (svc.bundleId.length ? svc.bundleId : @"未命名 App");
+        drawText([NSString stringWithFormat:@"%@ %@", svc.isAppRunning ? @"●" : @"○", name],
+                 CGRectMake(rightX, ry, rightW, H * 0.042),
+                 [UIFont boldSystemFontOfSize:H * 0.028], primary);
+        ry += H * 0.042;
+        drawText([NSString stringWithFormat:@"pid %d · %@%@",
+                     svc.pid, svc.isAppRunning ? @"运行中" : @"已暂停",
+                     svc.bundleId.length ? [@" · " stringByAppendingString:svc.bundleId] : @""],
+                 CGRectMake(rightX, ry, rightW, H * 0.036), smallFont, secondary);
+        ry += rowHeight - H * 0.042;
+    }
+    (void)pts;
+}
+
+// 白/空白帧检测：只采样中间宿主画面区（两侧面板有内容不能掩盖中间白屏），
+// 挖洞透出的 guest 区是透明像素、采样时排除。近全白且方差极低、或无洞
+// 时近全透明/纯黑均匀，都判空白帧，调用方保留上一好帧不刷屏。
+// guest 全屏挖洞时不透明采样很少，不误判（下层 guest 本身是真实画面）。
+- (BOOL)hostMirrorImageIsBlank:(UIImage *)image
+                    centerRect:(CGRect)centerRect
+                    canvasSize:(CGSize)canvasSize
+                      hasHoles:(BOOL)hasHoles
+                     whiteFrac:(double *)whiteFracOut
+                          mean:(double *)meanOut
+                           std:(double *)stdOut
+                    opaqueFrac:(double *)opaqueFracOut {
+    if (whiteFracOut) *whiteFracOut = 0;
+    if (meanOut) *meanOut = 0;
+    if (stdOut) *stdOut = 0;
+    if (opaqueFracOut) *opaqueFracOut = 0;
+    CGImageRef cgImage = image.CGImage;
+    if (!cgImage || canvasSize.width < 2 || canvasSize.height < 2 ||
+        centerRect.size.width < 2 || centerRect.size.height < 2) return YES;
+    const NSUInteger sampleSide = 64;
+    uint8_t *pixels = calloc(sampleSide * sampleSide * 4, 1);
+    if (!pixels) return NO; // 分配失败不误杀好帧
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef sampleCtx = CGBitmapContextCreate(pixels, sampleSide, sampleSide, 8,
+        sampleSide * 4, colorSpace,
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!sampleCtx) { free(pixels); return NO; }
+    CGFloat imageW = (CGFloat)CGImageGetWidth(cgImage);
+    CGFloat imageH = (CGFloat)CGImageGetHeight(cgImage);
+    CGRect centerPx = CGRectMake(centerRect.origin.x * imageW / canvasSize.width,
+                                 centerRect.origin.y * imageH / canvasSize.height,
+                                 centerRect.size.width * imageW / canvasSize.width,
+                                 centerRect.size.height * imageH / canvasSize.height);
+    CGContextScaleCTM(sampleCtx, sampleSide / centerPx.size.width,
+                      sampleSide / centerPx.size.height);
+    CGContextTranslateCTM(sampleCtx, -centerPx.origin.x, -centerPx.origin.y);
+    CGContextDrawImage(sampleCtx, CGRectMake(0, 0, imageW, imageH), cgImage);
+    CGContextRelease(sampleCtx);
+    NSUInteger opaque = 0, white = 0;
+    double sum = 0, sumSq = 0;
+    for (NSUInteger i = 0; i < sampleSide * sampleSide; i++) {
+        uint8_t *p = pixels + i * 4;
+        if (p[3] <= 200) continue; // 挖洞透明区不算宿主画面
+        opaque++;
+        double r = p[0] / 255.0, g = p[1] / 255.0, b = p[2] / 255.0;
+        double lum = (r + g + b) / 3.0;
+        sum += lum;
+        sumSq += lum * lum;
+        double spread = MAX(MAX(r, g), b) - MIN(MIN(r, g), b);
+        if (lum > 0.97 && spread < 0.03) white++;
+    }
+    free(pixels);
+    double opaqueFrac = (double)opaque / (double)(sampleSide * sampleSide);
+    double mean = opaque ? sum / opaque : 0;
+    double variance = opaque ? MAX(0.0, sumSq / opaque - mean * mean) : 0;
+    double std = sqrt(variance);
+    double whiteFrac = opaque ? (double)white / (double)opaque : 0;
+    if (whiteFracOut) *whiteFracOut = whiteFrac;
+    if (meanOut) *meanOut = mean;
+    if (stdOut) *stdOut = std;
+    if (opaqueFracOut) *opaqueFracOut = opaqueFrac;
+    if (opaque < 200) return !hasHoles; // 无洞又几乎全透明=空白；有洞=guest 透出
+    if (whiteFrac >= 0.96 && std < 0.025) return YES;
+    if (!hasHoles && opaqueFrac > 0.95 && mean < 0.01 && std < 0.005) return YES;
+    return NO;
+}
+
+// 合成一帧宽画布镜像：两侧面板 + 中间宿主快照 + 客体挖洞。
+// useLayerRender=NO 走 drawViewHierarchy，YES 走 layer renderInContext 兜底
+// （后台 drawViewHierarchy 常失败/白屏，layer 树至少能渲出最后一棵界面树）。
+- (UIImage *)renderHostMirrorWithWindow:(UIWindow *)window
+                           hostInWindow:(CGRect)hostInWindow
+                                  holes:(NSArray<NSValue *> *)holes
+                         useLayerRender:(BOOL)useLayerRender
+                                  state:(UIApplicationState)state
+                                    pts:(CFTimeInterval)pts
+                                    seq:(NSUInteger)seq
+                                   drew:(BOOL *)drewOut {
+    CGSize canvasSize = self.autoContainer.bounds.size;
+    CGSize hostSize = self.hostMirrorHostSize;
+    if (hostSize.width < 2 || hostSize.height < 2) hostSize = canvasSize;
+    CGRect hostRect = CGRectMake(self.hostMirrorCanvasOffsetX, 0,
+                                 hostSize.width, hostSize.height);
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    // PiP 窗口远小于整画布，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
+    format.scale = MIN(1.0, 1200.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0));
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
+        initWithSize:canvasSize format:format];
+    __block BOOL drew = NO;
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        if (self.hostMirrorCanvasOffsetX > 1.0) {
+            [self drawWideSidePanelsInContext:ctx canvasSize:canvasSize
+                                     hostRect:hostRect state:state pts:pts seq:seq];
+        }
+        // 快照按 host 在窗口中的偏移对齐，再整体右移 offsetX 落进中间区，
+        // 挖洞矩形（画布坐标）才和宿主界面严丝合缝。
+        CGRect drawRect = CGRectMake(self.hostMirrorCanvasOffsetX - hostInWindow.origin.x,
+                                     -hostInWindow.origin.y,
+                                     window.bounds.size.width, window.bounds.size.height);
+        if (useLayerRender) {
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx, drawRect.origin.x, drawRect.origin.y);
+            [window.layer renderInContext:ctx];
+            CGContextRestoreGState(ctx);
+            drew = YES; // 无返回值，白/空白由采样检测判定
+        } else {
+            drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:NO];
+        }
+        for (NSValue *holeValue in holes) {
+            CGContextClearRect(ctx, holeValue.CGRectValue);
+        }
+    }];
+    if (drewOut) *drewOut = drew;
+    return image;
+}
+
+// 整容器实时镜像：tick 里截宿主 keyWindow 整窗合成宽画布喂镜像层（约 5fps，
+// 客体下层 live view 本身是实时画面，镜像负责宿主界面+两侧面板）。
+// mac16 修 mac15 冻结/白屏：旧版 state!=Active 直接跳过，PiP 切后台后
+// 镜像永远停在最后一帧（两边空白、截图白）。现 PiP active 时后台也截帧：
+// drawViewHierarchy 失败或白/空白帧则 layer renderInContext 兜底重渲，
+// 两路都空白才保留上一好帧不刷屏；日志带帧序号/PTS/state/采样统计。
+// PiP 没开且不在前台时仍跳过（不给系统后台自动起留口子，底线不变）。
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
     if (!force && now - self.hostMirrorLastCaptureAt < 0.18) return;
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
+    BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
-    if (state != UIApplicationStateActive || !window ||
+    if ((!pipActive && state != UIApplicationStateActive) || !window ||
         window.bounds.size.width < 2 || window.bounds.size.height < 2) {
         self.hostMirrorSkipCount++;
         if (now - self.hostMirrorLastSkipLogAt > 5.0) {
             self.hostMirrorLastSkipLogAt = now;
-            LCPiPLog(@"host mirror skip: state=%ld window=%@ keep last frame frames=%lu skips=%lu",
-                     (long)state,
+            LCPiPLog(@"host mirror skip: seq=%lu pts=%.3f state=%ld pipActive=%d window=%@ keep last good frame=%lu lastGoodPTS=%.3f skips=%lu",
+                     (unsigned long)self.hostMirrorAttemptSeq, now, (long)state, pipActive,
                      window ? NSStringFromCGSize(window.bounds.size) : @"nil",
-                     (unsigned long)self.hostMirrorFrameCount,
+                     (unsigned long)self.hostMirrorFrameCount, self.hostMirrorLastGoodPTS,
                      (unsigned long)self.hostMirrorSkipCount);
         }
         return;
     }
-    CGSize containerSize = self.autoContainer.bounds.size;
-    if (containerSize.width < 2 || containerSize.height < 2) return;
+    CGSize canvasSize = self.autoContainer.bounds.size;
+    if (canvasSize.width < 2 || canvasSize.height < 2) return;
     self.hostMirrorLastCaptureAt = now;
-    // 容器坐标 = windowHostingView 坐标；快照按 host 在窗口中的偏移对齐，
-    // 挖洞矩形（容器坐标）才和宿主界面严丝合缝。
+    NSUInteger seq = ++self.hostMirrorAttemptSeq;
+    CGSize hostSize = self.hostMirrorHostSize;
+    if (hostSize.width < 2 || hostSize.height < 2) hostSize = canvasSize;
+    CGRect hostRect = CGRectMake(self.hostMirrorCanvasOffsetX, 0,
+                                 hostSize.width, hostSize.height);
     UIView *host = [self autoHostView];
     CGRect hostInWindow = host ? [host convertRect:host.bounds toView:nil] : window.bounds;
     NSMutableArray<NSValue *> *holes = [NSMutableArray array];
     for (NSDictionary *entry in self.autoAttachedViews) {
         CGRect hole = [self hostMirrorHoleRectForEntry:entry];
+        if (CGRectIsNull(hole)) continue;
+        // 挖洞只清中间宿主区，绝不吃掉两侧面板。
+        hole = CGRectIntersection(CGRectInset(hole, -1, -1), hostRect);
         if (!CGRectIsNull(hole) && hole.size.width >= 2 && hole.size.height >= 2) {
-            [holes addObject:[NSValue valueWithCGRect:CGRectInset(hole, -1, -1)]];
+            [holes addObject:[NSValue valueWithCGRect:hole]];
         }
     }
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    // PiP 窗口远小于整窗，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
-    format.scale = MIN(1.0, 1200.0 / MAX(MAX(containerSize.width, containerSize.height), 1.0));
-    format.opaque = NO;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:containerSize format:format];
-    __block BOOL drew = NO;
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGRect drawRect = CGRectMake(-hostInWindow.origin.x, -hostInWindow.origin.y,
-                                     window.bounds.size.width, window.bounds.size.height);
-        drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:NO];
-        CGContextRef ctx = context.CGContext;
-        for (NSValue *holeValue in holes) {
-            CGContextClearRect(ctx, holeValue.CGRectValue);
+    BOOL drew = NO;
+    UIImage *image = [self renderHostMirrorWithWindow:window hostInWindow:hostInWindow
+                                                holes:holes useLayerRender:NO
+                                                state:state pts:now seq:seq drew:&drew];
+    double whiteFrac = 0, mean = 0, std = 0, opaqueFrac = 0;
+    BOOL blank = !drew || !image ||
+        [self hostMirrorImageIsBlank:image centerRect:hostRect canvasSize:canvasSize
+                            hasHoles:holes.count > 0 whiteFrac:&whiteFrac
+                                mean:&mean std:&std opaqueFrac:&opaqueFrac];
+    NSString *method = @"drawHierarchy";
+    if (blank) {
+        // 兜底：layer renderInContext 重渲一帧（后台主靠这条）。
+        BOOL drewFallback = NO;
+        UIImage *fallback = [self renderHostMirrorWithWindow:window hostInWindow:hostInWindow
+                                                       holes:holes useLayerRender:YES
+                                                       state:state pts:now seq:seq
+                                                        drew:&drewFallback];
+        double fbWhite = 0, fbMean = 0, fbStd = 0, fbOpaque = 0;
+        BOOL fallbackBlank = !drewFallback || !fallback ||
+            [self hostMirrorImageIsBlank:fallback centerRect:hostRect canvasSize:canvasSize
+                                hasHoles:holes.count > 0 whiteFrac:&fbWhite
+                                    mean:&fbMean std:&fbStd opaqueFrac:&fbOpaque];
+        if (!fallbackBlank) {
+            image = fallback;
+            blank = NO;
+            method = @"layerRender";
+            whiteFrac = fbWhite; mean = fbMean; std = fbStd; opaqueFrac = fbOpaque;
+            if (now - self.hostMirrorLastSkipLogAt > 5.0) {
+                self.hostMirrorLastSkipLogAt = now;
+                LCPiPLog(@"host mirror fallback ok: seq=%lu pts=%.3f state=%ld pipActive=%d method=layerRender white=%.3f mean=%.3f std=%.3f opaque=%.3f holes=%lu",
+                         (unsigned long)seq, now, (long)state, pipActive,
+                         whiteFrac, mean, std, opaqueFrac, (unsigned long)holes.count);
+            }
+        } else {
+            whiteFrac = fbWhite; mean = fbMean; std = fbStd; opaqueFrac = fbOpaque;
+            method = @"drawHierarchy+layerRender";
         }
-    }];
-    if (!drew || !image) {
+    }
+    if (blank || !image) {
         self.hostMirrorSkipCount++;
-        if (now - self.hostMirrorLastSkipLogAt > 5.0) {
+        if (now - self.hostMirrorLastSkipLogAt > 2.0) {
             self.hostMirrorLastSkipLogAt = now;
-            LCPiPLog(@"host mirror draw failed: drew=%d keep last frame frames=%lu skips=%lu",
-                     drew, (unsigned long)self.hostMirrorFrameCount,
+            LCPiPLog(@"host mirror blank reject: seq=%lu pts=%.3f state=%ld pipActive=%d method=%@ white=%.3f mean=%.3f std=%.3f opaque=%.3f holes=%lu keep last good frame=%lu lastGoodPTS=%.3f skips=%lu",
+                     (unsigned long)seq, now, (long)state, pipActive, method,
+                     whiteFrac, mean, std, opaqueFrac, (unsigned long)holes.count,
+                     (unsigned long)self.hostMirrorFrameCount, self.hostMirrorLastGoodPTS,
                      (unsigned long)self.hostMirrorSkipCount);
         }
-        return;
+        return; // 保留上一好帧（含两侧面板与挖洞），绝不刷白
     }
     self.hostMirrorView.image = image;
+    self.hostMirrorLastGoodImage = image;
+    self.hostMirrorLastGoodPTS = now;
     [self.autoContainer bringSubviewToFront:self.hostMirrorView];
     self.hostMirrorFrameCount++;
-    if (self.hostMirrorFrameCount == 1 || (self.hostMirrorFrameCount % 300) == 0) {
-        LCPiPLog(@"host mirror frame=%lu size=%.0fx%.0f holes=%lu state=%ld",
-                 (unsigned long)self.hostMirrorFrameCount,
-                 containerSize.width, containerSize.height,
-                 (unsigned long)holes.count, (long)state);
+    if (self.hostMirrorFrameCount == 1 || (self.hostMirrorFrameCount % 60) == 0) {
+        LCPiPLog(@"host mirror frame=%lu seq=%lu pts=%.3f state=%ld pipActive=%d method=%@ canvas=%.0fx%.0f host=%.0fx%.0f offsetX=%.0f holes=%lu white=%.3f opaque=%.3f",
+                 (unsigned long)self.hostMirrorFrameCount, (unsigned long)seq, now,
+                 (long)state, pipActive, method,
+                 canvasSize.width, canvasSize.height, hostSize.width, hostSize.height,
+                 self.hostMirrorCanvasOffsetX, (unsigned long)holes.count,
+                 whiteFrac, opaqueFrac);
     }
 }
 
@@ -1693,7 +2085,8 @@ static PiPManager* sharedInstance = nil;
         self.autoLastOrientationCheck = now;
         [self refreshAutoPiPOrientationIfNeeded:@"tick" force:NO];
     }
-    // 整容器镜像：前台实时截宿主整窗；后台跳过保留上一帧（方法内判定+日志）。
+    // 整容器镜像：前台实时截宿主整窗；PiP active 时后台也截（方法内判定+日志，
+    // 白/空白帧保留上一好帧），不再后台冻结。
     [self captureHostMirrorFrameForce:NO];
     if (now - self.autoLastProbe > 5.0) {
         self.autoLastProbe = now;
@@ -1886,6 +2279,7 @@ static PiPManager* sharedInstance = nil;
 - (void)handleWillEnterForeground {
     [self assertAllGuestsForeground:@"host-foreground"];
     [self logKeepAliveDiag:@"foreground"];
+    [self installThreeFingerSwipeUp]; // 窗口可能已换，回前台补装三指上滑
 }
 - (void)handleDidEnterBackground {
     [self assertAllGuestsForeground:@"host-background"];
@@ -1947,6 +2341,11 @@ static PiPManager* sharedInstance = nil;
     self.hostMirrorSkipCount = 0;
     self.hostMirrorLastCaptureAt = 0;
     self.hostMirrorLastSkipLogAt = 0;
+    self.hostMirrorHostSize = CGSizeZero;
+    self.hostMirrorCanvasOffsetX = 0;
+    self.hostMirrorAttemptSeq = 0;
+    self.hostMirrorLastGoodImage = nil;
+    self.hostMirrorLastGoodPTS = 0;
     [self.autoContainer removeFromSuperview];
     self.autoContainer = nil;
     self.autoPiPWindow = nil;
@@ -2087,8 +2486,8 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode) {
         LCPiPLog(@"willStop (auto)");
         if (self.autoLiveViews) [self detachLiveViews];
-        // 客体已回宿主窗口：前台时补截一帧无洞整容器，关闭动画不露黑洞；
-        // 后台点返回时状态守卫会跳过，保留上一帧。
+        // 客体已回宿主窗口：补截一帧无洞整容器，关闭动画不露黑洞；
+        // PiP 尚 active，后台也截，白帧则保留上一好帧。
         [self captureHostMirrorFrameForce:YES];
         return;
     }
