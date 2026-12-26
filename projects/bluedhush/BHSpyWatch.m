@@ -13,11 +13,11 @@
 #import "BHVLocPanel.h"
 #import "BHTarget.h" // EXP165 captured headers for photowall silent fetch
 extern void BHLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1,2);
-#define SWTAG @"076ALBUMCITY295"
+#define SWTAG @"076ALBUMCITY296"
 static void SWLog(NSString *w){ static int n=0; int c=n++; if(c<120||(c%20)==0) BHLog(@"[BHSpy] v140 %@ tag=%@",w,SWTAG); } // EXP176 log sampling
 static void SWLog179(NSString *w){ BHLog(@"[BHSpy] v179 %@ tag=076ALBUMCITY179",w); } // EXP179 step logs bypass EXP176 sampling (178 log: 7 triggers, 1 completion visible)
 static void SWLog180(NSString *w){ BHLog(@"[BHSpy] v180 %@ tag=076ALBUMCITY180",w); } // EXP180 unsampled step logs
-static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v295 %@ tag=076ALBUMCITY295",w); } // EXP295 probes
+static void SWLog284(NSString *w){ BHLog(@"[BHSpy] v296 %@ tag=076ALBUMCITY296",w); } // EXP296 probes
 // ===== EXP283 (TB-20261225-01): list album strip fix =====
 static NSString * const SWTag283 = @"076ALBUMCITY283";
 // ===== EXP284 (TB-20261225-02): native strip + fast thumb + glass tags + role dedup =====
@@ -3340,6 +3340,20 @@ static void SW292RestoreHomeKids(UIView *hdr){
     objc_setAssociatedObject(hdr,(__bridge const void*)@"swHomeHiddenHost",nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static BOOL gHomeRoleBusy294=NO;
+static UILabel *SW295FindHomeAnchorLabel(NSArray *labs){
+    UILabel *age=nil,*height=nil,*weight=nil,*body=nil;
+    NSSet *bs=[NSSet setWithObjects:@"偏胖",@"微壮",@"匀称",@"肌肉",@"肉壮",@"偏瘦",@"壮硕",@"精壮",nil];
+    for(UILabel *lb in labs){
+        if(lb.hidden||!lb.text.length) continue;
+        NSString *t=[lb.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if(!t.length) continue;
+        NSString *u=[t uppercaseString];
+        if([t containsString:@"岁"] && !age) age=lb;
+        else if(([u hasSuffix:@"CM"]||[u hasSuffix:@"KG"]) && !height) height=lb;
+        else if([bs containsObject:t] && !body) body=lb;
+    }
+    return age?:height?:weight?:body; // no arbitrary 刚刚/IP labels
+}
 static void SWHomeRoleDraw(UIView *hdr){
     if(gHomeRoleBusy294) return; // EXP294: prevent layoutSubviews re-entry from remove/add subview
     gHomeRoleBusy294=YES;
@@ -3387,11 +3401,8 @@ static void SWHomeRoleDraw(UIView *hdr){
         CGRect cr=[hostTag convertRect:hostTag.bounds toView:hdr];
         NSString *anchorText=@"host-container";
         if(hostTag){
-            for(UILabel *hl in hostLabs){
-                if(hl.hidden||!hl.text.length||hl.bounds.size.width<2) continue;
-                CGRect lr=[hl convertRect:hl.bounds toView:hdr];
-                if(lr.size.width>2&&lr.size.height>0.5){ cr=lr; anchorText=hl.text; break; }
-            }
+            UILabel *anchorLb=SW295FindHomeAnchorLabel(hostLabs);
+            if(anchorLb){ CGRect lr=[anchorLb convertRect:anchorLb.bounds toView:hdr]; if(lr.size.width>2&&lr.size.height>0.5){ cr=lr; anchorText=anchorLb.text; } }
         }
         CGFloat x=(hostTag&&cr.size.width>20)?cr.origin.x:(CGRectGetMaxX(nr)+6);
         CGFloat y=(hostTag&&cr.size.height>8)?cr.origin.y:(nr.origin.y+(nr.size.height-18)/2.0);
@@ -3637,7 +3648,7 @@ NSString *BHRemoteTreeJSON(void){
                 [q addObjectsFromArray:[v.subviews copy]];
             }
         }
-        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY295",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells,@"home_capsules":homeCaps,@"home_hosts":homeHosts,@"home_header":hh?NSStringFromCGRect([hh convertRect:hh.bounds toView:w]):@""};
+        NSDictionary *rootD=@{@"ok":@1,@"tag":@"076ALBUMCITY296",@"screen":NSStringFromCGRect(w?w.bounds:CGRectZero),@"cells":cells,@"home_capsules":homeCaps,@"home_hosts":homeHosts,@"home_header":hh?NSStringFromCGRect([hh convertRect:hh.bounds toView:w]):@""};
         NSData *jd=[NSJSONSerialization dataWithJSONObject:rootD options:0 error:nil];
         if(jd) out=[[NSString alloc] initWithData:jd encoding:NSUTF8StringEncoding]?:@"{}";
     };
