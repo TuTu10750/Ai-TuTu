@@ -686,40 +686,30 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // 锁格子点按：未解锁走现有 FaceID/密码认证（成功后 LCUtils 置
     @ViewBuilder var hiddenFloatingPanel: some View {
+        // 屏幕中间偏正方形浮窗，液态玻璃，无标题直接列隐藏App。
         ZStack {
-            Color.black.opacity(0.45).ignoresSafeArea()
+            Color.black.opacity(0.35).ignoresSafeArea()
                 .onTapGesture { lockHiddenApps() }
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label("隐藏应用", systemImage: "lock.open.fill")
-                        .font(.system(.title3).bold()).foregroundColor(.white)
-                    Spacer()
-                    Button { lockHiddenApps() } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 24)).foregroundColor(.white.opacity(0.85))
-                    }
-                }
-                if filteredHiddenApps.isEmpty {
-                    Text("lc.appList.hideAppTip".loc).foregroundColor(.white.opacity(0.85))
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4), spacing: 20) {
-                            ForEach(filteredHiddenApps, id: \.self) { app in
-                                LCAppGridCell(model: app, delegate: self) { msg in
-                                    errorInfo = msg; errorShow = true
-                                }
+            GeometryReader { geo in
+                let side = min(geo.size.width - 36, geo.size.height - 120, 460)
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4), spacing: 20) {
+                        ForEach(filteredHiddenApps, id: \.self) { app in
+                            LCAppGridCell(model: app, delegate: self) { msg in
+                                errorInfo = msg; errorShow = true
                             }
                         }
                     }
+                    .padding(20)
                 }
+                .frame(width: side, height: side)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous)
+                    .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.12), .white.opacity(0.4)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2))
+                .shadow(color: .black.opacity(0.35), radius: 28, y: 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(20)
-            .frame(maxWidth: 520, maxHeight: 620)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(Color.white.opacity(0.35), lineWidth: 1))
-            .padding(.horizontal, 18)
-            .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
         }
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
