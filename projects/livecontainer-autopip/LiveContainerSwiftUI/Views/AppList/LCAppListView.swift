@@ -343,7 +343,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: (LCUtils.appGroupUserDefault.object(forKey: "LCWideLayout") as? Bool ?? true) ? 6 : 4),
                           spacing: 20) {
                     ForEach(filteredApps, id: \.self) { app in
                         LCAppGridCell(model: app, delegate: self) { msg in
@@ -389,7 +389,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             Text("lc.appList.hideAppTip".loc)
                                 .foregroundColor(.white.opacity(0.85))
                         } else {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: (LCUtils.appGroupUserDefault.object(forKey: "LCWideLayout") as? Bool ?? true) ? 6 : 4),
                                       spacing: 20) {
                                 ForEach(filteredHiddenApps, id: \.self) { app in
                                     LCAppGridCell(model: app, delegate: self) { msg in

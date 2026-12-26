@@ -198,7 +198,13 @@ static CGSize LCPiPPreferredSize(CGSize contentSize, BOOL largeWindow) {
 // preferredContentSize 比例 = 宿主窗口比例，长边仍锁 1099 甜点档，
 // 不再按客窗比例/档位/杠杆放宽（那套会让整容器画面留黑边）。
 // 锁定捏大仍可临时覆盖（用户主动捏），拉伸 X/Y 只作兜底保留。
+static BOOL LCWideLayoutEnabled(void) {
+    id v = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCWideLayout"];
+    return v == nil ? YES : [NSUserDefaults.lcSharedDefaults boolForKey:@"LCWideLayout"];
+}
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
+    // mac15 宽比例默认档：PiP preferred 16:10 宽窗，面积比竖档大，铺满跟随。
+    if (LCWideLayoutEnabled()) return CGSizeMake(1099.0, 687.0);
     CGSize base = hostSize;
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
     if (base.width < 2 || base.height < 2) base = CGSizeMake(440, 956);
@@ -1142,7 +1148,7 @@ static PiPManager* sharedInstance = nil;
         self.autoReportedAspect = window.bounds.size.width / window.bounds.size.height;
     }
     videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
-    videoCallVC.view.backgroundColor = UIColor.blackColor;
+    videoCallVC.view.backgroundColor = LCWideLayoutEnabled() ? [UIColor colorWithRed:0.08 green:0.12 blue:0.28 alpha:1.0] : UIColor.blackColor;
     videoCallVC.view.frame = CGRectMake(0, 0, size.width, size.height);
     [videoCallVC.view addSubview:container];
     self.pipVideoCallViewController = videoCallVC;
