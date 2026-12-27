@@ -116,7 +116,11 @@ final class LCDebugService: ObservableObject {
     private var listener: NWListener?
     private var relay: NWConnection?
     private var relayBuffer = Data()
-    static let relayHost = "18.180.69.110"
+    // mac35: 东京机静态IP已换18.180.44.114,旧IP写死致远程离线;可配置覆盖防再换IP含错门
+    static var relayHost: String {
+        let v = LCUtils.appGroupUserDefault.string(forKey: "LCRelayHost") ?? ""
+        return v.isEmpty ? "18.180.44.114" : v
+    }
     static let relayPort: UInt16 = 8766
 
     /// 本机随机设备 ID（每台机器各的，存 AppGroup，设置页显示给助手认机器）。

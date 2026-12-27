@@ -478,6 +478,8 @@
         [self normalizeContentAnchor];
     }
     CGFloat scale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
+    // mac35 PaJiPaJi(Flutter)逻辑宽被scale放大选侧边栏骨架卡启动页:钳scale=1按窗重排
+    if ([[(self.appSceneVC.bundleId ?: @"") lowercaseString] containsString:@"pajipaji"]) scale = 1.0;
     if (self.appSceneVC.usesHostingControllerAPI) {
         content.transform = CGAffineTransformMakeScale(scale, scale);
     } else {
@@ -1323,6 +1325,7 @@
             self.view.frame = f;
         }
     }
+    [self applyContentScale]; // mac35 返回不缩小:恢复后按终值重钉content缩放
     [self layoutFanChrome];
     [self layoutWindowBarHandle];
     LCPiPLog(@"window restoreAfterPiP reconcile: %@ maximized=%d frame=%@",
@@ -1485,7 +1488,8 @@
         } else {
             [self updateWindowedFrameWithSettings:settings];
         }
-        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - self.navigationBar.frame.size.height/self.scaleRatio);
+        CGFloat navH = ([self windowBarAutoHideEnabled] && !self.windowBarRevealed) ? 0 : 44; // mac35 统一口径不读动画中frame高
+        CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - navH/MAX(0.1,self.scaleRatio));
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
