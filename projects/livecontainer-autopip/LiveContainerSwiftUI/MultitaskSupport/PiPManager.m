@@ -225,9 +225,10 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     if (hostSize.width < 2 || hostSize.height < 2) return hostSize;
     if (!LCWideLayoutEnabled() || hostSize.width >= hostSize.height)
         return hostSize;
-    // mac23 画中画窄修：21:9 画布宿主只占 20% 宽内容小，比例封顶 16:9.5。
-    CGFloat aspect = MIN(MAX(LCCanvasAspect(), 1.20), 1.33); // mac25 内容占满：画布收窄宿主占比变大，不再27%窄条
-    return CGSizeMake(hostSize.height * aspect, hostSize.height);
+    // mac26 三屏：左中右各一竖屏 app 占满，画布宽=3*宿主宽、高=宿主高，
+    // 横屏最大窗口（preferred 长边1099）。宿主居中槽，左右槽放客体。
+    (void)LCCanvasAspect;
+    return CGSizeMake(hostSize.width * 3.0, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
     return MAX(0, (canvasSize.width - hostSize.width) / 2);
@@ -1397,10 +1398,11 @@ static PiPManager* sharedInstance = nil;
         self.threeFingerFired = NO;
         self.threeFingerDownFired = NO;
     }
-    if (recognizer.state != UIGestureRecognizerStateChanged) return;
+    if (recognizer.state != UIGestureRecognizerStateChanged &&
+        recognizer.state != UIGestureRecognizerStateEnded) return; // mac26 松手也判
     CGPoint t = [recognizer translationInView:recognizer.view];
-    if (fabs(t.y) < fabs(t.x) * 0.8) return;
-    if (t.y <= -16 && !self.threeFingerFired) {
+    if (fabs(t.y) < fabs(t.x) * 0.5) return; // mac26 方向放宽
+    if (t.y <= -10 && !self.threeFingerFired) { // mac26 阈值10更灵敏
         self.threeFingerFired = YES;
         if (self.pipController.isPictureInPictureActive) {
             LCPiPLog(@"three-finger swipe-up ignored: PiP already active");
@@ -1408,7 +1410,7 @@ static PiPManager* sharedInstance = nil;
         }
         LCPiPLog(@"three-finger swipe-up: startAutoPiP");
         [self startAutoPiP];
-    } else if (t.y >= 16 && !self.threeFingerDownFired) {
+    } else if (t.y >= 10 && !self.threeFingerDownFired) {
         self.threeFingerDownFired = YES;
         LCPiPLog(@"three-finger swipe-down: hidden apps Face ID");
         [[NSNotificationCenter defaultCenter]
@@ -1820,7 +1822,7 @@ static PiPManager* sharedInstance = nil;
         AppSceneViewController *svc = decorated.appSceneVC;
         UIView *content = svc.contentView;
         if (!content) continue;
-        if (content.superview == self.autoContainer) { already++; continue; }
+        if (content.superview == self.autoContainer || content.superview.superview == self.autoContainer) { already++; continue; }
         if (view.hidden) continue;
         UIView *originalSuper = content.superview;
         if (!originalSuper) continue;
@@ -1845,12 +1847,23 @@ static PiPManager* sharedInstance = nil;
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
         [decorated minimizeWindowPiP];
-        [self.autoContainer addSubview:content];
-        // mac16 宽画布：guest 整体右移 offsetX，落进中间宿主画面区；
-        // 挖洞矩形读当前 position，自动同偏移对齐。detach 恢复存的原 position，
-        // 不受偏移影响。
-        content.layer.position = CGPointMake(self.hostMirrorCanvasOffsetX + CGRectGetMinX(rect) + rect.size.width * anchor.x,
-                                             CGRectGetMinY(rect) + rect.size.height * anchor.y);
+        // mac26 三屏槽位：前3个客体左中右占满，槽容器裁边，内容等比填高
+        NSInteger slotIdx = moved + already;
+        CGSize canvas = self.autoContainer.bounds.size;
+        CGFloat slotW = canvas.width / 3.0;
+        UIView *slotView = [[UIView alloc] initWithFrame:CGRectMake(slotW * MIN(slotIdx,2), 0, slotW, canvas.height)];
+        slotView.clipsToBounds = YES;
+        slotView.backgroundColor = UIColor.blackColor;
+        [self.autoContainer addSubview:slotView];
+        [slotView addSubview:content];
+        CGFloat fillScale = content.bounds.size.height > 2 ? canvas.height / content.bounds.size.height : 1.0;
+        content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
+        content.layer.anchorPoint = CGPointMake(0.5, 0.5);
+        content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
+        // 槽视图记进 entry，detach 时移除（entry 已建，补记）
+        NSMutableDictionary *lastEntry = [self.autoAttachedViews.lastObject mutableCopy];
+        if (lastEntry) { lastEntry[@"slotView"] = slotView; self.autoAttachedViews[self.autoAttachedViews.count - 1] = lastEntry; }
+        (void)rect; (void)anchor;
         moved++;
     }
     // 整容器镜像层必须在客体 live view 之上（挖洞透出客体），attach 后置顶。
@@ -1885,6 +1898,8 @@ static PiPManager* sharedInstance = nil;
         if (transform) content.transform = transform.CGAffineTransformValue;
         NSValue *position = entry[@"position"];
         if (position) content.layer.position = position.CGPointValue;
+        UIView *slotView = entry[@"slotView"];
+        if (slotView) [slotView removeFromSuperview]; // mac26 三屏槽清理
         LCPiPLog(@"detach content frame=%@ bounds=%@ super=%@",
                  NSStringFromCGRect(content.frame), NSStringFromCGRect(content.bounds),
                  NSStringFromCGRect(originalSuper.bounds));
@@ -2170,6 +2185,8 @@ static PiPManager* sharedInstance = nil;
 // 整容器快照按此挖洞，下层客体 live view 透出。
 - (CGRect)hostMirrorHoleRectForEntry:(NSDictionary *)entry {
     UIView *content = entry[@"view"];
+    UIView *slotView = entry[@"slotView"];
+    if (slotView) return slotView.frame; // mac26 三屏整槽挖洞透 live view
     if (!content || content.superview != self.autoContainer) return CGRectNull;
     CGSize boundsSize = content.bounds.size;
     if (boundsSize.width < 2 || boundsSize.height < 2) return CGRectNull;
@@ -2357,7 +2374,7 @@ static PiPManager* sharedInstance = nil;
                                  hostSize.width, hostSize.height);
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     // PiP 窗口远小于整画布，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
-    format.scale = MIN(0.65, MAX(0.35, MIN(1.0, 900.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale())); // mac25 降截帧成本提帧率
+    format.scale = MIN(0.5, MAX(0.3, MIN(1.0, 800.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale())); // mac26 截帧降分辨率
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:canvasSize format:format];
@@ -2388,14 +2405,24 @@ static PiPManager* sharedInstance = nil;
         // REV3 B 统一合成：客体 JPEG 镜像帧按实际 rect（宿主坐标 +
         // canvasOffsetX）/z 序（autoItems 顺序 = host subviews 顺序）贴上。
         // 有帧的客体不再挖洞；无帧客体的洞由调用方传入透出 live view。
+        // mac26 三屏：客体帧按左中右槽位占满（等比填满裁边）
+        NSInteger slotIdx = 0;
         for (LCPiPWindowItem *item in self.autoItems) {
+            if (slotIdx >= 3) break;
             UIImage *guestImage = item.imageView.image;
-            if (!guestImage || item.imageView.hidden) continue;
-            CGRect rect = item.imageView.frame;
-            rect.origin.x += self.hostMirrorCanvasOffsetX;
-            rect = CGRectIntersection(rect, hostRect);
-            if (rect.size.width < 2 || rect.size.height < 2) continue;
+            if (!guestImage || item.imageView.hidden) { slotIdx++; continue; }
+            CGFloat slotW = canvasSize.width / 3.0;
+            CGRect slot = CGRectMake(slotW * slotIdx, 0, slotW, canvasSize.height);
+            CGFloat gs = MAX(slot.size.width / guestImage.size.width,
+                             slot.size.height / guestImage.size.height);
+            CGSize gd = CGSizeMake(guestImage.size.width * gs, guestImage.size.height * gs);
+            CGRect rect = CGRectMake(CGRectGetMidX(slot) - gd.width / 2,
+                                     CGRectGetMidY(slot) - gd.height / 2, gd.width, gd.height);
+            CGContextSaveGState(ctx);
+            CGContextClipToRect(ctx, slot);
             [guestImage drawInRect:rect];
+            CGContextRestoreGState(ctx);
+            slotIdx++;
         }
         for (NSValue *holeValue in holes) {
             CGContextClearRect(ctx, holeValue.CGRectValue);
@@ -2491,7 +2518,7 @@ static PiPManager* sharedInstance = nil;
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < 0.05) return;
+    if (!force && now - self.hostMirrorLastCaptureAt < 0.08) return; // mac26 截帧节流12fps稳帧
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -2541,7 +2568,7 @@ static PiPManager* sharedInstance = nil;
         if (hasFrame) continue;
         CGRect hole = [self hostMirrorHoleRectForEntry:entry];
         if (CGRectIsNull(hole)) continue;
-        hole = CGRectIntersection(CGRectInset(hole, -1, -1), hostRect);
+        hole = CGRectIntersection(CGRectInset(hole, -1, -1), CGRectMake(0,0,canvasSize.width,canvasSize.height)); // mac26 三屏洞全画布
         if (!CGRectIsNull(hole) && hole.size.width >= 2 && hole.size.height >= 2) {
             [holes addObject:[NSValue valueWithCGRect:hole]];
         }

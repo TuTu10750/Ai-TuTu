@@ -57,6 +57,8 @@
 @property(nonatomic, strong) UIView *topHandleVisualView;
 @property(nonatomic) BOOL topDragArmed;
 @property(nonatomic) BOOL topHandleEverWorked;
+@property(nonatomic) CGPoint topDragStartTouch;
+@property(nonatomic) CGSize lastPushedSceneSize;
 - (void)saveWindowStateWithFrame:(CGRect)frame maximized:(BOOL)maximized;
 - (void)saveWindowState;
 - (NSArray<UIButton *> *)fanButtons;
@@ -528,11 +530,11 @@
     button.layer.cornerRadius = 0;
     button.layer.borderWidth = 0;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity = 0.45;
+    button.layer.shadowOpacity = 0.85; // mac26 三键加深不被内容盖住
     button.layer.shadowRadius = 3;
     button.layer.shadowOffset = CGSizeMake(0, 1);
     UIImage *image = [UIImage systemImageNamed:symbol];
-    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightLight];
+    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
     [button setImage:[image imageWithConfiguration:config] forState:UIControlStateNormal];
     button.tintColor = tint;
     button.imageView.contentMode = UIViewContentModeCenter;
@@ -587,7 +589,7 @@
     strip.backgroundColor = UIColor.clearColor;
     strip.userInteractionEnabled = YES;
     UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(42, 8, 36, 4)];
-    visual.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.35];
+    visual.backgroundColor = UIColor.clearColor; visual.hidden = YES; // mac26 常隐
     visual.layer.cornerRadius = 2;
     visual.userInteractionEnabled = NO;
     [strip addSubview:visual];
@@ -615,11 +617,11 @@
     // 扇形只留三球：关闭 / 最大化 / 最小化（画中画球已去掉，
     // PiP 入口走三指上滑与标题菜单，不占扇形位）。
     self.fanCloseButton = [self makeFanButtonWithSymbol:@"xmark"
-        tint:[UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:0.45] action:@selector(fanCloseTapped:)];
+        tint:[UIColor colorWithRed:1.0 green:0.16 blue:0.12 alpha:0.98] action:@selector(fanCloseTapped:)];
     self.fanMaxButton = [self makeFanButtonWithSymbol:@"arrow.up.left.and.arrow.down.right"
-        tint:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:0.45] action:@selector(fanMaxTapped:)];
+        tint:[UIColor colorWithRed:0.10 green:0.72 blue:0.28 alpha:0.98] action:@selector(fanMaxTapped:)];
     self.fanMinButton = [self makeFanButtonWithSymbol:@"minus"
-        tint:[UIColor colorWithRed:1.0 green:0.80 blue:0.0 alpha:0.48] action:@selector(fanMinTapped:)];
+        tint:[UIColor colorWithRed:0.95 green:0.62 blue:0.0 alpha:0.98] action:@selector(fanMinTapped:)];
     [fan addSubview:self.fanCloseButton];
     [fan addSubview:self.fanMaxButton];
     [fan addSubview:self.fanMinButton];
@@ -656,7 +658,7 @@
     CGFloat handleW = MIN(120, MAX(80, size.width * 0.45));
     self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, 0, handleW, 40);
     self.topHandleVisualView.frame = CGRectMake((handleW - 36) / 2, 8, 36, 4);
-    self.topHandleVisualView.hidden = self.topHandleEverWorked;
+    self.topHandleVisualView.hidden = YES; // mac26 把手常隐，区域常驻长按
     self.topDragStripView.hidden = self.isMaximized;
     self.topDragStripView.userInteractionEnabled = !self.isMaximized;
 
@@ -965,19 +967,37 @@
 - (void)topHandleLongPressed:(UILongPressGestureRecognizer *)sender {
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.topDragArmed = YES;
+        self.topHandleEverWorked = YES;
         self.moveStripStartCenter = self.view.center;
+        self.topDragStartTouch = [sender locationInView:self.view.superview];
         [self.topStripPanGesture setTranslation:CGPointZero inView:self.view.superview];
         [self.view.superview bringSubviewToFront:self.view];
         UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [haptic impactOccurred];
         LCPiPLog(@"window top-handle long-press armed %@ frame=%@", self.title, NSStringFromCGRect(self.view.frame));
+    } else if (sender.state == UIGestureRecognizerStateChanged && self.topDragArmed) {
+        // mac26 长按本体直接拖（pan 在长按触发前已 fail 是一次性的根）：
+        // 每次长按该区域都能拖，把手视觉常隐。
+        CGPoint touch = [sender locationInView:self.view.superview];
+        CGPoint translation = CGPointMake(touch.x - self.topDragStartTouch.x,
+                                          touch.y - self.topDragStartTouch.y);
+        CGSize hostSize = self.view.superview.bounds.size;
+        CGSize winSize = self.view.bounds.size;
+        CGFloat minX = -winSize.width + 90;
+        CGFloat maxX = MAX(minX, hostSize.width - 90);
+        CGFloat minY = 44;
+        CGFloat maxY = MAX(minY, hostSize.height - 110);
+        CGFloat newX = MIN(maxX, MAX(minX, self.moveStripStartCenter.x - winSize.width / 2 + translation.x));
+        CGFloat newY = MIN(maxY, MAX(minY, self.moveStripStartCenter.y - winSize.height / 2 + translation.y));
+        self.view.frame = CGRectMake(newX, newY, winSize.width, winSize.height);
     } else if (sender.state == UIGestureRecognizerStateEnded ||
                sender.state == UIGestureRecognizerStateCancelled ||
                sender.state == UIGestureRecognizerStateFailed) {
-        // 松手解除武装；生效过就藏把手视觉，判定留着下次长按照样拖。
-        if (self.topDragArmed && self.topHandleEverWorked) {
-            self.topHandleVisualView.hidden = YES;
+        if (self.topDragArmed) {
+            [self updateOriginalFrame];
+            [self saveWindowState]; // mac26 拖完存位置
         }
+        self.topHandleVisualView.hidden = YES;
         self.topDragArmed = NO;
     }
 }
@@ -1038,6 +1058,7 @@
 }
 
 - (void)closeWindow {
+    [self saveWindowState]; // mac26 上次关闭位置下次同位置打开
     _isAppTerminationRequested = true;
     if([_appSceneVC isAppRunning]) {
         [_appSceneVC terminate];
@@ -1047,6 +1068,7 @@
 }
 
 - (void)minimizeWindow {
+    [self saveWindowState];
     if (self.view.hidden) return;
     [self setFanOpen:NO animated:NO];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
@@ -1435,7 +1457,10 @@
             } completion:nil];
             [self scheduleFanAutoHide];
         }
-        BOOL relaunch = [NSUserDefaults.lcSharedDefaults boolForKey:[NSString stringWithFormat:@"LCRestartOnResize.%@", self.dataUUID]];
+        // mac26 全局开关显示在设置里可关，覆盖旧 per-app 存值
+        id globalRestart = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCGlobalRestartOnResize"];
+        BOOL relaunch = globalRestart ? [globalRestart boolValue]
+            : [NSUserDefaults.lcSharedDefaults boolForKey:[NSString stringWithFormat:@"LCRestartOnResize.%@", self.dataUUID]];
         if (relaunch && sender.state == UIGestureRecognizerStateEnded && !self.isRestartingForReflow) {
             // Many apps ignore scene resize, so the only way to make them reflow is to
             // start them again at the new size. Window frame is already saved above.
@@ -1593,6 +1618,15 @@
     [self applyVirtualScreenIfEnabled];
     [self layoutWindowBarHandle];
     [self layoutFanChrome];
+    // mac26 视频有声无画：窗口尺寸变了就把新 frame 推给客体 scene，
+    // 客体按新尺寸重排（旧版只在工具栏显隐时推，视频页停在旧布局）。
+    CGSize sz = self.view.bounds.size;
+    if (sz.width > 50 && sz.height > 50 &&
+        (fabs(sz.width - self.lastPushedSceneSize.width) > 2 ||
+         fabs(sz.height - self.lastPushedSceneSize.height) > 2)) {
+        self.lastPushedSceneSize = sz;
+        [self pushSceneFrameForWindowBar];
+    }
 }
 
 // One place that decides how the guest picture is scaled and where it sits.
@@ -1767,11 +1801,7 @@
             CGRect frame = CGRectMake(x, y, MIN(w, maxFrame.size.width), MIN(h, maxFrame.size.height));
             frame.origin.x = MAX(maxFrame.origin.x - MAX(30, frame.size.width - 30), MIN(CGRectGetMaxX(maxFrame) - frame.size.width + MAX(30, frame.size.width - 30), frame.origin.x));
             frame.origin.y = MAX(maxFrame.origin.y, MIN(CGRectGetMaxY(maxFrame) - frame.size.height, frame.origin.y));
-            // mac19 旧高位存档（贴 safeTop 压时钟图标）改垂直居中。
-            if (frame.origin.y <= maxFrame.origin.y + 2 &&
-                frame.size.height < maxFrame.size.height * 0.92) {
-                frame.origin.y = CGRectGetMidY(maxFrame) - frame.size.height / 2;
-            }
+            // mac26 记忆位置：存哪开哪，不再强制居中改位。
             self.view.frame = frame;
             self.originalFrame = CGRectMake(x / maxFrame.size.width, y / maxFrame.size.height, frame.size.width, frame.size.height);
             [self updateOriginalFrame];
@@ -1856,6 +1886,7 @@
 }
 
 - (void)lcDidEnterBackground {
+    [self saveWindowState]; // mac26 退后台也存位置
     BOOL fanWasOpen = self.fanOpen;
     [self.view.layer removeAllAnimations];
     [self lcResetGestureAndChromeState];

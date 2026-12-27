@@ -17,6 +17,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
+    @AppStorage("LCGlobalRestartOnResize", store: LCUtils.appGroupUserDefault) var restartOnResize = false
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
@@ -38,28 +39,21 @@ struct LCMultitaskSettingView: View {
                 }
                 
                 if multitaskMode == .virtualWindow {
-                    Toggle(isOn: $launchMultitaskMaximized) {
-                        Text("lc.settings.launchMultitaskMaximized".loc)
-                    }
-                    if launchMultitaskMaximized {
-                        Toggle(isOn: $onlyOneAppOnStage) {
-                            Text("lc.settings.onlyOneAppOnStage".loc)
-                        }
-                    }
+                    // mac26 旧窗口设置去掉（最大化启动/单应用/底栏），自适应已够
                     Picker(selection: $holdingHand) {
                         Text("自动感应").tag("")
                         Text("左手持机").tag("left")
                         Text("右手持机").tag("right")
                     } label: { Text("持机手（侧栏/按键靠哪边）") }
-                    Toggle(isOn: $bottomWindowBar) {
-                        Text("lc.settings.bottomWindowBar".loc)
-                    }
                     Toggle(isOn: $redirectURLToHost) {
                         Text("lc.settings.redirectURLToHost".loc)
                     }
 
                     Toggle(isOn: $windowStateMemory) {
-                        Text("lc.settings.windowStateMemory".loc)
+                        Text("记忆窗口位置（上次关闭位置打开）")
+                    }
+                    Toggle(isOn: $restartOnResize) {
+                        Text("拖动窗口重启应用")
                     }
                     Toggle(isOn: $skipTerminatedScreen) {
                         Text("lc.settings.skipTerminatedScreen".loc)

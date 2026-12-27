@@ -62,13 +62,8 @@ struct LCAppGridCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .shadow(color: .black.opacity(0.35), radius: 5, y: 3)
                 .rotationEffect(.degrees(isEditing ? (jiggling ? 1.4 : -1.4) : 0))
-            Text(model.displayName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Color(red: 0.08, green: 0.16, blue: 0.22))
-                .shadow(color: .white.opacity(0.75), radius: 2, x: 0, y: 1)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity)
+            // mac26 去掉 app 名字，只要图标
+            EmptyView()
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -275,36 +270,31 @@ final class LCWaterUIView: UIView {
         backgroundColor = .clear
         // mac25 水底清澈透明：去掉深蓝紫底，走清澈浅青玻璃底，
         // 水只留白高光淡灰影（流程文件：底色发紫是错的）。
-        baseLayer.colors = [UIColor(red: 0.62, green: 0.84, blue: 0.90, alpha: 1).cgColor,
-                            UIColor(red: 0.45, green: 0.72, blue: 0.84, alpha: 1).cgColor,
-                            UIColor(red: 0.70, green: 0.88, blue: 0.92, alpha: 1).cgColor]
+        // mac26 纯透明无色水：不要任何底色
+        baseLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
         baseLayer.locations = [0, 0.55, 1]
         baseLayer.startPoint = CGPoint(x: 0, y: 0)
         baseLayer.endPoint = CGPoint(x: 1, y: 1)
         layer.addSublayer(baseLayer)
-        blurView.alpha = 0.30 // mac25 清澈：玻璃不糊成奶白/紫灰
+        blurView.alpha = 0 // mac26 纯透明：模糊层关掉，不染色
         blurView.isUserInteractionEnabled = false
         addSubview(blurView)
-        glassLayer.colors = [UIColor.white.withAlphaComponent(0.30).cgColor,
-                             UIColor.white.withAlphaComponent(0.10).cgColor,
-                             UIColor.white.withAlphaComponent(0.20).cgColor]
+        glassLayer.colors = [UIColor.white.withAlphaComponent(0.08).cgColor,
+                             UIColor.white.withAlphaComponent(0.02).cgColor,
+                             UIColor.white.withAlphaComponent(0.05).cgColor]
         glassLayer.locations = [0, 0.45, 1]
         glassLayer.startPoint = CGPoint(x: 0, y: 0)
         glassLayer.endPoint = CGPoint(x: 0.75, y: 1)
         layer.addSublayer(glassLayer)
-        reflectLayer.colors = [UIColor.white.withAlphaComponent(0.28).cgColor,
+        reflectLayer.colors = [UIColor.white.withAlphaComponent(0.07).cgColor,
                                UIColor.white.withAlphaComponent(0).cgColor,
-                               UIColor.white.withAlphaComponent(0.14).cgColor]
+                               UIColor.white.withAlphaComponent(0.03).cgColor]
         reflectLayer.locations = [0, 0.55, 1]
         reflectLayer.startPoint = CGPoint(x: 0, y: 0)
         reflectLayer.endPoint = CGPoint(x: 1, y: 1)
         layer.addSublayer(reflectLayer)
         // 边缘色散三环：红1.6/蓝3.2/白1.2，贴四边。
-        let chroma: [(CGFloat, UIColor)] = [
-            (1.6, UIColor(red: 1, green: 0.43, blue: 0.43, alpha: 0.42)),
-            (3.2, UIColor(red: 0.43, green: 0.75, blue: 1, alpha: 0.32)),
-            (1.2, UIColor.white.withAlphaComponent(0.85)),
-        ]
+        let chroma: [(CGFloat, UIColor)] = [] // mac26 纯透明无色：色散环去掉
         for (width, color) in chroma {
             let ring = UIView()
             ring.isUserInteractionEnabled = false
@@ -375,7 +365,7 @@ final class LCWaterUIView: UIView {
     private func startLink() {
         guard link == nil, window != nil else { return }
         let l = CADisplayLink(target: self, selector: #selector(step))
-        l.preferredFramesPerSecond = 30
+        l.preferredFramesPerSecond = 20 // mac26 水降频让主线程
         l.add(to: .main, forMode: .common)
         link = l
     }
@@ -460,38 +450,7 @@ final class LCWaterUIView: UIView {
         disturb(at: point, radius: 10, strength: 14)
         disturb(at: CGPoint(x: point.x - 26, y: point.y - 18), radius: 8, strength: 6)
         NSLog("[LCWater] ripple at %.0f,%.0f", point.x, point.y)
-        for i in 0..<3 {
-            let ring = CAShapeLayer()
-            ring.fillColor = UIColor.clear.cgColor
-            ring.strokeColor = UIColor.white.withAlphaComponent(0.95).cgColor
-            ring.lineWidth = 3
-            ring.shadowColor = UIColor.white.withAlphaComponent(0.32).cgColor
-            ring.shadowOpacity = 0.55
-            ring.shadowRadius = 3
-            ring.shadowOffset = CGSize(width: 0, height: 1)
-            let d0 = CGFloat(26 + i * 6)
-            ring.path = UIBezierPath(ovalIn: CGRect(x: -d0 / 2, y: -d0 / 2, width: d0, height: d0)).cgPath
-            ring.position = point
-            layer.addSublayer(ring)
-            let d1 = CGFloat(148 + i * 34)
-            let anim = CABasicAnimation(keyPath: "transform.scale")
-            anim.fromValue = 1
-            anim.toValue = d1 / d0
-            anim.duration = 0.72 + Double(i) * 0.12
-            anim.beginTime = CACurrentMediaTime() + Double(i) * 0.06
-            anim.fillMode = .backwards
-            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.95 - Double(i) * 0.12; fade.toValue = 0
-            fade.duration = anim.duration; fade.beginTime = anim.beginTime
-            fade.fillMode = .backwards
-            ring.add(anim, forKey: "scale")
-            ring.add(fade, forKey: "fade")
-            ring.opacity = 0
-            DispatchQueue.main.asyncAfter(deadline: .now() + anim.duration + Double(i) * 0.06 + 0.1) {
-                ring.removeFromSuperlayer()
-            }
-        }
+        // mac26 点击白圈去掉，只留水波扰动+图标冲量
         if postIconWave {
             NotificationCenter.default.post(name: Notification.Name("LCWaterTap"),
                                             object: nil,
@@ -678,7 +637,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     // 入场顶栏左侧小透明，交给重力互撞堆底。
                                     let body = iconBodies[iconKey(app)]
                                     desktopCell(app: app, index: index)
-                                        .frame(width: 76)
+                                        .frame(width: 64)
                                         .scaleEffect(isEditingDesktop ? 1 : (body?.scale ?? 0.2),
                                                      anchor: .center)
                                         .opacity(isEditingDesktop ? 1 : (body?.opacity ?? 0))
@@ -1193,7 +1152,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
               !motionManager.isDeviceMotionActive else { return }
         // mac25 Graviboard Motion 模式 60Hz：
         // a = gravity + userAcceleration*0.70，重力=(a.x,-a.y)*2800。
-        motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
+        motionManager.deviceMotionUpdateInterval = 1.0 / 30.0 // mac26 体感降频
         motionManager.startDeviceMotionUpdates(to: .main) { motion, _ in
             guard let motion else { return }
             let ax = motion.gravity.x + motion.userAcceleration.x * 0.70
@@ -1213,10 +1172,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             let key = iconKey(app)
             if bodies[key] == nil {
                 // 顶栏左侧小透明出，初速度向下+随机横向散开（explosion 量级）。
+                // mac26 出生横向散开+错高，不再同点叠着出生
+                let spreadW = max(120, desktopSize.width - 80)
                 bodies[key] = LCIconBody(
-                    x: 36 + CGFloat(i % 3) * 8, y: 54,
-                    vx: CGFloat(sin(Double(i) * 12.9898) * 130),
-                    vy: 60, angle: sin(Double(i) * 7.13) * 6)
+                    x: 40 + spreadW * CGFloat(i % 5) / 4,
+                    y: 54 + CGFloat(i / 5) * 70,
+                    vx: CGFloat(sin(Double(i) * 12.9898) * 60),
+                    vy: 40, angle: sin(Double(i) * 7.13) * 4)
                 changed = true
             }
         }
@@ -1251,7 +1213,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 let now = Date().timeIntervalSinceReferenceDate
                 let dt = CGFloat(min(0.033, max(0.001, now - last)))
                 last = now
-                if !isEditingDesktop { stepPhysics(dt: dt) }
+                // mac26 PiP/后台停物理让主线程给截帧
+                if !isEditingDesktop, UIApplication.shared.applicationState == .active { stepPhysics(dt: dt) }
             }
         }
     }
@@ -1259,11 +1222,20 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     private func stepPhysics(dt: CGFloat) {
         let w = desktopSize.width, h = desktopSize.height
         guard w > 80, h > 80, !iconBodies.isEmpty else { return }
-        let r: CGFloat = 38
+        let r: CGFloat = 32 // mac26 去名后图标60，半径按图标算不重叠
         var bodies = iconBodies
         let keys = displayedApps.map { iconKey($0) }.filter { bodies[$0] != nil }
         for key in keys {
             guard var b = bodies[key] else { continue }
+            // mac26 睡眠死区：慢速贴底/贴堆就停，不莫名晃
+            let speed = sqrt(b.vx * b.vx + b.vy * b.vy)
+            if speed < 10, b.y > h - 120, abs(gravX) < 500 {
+                b.vx = 0; b.vy = 0; b.av *= 0.8
+                b.angle *= 0.92
+                if b.scale < 1 { b.scale = min(1, b.scale + dt * 2.2) }
+                if b.opacity < 1 { b.opacity = min(1, b.opacity + Double(dt) * 2.5) }
+                bodies[key] = b; continue
+            }
             b.vx += gravX * dt; b.vy += gravY * dt
             let damp = CGFloat(exp(-0.04 * Double(dt)))
             b.vx *= damp; b.vy *= damp
@@ -1280,13 +1252,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             if b.y > h - 54 { b.y = h - 54; b.vy = abs(b.vy) > 45 ? -abs(b.vy) * 0.5 : 0; b.vx *= 0.7; b.av *= 0.7 }
             bodies[key] = b
         }
-        // 互撞：圆碰撞分离+冲量，弹性0.5摩擦0.3
+        // 互撞：圆碰撞分离+冲量，弹性0.5摩擦0.3；mac26 分离迭代3轮去重叠
+        for _ in 0..<3 {
         for i in keys.indices {
             for j in keys.indices where j > i {
                 guard var a = bodies[keys[i]], var c = bodies[keys[j]] else { continue }
                 var dx = c.x - a.x, dy = c.y - a.y
                 var dist = sqrt(dx * dx + dy * dy)
-                let minDist = r * 2 - 6
+                let minDist = r * 2 + 2
                 if dist < 0.01 { dx = 1; dy = 0; dist = 1 }
                 guard dist < minDist else { continue }
                 let nx = dx / dist, ny = dy / dist
@@ -1309,6 +1282,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
                 bodies[keys[i]] = a; bodies[keys[j]] = c
             }
+        }
         }
         iconBodies = bodies
     }

@@ -246,6 +246,7 @@ final class LCDebugService: ObservableObject {
                 self.listener = listener
                 listener.start(queue: self.queue)
                 self.startRelay()
+                self.startRelayWatchdog()
                 self.startStallWatchdog()
             } catch {
                 self.log("debug service start error \(error.localizedDescription)")
@@ -542,6 +543,11 @@ final class LCDebugService: ObservableObject {
                 self.relayReceive(conn)
             case .waiting:
                 self.setRelayStatus("重连中")
+                // mac26 waiting 卡住不自愈：6秒后取消重连（PiP/后台也跑 queue）
+                self.queue.asyncAfter(deadline: .now() + 6) { [weak self] in
+                    guard let self, self.relay === conn else { return }
+                    conn.cancel()
+                }
             case .failed, .cancelled:
                 if self.relay === conn { self.relay = nil }
                 // stop() 主动取消也会走到这里：开关关/监听没了就不报重连中，
@@ -558,6 +564,24 @@ final class LCDebugService: ObservableObject {
         conn.start(queue: queue)
     }
 
+    private var relayWatchdogStarted = false
+    private func startRelayWatchdog() {
+        guard !relayWatchdogStarted else { return }
+        relayWatchdogStarted = true
+        func tick() {
+            queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                // mac26 PiP/后台断线自动重连看门狗
+                if self.listener != nil,
+                   LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
+                   self.relay == nil {
+                    self.startRelay()
+                }
+                tick()
+            }
+        }
+        tick()
+    }
     private func scheduleRelayReconnect() {
         if listener != nil,
            LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
@@ -688,6 +712,16 @@ final class LCDebugService: ObservableObject {
     private func onMain<T>(_ work: @escaping () -> T) -> T {
         if Thread.isMainThread { return work() }
         return DispatchQueue.main.sync { work() }
+    }
+    // mac26 主线程被 PiP 截帧堵时不无限等：超时返回兜底，远程不断
+    private func onMainTimeout<T>(_ fallback: T, seconds: Double = 2.5,
+                                  _ work: @escaping () -> T) -> T {
+        if Thread.isMainThread { return work() }
+        let sem = DispatchSemaphore(value: 0)
+        var result: T? = nil
+        DispatchQueue.main.async { result = work(); sem.signal() }
+        if sem.wait(timeout: .now() + seconds) == .timedOut { return fallback }
+        return result ?? fallback
     }
 
     private func mainWindow() -> UIWindow? {
@@ -2332,7 +2366,7 @@ final class LCDebugService: ObservableObject {
         // REV3 E: /status 扩 PiP/窗口/主线程/沙盒写状态。
         out += "writeEnabled=\(writeEnabled) events=\(LCEventLog.shared.count) "
         out += "lastMainStallMs=\(lastMainStallMs)\n"
-        out += onMain { () -> String in
+        out += onMainTimeout("main busy (PiP capture), status partial\n") { () -> String in
             var extra = ""
             if #available(iOS 16.0, *) {
                 extra += self.pipStatusText(PiPManager.shared!)
