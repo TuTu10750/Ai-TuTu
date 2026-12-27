@@ -528,6 +528,10 @@ final class LCPhysicsIconView: UIView {
         layer.shadowOffset = CGSize(width: 0, height: 3)
         layer.shadowPath = UIBezierPath(roundedRect: imageView.frame,
                                         cornerRadius: 16).cgPath
+        // mac40 语义树:纯图标也要有名字,点字直达靠它。
+        isAccessibilityElement = true
+        accessibilityLabel = item.app.displayName
+        accessibilityTraits = .button
         addGestureRecognizer(UITapGestureRecognizer(
             target: self, action: #selector(handleTap)))
         let longPress = UILongPressGestureRecognizer(
@@ -539,6 +543,7 @@ final class LCPhysicsIconView: UIView {
 
     func update(item: LCPhysicsIconItem) {
         app = item.app
+        accessibilityLabel = item.app.displayName
         if imageView.image !== item.icon { imageView.image = item.icon }
     }
 

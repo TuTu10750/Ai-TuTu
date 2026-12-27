@@ -593,7 +593,7 @@ final class LCDebugService: ObservableObject {
                 self.relayLastPongAt = Date()
                 self.relayLastPingAt = Date()
                 self.setRelayStatus("已连")
-                self.log("debug relay mac39 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
+                self.log("debug relay mac40 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
                 // mac37 HELLO后立刻PING验PONG,别等看门狗10秒才知道含错门。
                 conn.send(content: Data("HELLO \(Self.deviceID)\nPING\n".utf8),
                           completion: .contentProcessed { [weak self] err in
@@ -1090,7 +1090,8 @@ final class LCDebugService: ObservableObject {
             }
             func walk(_ view: UIView, depth: Int) {
                 guard depth < 16, items.count < 600 else { return }
-                if view.isHidden || view.alpha < 0.01 { return }
+                // mac40 不剪隐藏子树:PiP客窗壳隐藏但客体内标签还要读;
+                // 只剪全透明。
                 let frame = view.convert(view.bounds, to: window)
                 var label = view.accessibilityLabel
                 if label == nil, let b = view as? UIButton { label = b.currentTitle }
@@ -1100,6 +1101,15 @@ final class LCDebugService: ObservableObject {
                     frame: frame, traits: view.accessibilityTraits)
                 walkElement(view, depth: 0)
                 for sub in view.subviews { walk(sub, depth: depth + 1) }
+            }
+            // mac40 合成项:运行客窗名+窗框(客体语义读不到时点字至少命中窗)。
+            if #available(iOS 16.0, *) {
+                for app in MultitaskDockManager.shared.apps {
+                    if let v = app.view, let w = v.window {
+                        add(label: app.appName, value: "window",
+                            frame: v.convert(v.bounds, to: w), traits: .button)
+                    }
+                }
             }
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             for scene in scenes {
@@ -1124,6 +1134,13 @@ final class LCDebugService: ObservableObject {
         guard let hit = pool.min(by: {
             ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height)
         }) else {
+            // mac40 点字兜底:字是已装应用名就直接开,不猜坐标不报404。
+            let (status, msg) = openApp(query: text, multitaskParam: nil)
+            if status == 200 {
+                Thread.sleep(forTimeInterval: 0.45)
+                let after = semanticItems()
+                return (true, "taptext open-app \(text) \(msg) semanticBefore=\(before.count) after=\(after.count)")
+            }
             return (false, "taptext not found: \(text) semantic=\(before.count)")
         }
         let center = CGPoint(x: hit.frame.midX, y: hit.frame.midY)

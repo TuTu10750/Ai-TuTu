@@ -1213,8 +1213,10 @@ static PiPManager* sharedInstance = nil;
 // 置位后客体 JPEG 降 1fps 心跳、宿主跳过合成截帧与 JPEG 解码;
 // detach/关 PiP 清除, arm 前也清防上轮残留误降频。
 - (BOOL)lcLiveDirectActive {
-    return self.autoAttachedViews.count > 0 &&
-           self.pipController.isPictureInPictureActive;
+    // mac40 实时回归根:live直显把真视频层隐藏,普通视图后台被系统冻住,
+    // 画中画只剩末帧(stale实锤)。系统只认sample layer实时,故永不走
+    // liveDirect跳帧路:宿主合成+客体JPEG全速喂真视频层。
+    return NO;
 }
 - (void)lcSetLiveDirectFlag:(BOOL)on {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -1540,7 +1542,10 @@ static PiPManager* sharedInstance = nil;
     self.threeFingerSwipeUp = self.threeFingerRecognizers.firstObject;
     self.threeFingerSwipeDown = self.threeFingerSwipeUp;
     self.threeFingerWindow = window;
-    if (added > 0) {
+    // mac40 掐刷屏:旧版每秒给新视图装+打日志669行;日志60秒至多一行。
+    static CFTimeInterval lastThreeFingerLogAt = 0;
+    if (added > 0 && CACurrentMediaTime() - lastThreeFingerLogAt > 60.0) {
+        lastThreeFingerLogAt = CACurrentMediaTime();
         LCPiPLog(@"three-finger pan installed full-screen: window %.0fx%.0f recognizers=%lu added=%ld enabled=%d",
                  window.bounds.size.width, window.bounds.size.height,
                  (unsigned long)self.threeFingerRecognizers.count, (long)added,
@@ -2208,8 +2213,8 @@ static PiPManager* sharedInstance = nil;
         [self.autoContainer sendSubviewToBack:self.hostMirrorView]; // mac32 live客体置顶直显
     }
     if (moved + already > 0) {
-        self.autoPiPSampleView.hidden = YES; // mac32 真视频层不盖live三app
-        [self lcSetLiveDirectFlag:YES]; // mac33 砍双路截帧
+        self.autoPiPSampleView.hidden = NO; // mac40 真视频层常显,后台唯一实时面
+        [self lcSetLiveDirectFlag:NO]; // mac40 客体JPEG全速,别降1fps心跳
     }
     // mac35 空槽显桌面页不白板: 桌面快照垫底(aspectFill填fit缝隙)+
     // 空槽完整桌面页(aspectFit);远程操作时客槽live跟随,空槽桌面随tick刷新。
@@ -2759,6 +2764,13 @@ static PiPManager* sharedInstance = nil;
     hf.opaque = YES;
     UIGraphicsImageRenderer *hr = [[UIGraphicsImageRenderer alloc]
         initWithSize:window.bounds.size format:hf];
+    // mac40 桌面快照藏客窗壳:内容已搬PiP,壳留在快照里=桌布白块回归。
+    NSMutableArray<UIView *> *shellsToRestore = [NSMutableArray array];
+    for (UIView *v in [self autoHostView].subviews) {
+        if (!v.hidden && [self decoratedForWindowView:v]) {
+            [shellsToRestore addObject:v]; v.hidden = YES;
+        }
+    }
     __block BOOL drew = NO;
     // mac33 整窗 drawHierarchy 含客体 hosted scene 子树, 同样可能抛
     // parent 不一致异常: @try 兜底 + 闩锁, 抛过一次永久改 layer 渲染,
@@ -2786,9 +2798,11 @@ static PiPManager* sharedInstance = nil;
             }
         }];
     } @catch (__unused NSException *exception) {
+        for (UIView *v in shellsToRestore) v.hidden = NO;
         LCPiPLog(@"host desktop renderer exception, keep cached");
         return self.cachedHostImage;
     }
+    for (UIView *v in shellsToRestore) v.hidden = NO;
     if (hostImage) {
         self.cachedHostImage = hostImage;
         self.cachedHostImageAt = now;
@@ -2976,10 +2990,19 @@ static PiPManager* sharedInstance = nil;
             id slotObj = slotImages[i];
             if (![slotObj isKindOfClass:UIImage.class]) continue; // 空槽露桌面
             UIImage *gi = slotObj;
-            CGRect slot = CGRectMake(slotW * i, 0, slotW, canvasSize.height);
+            CGFloat sx0 = floor(canvasSize.width * i / 3.0);
+            CGFloat sx1 = floor(canvasSize.width * (i + 1) / 3.0);
+            CGRect slot = CGRectMake(sx0, 0, sx1 - sx0, canvasSize.height);
             CGContextSaveGState(ctx);
             CGContextClipToRect(ctx, slot);
-            CGFloat gs = MIN(slotW / gi.size.width,
+            // mac40 贴边去白:先同图fill铺满槽(只作垫底),再fit完整页居中,
+            // 缝隙露同内容不露白条,主体不裁。
+            CGFloat fs2 = MAX((sx1 - sx0) / gi.size.width,
+                              canvasSize.height / gi.size.height);
+            CGSize fd2 = CGSizeMake(gi.size.width * fs2, gi.size.height * fs2);
+            [gi drawInRect:CGRectMake(CGRectGetMidX(slot) - fd2.width / 2,
+                CGRectGetMidY(slot) - fd2.height / 2, fd2.width, fd2.height)];
+            CGFloat gs = MIN((sx1 - sx0) / gi.size.width,
                              canvasSize.height / gi.size.height); // mac35 合成完整不裁
             CGSize gd = CGSizeMake(gi.size.width * gs, gi.size.height * gs);
             [gi drawInRect:CGRectMake(CGRectGetMidX(slot) - gd.width / 2,
@@ -3381,8 +3404,9 @@ static PiPManager* sharedInstance = nil;
     // item 并更新 rect/z 序），并轮询镜像文件补帧。
     // mac30 sync/poll 降到1Hz，截帧tick不被目录遍历/convertRect拖抽
     static CFTimeInterval lastSyncPoll = 0;
-    if (now - lastSyncPoll > 1.0) { lastSyncPoll = now; [self syncAutoPiPItems]; [self pollMirrorFiles];
+    if (now - lastSyncPoll > 1.0) { lastSyncPoll = now; [self syncAutoPiPItems];
     }
+    [self pollMirrorFiles]; // mac40 客体帧每tick读,旧1Hz=客体画面1fps假死
     // mac36 槽位对账1Hz->4Hz: 摩天轮转顺序跟换+空槽桌面刷图跟手,
     // 返回transform漂移自愈也更快。attach内部空槽0.2秒节流防截帧烧。
     static CFTimeInterval lastAttachReconcile = 0;
