@@ -522,7 +522,7 @@ class AppInfoProvider {
     func armRailAutoHide() {
         railAutoHideGeneration += 1
         let generation = railAutoHideGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) // mac39 上下贴边隐藏别久露 { [weak self] in
             guard let self, generation == self.railAutoHideGeneration else { return }
             self.hideRail()
         }
@@ -1010,24 +1010,24 @@ public struct MultitaskDockSwiftView: View {
                 .opacity(dockManager.railVisible ? 1 : 0)
                 .scaleEffect(dockManager.railVisible ? 1 : 0.6,
                              anchor: right ? .trailing : .leading)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 72 : -72)) // mac36 顶dock贴边全隐藏
+                .offset(x: dockManager.railVisible ? 0 : (right ? 140 : -140)) // mac39 顶dock整栏滑出贴边全隐藏
                 .animation(.spring(response: 0.42, dampingFraction: 0.82).delay(0.02),
                            value: dockManager.railVisible)
-            separator
+            separator.opacity(dockManager.railVisible ? 1 : 0)
             wheel
                 .opacity(dockManager.railVisible ? 1 : 0)
                 .scaleEffect(dockManager.railVisible ? 1 : 0.72,
                              anchor: right ? .trailing : .leading)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 60 : -60))
+                .offset(x: dockManager.railVisible ? 0 : (right ? 140 : -140)) // mac39 摩天轮/主页键整栏滑出
                 .animation(.spring(response: 0.5, dampingFraction: 0.82).delay(0.09),
                            value: dockManager.railVisible)
-            separator
+            separator.opacity(dockManager.railVisible ? 1 : 0)
             homeButton
                 // mac36 主页键跟摩天轮绑定一起滑出:同偏移同延迟同缩放
                 .opacity(dockManager.railVisible ? 1 : 0)
                 .scaleEffect(dockManager.railVisible ? 1 : 0.72,
                              anchor: right ? .trailing : .leading)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 60 : -60))
+                .offset(x: dockManager.railVisible ? 0 : (right ? 140 : -140)) // mac39 摩天轮/主页键整栏滑出
                 .animation(.spring(response: 0.5, dampingFraction: 0.82).delay(0.09),
                            value: dockManager.railVisible)
         }

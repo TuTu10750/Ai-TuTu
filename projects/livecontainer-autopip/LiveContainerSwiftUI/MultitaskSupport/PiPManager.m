@@ -2043,6 +2043,25 @@ static PiPManager* sharedInstance = nil;
         }
         desiredWins = [NSSet setWithArray:
             visibleWins.count > 3 ? [visibleWins subarrayWithRange:NSMakeRange(visibleWins.count - 3, 3)] : visibleWins];
+        // mac39 流畅:4Hz对账签名没变直接返回,不反复扫/写布局烧主线程。
+        {
+            NSMutableString *sig = [NSMutableString stringWithFormat:@"%p|%.0fx%.0f|",
+                self.autoContainer, self.autoContainer.bounds.size.width, self.autoContainer.bounds.size.height];
+            for (UIView *v in host.subviews) if ([desiredWins containsObject:v]) {
+                DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
+                CGSize b = d.appSceneVC.contentView.bounds.size;
+                [sig appendFormat:@"%p:%.0fx%.0f;", v, b.width, b.height];
+            }
+            if (desiredWins.count >= 3) [sig appendFormat:@"t%ld", (long)CACurrentMediaTime()]; // 满槽1Hz刷桌面垫底
+            static NSString *lastAttachSig = nil;
+            NSInteger wantBackdrop0 = 3 - (NSInteger)desiredWins.count;
+            if ([sig isEqualToString:lastAttachSig] &&
+                (NSInteger)self.autoAttachedViews.count == (NSInteger)desiredWins.count &&
+                (NSInteger)self.autoBackdropViews.count == MAX(wantBackdrop0, 0)) {
+                return (NSInteger)self.autoAttachedViews.count;
+            }
+            lastAttachSig = [sig copy];
+        }
         NSMutableArray<NSDictionary *> *keep = [NSMutableArray array];
         for (NSDictionary *entry in self.autoAttachedViews) {
             UIView *content = entry[@"view"];
@@ -2116,7 +2135,9 @@ static PiPManager* sharedInstance = nil;
         NSInteger slotIdx = moved + already;
         CGSize canvas = self.autoContainer.bounds.size;
         CGFloat slotW = canvas.width / 3.0;
-        UIView *slotView = [[UIView alloc] initWithFrame:CGRectMake(slotW * MIN(slotIdx,2), 0, slotW, canvas.height)];
+        NSInteger si = MIN(slotIdx,2);
+        CGFloat sx0 = floor(canvas.width * si / 3.0), sx1 = floor(canvas.width * (si + 1) / 3.0);
+        UIView *slotView = [[UIView alloc] initWithFrame:CGRectMake(sx0, 0, sx1 - sx0, canvas.height)]; // mac39 精确槽界不重叠不偏左
         slotView.clipsToBounds = YES;
         slotView.backgroundColor = UIColor.clearColor; // mac28 去槽间黑条
         [self.autoContainer addSubview:slotView];
@@ -2124,14 +2145,14 @@ static PiPManager* sharedInstance = nil;
         // mac28 填满槽宽高（等比放大裁边），不再只填高留左右黑条。
         CGFloat fillScale = 1.0;
         if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
-            // mac37 占满槽(用户:中间PaJiPaJi没占满上下黑边):MAX填满裁边,
-            // 小窗客体256x420 fit只占806高,MAX占满956。
-            fillScale = MAX(slotW / content.bounds.size.width,
+            // mac39 完整页不裁切(用户:三app左右被裁):MIN fit居中,
+            // 缝隙露桌面垫底不露白条。
+            fillScale = MIN((sx1 - sx0) / content.bounds.size.width,
                             canvas.height / content.bounds.size.height);
         }
         content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
         content.layer.anchorPoint = CGPointMake(0.5, 0.5);
-        content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
+        content.layer.position = CGPointMake((sx1 - sx0) / 2, canvas.height / 2);
         // 槽视图记进 entry，detach 时移除（entry 已建，补记）
         NSMutableDictionary *lastEntry = [self.autoAttachedViews.lastObject mutableCopy];
         if (lastEntry) { lastEntry[@"slotView"] = slotView; self.autoAttachedViews[self.autoAttachedViews.count - 1] = lastEntry; }
@@ -2164,18 +2185,19 @@ static PiPManager* sharedInstance = nil;
             UIView *slotView = entry[@"slotView"];
             UIView *content = entry[@"view"];
             if (!slotView || !content) continue;
-            CGRect wantSlot = CGRectMake(slotW * idx, 0, slotW + 2, canvas.height);
-            if (!CGRectEqualToRect(slotView.frame, wantSlot)) slotView.frame = wantSlot; // mac36重叠2pt去白线
+            CGFloat rx0 = floor(canvas.width * idx / 3.0), rx1 = floor(canvas.width * (idx + 1) / 3.0);
+            CGRect wantSlot = CGRectMake(rx0, 0, rx1 - rx0, canvas.height);
+            if (!CGRectEqualToRect(slotView.frame, wantSlot)) slotView.frame = wantSlot; // mac39精确槽界
             if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
-                CGFloat fillScale = MAX(slotW / content.bounds.size.width,
-                                        canvas.height / content.bounds.size.height); // mac37占满
+                CGFloat fillScale = MIN((rx1 - rx0) / content.bounds.size.width,
+                                        canvas.height / content.bounds.size.height); // mac39完整不裁
                 // mac37 只在真变时写transform/frame,4Hz对账反复写=布局抖动不流畅
                 if (fabs(content.transform.a - fillScale) > 0.001 ||
-                    fabs(content.layer.position.x - slotW / 2) > 0.5 ||
+                    fabs(content.layer.position.x - (rx1 - rx0) / 2) > 0.5 ||
                     fabs(content.layer.position.y - canvas.height / 2) > 0.5) {
                     content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
                     content.layer.anchorPoint = CGPointMake(0.5, 0.5);
-                    content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
+                    content.layer.position = CGPointMake((rx1 - rx0) / 2, canvas.height / 2);
                 }
             }
             idx++;
@@ -2194,8 +2216,22 @@ static PiPManager* sharedInstance = nil;
     {
         static CFTimeInterval lastBackdropAt = 0;
         NSInteger wantBackdrop = 3 - (moved + already);
-        // mac37 三槽满时别每0.25秒还截桌面快照烧主线程(不流畅根之一)
-        if (wantBackdrop == 0 && self.autoBackdropViews.count == 0) goto backdropDone;
+        // mac39 三槽满 fit 缝隙也要桌面垫底不露白:1Hz刷垫底(旧版直接跳过露白底)
+        if (wantBackdrop == 0 && self.autoBackdropViews.count == 0) {
+            CFTimeInterval nowF = CACurrentMediaTime();
+            if (nowF - lastBackdropAt >= 1.0) {
+                lastBackdropAt = nowF;
+                UIImage *fresh = [self cachedHostDesktopImageWithWindow:self.autoPiPWindow force:NO];
+                if (fresh && self.hostMirrorView) {
+                    self.hostMirrorView.image = fresh;
+                    self.hostMirrorView.contentMode = UIViewContentModeScaleAspectFill;
+                    self.hostMirrorView.clipsToBounds = YES;
+                    self.hostMirrorView.hidden = NO;
+                    [self.autoContainer sendSubviewToBack:self.hostMirrorView];
+                }
+            }
+            goto backdropDone;
+        }
         CFTimeInterval nowB = CACurrentMediaTime();
         // mac36 空槽桌面0.2秒刷图(旧5秒节流=桌面槽假死延迟根),原地换图不重建防闪。
         if ((NSInteger)self.autoBackdropViews.count == wantBackdrop && wantBackdrop > 0) {
@@ -2225,7 +2261,8 @@ static PiPManager* sharedInstance = nil;
         CGSize canvas = self.autoContainer.bounds.size;
         CGFloat slotW = canvas.width / 3.0;
         for (NSInteger i = moved + already; i < 3; i++) {
-            UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(slotW * i, 0, slotW, canvas.height)];
+            CGFloat ex0 = floor(canvas.width * i / 3.0), ex1 = floor(canvas.width * (i + 1) / 3.0);
+            UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(ex0, 0, ex1 - ex0, canvas.height)];
             slot.clipsToBounds = YES;
             slot.userInteractionEnabled = NO;
             if (desktop) {

@@ -440,7 +440,7 @@ final class LCDebugService: ObservableObject {
         // mac20 日志精简：高频只读轮询不逐行落盘（事件日志仍记），
         // 关键操作（写/删/PiP/打开关闭）照记不被轮询淹。
         let pollPaths: Set<String> = ["/status", "/log", "/logs", "/events",
-            "/approvals", "/guests", "/sandbox", "/tree", "/files"]
+            "/approvals", "/guests", "/sandbox", "/tree", "/files", "/semantic"]
         if !(method == "GET" && pollPaths.contains(path)) {
             log("debug \(method) \(path) \(opID)")
         }
@@ -471,6 +471,14 @@ final class LCDebugService: ObservableObject {
             return t(ok ? 200 : 500, msg + "\n")
         case "/tree":
             return t(200, viewTreeText())
+        case "/semantic":
+            return t(200, semanticText())
+        case "/taptext":
+            guard let text = query["text"], !text.isEmpty else {
+                return t(400, "usage: /taptext?text=<button label>\n")
+            }
+            let (ok, msg) = tapText(text)
+            return t(ok ? 200 : 404, msg + "\n")
         case "/log":
             let lines = query["lines"].flatMap(Int.init) ?? 200
             if let tail = logTail(lines: max(1, min(lines, 2000))) { return t(200, tail) }
@@ -585,7 +593,7 @@ final class LCDebugService: ObservableObject {
                 self.relayLastPongAt = Date()
                 self.relayLastPingAt = Date()
                 self.setRelayStatus("已连")
-                self.log("debug relay mac38 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
+                self.log("debug relay mac39 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
                 // mac37 HELLO后立刻PING验PONG,别等看门狗10秒才知道含错门。
                 conn.send(content: Data("HELLO \(Self.deviceID)\nPING\n".utf8),
                           completion: .contentProcessed { [weak self] err in
@@ -754,6 +762,8 @@ final class LCDebugService: ObservableObject {
           GET /tap?x=&y=
           GET /swipe?x1=&y1=&x2=&y2=
           GET /tree
+          GET /semantic   mac39 semantic tree: label|frame|center (host+guest accessibility)
+          GET /taptext?text=<label>  mac39 tap by label, returns match + after-state verify
           GET /log?lines=200
           GET /files[?path=<path>&depth=1..3&limit=500]
               list a directory (default Documents). path: relative to
@@ -1042,6 +1052,101 @@ final class LCDebugService: ObservableObject {
         if let png = result.png { return (200, "image/png", png) }
         return (500, "text/plain; charset=utf-8",
                 Data("screenshot failed: \(result.report)\n".utf8))
+    }
+
+
+    // mac39 语义树:宿主+客体无障碍元素(label/frame/center),点字直达
+    // 不猜坐标;动作后立刻回验状态变化(市面大模型三招补齐)。
+    private struct SemanticItem {
+        var label: String; var value: String; var frame: CGRect
+        var traits: UInt64; var order: Int
+    }
+    private func semanticItems() -> [SemanticItem] {
+        guard let window = mainWindow() else { return [] }
+        return onMain {
+            var items: [SemanticItem] = []
+            var seen = Set<String>()
+            var order = 0
+            func add(label: String?, value: String?, frame: CGRect, traits: UIAccessibilityTraits) {
+                guard let label, !label.trimmingCharacters(in: .whitespaces).isEmpty,
+                      frame.width > 2, frame.height > 2,
+                      frame.intersects(window.bounds) else { return }
+                let key = "\(label)|\(Int(frame.origin.x)),\(Int(frame.origin.y)),\(Int(frame.width))x\(Int(frame.height))"
+                guard !seen.contains(key) else { return }
+                seen.insert(key); order += 1
+                items.append(SemanticItem(label: label, value: value ?? "",
+                                          frame: frame, traits: traits.rawValue, order: order))
+            }
+            func walkElement(_ el: Any, depth: Int) {
+                guard depth < 12, items.count < 600 else { return }
+                if let e = el as? UIAccessibilityElement {
+                    add(label: e.accessibilityLabel, value: e.accessibilityValue,
+                        frame: e.accessibilityFrame, traits: e.accessibilityTraits)
+                }
+                if let obj = el as? NSObject {
+                    let count = obj.accessibilityElementCount()
+                    if count != NSNotFound, count > 0, count < 500 {
+                        for i in 0..<count {
+                            if let child = obj.accessibilityElement(at: i) {
+                                walkElement(child, depth: depth + 1)
+                            }
+                        }
+                    }
+                    if let els = obj.accessibilityElements {
+                        for child in els { walkElement(child, depth: depth + 1) }
+                    }
+                }
+            }
+            func walk(_ view: UIView, depth: Int) {
+                guard depth < 16, items.count < 600 else { return }
+                if view.isHidden || view.alpha < 0.01 { return }
+                let frame = view.convert(view.bounds, to: window)
+                var label = view.accessibilityLabel
+                if label == nil, let b = view as? UIButton { label = b.currentTitle }
+                if label == nil, let l = view as? UILabel { label = l.text }
+                if label == nil { label = view.accessibilityIdentifier }
+                add(label: label, value: view.accessibilityValue,
+                    frame: frame, traits: view.accessibilityTraits)
+                walkElement(view, depth: 0)
+                for sub in view.subviews { walk(sub, depth: depth + 1) }
+            }
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            for scene in scenes {
+                for win in scene.windows where !win.isHidden { walk(win, depth: 0) }
+            }
+            return items
+        }
+    }
+    private func semanticText() -> String {
+        let items = semanticItems()
+        var out = "semantic count=\(items.count)\n"
+        for it in items {
+            let f = it.frame
+            out += "\(it.label) | value=\(it.value) | frame=\(Int(f.origin.x)),\(Int(f.origin.y)),\(Int(f.width))x\(Int(f.height)) | center=\(Int(f.midX)),\(Int(f.midY)) | traits=\(it.traits)\n"
+        }
+        return out
+    }
+    private func tapText(_ text: String) -> (Bool, String) {
+        let before = semanticItems()
+        let exact = before.filter { $0.label == text }
+        let pool = exact.isEmpty ? before.filter { $0.label.contains(text) } : exact
+        guard let hit = pool.min(by: {
+            ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height)
+        }) else {
+            return (false, "taptext not found: \(text) semantic=\(before.count)")
+        }
+        let center = CGPoint(x: hit.frame.midX, y: hit.frame.midY)
+        let (ok, msg) = tap(at: center)
+        guard ok else { return (false, "taptext \(hit.label) \(msg)") }
+        Thread.sleep(forTimeInterval: 0.45) // 动作后立刻回验,不等下一轮猜
+        let after = semanticItems()
+        let beforeLabels = Set(before.map { $0.label })
+        let afterLabels = Set(after.map { $0.label })
+        let changed = beforeLabels != afterLabels || before.count != after.count
+        return (true, "taptext hit=\(hit.label) center=\(Int(center.x)),\(Int(center.y)) "
+            + "frame=\(Int(hit.frame.origin.x)),\(Int(hit.frame.origin.y)),\(Int(hit.frame.width))x\(Int(hit.frame.height)) "
+            + "semanticBefore=\(before.count) after=\(after.count) changed=\(changed) "
+            + "stillPresent=\(afterLabels.contains(hit.label))")
     }
 
     private func viewTreeText() -> String {
