@@ -676,7 +676,7 @@ final class LCPhysicsDesktopView: UIView {
     // 底界修正：容器 bounds 含安全区时地板抬到安全区之上再留 12，
     // 图标不沉到 home 条/分页点底下被切；容器不含安全区时只留 12。
     private func applyFloorBoundary() {
-        collision?.translatesReferenceBoundsIntoBoundary(
+        collision?.setTranslatesReferenceBoundsIntoBoundary(
             with: UIEdgeInsets(top: 0, left: 0,
                                bottom: safeAreaInsets.bottom + 12, right: 0))
     }
