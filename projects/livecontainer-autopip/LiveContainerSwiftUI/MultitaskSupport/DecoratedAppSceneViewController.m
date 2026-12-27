@@ -320,6 +320,8 @@
     self.contentView.layer.anchorPoint = self.contentView.layer.position = CGPointMake(0, 0);
     self.contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [fixedPositionContentView addSubview:self.contentView];
+    fixedPositionContentView.userInteractionEnabled = NO; // mac32 透明盖子不吞客体点按
+    self.contentView.userInteractionEnabled = NO;
     
     UIPanGestureRecognizer *moveGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveWindow:)];
     moveGesture.minimumNumberOfTouches = 1;
@@ -1772,8 +1774,7 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     if (!self.hasRestoredWindowState && self.view.window) {
-        self.hasRestoredWindowState = YES;
-        [self restoreSavedWindowState];
+        [self restoreSavedWindowState]; // mac32 不预置闩
     }
     if ([self scaleWithResizeEnabled]) {
         [self applyContentScale];
@@ -1787,7 +1788,7 @@
     if (sz.width > 50 && sz.height > 50 &&
         (fabs(sz.width - self.lastPushedSceneSize.width) > 2 ||
          fabs(sz.height - self.lastPushedSceneSize.height) > 2)) {
-        self.lastPushedSceneSize = sz;
+        if (self.appSceneVC.isAppRunning) self.lastPushedSceneSize = sz; // mac32 未运行不记账
         [self pushSceneFrameForWindowBar];
         [self.appSceneVC.view setNeedsLayout];
         [self.appSceneVC.contentView setNeedsLayout];
@@ -1929,10 +1930,9 @@
     // layout / viewDidLayoutSubviews 的二次调用直接 no-op，不双发日志、
     // 不二次拽帧。无存档/记忆关也标记完成，默认帧站定不再重试。
     if (self.hasRestoredWindowState) return;
-    self.hasRestoredWindowState = YES;
-    if (![self windowStateMemoryEnabled]) return;
+    if (![self windowStateMemoryEnabled]) { self.hasRestoredWindowState = YES; return; }
     NSDictionary *st = [NSUserDefaults.lcSharedDefaults dictionaryForKey:[self windowStateKey]];
-    if (!st) return;
+    if (!st) { if (self.view.window) self.hasRestoredWindowState = YES; return; } // mac32 无存档未挂窗不锁闩
     self.savedWindowState = st;
     // mac30 首帧算存档帧不依赖 view 已挂 window：优先宿主层所在
     // keyWindow 的安全区（与 save 时口径一致），拿不到退屏幕 bounds。
@@ -1992,6 +1992,7 @@
                                  MIN(CGRectGetMaxY(maxFrame) - frame.size.height, frame.origin.y));
             self.view.frame = frame;
             self.savedFrameAppliedFirstFrame = YES;
+            self.hasRestoredWindowState = YES; // mac32 成功才锁闩
             LCPiPLog(@"window memory restore %@ frame=%@ firstFrame=1", self.title,
                      NSStringFromCGRect(frame));
             // mac30 删 mac29 的 0.4s reassert 拽回：首帧已是存档帧且
@@ -2157,10 +2158,13 @@
 }
 
 - (void)updateOriginalFrame {
-    if(_isMaximized) return;
+    if (_isMaximized) return;
+    if (!self.view.window) return; // mac32 无window不算inf污染
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
-    // save origin as normalized coordinates
-    self.originalFrame = CGRectMake(self.view.frame.origin.x / maxFrame.size.width, self.view.frame.origin.y / maxFrame.size.height, self.view.frame.size.width, self.view.frame.size.height);
+    if (maxFrame.size.width < 1 || maxFrame.size.height < 1) return;
+    self.originalFrame = CGRectMake((self.view.frame.origin.x - maxFrame.origin.x) / maxFrame.size.width,
+                                    (self.view.frame.origin.y - maxFrame.origin.y) / maxFrame.size.height,
+                                    self.view.frame.size.width, self.view.frame.size.height);
 }
 
 @end

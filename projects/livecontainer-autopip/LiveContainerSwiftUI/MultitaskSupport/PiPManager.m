@@ -1919,6 +1919,7 @@ static PiPManager* sharedInstance = nil;
     self.autoArmed = YES;
     self.autoLiveViews = YES;
     [self syncAutoPiPItems];
+    [self broadcastMirrorActive:YES]; // mac32 客体早推流
     [self refreshAutoPiPOrientationIfNeeded:@"arm" force:YES];
     // 开窗前先截一帧整容器，PiP 打开即是 LiveContainer 界面而不是黑占位。
     [self captureHostMirrorFrameForce:YES];
@@ -2058,7 +2059,11 @@ static PiPManager* sharedInstance = nil;
     }
     // 整容器镜像层必须在客体 live view 之上（挖洞透出客体），attach 后置顶。
     if (self.hostMirrorView.superview == self.autoContainer) {
-        [self.autoContainer bringSubviewToFront:self.hostMirrorView];
+        [self.autoContainer sendSubviewToBack:self.hostMirrorView]; // mac32 live客体置顶直显
+    }
+    if (moved + already > 0) {
+        self.autoPiPSampleView.hidden = YES; // mac32 真视频层不盖live三app
+        self.hostMirrorView.hidden = YES;
     }
     NSInteger hidden = 0;
     for (UIView *v in host.subviews) if (v.hidden) hidden++;
@@ -2095,6 +2100,8 @@ static PiPManager* sharedInstance = nil;
                  NSStringFromCGRect(originalSuper.bounds));
     }
     [self.autoAttachedViews removeAllObjects];
+    self.autoPiPSampleView.hidden = NO;
+    self.hostMirrorView.hidden = NO;
     UIView *host = [self autoHostView];
     for (UIView *view in host.subviews) {
         DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
@@ -2217,7 +2224,8 @@ static PiPManager* sharedInstance = nil;
             rect = CGRectMake(0, 0, host.bounds.size.width, host.bounds.size.height);
         }
         item.imageView.frame = rect;
-        BOOL hidden = view.hidden || view.alpha < 0.05;
+        BOOL attached = NO; for (NSDictionary *e in self.autoAttachedViews) if (e[@"view"] == decorated.appSceneVC.contentView) attached = YES;
+        BOOL hidden = !attached && (view.hidden || view.alpha < 0.05); // mac32 已挂客体不误杀JPEG
         item.imageView.hidden = hidden;
         [live addObject:item];
     }
@@ -2597,13 +2605,12 @@ static PiPManager* sharedInstance = nil;
             if (c && guestViews.count < 3) [guestViews addObject:c];
         }
     }
-    NSMutableArray<UIImage *> *guestImages = [NSMutableArray array];
+    NSMutableArray *guestImages = [NSMutableArray array];
     for (LCPiPWindowItem *item in self.autoItems) {
-        if (item.imageView.image && !item.imageView.hidden &&
-            guestImages.count < 3)
-            [guestImages addObject:item.imageView.image];
+        if (guestImages.count >= 3) break;
+        [guestImages addObject:(item.imageView.image && !item.imageView.hidden) ? item.imageView.image : [NSNull null]]; // mac32 保位不串槽
     }
-    NSUInteger guestCount = MAX(guestViews.count, guestImages.count);
+    NSUInteger guestCount = MAX(guestViews.count, (NSUInteger)[guestImages filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self != %@", [NSNull null]]].count);
 
     CGFloat outScale = 1152.0 / MAX(canvasSize.width, canvasSize.height);
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
@@ -2632,7 +2639,8 @@ static PiPManager* sharedInstance = nil;
                          alphaFrac, slotImage != nil);
             }
         }
-        if (!slotImage && i < (NSInteger)guestImages.count) {
+        if (!slotImage && i < (NSInteger)guestImages.count &&
+            [guestImages[i] isKindOfClass:UIImage.class]) {
             slotImage = guestImages[i];
         }
         [slotImages addObject:slotImage ?: [NSNull null]];
