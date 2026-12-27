@@ -791,6 +791,7 @@ API_AVAILABLE(ios(16.0))
 // （tick 更新，不随合成帧拒绝而冻）、tick 合并防主队列攒批。
 @property(nonatomic) NSUInteger hostMirrorConsecutiveBlank;
 @property(nonatomic) NSUInteger guestSeqAtLastGood;
+@property(nonatomic) CFTimeInterval pendingManualStartAt;
 @property(nonatomic, strong) UILabel *clockOverlayLabel;
 @property(nonatomic) NSInteger lastClockSecond;
 @property(nonatomic) BOOL captureTickPending;
@@ -1310,6 +1311,16 @@ static PiPManager* sharedInstance = nil;
 // 与应用列表三指下滑（面容识别）方向相反，不冲突。
 - (void)handleDidBecomeActive:(NSNotification *)notification {
     [self installThreeFingerSwipeUp];
+    // mac24 三指上滑重试：面容/失活时 abort 的手动开启，
+    // 回前台 5 秒内自动重试，不用再滑半天。
+    if (self.pendingManualStartAt > 0 &&
+        CACurrentMediaTime() - self.pendingManualStartAt < 5.0 &&
+        !self.pipController.isPictureInPictureActive) {
+        self.pendingManualStartAt = 0;
+        self.autoLastStartRequest = 0;
+        LCPiPLog(@"three-finger pending start retry on becomeActive");
+        [self startAutoPiP];
+    }
     // REV3 A7: PiP 非 active 时清 shouldIgnoreSceneUpdates（后台返回
     // 卡死对账），并按当前录音需求/PiP 状态重断言音频仲裁。
     if (!self.pipController.isPictureInPictureActive) {
@@ -2008,7 +2019,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoFrameTimer) return;
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.autopip.frames", DISPATCH_QUEUE_SERIAL);
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    uint64_t interval = NSEC_PER_SEC / 10;
+    uint64_t interval = NSEC_PER_SEC / 15;
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     __weak typeof(self) weakSelf = self;
     dispatch_source_set_event_handler(timer, ^{
@@ -2030,7 +2041,7 @@ static PiPManager* sharedInstance = nil;
     });
     dispatch_resume(timer);
     self.autoFrameTimer = timer;
-    LCPiPLog(@"layout ticker started (10 fps)");
+    LCPiPLog(@"layout ticker started (15 fps)");
 }
 
 - (void)stopAutoFramePipeline {
@@ -2189,15 +2200,25 @@ static PiPManager* sharedInstance = nil;
     // 中间宿主画面原样不裁不变形；无好帧用桌面同系紫蓝渐变。
     UIImage *bg = self.hostMirrorLastGoodImage;
     if (bg && bg.size.width > 2 && bg.size.height > 2) {
-        CGFloat scale = MAX(canvasSize.width / bg.size.width,
-                            canvasSize.height / bg.size.height);
-        CGSize drawSize = CGSizeMake(bg.size.width * scale, bg.size.height * scale);
+        // mac24 两侧真内容填充：取上一好帧中间宿主区放大铺满压暗，
+        // 不再递归画深蓝侧栏；中间宿主画面随后原样贴上。
+        CGFloat bgScale = bg.scale > 0 ? bg.scale : 1;
+        CGRect centerPx = CGRectMake(hostRect.origin.x * bg.size.width / canvasSize.width * bgScale,
+                                     0,
+                                     hostRect.size.width * bg.size.width / canvasSize.width * bgScale,
+                                     bg.size.height * bgScale);
+        CGImageRef centerRef = CGImageCreateWithImageInRect(bg.CGImage, centerPx);
+        UIImage *center = centerRef ? [UIImage imageWithCGImage:centerRef] : bg;
+        if (centerRef) CGImageRelease(centerRef);
+        CGFloat scale = MAX(canvasSize.width / center.size.width,
+                            canvasSize.height / center.size.height);
+        CGSize drawSize = CGSizeMake(center.size.width * scale, center.size.height * scale);
         CGRect drawRect = CGRectMake((canvasSize.width - drawSize.width) / 2,
                                      (canvasSize.height - drawSize.height) / 2,
                                      drawSize.width, drawSize.height);
         CGContextSaveGState(ctx);
-        CGContextSetAlpha(ctx, 0.75);
-        [bg drawInRect:drawRect];
+        CGContextSetAlpha(ctx, 0.85);
+        [center drawInRect:drawRect];
         CGContextRestoreGState(ctx);
         [[UIColor colorWithRed:0.20 green:0.22 blue:0.48 alpha:0.28] setFill];
         CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, canvasSize.height));
@@ -2470,7 +2491,7 @@ static PiPManager* sharedInstance = nil;
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < 0.12) return;
+    if (!force && now - self.hostMirrorLastCaptureAt < 0.08) return;
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -2732,6 +2753,11 @@ static PiPManager* sharedInstance = nil;
 
 - (void)startAutoPiP {
     LCPiPLog(@"startAutoPiP called (manual)");
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        self.pendingManualStartAt = CACurrentMediaTime();
+        LCPiPLog(@"startAutoPiP pending: app not active, retry on becomeActive");
+        return;
+    }
     CFTimeInterval requestNow = CACurrentMediaTime();
     if (requestNow - self.autoLastStartRequest < 1.0) return;
     self.autoLastStartRequest = requestNow;

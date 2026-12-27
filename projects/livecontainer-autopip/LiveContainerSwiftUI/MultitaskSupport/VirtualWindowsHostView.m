@@ -68,7 +68,8 @@
     self.shouldForwardTapAction = NO;
     self.lcLastHitClassName = nil;
     [[NSNotificationCenter defaultCenter]
-        postNotificationName:@"LCHiddenAppsDismissRequest" object:self];
+        postNotificationName:@"LCHiddenAppsDismissRequest" object:self
+        userInfo:@{@"reason": @"becomeActive"}];
     LCPiPLog(@"host lifecycle becomeActive: visibleWindows=%lu subviews=%lu dismissHiddenPanel=1",
              (unsigned long)[self lcVisibleWindowCount],
              (unsigned long)self.subviews.count);
@@ -79,7 +80,8 @@
     self.lcLastHitClassName = nil;
     // 进后台就关隐藏面板：返回时不再压屏，任务切换器截图也不露隐藏 App。
     [[NSNotificationCenter defaultCenter]
-        postNotificationName:@"LCHiddenAppsDismissRequest" object:self];
+        postNotificationName:@"LCHiddenAppsDismissRequest" object:self
+        userInfo:@{@"reason": @"enterBackground"}];
     LCPiPLog(@"host lifecycle enterBackground: visibleWindows=%lu dismissHiddenPanel=1",
              (unsigned long)[self lcVisibleWindowCount]);
 }

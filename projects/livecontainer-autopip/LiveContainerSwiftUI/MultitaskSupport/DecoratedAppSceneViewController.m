@@ -103,7 +103,8 @@
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    // mac24 默认多任务窗口打开：不读启动最大化存值，视频类也不铺满。
+    _isMaximized = NO;
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
@@ -497,9 +498,10 @@
 
 // mac23 三按键随窗口大小等比缩小：窗宽 360+ 用 44，窗越小球越小（下限 28 保点按）。
 - (CGFloat)fanButtonSize {
+    // mac24 三键再缩小：随窗宽等比，最大 34、下限 20。
     CGFloat w = self.view.bounds.size.width;
-    if (w < 40) return 44;
-    return MIN(44, MAX(28, 44 * w / 360.0));
+    if (w < 40) return 34;
+    return MIN(34, MAX(20, 34 * w / 300.0));
 }
 - (void)resetFanButtonsHidden {
     CGFloat bs = [self fanButtonSize];
@@ -665,7 +667,7 @@
     // 容器覆盖扇形展开范围（锚点向内 134），空白透传只按键吃触摸。
     CGFloat fx = self.fanSideIsRight ? -1 : 1;
     CGFloat fy = self.fanVertIsBottom ? -1 : 1;
-    CGFloat fanScale = [self fanButtonSize] / 44.0;
+    CGFloat fanScale = [self fanButtonSize] / 34.0;
     CGFloat fanExtent = 134 * fanScale;
     CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * fanExtent),
                                  MIN(anchor.y, anchor.y + fy * fanExtent), fanExtent, fanExtent);
@@ -708,9 +710,10 @@
     }
     // mac19 层级：角区在客体之上、扇形键在角区之上。
     for (UIView *zone in self.cornerZoneViews) [self.view bringSubviewToFront:zone];
-    [self.view bringSubviewToFront:self.topDragStripView];
     [self.view bringSubviewToFront:self.fanContainerView];
     [self.view bringSubviewToFront:self.resizeHandle];
+    // mac24 顶拖条最后置顶：扇形容器/标志不再盖住顶部拖动区。
+    if (!self.isMaximized) [self.view bringSubviewToFront:self.topDragStripView];
 }
 
 - (void)setFanOpen:(BOOL)open animated:(BOOL)animated {
@@ -1721,7 +1724,10 @@
             [weakSelf applyContentScale];
         });
     }
-    BOOL maximized = [st[@"maximized"] boolValue];
+    // mac24 返回容器窗口被放大铺满修：存档 maximized 不恢复，
+    // 每次打开都是多任务窗口，最大化只当次手动。
+    BOOL maximized = NO;
+    (void)st[@"maximized"];
     if (maximized != self.isMaximized) {
         self.isMaximized = maximized;
         self.maximizeButton.image = [UIImage systemImageNamed:(maximized ? @"arrow.down.right.and.arrow.up.left.circle" : @"arrow.up.left.and.arrow.down.right.circle")];

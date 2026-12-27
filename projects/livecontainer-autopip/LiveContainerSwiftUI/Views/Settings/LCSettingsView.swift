@@ -773,7 +773,10 @@ private extension View {
     @ViewBuilder func lcHideScrollBackground() -> some View {
         if #available(iOS 16.0, *) {
             // mac23 设置根页行背景玻璃，去白列表灰底。
-            self.scrollContentBackground(.hidden)
+            self.listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.colorScheme, .dark)
+                .foregroundColor(.white)
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(LinearGradient(colors: [Color.white.opacity(0.14),

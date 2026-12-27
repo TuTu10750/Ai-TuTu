@@ -777,7 +777,8 @@ extension View {
     @ViewBuilder func lcGlassDetailList() -> some View {
         if #available(iOS 16.0, *) {
             // mac23 面板分类液态卡：行背景玻璃、去白列表、说明行限高精简。
-            self.scrollContentBackground(.hidden)
+            self.listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(LinearGradient(colors: [Color.white.opacity(0.15),

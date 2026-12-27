@@ -155,6 +155,8 @@ class AppInfoProvider {
     private var leftEdgeGesture: UIScreenEdgePanGestureRecognizer?
     private var rightEdgeGesture: UIScreenEdgePanGestureRecognizer?
     private var windowTapGesture: UITapGestureRecognizer?
+    private var edgePanGesture: UIPanGestureRecognizer?
+    private var fanLockGeneration = 0
     private var cancellables: Set<AnyCancellable> = []
 
     @objc public var windowHostingView = VirtualWindowsHostView()
@@ -327,6 +329,22 @@ class AppInfoProvider {
             self.fanLocked = open
             self.leftEdgeGesture?.isEnabled = !open
             self.rightEdgeGesture?.isEnabled = !open
+            self.edgePanGesture?.isEnabled = !open
+            // mac24 扇形锁定看门狗：扇形 3 秒自收，锁定超 4 秒必是
+            // 通知丢失卡死，自动解锁免侧 Dock 永远滑不出。
+            self.fanLockGeneration += 1
+            if open {
+                let gen = self.fanLockGeneration
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                    guard let self, gen == self.fanLockGeneration,
+                          self.fanLocked else { return }
+                    self.fanLocked = false
+                    self.leftEdgeGesture?.isEnabled = true
+                    self.rightEdgeGesture?.isEnabled = true
+                    self.edgePanGesture?.isEnabled = true
+                    self.syncBottomDock()
+                }
+            }
             if open {
                 self.hideRail()
             }
@@ -533,6 +551,16 @@ class AppInfoProvider {
         keyWindow.addGestureRecognizer(right)
         rightEdgeGesture = right
 
+        // mac24 侧 Dock 兜底：普通 pan 认边缘起手内滑，系统边缘手势
+        // 被客体/全面屏手势吃掉时这条还能呼出。
+        let edgePan = UIPanGestureRecognizer(target: self, action: #selector(handleEdgePanFallback(_:)))
+        edgePan.name = "LCRailEdgePanFallback"
+        edgePan.cancelsTouchesInView = false
+        edgePan.delegate = self
+        edgePan.isEnabled = !fanLocked
+        keyWindow.addGestureRecognizer(edgePan)
+        edgePanGesture = edgePan
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleWindowTap(_:)))
         tap.name = "LCFanDismissTap"
         tap.cancelsTouchesInView = false
@@ -543,7 +571,7 @@ class AppInfoProvider {
     }
 
     private func removeEdgeGestureRecognizers() {
-        for gesture in [leftEdgeGesture, rightEdgeGesture, windowTapGesture] {
+        for gesture in [leftEdgeGesture, rightEdgeGesture, windowTapGesture, edgePanGesture] {
             if let gesture {
                 gesture.view?.removeGestureRecognizer(gesture)
             }
@@ -551,6 +579,7 @@ class AppInfoProvider {
         leftEdgeGesture = nil
         rightEdgeGesture = nil
         windowTapGesture = nil
+        edgePanGesture = nil
     }
 
     @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
@@ -571,6 +600,22 @@ class AppInfoProvider {
             edgeGestureTriggered.remove(name)
         default:
             break
+        }
+    }
+
+    @objc private func handleEdgePanFallback(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .changed, !fanLocked, !railVisible,
+              let view = gesture.view else { return }
+        let start = gesture.location(in: view)
+        let t = gesture.translation(in: view)
+        let originX = start.x - t.x
+        let fromRight = originX > view.bounds.width - 24
+        let fromLeft = originX < 24
+        guard fromRight || fromLeft else { return }
+        let inward = fromRight ? -t.x : t.x
+        if inward > 18, inward > abs(t.y) * 1.2,
+           LCDockState.shared.subpageDepth == 0 {
+            showRail(fromRight: fromRight)
         }
     }
 
@@ -913,6 +958,7 @@ extension MultitaskDockManager: UIGestureRecognizerDelegate {
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         return gestureRecognizer.name == "LCFanDismissTap"
+            || gestureRecognizer.name == "LCRailEdgePanFallback"
     }
 
     // REV3 A3: 边缘 pan 上下文门控——副页/源页/设置页/无客体前台/
