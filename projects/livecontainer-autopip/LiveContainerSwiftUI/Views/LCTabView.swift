@@ -52,36 +52,8 @@ struct LCTabView: View {
             }
             rootPage(.settings) { LCSettingsView() }
         }
-        // 三图标平时隐藏不露（无底 Dock、无常驻侧栏）：应用/模块页从
-        // 左右边缘内滑呼出侧栏，点选后立刻收回，4 秒不操作自动收回。
-        // 设置/源页边缘滑是返回手势，不呼出；客体开着时由轮盘侧栏
-        // （MultitaskDock）接管，三图标跟在轮盘上方，同样平时不露。
-        .overlay {
-            if dockState.subpageDepth == 0 && !dockState.overlayOpen
-                && sharedModel.selectedTab != .settings
-                && sharedModel.selectedTab != .sources {
-                HStack(spacing: 0) {
-                    sideRailEdgeStrip(fromRight: false)
-                    Spacer()
-                    sideRailEdgeStrip(fromRight: true)
-                }
-            }
-        }
-        .overlay(alignment: sideRailOnRight ? .trailing : .leading) {
-            if sideRailRevealed, dockState.subpageDepth == 0,
-               !dockState.overlayOpen,
-               sharedModel.selectedTab != .settings,
-               sharedModel.selectedTab != .sources {
-                LCSideRail(selectedTab: $sharedModel.selectedTab,
-                           showTweaks: DataManager.shared.model.multiLCStatus != 2,
-                           onSelect: { hideSideRail() })
-                    .padding(sideRailOnRight ? .trailing : .leading, 6)
-                    .transition(.move(edge: sideRailOnRight ? .trailing : .leading)
-                        .combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.38, dampingFraction: 0.86),
-                   value: sideRailRevealed)
+        // mac21 删多余竖条侧栏：只留轮盘 Dock（MultitaskDock），
+        // 无 App 有 App 都能侧滑出，三图标跟轮盘上方。
         .onReceive(NotificationCenter.default.publisher(
             for: UIApplication.willResignActiveNotification)) { _ in
             hideSideRail()

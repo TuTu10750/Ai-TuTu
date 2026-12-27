@@ -246,7 +246,7 @@
     markLongPress.minimumPressDuration = 0.36;
     markLongPress.delegate = self;
     resizeGesture.delegate = self;
-    self.resizeHandle = [[ResizeHandleView alloc] initWithFrame:CGRectMake(0, 0, 34, 34)];
+    self.resizeHandle = [[ResizeHandleView alloc] initWithFrame:CGRectMake(0, 0, 56, 56)];
     self.resizeHandle.alpha = 0.0;
     self.resizeHandle.hidden = YES;
     self.resizeHandle.userInteractionEnabled = NO;
@@ -536,16 +536,17 @@
     tintView.userInteractionEnabled = NO;
     [button addSubview:tintView];
     UIView *highlight = [[UIView alloc] initWithFrame:CGRectMake(6, 3, 32, 16)];
-    highlight.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35];
+    highlight.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
     highlight.layer.cornerRadius = 8;
     highlight.userInteractionEnabled = NO;
     [button addSubview:highlight];
     UIImage *image = [UIImage systemImageNamed:symbol];
-    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
+    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightBold];
     [button setImage:[image imageWithConfiguration:config] forState:UIControlStateNormal];
     button.tintColor = UIColor.whiteColor;
     button.imageView.contentMode = UIViewContentModeCenter;
     button.imageView.clipsToBounds = NO;
+    [button bringSubviewToFront:button.imageView];
     button.contentEdgeInsets = UIEdgeInsetsZero;
     button.imageEdgeInsets = UIEdgeInsetsZero;
     button.alpha = 0;
@@ -643,9 +644,9 @@
     }
     // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
-    CGFloat stripInset = MAX(52, size.width * 0.15);
+    CGFloat stripInset = MAX(44, size.width * 0.12);
     self.topDragStripView.frame = CGRectMake(stripInset, 0,
-        MAX(0, size.width - stripInset * 2), 30);
+        MAX(0, size.width - stripInset * 2), 48);
     self.topDragStripView.hidden = NO;
     self.topDragStripView.userInteractionEnabled = NO;
 
@@ -864,10 +865,20 @@
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // 「」标志长按+拖动允许同时识别，其余互斥（顶部拖动与客体滚动互斥）。
     if (gestureRecognizer.view == self.resizeHandle &&
         otherGestureRecognizer.view == self.resizeHandle) return YES;
     return NO;
+}
+// mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
+// 旧版客体滚动先赢、顶部滑半天窗口不动。条外触摸 shouldReceiveTouch 已过滤。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return gestureRecognizer == self.topStripPanGesture;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return otherGestureRecognizer != self.topStripPanGesture &&
+           gestureRecognizer != self.topStripPanGesture ? NO : NO;
 }
 
 // 顶部拖动 pan 挂窗口根视图：只收落在顶部隐形条范围内的触摸，

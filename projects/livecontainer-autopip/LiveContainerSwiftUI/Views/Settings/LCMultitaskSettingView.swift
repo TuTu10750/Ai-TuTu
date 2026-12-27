@@ -19,7 +19,6 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
-    @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     @AppStorage("LCHoldingHand", store: LCUtils.appGroupUserDefault) var holdingHand = ""
 
@@ -73,26 +72,24 @@ struct LCMultitaskSettingView: View {
                 }
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("lc.settings.dockWidth".loc)
+                    Text("侧 Dock 栏调整")
                         .foregroundColor(.primary)
                     Spacer()
                     Text("\(Int(dockWidth))px")
                         .foregroundColor(.secondary)
                         .font(.caption)
                 }
-                Slider(value: $dockWidth, in: 20...120) {
-                    Text("lc.settings.dockWidth".loc)
+                Slider(value: $dockWidth, in: 48...120) {
+                    Text("侧 Dock 栏调整")
                 }
                 .tint(.accentColor)
             }
             .padding(.vertical, 4)
-            Toggle(isOn: $hideCollapsedDock) {
-                Text("lc.settings.hideCollapsedDock".loc)
-            }
             } header: {
                 Text("多任务与窗口")
             }
         }
+        .lcGlassDetailList()
         .navigationTitle("多任务与窗口")
         .navigationBarTitleDisplayMode(.inline)
     }

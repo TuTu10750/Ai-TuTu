@@ -217,30 +217,26 @@ static CGFloat LCCanvasScale(void) {
     if (!(v >= 0.4 && v <= 1.5)) return 1.0;
     return (CGFloat)v;
 }
-static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
-    // mac20 窄条根治：preferred 比例必须等于宿主整容器比例。
-    // mac16-19 宽画布数学上必然窄条：宿主 440x956 塞进 1.685 宽画布
-    // (1611x956) 只占宽 27%，两侧 73% 只能填深色面板，帧一冻时钟跟着冻，
-    // 真机判「窄条两边深色空底冻帧」。不裁不变形又要铺满，唯一解是
-    // 画布=宿主尺寸、preferred=宿主比例（竖屏报竖、横屏报横），
-    // 整容器原样多窗口铺满 PiP 窗，无两侧空底。LCWideLayout/
-    // LCCanvasAspect 不再决定 PiP 几何（设置保留兼容，不再造窄条）。
-    CGSize base = hostSize;
-    if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
-    if (base.width < 2 || base.height < 2) base = CGSizeMake(440, 956);
-    CGFloat factor = 1099.0 / MAX(base.width, base.height);
-    return CGSizeMake(base.width * factor, base.height * factor);
-}
-
-// mac20：画布恒等于宿主尺寸、偏移恒 0（见上）。函数保留供调用方不变，
-// guest live view/挖洞/JPEG 贴图坐标即宿主坐标，不再右移。
+// mac21 横窗宽画布接几何：竖屏宿主进横窗，画布高=宿主高、宽=高*比例
+// (LCCanvasAspect，默认 16:9.5)，宿主居中原样不裁不变形，两侧实时面板
+// (时钟/日期/运行中/实时标记，每帧重绘)填满，不深色空底。选 21:9 画布
+// 真变宽、选 4:3 真变窄，设置立刻看得见。横屏宿主画布=宿主。
 static CGSize LCWideCanvasSize(CGSize hostSize) {
-    (void)LCWideLayoutEnabled; (void)LCCanvasAspect;
-    return hostSize;
+    if (hostSize.width < 2 || hostSize.height < 2) return hostSize;
+    if (!LCWideLayoutEnabled() || hostSize.width >= hostSize.height)
+        return hostSize;
+    CGFloat aspect = MIN(MAX(LCCanvasAspect(), 1.33), 2.33);
+    return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
-    (void)hostSize; (void)canvasSize;
-    return 0.0;
+    return MAX(0, (canvasSize.width - hostSize.width) / 2);
+}
+static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
+    CGSize base = LCWideCanvasSize(hostSize);
+    if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
+    if (base.width < 2 || base.height < 2) base = CGSizeMake(1099, 652);
+    CGFloat factor = 1099.0 / MAX(base.width, base.height);
+    return CGSizeMake(base.width * factor, base.height * factor);
 }
 
 static NSString *LCPiPOrientationName(CGSize size) {
@@ -288,7 +284,10 @@ static BOOL LCLogHasRealError(NSString *m) {
 }
 static BOOL LCLogIsNoisy(NSString *m) {
     if (LCLogHasRealError(m)) return NO;
-    return [m hasPrefix:@"mic "] || [m containsString:@" mic "] ||
+    return [m hasPrefix:@"lock poll"] || [m hasPrefix:@"scene state"] ||
+           [m containsString:@"scene diff"] ||
+           [m hasPrefix:@"host mirror frame="] ||
+           [m hasPrefix:@"mic "] || [m containsString:@" mic "] ||
            [m containsString:@" mic]"] || [m containsString:@"beauty"] ||
            [m containsString:@"AVAudioSession"] ||
            [m hasPrefix:@"guest "] || [m containsString:@"relay ring"] ||
@@ -300,11 +299,11 @@ static BOOL LCLogIsKeyEvent(NSString *m) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         keys = @[@"log-summary", @"log-throttle", @"three-finger", @"tap on PiP",
-                 @"host mirror", @"frame=", @"seq=", @"willStart", @"didStart",
+                 @"willStart", @"didStart",
                  @"willStop", @"didStop", @"PiP did start", @"startAutoPiP",
                  @"start(", @"armed", @"arm:", @"orientation(", @"lock ",
                  @"lever", @"foreground", @"background", @"resign",
-                 @"becomeActive", @"scene state", @"keepalive", @"hitTest",
+                 @"becomeActive", @"keepalive", @"hitTest",
                  @"touch", @"gesture", @"sandbox", @"banner", @"trash",
                  @"回收站", @"横幅", @"debug service", @"mirror broadcast",
                  @"live views", @"attach", @"detach", @"restore",
@@ -1396,7 +1395,7 @@ static PiPManager* sharedInstance = nil;
     if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerFired = NO;
     if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerFired) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
-    if (t.y > -36 || fabs(t.y) < fabs(t.x) * 1.2) return;
+    if (t.y > -28 || fabs(t.y) < fabs(t.x) * 1.0) return;
     self.threeFingerFired = YES;
     if (self.pipController.isPictureInPictureActive) {
         LCPiPLog(@"three-finger swipe-up ignored: PiP already active (auto=%d)", self.autoPipMode);
@@ -1411,7 +1410,7 @@ static PiPManager* sharedInstance = nil;
     if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerDownFired = NO;
     if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerDownFired) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
-    if (t.y < 36 || fabs(t.y) < fabs(t.x) * 1.2) return;
+    if (t.y < 28 || fabs(t.y) < fabs(t.x) * 1.0) return;
     self.threeFingerDownFired = YES;
     LCPiPLog(@"three-finger swipe-down: hidden apps Face ID");
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LCHiddenAppsFaceIDRequest" object:nil];
@@ -1420,6 +1419,13 @@ static PiPManager* sharedInstance = nil;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return NO; // 三指拖动独占，客体/桌面收不到
+}
+// mac21 三指真触发不误触：客体/桌面手势等三指先判成败，
+// 旧版客体先赢三指开不了还误触 App。单双指触摸三指很快 fail 不拖慢。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return gestureRecognizer == self.threeFingerSwipeUp ||
+           gestureRecognizer == self.threeFingerSwipeDown;
 }
 
 // REV3 A4 方向门控：快速下滑（隐藏应用方向）不识别，留给三指下滑；
@@ -1727,8 +1733,8 @@ static PiPManager* sharedInstance = nil;
     // A/B 第一步：这是容器路开窗前唯一一次 preferred 设置，后续 refresh 同值跳过。
     self.autoPreferredSetCount = 1;
     self.autoPreferredSkippedCount = 0;
-    if (window.bounds.size.height >= 2) {
-        self.autoReportedAspect = window.bounds.size.width / window.bounds.size.height;
+    if (canvasSize.height >= 2) {
+        self.autoReportedAspect = canvasSize.width / canvasSize.height;
     }
     videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
     videoCallVC.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -2211,10 +2217,10 @@ static PiPManager* sharedInstance = nil;
                                      (canvasSize.height - drawSize.height) / 2,
                                      drawSize.width, drawSize.height);
         CGContextSaveGState(ctx);
-        CGContextSetAlpha(ctx, 0.55);
+        CGContextSetAlpha(ctx, 0.75);
         [bg drawInRect:drawRect];
         CGContextRestoreGState(ctx);
-        [[UIColor colorWithRed:0.08 green:0.06 blue:0.20 alpha:0.45] setFill];
+        [[UIColor colorWithRed:0.20 green:0.22 blue:0.48 alpha:0.28] setFill];
         CGContextFillRect(ctx, CGRectMake(0, 0, canvasSize.width, canvasSize.height));
     } else {
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
@@ -2462,17 +2468,19 @@ static PiPManager* sharedInstance = nil;
     CGSize win = window.bounds.size;
     CGSize canvas = self.autoContainer.bounds.size;
     if (win.width < 2 || win.height < 2) return;
-    if (fabs(win.width - canvas.width) < 2 &&
-        fabs(win.height - canvas.height) < 2) return;
+    CGSize wantCanvas = LCWideCanvasSize(win);
+    if (fabs(wantCanvas.width - canvas.width) < 2 &&
+        fabs(wantCanvas.height - canvas.height) < 2 &&
+        fabs(win.width - self.hostMirrorHostSize.width) < 2) return;
     LCPiPLog(@"host mirror canvas resize %.0fx%.0f -> %.0fx%.0f (window changed)",
-             canvas.width, canvas.height, win.width, win.height);
+             canvas.width, canvas.height, wantCanvas.width, wantCanvas.height);
     self.hostMirrorHostSize = win;
-    self.hostMirrorCanvasOffsetX = 0;
-    self.autoContentRect = CGRectMake(0, 0, win.width, win.height);
-    self.autoContainer.bounds = CGRectMake(0, 0, win.width, win.height);
+    self.hostMirrorCanvasOffsetX = LCWideCanvasOffsetX(win, wantCanvas);
+    self.autoContentRect = CGRectMake(0, 0, wantCanvas.width, wantCanvas.height);
+    self.autoContainer.bounds = CGRectMake(0, 0, wantCanvas.width, wantCanvas.height);
     self.hostMirrorView.frame = self.autoContainer.bounds;
     self.clockOverlayLabel.frame =
-        CGRectMake(MAX(0, win.width - 150), 12, 138, 24);
+        CGRectMake(MAX(0, wantCanvas.width - 150), 12, 138, 24);
     [self applyAutoContainerScale];
     [self refreshAutoPiPOrientationIfNeeded:@"canvas-resize" force:YES];
 }

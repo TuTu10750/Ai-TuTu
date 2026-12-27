@@ -519,7 +519,6 @@ struct LCAudioSettingsView: View {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("麦克风 / 音频")
-                    Text("手机原生式：默认内置麦克风、全应用生效，平时不采音不亮橙灯，发语音/通话时才自动启用；设置里不设开关（只读说明，不改音频链）。")
                         .font(.footnote).foregroundColor(.gray)
                 }
             } header: {
@@ -774,7 +773,7 @@ private struct VCamPhotosPickerButton: View {
 
 // 分类详情页与设置根页同材质：深色渐变底 + 隐藏系统列表底，
 // 不再是白列表跳出去。终端/源卡在根页网格里，点按链未动。
-private extension View {
+extension View {
     @ViewBuilder func lcGlassDetailList() -> some View {
         if #available(iOS 16.0, *) {
             self.scrollContentBackground(.hidden)

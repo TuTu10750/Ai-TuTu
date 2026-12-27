@@ -129,16 +129,17 @@ struct LCTweakFolderView : View {
                 }
             } footer: {
                 if isRoot {
-                    Text("lc.tweakView.globalFolderDesc".loc)
+                    EmptyView()
                         .foregroundStyle(.gray)
                         .font(.system(size: 12))
                 } else {
-                    Text("lc.tweakView.appFolderDesc".loc)
+                    EmptyView()
                         .foregroundStyle(.gray)
                         .font(.system(size: 12))
                 }
             }
         }
+        .lcGlassDetailList()
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseUrl.lastPathComponent)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

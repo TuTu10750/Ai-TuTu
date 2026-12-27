@@ -156,7 +156,6 @@ struct LCSettingsView: View {
 
                     }
                     Text("lc.settings.jitLess".loc).font(.footnote).foregroundColor(.secondary)
-                    Text("lc.settings.jitLessDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
                 if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
                     Group {
@@ -180,7 +179,6 @@ struct LCSettingsView: View {
                             }
                         }
                     }
-                    Text("lc.settings.multiLCDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
                 
 
@@ -211,7 +209,6 @@ struct LCSettingsView: View {
 
                 }
                 Text("JIT").font(.footnote).foregroundColor(.secondary)
-                Text("lc.settings.JitDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
                 Group {
                     Picker(selection: $selected32BitEmulator) {
@@ -239,28 +236,24 @@ struct LCSettingsView: View {
                     
                 }
                 Text("lc.settings.interface".loc).font(.footnote).foregroundColor(.secondary)
-                Text("lc.settings.dynamicColors.desc".loc).font(.footnote).foregroundColor(.secondary)
                 Group {
                     Toggle(isOn: $frameShortIcon) {
                         Text("lc.settings.FrameIcon".loc)
                     }
                 }
                 Text("lc.common.miscellaneous".loc).font(.footnote).foregroundColor(.secondary)
-                Text("lc.settings.FrameIconDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
                 Group {
                     Toggle(isOn: $silentSwitchApp) {
                         Text("lc.settings.silentSwitchApp".loc)
                     }
                 }
-                Text("lc.settings.silentSwitchAppDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
                 Group {
                     Toggle(isOn: $silentOpenWebPage) {
                         Text("lc.settings.silentOpenWebPage".loc)
                     }
                 }
-                Text("lc.settings.silentOpenWebPageDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
                 if sharedModel.isHiddenAppUnlocked {
                     Group {
@@ -268,7 +261,6 @@ struct LCSettingsView: View {
                             Text("lc.settings.strictHiding".loc)
                         }
                     }
-                    Text("lc.settings.strictHidingDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
                 
                 Group {
@@ -276,7 +268,6 @@ struct LCSettingsView: View {
                         Text("lc.settings.dontSign".loc)
                     }
                 }
-                Text("lc.settings.dontSignDesc".loc).font(.footnote).foregroundColor(.secondary)
 
                 Group {
                     Button {
@@ -328,7 +319,6 @@ struct LCSettingsView: View {
                     }
                 }
                 Text("lc.settings.about".loc).font(.footnote).foregroundColor(.secondary)
-                Text("lc.settings.warning".loc).font(.footnote).foregroundColor(.secondary)
                 
                 VStack{
                     Text(LCUtils.getVersionInfo())
@@ -396,7 +386,6 @@ struct LCSettingsView: View {
                         .disabled(NSClassFromString("FLEXManager") == nil)
                     }
                     Text("Developer Settings").font(.footnote).foregroundColor(.secondary)
-                    Text("lc.settings.injectLCItselfDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
             }
             .lcHideScrollBackground()

@@ -514,9 +514,17 @@ final class LCDebugService: ObservableObject {
         guard relay == nil else { return }
         setRelayStatus(relayAttemptedOnce ? "重连中" : "连接中")
         relayAttemptedOnce = true
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 10
+        tcp.keepaliveCount = 3
+        tcp.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcp)
+        params.allowLocalEndpointReuse = true
         let conn = NWConnection(host: NWEndpoint.Host(Self.relayHost),
                                 port: NWEndpoint.Port(rawValue: Self.relayPort)!,
-                                using: .tcp)
+                                using: params)
         relay = conn
         relayBuffer = Data()
         conn.stateUpdateHandler = { [weak self] state in
@@ -527,6 +535,7 @@ final class LCDebugService: ObservableObject {
                 self.log("debug relay connected id=\(Self.deviceID)")
                 conn.send(content: Data("HELLO \(Self.deviceID)\n".utf8),
                           completion: .contentProcessed { _ in })
+                self.showBanner("远程设备已接入")
                 self.relayReceive(conn)
             case .waiting:
                 self.setRelayStatus("重连中")
@@ -551,7 +560,7 @@ final class LCDebugService: ObservableObject {
            LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
             setRelayStatus("重连中")
         }
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self,
                   LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
                   self.listener != nil else { return }
@@ -1857,8 +1866,8 @@ final class LCDebugService: ObservableObject {
         let text = bannerQueue.removeFirst()
         if bannerView == nil {
             let view = UIView()
-            view.backgroundColor = UIColor.black.withAlphaComponent(0.78)
-            view.layer.cornerRadius = 12
+            view.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+            view.layer.cornerRadius = 16
             view.isUserInteractionEnabled = false
             let label = UILabel()
             label.textColor = .white
@@ -1876,7 +1885,7 @@ final class LCDebugService: ObservableObject {
         let top = window.safeAreaInsets.top + 8
         view.frame = CGRect(x: 12, y: top,
                             width: max(120, window.bounds.width - 24),
-                            height: 44)
+                            height: 36)
         view.autoresizingMask = [.flexibleWidth]
         label.frame = view.bounds.insetBy(dx: 12, dy: 4)
         label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1884,7 +1893,7 @@ final class LCDebugService: ObservableObject {
         view.alpha = 0
         window.addSubview(view)
         UIView.animate(withDuration: 0.2) { view.alpha = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
             guard let self else { return }
             UIView.animate(withDuration: 0.2, animations: {
                 view.alpha = 0

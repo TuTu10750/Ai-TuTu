@@ -213,7 +213,7 @@ struct LCClockWidget: View {
         TimelineView(.periodic(from: Date(), by: 20)) { context in
             VStack(spacing: 4) {
                 Text(Self.timeFormatter.string(from: context.date))
-                    .font(.system(size: 44, weight: .light))
+                    .font(.system(size: 38, weight: .light))
                     .monospacedDigit()
                 Text(Self.dateFormatter.string(from: context.date))
                     .font(.system(size: 14, weight: .medium))
@@ -354,7 +354,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 LCClockWidget()
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
-                    .padding(.leading, 44)
                     .onLongPressGesture(minimumDuration: 0.5) { enterDesktopEditMode() }
                     .onTapGesture(count: 3) {
                         Task { await authenticateUser() }
@@ -381,7 +380,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 }
                             }
                             .padding(.horizontal, 20)
-                            .padding(.leading, 36)
                             .padding(.top, 22)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .tag(page)
@@ -637,26 +635,30 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // 壁纸渐变背景（仿真手机面板）：深蓝紫渐变 + 两团柔光。
     private var wallpaperBackground: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.07, green: 0.10, blue: 0.34),
-                    Color(red: 0.24, green: 0.12, blue: 0.47),
-                    Color(red: 0.04, green: 0.34, blue: 0.44)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Circle()
-                .fill(Color.purple.opacity(0.35))
-                .frame(width: 320, height: 320)
-                .blur(radius: 60)
-                .offset(x: -130, y: -280)
-            Circle()
-                .fill(Color.cyan.opacity(0.26))
-                .frame(width: 300, height: 300)
-                .blur(radius: 60)
-                .offset(x: 150, y: 260)
+        // Blued 虚拟面板水：流动波纹 + 高光扫过，活水不死板。
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.10, green: 0.16, blue: 0.42),
+                                        Color(red: 0.16, green: 0.10, blue: 0.44),
+                                        Color(red: 0.05, green: 0.22, blue: 0.38)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                ForEach(0..<4, id: \.self) { i in
+                    Ellipse()
+                        .fill(RadialGradient(colors: [Color.cyan.opacity(0.28),
+                                                      Color.blue.opacity(0.10),
+                                                      Color.clear],
+                                             center: .center, startRadius: 10, endRadius: 240))
+                        .frame(width: 520, height: 300)
+                        .offset(x: CGFloat(sin(t * 0.35 + Double(i) * 1.7)) * 120,
+                                y: CGFloat(cos(t * 0.28 + Double(i) * 2.1)) * 260)
+                        .blur(radius: 30)
+                }
+                LinearGradient(colors: [Color.clear, Color.white.opacity(0.14), Color.clear],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .offset(x: CGFloat(sin(t * 0.5)) * 180)
+                    .blendMode(.screen)
+            }
         }
     }
 

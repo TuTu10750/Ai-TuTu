@@ -179,8 +179,17 @@ class AppInfoProvider {
         static let bringToFrontScale: CGFloat = 1.02
     }
 
-    // 旧 Dock 宽度设置（LCDockWidth）在定版轮盘里不再生效，宽度固定 132。
-    public var dockWidth: CGFloat { Constants.railWidth }
+    // mac21 侧 Dock 栏调整：LCDockWidth 绑轮盘大小（48...120，80=原尺寸）。
+    public var wheelScale: CGFloat {
+        let v = LCUtils.appGroupUserDefault.double(forKey: "LCDockWidth")
+        let base = v >= 20 ? v : 80
+        return min(1.5, max(0.6, CGFloat(base / 80)))
+    }
+    public var railWidth: CGFloat { Constants.railWidth * wheelScale }
+    public var railHeight: CGFloat { Constants.railHeight * wheelScale }
+    public var wheelHeight: CGFloat { Constants.wheelHeight * wheelScale }
+    public var wheelRadius: CGFloat { Constants.wheelRadius * wheelScale }
+    public var dockWidth: CGFloat { railWidth }
     public var adaptiveIconSize: CGFloat { 44 }
 
     // REV3 A8: keyWindow 正确取法——前台 scene 里找 isKeyWindow，
@@ -261,6 +270,7 @@ class AppInfoProvider {
             object: nil
         )
         setupDockView()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.installRail() }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(userDefaultsDidChange),
@@ -352,9 +362,8 @@ class AppInfoProvider {
                 kw.addSubview(self.windowHostingView)
             }
             self.bringHostingToFrontIfGuestForeground()
-            if !self.apps.isEmpty {
-                self.setupEdgeGestureRecognizers()
-            }
+            self.setupEdgeGestureRecognizers()
+            if !self.isVisible { self.installRail() }
             self.syncBottomDock()
         }
     }
@@ -375,8 +384,8 @@ class AppInfoProvider {
     private func railFrame(visible: Bool, right: Bool) -> CGRect {
         guard let keyWindow else { return .zero }
         let screen = keyWindow.bounds
-        let width = Constants.railWidth
-        let height = min(Constants.railHeight, screen.height)
+        let width = railWidth
+        let height = min(railHeight, screen.height)
         let y = max(safeAreaInsets.top, (screen.height - height) / 2)
         let x: CGFloat
         if visible {
@@ -413,9 +422,7 @@ class AppInfoProvider {
     private func installRail() {
         guard let keyWindow, let hostingController else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                if let self, !self.apps.isEmpty, !self.isVisible {
-                    self.installRail()
-                }
+                if let self, !self.isVisible { self.installRail() }
             }
             return
         }
@@ -431,7 +438,7 @@ class AppInfoProvider {
     func showRail(fromRight: Bool) {
         // 设置/源页侧滑是返回，不呼出轮盘侧栏；三图标只跟轮盘一起出。
         let tab = DataManager.shared.model.selectedTab
-        guard !fanLocked, !apps.isEmpty, tab != .settings, tab != .sources,
+        guard !fanLocked, tab != .settings, tab != .sources,
               LCDockState.shared.subpageDepth == 0 else { return }
         noteTouchSide(right: fromRight)
         // 轮盘对准当前前台 App。
@@ -474,7 +481,7 @@ class AppInfoProvider {
     func armRailAutoHide() {
         railAutoHideGeneration += 1
         let generation = railAutoHideGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, generation == self.railAutoHideGeneration else { return }
             self.hideRail()
         }
@@ -606,9 +613,7 @@ class AppInfoProvider {
                 self.lastBroughtUUID = self.apps.last?.appUUID
             }
             self.wheelPos = min(self.wheelPos, Double(max(self.apps.count - 1, 0)))
-            if self.apps.isEmpty {
-                self.hideDock()
-            } else if self.isVisible {
+            if self.isVisible {
                 self.updateDockFrame()
             }
             self.syncBottomDock()
@@ -632,8 +637,6 @@ class AppInfoProvider {
             self.railVisible = false
             self.isDockHidden = true
             self.applyRailFrame(animated: true)
-            self.isVisible = false
-            self.removeEdgeGestureRecognizers()
             self.syncBottomDock()
         }
     }
@@ -916,18 +919,23 @@ public struct MultitaskDockSwiftView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if !dockManager.apps.isEmpty {
-                fixedIcons
-                separator
-            }
+            fixedIcons
+                .opacity(dockManager.railVisible ? 1 : 0)
+                .offset(x: dockManager.railVisible ? 0 : (right ? 36 : -36))
+                .animation(.spring(response: 0.42, dampingFraction: 0.84).delay(0.04),
+                           value: dockManager.railVisible)
+            separator
             wheel
+                .opacity(dockManager.railVisible ? 1 : 0)
+                .offset(x: dockManager.railVisible ? 0 : (right ? 52 : -52))
+                .animation(.spring(response: 0.48, dampingFraction: 0.84).delay(0.10),
+                           value: dockManager.railVisible)
             separator
             homeButton
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 4)
-        .frame(width: MultitaskDockManager.Constants.railWidth,
-               height: MultitaskDockManager.Constants.railHeight)
+        .frame(width: dockManager.railWidth, height: dockManager.railHeight)
         // 往外滑回收（轮盘上下滑是旋转，横向占优才回收）。
         // 侧栏本体禁纵向拖动/滚动：任何拖动都不给栏加 offset，
         // 纵向只转轮盘，栏位置恒定居中，不上下滑动。
@@ -1049,8 +1057,8 @@ public struct MultitaskDockSwiftView: View {
     // 左轮圆盘：盘心在栏外（右侧栏 cx=164、左侧栏 cx=-32，相对轮盘宽 132），
     // 只扇形露出 3 个 App；上下滑转盘，松手吸附并选中。
     private var wheel: some View {
-        let cx: CGFloat = right ? 164 : -32
-        let cy: CGFloat = 126
+        let cx: CGFloat = right ? dockManager.railWidth + 32 * dockManager.wheelScale : -32 * dockManager.wheelScale
+        let cy: CGFloat = dockManager.wheelHeight / 2
         return ZStack {
             disc
                 .position(x: cx, y: cy)
@@ -1063,12 +1071,11 @@ public struct MultitaskDockSwiftView: View {
                     .foregroundColor(.white)
                     .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
                     .lineLimit(1)
-                    .position(x: 66, y: 246)
+                    .position(x: dockManager.railWidth / 2, y: dockManager.wheelHeight - 6)
                     .allowsHitTesting(false)
             }
         }
-        .frame(width: MultitaskDockManager.Constants.railWidth,
-               height: MultitaskDockManager.Constants.wheelHeight)
+        .frame(width: dockManager.railWidth, height: dockManager.wheelHeight)
         .contentShape(Rectangle())
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
@@ -1122,7 +1129,7 @@ public struct MultitaskDockSwiftView: View {
             ForEach(0..<8, id: \.self) { i in
                 Rectangle()
                     .fill(Color.white.opacity(0.16))
-                    .frame(width: 2, height: 224)
+                    .frame(width: 2, height: 224 * dockManager.wheelScale)
                     .rotationEffect(.degrees(Double(i) * 48))
             }
             Circle()
@@ -1142,7 +1149,7 @@ public struct MultitaskDockSwiftView: View {
                 .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
                 .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
         }
-        .frame(width: 224, height: 224)
+        .frame(width: 224 * dockManager.wheelScale, height: 224 * dockManager.wheelScale)
         .clipShape(Circle())
         .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
         .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
@@ -1154,8 +1161,8 @@ public struct MultitaskDockSwiftView: View {
         let d = Double(index) - dockManager.wheelPos
         let ad = abs(d)
         let angle = (right ? 180 - d * 48 : d * 48) * Double.pi / 180
-        let x = cx + CGFloat(cos(angle)) * MultitaskDockManager.Constants.wheelRadius
-        let y = cy + CGFloat(sin(angle)) * MultitaskDockManager.Constants.wheelRadius
+        let x = cx + CGFloat(cos(angle)) * dockManager.wheelRadius
+        let y = cy + CGFloat(sin(angle)) * dockManager.wheelRadius
         let scale = max(0.76, 1.1 - ad * 0.18)
         let opacity = ad <= 1.15 ? 1.0 : max(0, 1 - (ad - 1.15) * 2.2)
         let isCurrent = Int(dockManager.wheelPos.rounded()) == index
