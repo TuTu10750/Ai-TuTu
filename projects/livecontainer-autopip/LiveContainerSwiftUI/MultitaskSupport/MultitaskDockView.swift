@@ -147,6 +147,7 @@ class AppInfoProvider {
     // 侧栏轮盘状态
     @Published var railVisible: Bool = false
     @Published var railSideRight: Bool = true
+    @Published var railAnchorY: CGFloat = 0 // mac36 从滑出位置出来:手指高度锚点
     @Published var wheelPos: Double = 0
     @Published var fanLocked: Bool = false
     var wheelDragged: Bool = false
@@ -424,7 +425,11 @@ class AppInfoProvider {
         let screen = keyWindow.bounds
         let width = railWidth
         let height = min(railHeight, screen.height)
-        let y = max(safeAreaInsets.top, (screen.height - height) / 2)
+        // mac36 从滑出位置出来:栏中心对准手指滑出高度,钳安全区内;没锚点才居中。
+        let wantedY = railAnchorY > 0 ? railAnchorY - height / 2
+                                      : (screen.height - height) / 2
+        let y = min(max(safeAreaInsets.top, wantedY),
+                    max(safeAreaInsets.top, screen.height - height - safeAreaInsets.bottom))
         let x: CGFloat
         if visible {
             x = right ? screen.width - width : 0
@@ -473,7 +478,7 @@ class AppInfoProvider {
         syncBottomDock()
     }
 
-    func showRail(fromRight: Bool) {
+    func showRail(fromRight: Bool, anchorY: CGFloat = 0) {
         // 设置/源页侧滑是返回，不呼出轮盘侧栏；三图标只跟轮盘一起出。
         let tab = DataManager.shared.model.selectedTab
         guard !fanLocked, tab != .settings, tab != .sources,
@@ -491,6 +496,7 @@ class AppInfoProvider {
         }
         wheelPos = min(max(wheelPos, 0), Double(max(apps.count - 1, 0)))
         railSideRight = fromRight
+        if anchorY > 0 { railAnchorY = anchorY } // mac36 滑出高度锚点
         railVisible = true
         isDockHidden = false
         if let keyWindow, let hostingController {
@@ -501,15 +507,7 @@ class AppInfoProvider {
             keyWindow.bringSubviewToFront(hostingController.view)
         }
         applyRailFrame(animated: true)
-        // 感应持机手：从非持机侧呼出，260ms 后自动跑到持机侧。
-        let handRight = handSideRight
-        if fromRight != handRight {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
-                guard let self, self.railVisible else { return }
-                self.railSideRight = handRight
-                self.applyRailFrame(animated: true)
-            }
-        }
+        // mac36 从哪侧滑出就停哪侧哪高度,不再260ms跳持机侧。
         armRailAutoHide()
     }
 
@@ -601,7 +599,7 @@ class AppInfoProvider {
                 || DataManager.shared.model.selectedTab == .sources
             if !onSubpage && inward > Constants.edgeSwipeThreshold && inward > abs(translation.y) * 1.0 {
                 edgeGestureTriggered.insert(name)
-                showRail(fromRight: fromRight)
+                showRail(fromRight: fromRight, anchorY: gesture.location(in: gesture.view).y)
             }
         case .ended, .cancelled, .failed:
             edgeGestureTriggered.remove(name)
@@ -622,7 +620,7 @@ class AppInfoProvider {
         let inward = fromRight ? -t.x : t.x
         if inward > 10, inward > abs(t.y) * 1.0,
            LCDockState.shared.subpageDepth == 0 {
-            showRail(fromRight: fromRight)
+            showRail(fromRight: fromRight, anchorY: start.y)
         }
     }
 
@@ -1012,7 +1010,7 @@ public struct MultitaskDockSwiftView: View {
                 .opacity(dockManager.railVisible ? 1 : 0)
                 .scaleEffect(dockManager.railVisible ? 1 : 0.6,
                              anchor: right ? .trailing : .leading)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 44 : -44))
+                .offset(x: dockManager.railVisible ? 0 : (right ? 72 : -72)) // mac36 顶dock贴边全隐藏
                 .animation(.spring(response: 0.42, dampingFraction: 0.82).delay(0.02),
                            value: dockManager.railVisible)
             separator
@@ -1025,11 +1023,12 @@ public struct MultitaskDockSwiftView: View {
                            value: dockManager.railVisible)
             separator
             homeButton
+                // mac36 主页键跟摩天轮绑定一起滑出:同偏移同延迟同缩放
                 .opacity(dockManager.railVisible ? 1 : 0)
-                .scaleEffect(dockManager.railVisible ? 1 : 0.6,
+                .scaleEffect(dockManager.railVisible ? 1 : 0.72,
                              anchor: right ? .trailing : .leading)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 44 : -44))
-                .animation(.spring(response: 0.42, dampingFraction: 0.82).delay(0.16),
+                .offset(x: dockManager.railVisible ? 0 : (right ? 60 : -60))
+                .animation(.spring(response: 0.5, dampingFraction: 0.82).delay(0.09),
                            value: dockManager.railVisible)
         }
         .padding(.vertical, 8)
