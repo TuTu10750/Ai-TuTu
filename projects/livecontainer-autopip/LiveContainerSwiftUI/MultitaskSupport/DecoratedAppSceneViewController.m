@@ -809,10 +809,10 @@
     CGPoint translation = [sender translationInView:self.view];
     CGFloat ix = right ? -translation.x : translation.x;
     CGFloat iy = bottom ? -translation.y : translation.y;
-    if (ix > 4 && iy > 4 && ix + iy > 12) {
+    if (ix > 2 && iy > 2 && ix + iy > 8) {
         self.cornerGestureFired = YES;
         if (!self.fanOpen) [self summonFanFromRight:right bottom:bottom];
-    } else if (ix < -4 && iy < -4 && ix + iy < -12) {
+    } else if (ix < -2 && iy < -2 && ix + iy < -8) {
         self.cornerGestureFired = YES;
         if (self.fanOpen) [self setFanOpen:NO animated:YES];
     }
@@ -867,13 +867,19 @@
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     if (gestureRecognizer.view == self.resizeHandle &&
         otherGestureRecognizer.view == self.resizeHandle) return YES;
+    // mac22 四角失效：角区斜滑与屏幕边缘 pan/三指 pan 同属 window 级
+    // 竞争，旧版互斥时边缘手势先赢、角区被 fail。角区允许与它们同时
+    // 识别，斜滑先凑齐阈值呼扇形，扇形锁定随即禁用侧栏。
+    if ([self.cornerZoneViews containsObject:gestureRecognizer.view]) return YES;
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
 // 旧版客体滚动先赢、顶部滑半天窗口不动。条外触摸 shouldReceiveTouch 已过滤。
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return gestureRecognizer == self.topStripPanGesture;
+    // mac22: 旧版写反——返回 YES 是让顶部拖等客体先 fail，客体滚动
+    // 先赢顶部拖不动。顶部拖不依赖任何手势失败，直接识别。
+    return NO;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {

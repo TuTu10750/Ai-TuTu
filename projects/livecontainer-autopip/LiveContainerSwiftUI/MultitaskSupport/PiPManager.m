@@ -1343,100 +1343,80 @@ static PiPManager* sharedInstance = nil;
 - (void)installThreeFingerSwipeUp {
     UIWindow *window = [self lcKeyWindow];
     if (!window) return;
-    if (self.threeFingerSwipeUp && self.threeFingerSwipeUp.view == window && self.threeFingerSwipeDown && self.threeFingerSwipeDown.view == window) return;
+    if (self.threeFingerSwipeUp && self.threeFingerSwipeUp.view == window) return;
     if (self.threeFingerSwipeUp.view) {
         [self.threeFingerSwipeUp.view removeGestureRecognizer:self.threeFingerSwipeUp];
     }
     if (!self.threeFingerSwipeUp) {
-        // mac17: 三指拖动识别。旧 UISwipe 与桌面 ScrollView 抢手势，
-        // 三指上下滑只滚桌面；三指 Pan 抢占并取消触摸，桌面不再跟滑。
+        // mac22 三指真触发：上下合并单个三指 Pan 按累计位移方向分发。
+        // 旧版上下两个 Pan 互斥，先 begin 的那个赢、另一个被 fail，
+        // 方向对不上 handler 直接 return，上滑开不了还误触 App。
         UIPanGestureRecognizer *swipe = [[UIPanGestureRecognizer alloc]
-            initWithTarget:self action:@selector(handleThreeFingerSwipeUp:)];
-        swipe.name = @"LCThreeFingerUp";
+            initWithTarget:self action:@selector(handleThreeFingerPan:)];
+        swipe.name = @"LCThreeFinger";
         swipe.minimumNumberOfTouches = 3;
         swipe.maximumNumberOfTouches = 3;
         swipe.cancelsTouchesInView = YES;
         swipe.delegate = self;
         self.threeFingerSwipeUp = swipe;
+        self.threeFingerSwipeDown = swipe;
     }
-    if (!self.threeFingerSwipeDown) {
-        UIPanGestureRecognizer *down = [[UIPanGestureRecognizer alloc]
-            initWithTarget:self action:@selector(handleThreeFingerSwipeDown:)];
-        down.name = @"LCThreeFingerDown";
-        down.minimumNumberOfTouches = 3;
-        down.maximumNumberOfTouches = 3;
-        down.cancelsTouchesInView = YES;
-        down.delegate = self;
-        self.threeFingerSwipeDown = down;
-    }
-    // mac19 防重复：同名旧手势先摘再挂（旧下滑在 AppList representable）。
     for (UIGestureRecognizer *old in [window.gestureRecognizers copy]) {
-        if (([old.name isEqualToString:@"LCThreeFingerUp"] && old != self.threeFingerSwipeUp) ||
-            ([old.name isEqualToString:@"LCThreeFingerDown"] && old != self.threeFingerSwipeDown)) {
+        if (([old.name isEqualToString:@"LCThreeFingerUp"] ||
+             [old.name isEqualToString:@"LCThreeFingerDown"] ||
+             [old.name isEqualToString:@"LCThreeFinger"]) &&
+            old != self.threeFingerSwipeUp) {
             [window removeGestureRecognizer:old];
         }
     }
     if (self.threeFingerSwipeUp.view != window) {
         [window addGestureRecognizer:self.threeFingerSwipeUp];
     }
-    if (self.threeFingerSwipeDown.view != window) {
-        [window addGestureRecognizer:self.threeFingerSwipeDown];
-    }
     self.threeFingerWindow = window;
     self.threeFingerSwipeUp.enabled = self.threeFingerEnabled;
-    self.threeFingerSwipeDown.enabled = self.threeFingerEnabled;
-    LCPiPLog(@"three-finger swipe-up installed on keyWindow %.0fx%.0f enabled=%d",
+    LCPiPLog(@"three-finger pan installed on keyWindow %.0fx%.0f enabled=%d",
              window.bounds.size.width, window.bounds.size.height,
              self.threeFingerEnabled);
 }
 
-- (void)handleThreeFingerSwipeUp:(UIPanGestureRecognizer *)recognizer {
-    if (!self.threeFingerEnabled) return; // 非应用页禁用，不触发
-    if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerFired = NO;
-    if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerFired) return;
-    CGPoint t = [recognizer translationInView:recognizer.view];
-    if (t.y > -28 || fabs(t.y) < fabs(t.x) * 1.0) return;
-    self.threeFingerFired = YES;
-    if (self.pipController.isPictureInPictureActive) {
-        LCPiPLog(@"three-finger swipe-up ignored: PiP already active (auto=%d)", self.autoPipMode);
-        return;
+- (void)handleThreeFingerPan:(UIPanGestureRecognizer *)recognizer {
+    if (!self.threeFingerEnabled) return;
+    if (recognizer.state == UIGestureRecognizerStateBegan) {
+        self.threeFingerFired = NO;
+        self.threeFingerDownFired = NO;
     }
-    LCPiPLog(@"three-finger swipe-up: startAutoPiP");
-    [self startAutoPiP];
-}
-
-- (void)handleThreeFingerSwipeDown:(UIPanGestureRecognizer *)recognizer {
-    if (!self.threeFingerEnabled) return; // 非应用页禁用，不触发
-    if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerDownFired = NO;
-    if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerDownFired) return;
+    if (recognizer.state != UIGestureRecognizerStateChanged) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
-    if (t.y < 28 || fabs(t.y) < fabs(t.x) * 1.0) return;
-    self.threeFingerDownFired = YES;
-    LCPiPLog(@"three-finger swipe-down: hidden apps Face ID");
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCHiddenAppsFaceIDRequest" object:nil];
+    if (fabs(t.y) < fabs(t.x) * 1.0) return;
+    if (t.y <= -24 && !self.threeFingerFired) {
+        self.threeFingerFired = YES;
+        if (self.pipController.isPictureInPictureActive) {
+            LCPiPLog(@"three-finger swipe-up ignored: PiP already active");
+            return;
+        }
+        LCPiPLog(@"three-finger swipe-up: startAutoPiP");
+        [self startAutoPiP];
+    } else if (t.y >= 24 && !self.threeFingerDownFired) {
+        self.threeFingerDownFired = YES;
+        LCPiPLog(@"three-finger swipe-down: hidden apps Face ID");
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:@"LCHiddenAppsFaceIDRequest" object:nil];
+    }
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return NO; // 三指拖动独占，客体/桌面收不到
 }
-// mac21 三指真触发不误触：客体/桌面手势等三指先判成败，
-// 旧版客体先赢三指开不了还误触 App。单双指触摸三指很快 fail 不拖慢。
+// mac22: 旧版 shouldBeRequiredToFailBy 写反——返回 YES 是让三指等客体
+// 先 fail，客体先赢三指开不了还误触。三指不依赖任何手势失败。
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return gestureRecognizer == self.threeFingerSwipeUp ||
-           gestureRecognizer == self.threeFingerSwipeDown;
+    return NO;
 }
 
-// REV3 A4 方向门控：快速下滑（隐藏应用方向）不识别，留给三指下滑；
-// PiP 已开时也不识别。慢速判不了方向时放行，handler 按累计位移定夺。
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    // mac19: 去掉 velocity 门控（慢滑/初判错直接 fail 是三指没反应的根子），
-    // 方向由 handler 累计位移定夺；上滑在 PiP 已开时不识别。
-    // mac20: 非应用页禁用通知到后 shouldBegin 直接 NO，触摸原样留给
-    // 设置页滚动/点击，三指不抢（日志节流 5 秒一条防刷）。
-    if ((gestureRecognizer == self.threeFingerSwipeUp ||
-         gestureRecognizer == self.threeFingerSwipeDown) &&
+    if (gestureRecognizer == self.threeFingerSwipeUp &&
         !self.threeFingerEnabled) {
         CFTimeInterval now = CACurrentMediaTime();
         if (now - self.threeFingerDisabledLogAt > 5.0) {
@@ -1445,8 +1425,6 @@ static PiPManager* sharedInstance = nil;
         }
         return NO;
     }
-    if (gestureRecognizer == self.threeFingerSwipeUp &&
-        self.pipController.isPictureInPictureActive) return NO;
     return YES;
 }
 

@@ -163,8 +163,9 @@ class LCAppModel: ObservableObject, Hashable {
     public var shouldLaunchInMultitaskMode : Bool {
         get {
             if #available(iOS 16.0, *) {
-                return uiIsMultitaskModeSpecificed == .yes ||
-                (uiIsMultitaskModeSpecificed == .default && UserDefaults.standard.bool(forKey: "LCLaunchInMultitaskMode"))
+                // mac22: 点击默认窗口化多窗口（旧版默认全屏，PaJiPaJi 点开
+                // 自己全屏、四角扇形也没窗口可滑）。单 App 明确选「否」才全屏。
+                return uiIsMultitaskModeSpecificed != .no
             } else {
                 return false
             }

@@ -381,16 +381,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     // 掉落堆：底排先落、上层压叠，横向抖动+倾斜，
                                     // 确定性伪随机（sin 种子）每次落点一致不乱跳。
                                     let pileRow = local / columns
-                                    let jitterX = CGFloat(sin(Double(index) * 12.9898) * 14)
+                                    let jitterX = CGFloat(sin(Double(index) * 12.9898) * 5)
                                     let pileX = min(max(gridX + jitterX, 42), geo.size.width - 42)
-                                    let pileY = geo.size.height - 64 - CGFloat(pileRow) * 58
+                                    let pileY = geo.size.height - 72 - CGFloat(pileRow) * 92
                                     let fallen = iconsFallen && !isEditingDesktop
                                     desktopCell(app: app, index: index)
                                         .frame(width: 76)
                                         .position(x: fallen ? pileX : gridX,
                                                   y: fallen ? pileY : gridY)
                                         .rotationEffect(.degrees(fallen
-                                            ? sin(Double(index) * 7.13) * 16 : 0))
+                                            ? sin(Double(index) * 7.13) * 6 : 0))
                                         .animation(.spring(response: 0.95,
                                                            dampingFraction: 0.52)
                                             .delay(Double(local) * 0.06),
@@ -497,10 +497,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     lockHiddenApps()
                 }
             }
-            .onChange(of: sharedModel.isHiddenAppUnlocked) { _ in
+            .onChange(of: sharedModel.isHiddenAppUnlocked) { unlocked in
                 // REV3 A10: overlayOpen 单写入者，经 Dock 合并断言。
                 if #available(iOS 16.0, *) {
                     MultitaskDockManager.shared.syncBottomDock()
+                    // mac22 隐藏面板置顶：面板在 SwiftUI 根视图里，客窗宿主层
+                    // 挂 keyWindow 盖在根视图之上会挡住面板；解锁时把根视图
+                    // 提到客窗之上，锁定后恢复客窗置顶。
+                    MultitaskDockManager.shared.setHiddenPanelFront(unlocked)
                 }
             }
             
@@ -658,29 +662,52 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // 壁纸渐变背景（仿真手机面板）：深蓝紫渐变 + 两团柔光。
     private var wallpaperBackground: some View {
-        // Blued 虚拟面板水：流动波纹 + 高光扫过，活水不死板。
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+        // Blued 虚拟面板水（mac22 真落地）：多层正弦波纹线流动 + 高光扫过，
+        // 波线本身在动（旧版只有模糊光团，真机看就是死渐变）。
+        TimelineView(.periodic(from: Date(), by: 1.0 / 30.0)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.10, green: 0.16, blue: 0.42),
-                                        Color(red: 0.16, green: 0.10, blue: 0.44),
-                                        Color(red: 0.05, green: 0.22, blue: 0.38)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                ForEach(0..<4, id: \.self) { i in
-                    Ellipse()
-                        .fill(RadialGradient(colors: [Color.cyan.opacity(0.28),
-                                                      Color.blue.opacity(0.10),
-                                                      Color.clear],
-                                             center: .center, startRadius: 10, endRadius: 240))
-                        .frame(width: 520, height: 300)
-                        .offset(x: CGFloat(sin(t * 0.35 + Double(i) * 1.7)) * 120,
-                                y: CGFloat(cos(t * 0.28 + Double(i) * 2.1)) * 260)
-                        .blur(radius: 30)
+            Canvas { ctx, size in
+                let base = Gradient(colors: [Color(red: 0.08, green: 0.18, blue: 0.48),
+                                             Color(red: 0.14, green: 0.10, blue: 0.46),
+                                             Color(red: 0.04, green: 0.26, blue: 0.44)])
+                ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(base, startPoint: .zero,
+                                               endPoint: CGPoint(x: size.width, y: size.height)))
+                // 流动波纹：6 层正弦线相位随时间推进，振幅/波长各异。
+                for layer in 0..<6 {
+                    let lf = Double(layer)
+                    let baseY = size.height * (0.16 + lf * 0.15)
+                    let amp = 16.0 + lf * 5.0
+                    let wavelength = 190.0 + lf * 55.0
+                    let speed = 1.15 - lf * 0.11
+                    var path = Path()
+                    var x = -10.0
+                    while x <= Double(size.width) + 10 {
+                        let y = baseY
+                            + sin(x / wavelength * 2 * .pi + t * speed + lf * 1.35) * amp
+                            + sin(x / (wavelength * 0.37) * 2 * .pi - t * speed * 1.6) * amp * 0.28
+                        if x < 0 { path.move(to: CGPoint(x: x, y: y)) }
+                        else { path.addLine(to: CGPoint(x: x, y: y)) }
+                        x += 7
+                    }
+                    ctx.stroke(path,
+                               with: .color(Color.cyan.opacity(0.34 - lf * 0.035)),
+                               lineWidth: 2.2)
+                    // 波峰高光：同波形上移 3pt 的细白线。
+                    ctx.stroke(path.applying(CGAffineTransform(translationX: 0, y: -3)),
+                               with: .color(Color.white.opacity(0.20 - lf * 0.02)),
+                               lineWidth: 1.0)
                 }
-                LinearGradient(colors: [Color.clear, Color.white.opacity(0.14), Color.clear],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .offset(x: CGFloat(sin(t * 0.5)) * 180)
-                    .blendMode(.screen)
+                // 高光扫过：斜向亮带随时间横移。
+                let sweepX = CGFloat((t.truncatingRemainder(dividingBy: 7.0)) / 7.0)
+                    * (size.width + 420) - 210
+                var band = Path()
+                band.move(to: CGPoint(x: sweepX, y: -40))
+                band.addLine(to: CGPoint(x: sweepX + 150, y: -40))
+                band.addLine(to: CGPoint(x: sweepX + 40, y: size.height + 40))
+                band.addLine(to: CGPoint(x: sweepX - 110, y: size.height + 40))
+                band.closeSubpath()
+                ctx.fill(band, with: .color(Color.white.opacity(0.07)))
             }
         }
     }

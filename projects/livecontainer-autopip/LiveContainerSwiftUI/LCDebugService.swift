@@ -151,6 +151,8 @@ final class LCDebugService: ObservableObject {
     private var bannerLabel: UILabel? = nil
     private var bannerQueue: [String] = []
     private var bannerShowing = false
+    // mac22: 横幅只在真有远程请求进来时弹一次（中继自己连上不算接入），断线后重置。
+    private var remoteSessionAnnounced = false
     private var trashForegroundObserver: NSObjectProtocol? = nil
     private var trashCleanupRunning = false
 
@@ -535,7 +537,8 @@ final class LCDebugService: ObservableObject {
                 self.log("debug relay connected id=\(Self.deviceID)")
                 conn.send(content: Data("HELLO \(Self.deviceID)\n".utf8),
                           completion: .contentProcessed { _ in })
-                self.showBanner("远程设备已接入")
+                // mac22: 中继连上只是本机外连通道就绪，没人接入，不弹横幅；
+                // 真有远程请求进来才在 drainRelayRequests 弹。
                 self.relayReceive(conn)
             case .waiting:
                 self.setRelayStatus("重连中")
@@ -577,6 +580,7 @@ final class LCDebugService: ObservableObject {
             }
             if isComplete || error != nil {
                 conn.cancel()
+                self.remoteSessionAnnounced = false
                 if self.relay === conn { self.relay = nil }
                 self.scheduleRelayReconnect()
                 return
@@ -594,6 +598,10 @@ final class LCDebugService: ObservableObject {
         }
         while let parsed = Self.parseHTTPRequest(relayBuffer) {
             relayBuffer.removeSubrange(0..<parsed.consumed)
+            if !remoteSessionAnnounced {
+                remoteSessionAnnounced = true
+                showBanner("远程设备已接入")
+            }
             let (status, type, body) = routeData(method: parsed.method,
                                                  target: parsed.target,
                                                  body: parsed.body)

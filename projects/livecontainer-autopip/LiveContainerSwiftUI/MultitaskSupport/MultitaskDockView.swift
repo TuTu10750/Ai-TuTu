@@ -338,6 +338,24 @@ class AppInfoProvider {
     // 扇形键显示期间底栏同样禁用防误触。
     // REV3 A10: overlayOpen 单写入者——只有 LCDockState.recompute 能写，
     // 这里把三路输入（客体/扇形锁定/隐藏解锁）合并后统一断言。
+    // mac22 隐藏面板置顶：解锁时宿主根视图提到客窗层之上（面板不被
+    // App 窗口挡），锁定后客窗恢复置顶。轮盘始终最上。
+    @objc public func setHiddenPanelFront(_ front: Bool) {
+        DispatchQueue.main.async {
+            guard let kw = self.keyWindow else { return }
+            if front {
+                if let root = kw.rootViewController?.view, root.superview === kw {
+                    kw.bringSubviewToFront(root)
+                }
+                if let rail = self.hostingController?.view, rail.superview === kw {
+                    kw.bringSubviewToFront(rail)
+                }
+            } else {
+                self.bringHostingToFrontIfGuestForeground()
+            }
+        }
+    }
+
     func syncBottomDock() {
         LCDockState.shared.recomputeOverlay(
             hasGuests: !apps.isEmpty,
@@ -894,7 +912,9 @@ extension MultitaskDockManager: UIGestureRecognizerDelegate {
                 || gestureRecognizer.name == "LCRailEdgeRight" else {
             return true
         }
-        if fanLocked || apps.isEmpty || !hasForegroundGuest { return false }
+        // mac22: 无应用/应用最小化也能侧滑出轮盘（旧门控要求有前台客体，
+        // 桌面上怎么滑都出不来）。只挡扇形锁定/副页/设置源页。
+        if fanLocked { return false }
         if LCDockState.shared.subpageDepth > 0 { return false }
         let tab = DataManager.shared.model.selectedTab
         if tab == .sources || tab == .settings { return false }
