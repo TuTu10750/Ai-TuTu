@@ -709,6 +709,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             .padding(.bottom, 10)
                         }
                     }
+                    .onAppear {
+                        desktopSize = geo.size
+                        ensureIconBodies()
+                        iconsFallen = true
+                        startTiltMotion()
+                        startPhysicsLoop()
+                    }
+                    .onChange(of: geo.size) { newSize in desktopSize = newSize }
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
@@ -727,14 +735,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             applyWaveImpulse(at: point)
                         }
                 )
-                .onAppear {
-                    desktopSize = geo.size
-                    ensureIconBodies()
-                    iconsFallen = true
-                    startTiltMotion()
-                    startPhysicsLoop()
-                }
-                .onChange(of: geo.size) { newSize in desktopSize = newSize }
                 .onChange(of: displayedApps.map { iconKey($0) }) { _ in ensureIconBodies() }
                 .onDisappear {
                     motionManager.stopDeviceMotionUpdates()
