@@ -319,6 +319,10 @@ static void LCGuestFileMirrorStart(NSString *bundleId) {
         if (!enabled) return;
         BOOL active = [defaults boolForKey:@"LCMirrorActive"];
         LCGuestFileMirrorTick++;
+        // mac33 live 直显时客体画面已由 live view 直达 PiP, JPEG 推流
+        // 降 1fps 心跳(原 active 12fps 全速截帧编码烧客体内存/CPU)。
+        if ([defaults boolForKey:@"LCMirrorLiveDirect"] &&
+            (LCGuestFileMirrorTick % 12) != 0) return;
         if (!active && (LCGuestFileMirrorTick % 4) != 0) return;
         if (LCGuestFileMirrorBusy) return;
         LCGuestFileMirrorBusy = YES;

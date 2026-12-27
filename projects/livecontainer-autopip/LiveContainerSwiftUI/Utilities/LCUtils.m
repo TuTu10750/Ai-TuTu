@@ -84,8 +84,11 @@
         DecoratedAppSceneViewController *launcherView = [[DecoratedAppSceneViewController alloc] initWindowName:displayName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC];
         // Wire PID callback
         launcherView.pidAvailableHandler = completionHandler;
-        launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
-        launcherView.view.center = rootVC.view.center;
+        // mac33 记忆位置真根因: init 内已 restore 存档 frame, 旧版这里
+        // 无条件 center=屏幕中心把位置抹掉(大小保留、位置永远居中),
+        // flexible margins 还会在宿主层变尺寸时按比例拽窗。位置大小
+        // 全权交 Decorated 的 restore/默认放置, 这里不再碰 frame。
+        launcherView.view.autoresizingMask = UIViewAutoresizingNone;
     });
 }
 

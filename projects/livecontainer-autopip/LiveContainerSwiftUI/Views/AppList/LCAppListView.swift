@@ -327,6 +327,10 @@ final class LCWaterUIView: UIView {
         NotificationCenter.default.addObserver(
             self, selector: #selector(stopAll),
             name: UIApplication.willResignActiveNotification, object: nil)
+        // mac33 内存警告释放水网格/像素缓冲(旧版只停 link, 数组常驻)。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(releaseForMemoryWarning),
+            name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         NSLog("[LCWater] judge reduceMotion=%d glass=ultraThinLight0.62",
               UIAccessibility.isReduceMotionEnabled ? 1 : 0)
     }
@@ -360,6 +364,12 @@ final class LCWaterUIView: UIView {
         super.didMoveToWindow()
         if window == nil { stopAll() }
     }
+    @objc func releaseForMemoryWarning() {
+        stopAll()
+        cur = []; prev = []; pixels = []
+        gw = 0; gh = 0 // 下次 layout/disturb 按 bounds 重建网格
+        NSLog("[LCWater] memory warning released grid")
+    }
     @objc func stopAll() {
         link?.invalidate(); link = nil
         for i in cur.indices { cur[i] = 0; prev[i] = 0 }
@@ -375,6 +385,7 @@ final class LCWaterUIView: UIView {
         link = l
     }
     func disturb(at point: CGPoint, radius: Int, strength: Float) {
+        if gw <= 2 || gh <= 2 { layoutIfNeeded() } // mac33 内存警告释放后重建
         guard gw > 2, gh > 2, bounds.width > 0, bounds.height > 0 else { return }
         let cx = Int(point.x / bounds.width * CGFloat(gw))
         let cy = Int(point.y / bounds.height * CGFloat(gh))
@@ -568,6 +579,7 @@ final class LCPhysicsDesktopView: UIView {
     private var itemBehavior: UIDynamicItemBehavior?
     private var iconViews: [String: LCPhysicsIconView] = [:]
     private var pendingItems: [LCPhysicsIconItem] = []
+    private var memoryReleased = false
     private var isActivePage = false
     private var isPausedForEditing = false
     private let motionManager = CMMotionManager()
@@ -590,6 +602,17 @@ final class LCPhysicsDesktopView: UIView {
         observers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in self?.startMotionIfNeeded() })
+        // mac33 内存警告拆物理 behaviors+停体感(图标原地不动),
+        // 下次 sync(翻页/编辑切换/数据刷新)才重挂, 不立刻重建。
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.memoryReleased = true
+            self.stopMotion()
+            self.teardownBehaviors()
+            NSLog("[LCPhysics] memory warning released behaviors icons=%d", self.iconViews.count)
+        })
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
@@ -597,7 +620,7 @@ final class LCPhysicsDesktopView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 80, bounds.height > 80 else { return }
-        ensureAnimator()
+        if !memoryReleased { ensureAnimator() } // mac33 警告后 layout 不立刻重建物理
         applyFloorBoundary()
         syncPendingItems()
     }
@@ -614,6 +637,10 @@ final class LCPhysicsDesktopView: UIView {
     }
 
     func sync(items: [LCPhysicsIconItem], isActivePage active: Bool, isEditing editing: Bool) {
+        if memoryReleased {
+            memoryReleased = false
+            if !editing { ensureAnimator(); setupBehaviors() }
+        }
         pendingItems = items
         if editing != isPausedForEditing {
             isPausedForEditing = editing

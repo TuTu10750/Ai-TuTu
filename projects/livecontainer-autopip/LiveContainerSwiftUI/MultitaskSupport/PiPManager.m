@@ -889,8 +889,34 @@ API_AVAILABLE(ios(16.0))
                              method:(NSString **)methodOut;
 - (void)syncAutoPiPItems;
 - (void)pollMirrorFiles;
+- (BOOL)lcLiveDirectActive;
+- (void)lcSetLiveDirectFlag:(BOOL)on;
 - (NSArray<DecoratedAppSceneViewController *> *)decoratedWindowsInHost;
 @end
+
+
+// mac33 画中画闪退根修: content 本身就是 _UISceneHostingViewController
+// 的 view, PiP 把它搬进容器后 VC 父子关系与视图层级对不上,
+// drawViewHierarchy 做一致性检查抛异常(parent 应为 null 实为
+// AppSceneViewController)直接闪退。识别 hosted scene 子树后绝不走
+// drawViewHierarchy, 改 layer 渲染(渲不出客体像素则 alpha 验空返回
+// nil, 调用方用 JPEG 帧/live 直显兜底), 全程 @try 兜底不许崩。
+static BOOL LCViewIsHostedScene(UIView *view, NSInteger depth) {
+    if (!view || depth > 6) return NO;
+    NSString *cls = NSStringFromClass(view.class);
+    if ([cls containsString:@"SceneHosting"] || [cls containsString:@"_UIScene"] ||
+        [cls containsString:@"RemoteView"]) return YES;
+    id delegate = nil;
+    @try { delegate = [view valueForKey:@"_viewDelegate"]; } @catch (__unused NSException *e) {}
+    if (delegate && [NSStringFromClass([delegate class]) containsString:@"SceneHosting"]) return YES;
+    @try {
+        if ([view valueForKey:@"_scenePresenter"]) return YES;
+    } @catch (__unused NSException *e) {}
+    for (UIView *sub in view.subviews) {
+        if (LCViewIsHostedScene(sub, depth + 1)) return YES;
+    }
+    return NO;
+}
 
 
 @implementation PiPManager
@@ -1181,8 +1207,28 @@ static PiPManager* sharedInstance = nil;
 // LCLivePlugIn lookup by pid can fail on newer iOS, so the source of truth for
 // guests is a shared flag plus a Darwin notification. Guests start pushing frames
 // themselves; the host only has to receive them.
+// mac33 live 直显标志: 客体 live view 已挂 PiP 容器直显时, 宿主合成
+// 截帧与客体 JPEG 推流都是重复路(后台被杀调查: 双路截帧加重 jetsam)。
+// 置位后客体 JPEG 降 1fps 心跳、宿主跳过合成截帧与 JPEG 解码;
+// detach/关 PiP 清除, arm 前也清防上轮残留误降频。
+- (BOOL)lcLiveDirectActive {
+    return self.autoAttachedViews.count > 0 &&
+           self.pipController.isPictureInPictureActive;
+}
+- (void)lcSetLiveDirectFlag:(BOOL)on {
+    NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if ([defaults boolForKey:@"LCMirrorLiveDirect"] == on) return;
+    [defaults setBool:on forKey:@"LCMirrorLiveDirect"];
+    [defaults synchronize];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.kdt.livecontainer.mirror"), NULL, NULL, YES);
+    LCPiPLog(@"mirror liveDirect=%d (guest jpeg %@, host capture %@)",
+             on, on ? @"1fps" : @"full", on ? @"skipped" : @"on");
+}
+
 - (void)broadcastMirrorState:(BOOL)enabled {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
+    if (!enabled) [self lcSetLiveDirectFlag:NO];
     BOOL keepAlive = !enabled && LCKeepAliveEnabledHost();
     // 保命开时关 PiP 不断链：LCMirrorOn 保持、Active 关，客体自动降 1fps 心跳续期。
     [defaults setBool:(enabled || keepAlive) forKey:@"LCMirrorOn"];
@@ -1236,7 +1282,15 @@ static PiPManager* sharedInstance = nil;
 // mac12 客体真运行：宿主 resign/background/foreground/PiP tick 时把所有
 // 客体 scene 重钉前台。只写需要写的（assert 内部查 fg/deact），不刷屏。
 - (void)assertAllGuestsForeground:(NSString *)reason {
+    // mac33 前台钉只钉可见/PiP 客体: 最小化/隐藏客体放后台自释放缓存,
+    // 全钉使多客体 footprint 只涨更招 jetsam(后台被杀调查能动项③)。
+    // lcAssert 内部还有同口径门控(scene diff 直达路径也挡)。
     for (DecoratedAppSceneViewController *decorated in [self decoratedWindowsInHost]) {
+        BOOL attached = NO;
+        for (NSDictionary *entry in self.autoAttachedViews) {
+            if (entry[@"view"] == decorated.appSceneVC.contentView) { attached = YES; break; }
+        }
+        if (!attached && (decorated.view.hidden || decorated.view.alpha < 0.05)) continue;
         [decorated.appSceneVC lcAssertForegroundPinned:reason];
     }
     if (self.displayingVC) [self.displayingVC lcAssertForegroundPinned:reason];
@@ -1752,6 +1806,7 @@ static PiPManager* sharedInstance = nil;
 
 - (BOOL)armAutoPiP {
     if (self.autoPipMode && self.pipController) return YES;
+    [self lcSetLiveDirectFlag:NO]; // mac33 清上轮残留, attach 成功再置位
     if (![AVPictureInPictureController isPictureInPictureSupported]) {
         LCPiPLog(@"arm: PiP unsupported on this device");
         return NO;
@@ -2064,6 +2119,7 @@ static PiPManager* sharedInstance = nil;
     if (moved + already > 0) {
         self.autoPiPSampleView.hidden = YES; // mac32 真视频层不盖live三app
         self.hostMirrorView.hidden = YES;
+        [self lcSetLiveDirectFlag:YES]; // mac33 砍双路截帧
     }
     NSInteger hidden = 0;
     for (UIView *v in host.subviews) if (v.hidden) hidden++;
@@ -2075,6 +2131,7 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)detachLiveViews {
+    [self lcSetLiveDirectFlag:NO]; // mac33 恢复 JPEG/合成路
     // PiP 返回底栏重叠根因（2026-12-25）：旧 detach 只恢复 frame+position，
     // bounds 存了不用、anchor/transform/index 没存，对非 identity transform
     // 设 frame 是未定义行为，客体视觉高 stale 约 44pt 压进底部工具栏区。
@@ -2279,6 +2336,13 @@ static PiPManager* sharedInstance = nil;
 
 - (void)handleLiveFrame:(NSNotification *)notification {
     if (!self.autoPipMode) return;
+    // mac33 live 直显时 JPEG 帧只留 0.5fps 心跳兜底缓存, 不再全速解码。
+    if ([self lcLiveDirectActive]) {
+        static CFTimeInterval lastLiveDirectDecode = 0;
+        CFTimeInterval nowLD = CACurrentMediaTime();
+        if (nowLD - lastLiveDirectDecode < 2.0) return;
+        lastLiveDirectDecode = nowLD;
+    }
     if (![UIApplication sharedApplication].protectedDataAvailable) return; // 息屏不解码，省内存 churn
     NSNumber *framePid = notification.userInfo[@"pid"];
     NSData *jpeg = notification.userInfo[@"jpeg"];
@@ -2350,6 +2414,7 @@ static PiPManager* sharedInstance = nil;
 
 - (void)pollMirrorFiles {
     if (!self.autoPipMode) return;
+    if ([self lcLiveDirectActive]) return; // mac33 live 直显不读 JPEG 文件路
     NSString *dir = [self mirrorDirectory];
     if (!dir) return;
     NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
@@ -2496,16 +2561,35 @@ static PiPManager* sharedInstance = nil;
     UIGraphicsImageRenderer *hr = [[UIGraphicsImageRenderer alloc]
         initWithSize:window.bounds.size format:hf];
     __block BOOL drew = NO;
-    UIImage *hostImage = [hr imageWithActions:^(UIGraphicsImageRendererContext *c) {
-        [UIColor.systemBackgroundColor setFill];
-        CGContextFillRect(c.CGContext, window.bounds);
-        drew = [window drawViewHierarchyInRect:window.bounds
-                            afterScreenUpdates:NO];
-        if (!drew) {
-            [window.layer renderInContext:c.CGContext];
-            drew = YES;
-        }
-    }];
+    // mac33 整窗 drawHierarchy 含客体 hosted scene 子树, 同样可能抛
+    // parent 不一致异常: @try 兜底 + 闩锁, 抛过一次永久改 layer 渲染,
+    // 绝不闪退(桌面垫底缺客体像素由 live/JPEG 槽位补)。
+    static BOOL hostDrawHierarchyFailed = NO;
+    UIImage *hostImage = nil;
+    @try {
+        hostImage = [hr imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            [UIColor.systemBackgroundColor setFill];
+            CGContextFillRect(c.CGContext, window.bounds);
+            if (!hostDrawHierarchyFailed) {
+                @try {
+                    drew = [window drawViewHierarchyInRect:window.bounds
+                                        afterScreenUpdates:NO];
+                } @catch (__unused NSException *exception) {
+                    hostDrawHierarchyFailed = YES;
+                    drew = NO;
+                    LCPiPLog(@"host desktop drawHierarchy exception, layer latch on");
+                }
+            }
+            if (!drew) {
+                @try { [window.layer renderInContext:c.CGContext]; }
+                @catch (__unused NSException *exception) {}
+                drew = YES;
+            }
+        }];
+    } @catch (__unused NSException *exception) {
+        LCPiPLog(@"host desktop renderer exception, keep cached");
+        return self.cachedHostImage;
+    }
     if (hostImage) {
         self.cachedHostImage = hostImage;
         self.cachedHostImageAt = now;
@@ -2537,16 +2621,32 @@ static PiPManager* sharedInstance = nil;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:bounds format:format];
     __block BOOL drew = NO;
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *c) {
-        CGContextClearRect(c.CGContext, CGRectMake(0, 0, bounds.width, bounds.height));
-        drew = [content drawViewHierarchyInRect:CGRectMake(0, 0, bounds.width, bounds.height)
-                             afterScreenUpdates:YES]; // mac31 后台截客体真像素
-        if (!drew) {
-            [content.layer renderInContext:c.CGContext];
-        }
-    }];
+    __block BOOL hosted = LCViewIsHostedScene(content, 0);
+    UIImage *image = nil;
+    @try {
+        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            CGContextClearRect(c.CGContext, CGRectMake(0, 0, bounds.width, bounds.height));
+            if (!hosted) {
+                @try {
+                    drew = [content drawViewHierarchyInRect:CGRectMake(0, 0, bounds.width, bounds.height)
+                                         afterScreenUpdates:NO];
+                } @catch (__unused NSException *exception) {
+                    drew = NO;
+                    hosted = YES; // 抛过一次就按 hosted 处理, 不再重试 drawHierarchy
+                    LCPiPLog(@"guest capture drawHierarchy exception, layer fallback");
+                }
+            }
+            if (!drew) {
+                @try { [content.layer renderInContext:c.CGContext]; }
+                @catch (__unused NSException *exception) {}
+            }
+        }];
+    } @catch (__unused NSException *exception) {
+        LCPiPLog(@"guest capture renderer exception, return nil");
+        return nil;
+    }
     if (!image || !image.CGImage) return nil;
-    if (methodOut) *methodOut = drew ? @"drawHierarchy" : @"layer";
+    if (methodOut) *methodOut = drew ? @"drawHierarchy" : (hosted ? @"layerHosted" : @"layer");
     // 抽样 alpha 验空（32x32, 便宜）。
     const NSUInteger side = 32;
     uint8_t *pixels = calloc(side * side * 4, 1);
@@ -2584,7 +2684,7 @@ static PiPManager* sharedInstance = nil;
                                     pts:(CFTimeInterval)pts
                                     seq:(NSUInteger)seq
                                    drew:(BOOL *)drewOut {
-    (void)holes; (void)useLayerRender; (void)hostInWindow;
+    (void)holes; (void)hostInWindow; // mac33 useLayerRender=兜底重渲时不再重复截客体
     (void)state; (void)pts;
     CGSize canvasSize = self.autoContainer.bounds.size;
     if (canvasSize.width < 2 || canvasSize.height < 2) {
@@ -2627,7 +2727,7 @@ static PiPManager* sharedInstance = nil;
     NSMutableArray *slotImages = [NSMutableArray arrayWithCapacity:3];
     for (NSInteger i = 0; i < 3; i++) {
         UIImage *slotImage = nil;
-        if (i < (NSInteger)guestViews.count) {
+        if (!useLayerRender && i < (NSInteger)guestViews.count) {
             double alphaFrac = 0;
             NSString *method = nil;
             slotImage = [self captureGuestContentImage:guestViews[i]
@@ -2706,6 +2806,7 @@ static PiPManager* sharedInstance = nil;
     CFTimeInterval lastPTS = MAX(self.hostMirrorLastGoodPTS, self.guestLastFramePTS);
     double age = lastPTS > 0 ? (double)(now - lastPTS) : -1;
     BOOL stale = self.pipController.isPictureInPictureActive &&
+        ![self lcLiveDirectActive] && // mac33 live 直显是真实时, 不报末帧
         (lastPTS <= 0 || age > 1.0);
     self.staleOverlayLabel.hidden = !stale;
     if (stale) {
@@ -2892,8 +2993,16 @@ static PiPManager* sharedInstance = nil;
 
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
+    // mac33 live 直显砍合成截帧一路: 客体 live view 本身就是画面,
+    // hostMirror/sample 已隐藏, 再 15fps 合成纯烧内存招 jetsam。
+    // 只留时钟/stale 刷新; willStop detach 后 force 补帧不受影响
+    // (detach 先清 attached)。
+    if ([self lcLiveDirectActive]) {
+        [self updateClockOverlay];
+        return;
+    }
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 15.0)) return; // mac28 目标15fps
+    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 10.0)) return; // mac33 15->10fps 降频
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -3244,10 +3353,23 @@ static PiPManager* sharedInstance = nil;
 // 进后台硬保险：PiP 没手动开着（也没在手动开启过渡中）就销毁常驻 controller，
 // 系统切后台自动起无从下手。手动开着的 PiP 切后台继续，不受影响。
 - (void)handleMemoryWarning {
+    // mac33 内存警告真释放: 帧缓存 + lastGood + 桌面快照 + 各槽 JPEG
+    // 帧图全放(旧版只清 frameCache, lastGood/桌面图常驻)。水/图标
+    // 物理在 LCAppListView 自行监听同一通知释放。
     NSUInteger cached = self.autoFrameCache.count;
     [self.autoFrameCache removeAllObjects];
     [self.autoMirrorStamps removeAllObjects];
-    LCPiPLog(@"memory warning: cleared frame cache=%lu", (unsigned long)cached);
+    BOOL hadLastGood = self.hostMirrorLastGoodImage != nil;
+    self.hostMirrorLastGoodImage = nil;
+    self.hostMirrorLastGoodPTS = 0;
+    self.cachedHostImage = nil;
+    self.cachedHostImageAt = 0;
+    NSUInteger itemFrames = 0;
+    for (LCPiPWindowItem *item in self.autoItems) {
+        if (item.imageView.image) { item.imageView.image = nil; itemFrames++; }
+    }
+    LCPiPLog(@"memory warning: cleared frameCache=%lu lastGood=%d desktop=1 itemFrames=%lu",
+             (unsigned long)cached, hadLastGood, (unsigned long)itemFrames);
     [self logKeepAliveDiag:@"memory-warning"];
 }
 - (void)handleProtectedDataUnavailable {

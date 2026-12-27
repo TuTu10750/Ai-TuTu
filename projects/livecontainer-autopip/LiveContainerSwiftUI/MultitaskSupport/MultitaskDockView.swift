@@ -1215,44 +1215,69 @@ public struct MultitaskDockSwiftView: View {
         )
     }
 
+    // mac33 摩天轮支架辐条: 不要一整块背板(旧版 ultraThinMaterial
+    // 整圆填充+渐变盖住桌面), 只留轮缘双环 + 辐条 + 轮毂 + 下方
+    // A 字支架腿, 盘面透空。辐条角度跟座舱步进 48° 对齐, 随
+    // wheelPos 一起转; 支架腿不转(在旋转组外)。
     private var disc: some View {
-        ZStack {
-            Circle()
-                .fill(.ultraThinMaterial)
-            Circle()
-                .fill(LinearGradient(colors: [Color.white.opacity(0.32),
-                                              Color.white.opacity(0.10),
-                                              Color.white.opacity(0.22)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            // 盘面刻度（预览 repeating-conic 48° 一格）
-            ForEach(0..<8, id: \.self) { i in
-                Rectangle()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(width: 2, height: 188 * dockManager.wheelScale)
-                    .rotationEffect(.degrees(Double(i) * 48))
+        let diameter = 188 * dockManager.wheelScale
+        let radius = diameter / 2
+        return ZStack {
+            // A 字支架: 两腿自轮毂向下方两侧撑开 + 横档, 不随轮转。
+            ForEach([-1.0, 1.0], id: \.self) { side in
+                Capsule()
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.75),
+                                                  Color.white.opacity(0.35)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: 4, height: radius * 1.05)
+                    .offset(y: radius * 0.48)
+                    .rotationEffect(.degrees(side * 24))
             }
-            Circle()
-                .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                .padding(10)
-            Circle()
-                .stroke(Color.white.opacity(0.07), lineWidth: 9)
-                .padding(5)
-            // 盘心轮毂
-            Circle()
-                .fill(RadialGradient(colors: [Color.white.opacity(0.85),
-                                              Color.white.opacity(0.25),
-                                              Color.black.opacity(0.18)],
-                                     center: UnitPoint(x: 0.35, y: 0.3),
-                                     startRadius: 0, endRadius: 18))
-                .frame(width: 30, height: 30)
-                .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
-                .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+            Capsule()
+                .fill(Color.white.opacity(0.4))
+                .frame(width: radius * 0.86, height: 3)
+                .offset(y: radius * 0.78)
+            // 旋转组: 辐条 + 轮缘 + 轮毂
+            ZStack {
+                ForEach(0..<8, id: \.self) { i in
+                    Capsule()
+                        .fill(Color.white.opacity(0.55))
+                        .frame(width: 3, height: radius - 6)
+                        .offset(y: -(radius - 6) / 2)
+                        .rotationEffect(.degrees(Double(i) * 48))
+                }
+                Circle()
+                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                    .padding(14)
+                Circle()
+                    .stroke(LinearGradient(colors: [Color.white.opacity(0.85),
+                                                    Color.white.opacity(0.35)],
+                                           startPoint: .topLeading,
+                                           endPoint: .bottomTrailing),
+                            lineWidth: 3)
+                // 辐条外端座舱挂点小圆
+                ForEach(0..<8, id: \.self) { i in
+                    Circle()
+                        .fill(Color.white.opacity(0.8))
+                        .frame(width: 6, height: 6)
+                        .offset(y: -radius + 2)
+                        .rotationEffect(.degrees(Double(i) * 48))
+                }
+                // 盘心轮毂
+                Circle()
+                    .fill(RadialGradient(colors: [Color.white.opacity(0.9),
+                                                  Color.white.opacity(0.3),
+                                                  Color.black.opacity(0.18)],
+                                         center: UnitPoint(x: 0.35, y: 0.3),
+                                         startRadius: 0, endRadius: 18))
+                    .frame(width: 26, height: 26)
+                    .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+            }
+            .rotationEffect(.degrees((right ? 1 : -1) * dockManager.wheelPos * MultitaskDockManager.Constants.wheelStepDegrees))
         }
-        .frame(width: 188 * dockManager.wheelScale, height: 188 * dockManager.wheelScale)
-        .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
-        .rotationEffect(.degrees((right ? 1 : -1) * dockManager.wheelPos * MultitaskDockManager.Constants.wheelStepDegrees))
+        .frame(width: diameter, height: diameter)
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
         .allowsHitTesting(false)
     }
 

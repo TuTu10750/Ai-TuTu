@@ -273,6 +273,12 @@ static BOOL LCKeepAliveEnabledScene(void) {
 
 - (void)lcAssertForegroundPinned:(NSString *)reason {
     if (!self.lcPinForeground) return;
+    // mac33 前台钉只钉可见/PiP 客体: 窗口隐藏(最小化)且 content 还在
+    // 本窗内 = 不在 PiP 里, 放它后台自释放; content 被搬去 PiP 容器
+    // (superview 不是本 view)时照钉。pin 标志保留, 恢复可见后
+    // foreground/tick 断言自动续钉。
+    if ((self.view.hidden || self.view.alpha < 0.05) &&
+        self.contentView.superview == self.view) return;
     FBScene *scene = self.presenter.scene;
     if (!scene) return;
     id settings = scene.settings;
@@ -386,12 +392,8 @@ static BOOL LCKeepAliveEnabledScene(void) {
     // hosting 路径下面只落 frame，调用方写的 foreground/deactivationReasons
     // 以前全被丢弃（Decorated didUpdate 写 fg=YES 从没生效过）。pin 开时
     // 把前台态直写 presenter.scene，让它真的落到客体。
-    if (self.lcPinForeground) {
-        [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *s) {
-            s.foreground = YES;
-            s.deactivationReasons = 0;
-        }];
-    }
+    // mac33 走带可见门控的断言, 不再无条件直写 fg(隐藏客体也钉)。
+    [self lcAssertForegroundPinned:@"update-settings"];
     CGRect frame = tempSettings.frame;
     if(UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation)) {
         frame = CGRectMake(frame.origin.x, frame.origin.y, frame.size.height, frame.size.width);
