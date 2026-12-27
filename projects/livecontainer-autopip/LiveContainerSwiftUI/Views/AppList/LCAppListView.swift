@@ -268,33 +268,37 @@ final class LCWaterUIView: UIView {
         super.init(frame: frame)
         isOpaque = false
         backgroundColor = .clear
-        // mac25 水底清澈透明：去掉深蓝紫底，走清澈浅青玻璃底，
-        // 水只留白高光淡灰影（流程文件：底色发紫是错的）。
-        // mac26 纯透明无色水：不要任何底色
-        baseLayer.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
+        // mac27 流程第九节：水无色≠底纯白。底保留极淡真实壁纸层，
+        // 白高光才看得见、灰影不成团。极淡中性灰蓝，不是蓝底紫底。
+        baseLayer.colors = [UIColor(red: 0.90, green: 0.92, blue: 0.95, alpha: 1).cgColor,
+                            UIColor(red: 0.84, green: 0.87, blue: 0.91, alpha: 1).cgColor,
+                            UIColor(red: 0.88, green: 0.90, blue: 0.94, alpha: 1).cgColor]
         baseLayer.locations = [0, 0.55, 1]
         baseLayer.startPoint = CGPoint(x: 0, y: 0)
         baseLayer.endPoint = CGPoint(x: 1, y: 1)
         layer.addSublayer(baseLayer)
-        blurView.alpha = 0 // mac26 纯透明：模糊层关掉，不染色
+        blurView.alpha = 0.62 // mac27 玻璃三层逐字 ultraThin 0.62
         blurView.isUserInteractionEnabled = false
         addSubview(blurView)
-        glassLayer.colors = [UIColor.white.withAlphaComponent(0.08).cgColor,
-                             UIColor.white.withAlphaComponent(0.02).cgColor,
-                             UIColor.white.withAlphaComponent(0.05).cgColor]
+        glassLayer.colors = [UIColor.white.withAlphaComponent(0.30).cgColor,
+                             UIColor.white.withAlphaComponent(0.10).cgColor,
+                             UIColor.white.withAlphaComponent(0.20).cgColor]
         glassLayer.locations = [0, 0.45, 1]
         glassLayer.startPoint = CGPoint(x: 0, y: 0)
         glassLayer.endPoint = CGPoint(x: 0.75, y: 1)
         layer.addSublayer(glassLayer)
-        reflectLayer.colors = [UIColor.white.withAlphaComponent(0.07).cgColor,
+        reflectLayer.colors = [UIColor.white.withAlphaComponent(0.28).cgColor,
                                UIColor.white.withAlphaComponent(0).cgColor,
-                               UIColor.white.withAlphaComponent(0.03).cgColor]
+                               UIColor.white.withAlphaComponent(0.14).cgColor]
         reflectLayer.locations = [0, 0.55, 1]
         reflectLayer.startPoint = CGPoint(x: 0, y: 0)
         reflectLayer.endPoint = CGPoint(x: 1, y: 1)
         layer.addSublayer(reflectLayer)
         // 边缘色散三环：红1.6/蓝3.2/白1.2，贴四边。
-        let chroma: [(CGFloat, UIColor)] = [] // mac26 纯透明无色：色散环去掉
+        let chroma: [(CGFloat, UIColor)] = [
+            (1.6, UIColor(red: 1.0, green: 0.43, blue: 0.43, alpha: 0.42)),
+            (3.2, UIColor(red: 0.43, green: 0.75, blue: 1.0, alpha: 0.32)),
+            (1.2, UIColor.white.withAlphaComponent(0.85))] // mac27 色散三环恢复逐字
         for (width, color) in chroma {
             let ring = UIView()
             ring.isUserInteractionEnabled = false
@@ -365,7 +369,7 @@ final class LCWaterUIView: UIView {
     private func startLink() {
         guard link == nil, window != nil else { return }
         let l = CADisplayLink(target: self, selector: #selector(step))
-        l.preferredFramesPerSecond = 20 // mac26 水降频让主线程
+        l.preferredFramesPerSecond = 60 // mac27 流程逐字60，calm30帧清场，PiP时willResign停
         l.add(to: .main, forMode: .common)
         link = l
     }
@@ -445,8 +449,14 @@ final class LCWaterUIView: UIView {
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         handleTap(at: gesture.location(in: self), postIconWave: true)
     }
+    private var lastTapAt: TimeInterval = 0
+    private var lastTapPoint: CGPoint = .zero
     private func handleTap(at point: CGPoint, postIconWave: Bool) {
         guard bounds.width > 0, bounds.height > 0 else { return }
+        // mac27 去重：水面tap与桌面DragGesture同一次点击双发，扰动翻倍成灰团
+        let now = Date().timeIntervalSinceReferenceDate
+        if now - lastTapAt < 0.35, hypot(point.x - lastTapPoint.x, point.y - lastTapPoint.y) < 30 { return }
+        lastTapAt = now; lastTapPoint = point
         disturb(at: point, radius: 10, strength: 14)
         disturb(at: CGPoint(x: point.x - 26, y: point.y - 18), radius: 8, strength: 6)
         NSLog("[LCWater] ripple at %.0f,%.0f", point.x, point.y)
@@ -1283,6 +1293,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 bodies[keys[i]] = a; bodies[keys[j]] = c
             }
         }
+        }
+        // mac27 互撞分离后最终钳墙：图标关在桌布内，不被挤出右/下边缘
+        for key in keys {
+            guard var b = bodies[key] else { continue }
+            b.x = min(max(b.x, r), max(r, w - r))
+            b.y = min(max(b.y, 54), max(54, h - 54))
+            bodies[key] = b
         }
         iconBodies = bodies
     }

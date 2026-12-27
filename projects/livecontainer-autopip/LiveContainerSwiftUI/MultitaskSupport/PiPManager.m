@@ -225,10 +225,12 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     if (hostSize.width < 2 || hostSize.height < 2) return hostSize;
     if (!LCWideLayoutEnabled() || hostSize.width >= hostSize.height)
         return hostSize;
-    // mac26 三屏：左中右各一竖屏 app 占满，画布宽=3*宿主宽、高=宿主高，
-    // 横屏最大窗口（preferred 长边1099）。宿主居中槽，左右槽放客体。
-    (void)LCCanvasAspect;
-    return CGSizeMake(hostSize.width * 3.0, hostSize.height);
+    // mac27 三屏+默认大窗：画布比例回到 16:9.5（preferred 1099x652，
+    // 系统给横屏最大档；mac26 画布 1320x956 比例1.38 系统只给 308x223
+    // 小窗，用户手动放大那么大才是默认）。画布内左中右三槽分放客体。
+    CGFloat aspect = LCCanvasAspect();
+    if (aspect < 1.6) aspect = 1099.0 / 652.0;
+    return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
     return MAX(0, (canvasSize.width - hostSize.width) / 2);
@@ -1995,8 +1997,11 @@ static PiPManager* sharedInstance = nil;
             item.imageView.clipsToBounds = YES;
             item.imageView.backgroundColor = UIColor.clearColor;
             // 镜像槽位不再进 PiP 容器：容器只放 live view，避免空槽位与内容叠层漏图。
+            CGFloat slotW0 = container.bounds.size.width / 3.0;
+            NSInteger slotIdx0 = MIN((NSInteger)live.count, 2);
             LCPiPLog(@"slot %@ frame=%@ content=%@", decorated.title,
-                     NSStringFromCGRect(item.imageView.frame), NSStringFromCGRect(container.bounds));
+                     NSStringFromCGRect(CGRectMake(slotW0 * slotIdx0, 0, slotW0, container.bounds.size.height)),
+                     NSStringFromCGRect(container.bounds));
             UIImage *cached = self.autoFrameCache[@(decorated.appSceneVC.pid)];
             if (cached) item.imageView.image = cached;
             [self startMirroringForItem:item];
@@ -2215,7 +2220,7 @@ static PiPManager* sharedInstance = nil;
     (void)state; (void)seq;
     // mac19: 两侧不再深色空底——上一好帧放大铺满压暗作背景，
     // 中间宿主画面原样不裁不变形；无好帧用桌面同系紫蓝渐变。
-    UIImage *bg = self.hostMirrorLastGoodImage;
+    UIImage *bg = nil; // mac27 两侧不再每帧放大上一好帧（抽搐成本），只填底+文字
     if (bg && bg.size.width > 2 && bg.size.height > 2) {
         // mac24 两侧真内容填充：取上一好帧中间宿主区放大铺满压暗，
         // 不再递归画深蓝侧栏；中间宿主画面随后原样贴上。
@@ -2374,7 +2379,7 @@ static PiPManager* sharedInstance = nil;
                                  hostSize.width, hostSize.height);
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     // PiP 窗口远小于整画布，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
-    format.scale = MIN(0.5, MAX(0.3, MIN(1.0, 800.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale())); // mac26 截帧降分辨率
+    format.scale = MIN(0.45, MAX(0.25, MIN(1.0, 720.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale())); // mac27 截帧再降长边720稳帧
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:canvasSize format:format];
@@ -2518,7 +2523,7 @@ static PiPManager* sharedInstance = nil;
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < 0.08) return; // mac26 截帧节流12fps稳帧
+    if (!force && now - self.hostMirrorLastCaptureAt < 0.1) return; // mac27 稳定10fps不抽
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -2699,8 +2704,9 @@ static PiPManager* sharedInstance = nil;
     }
     // REV3 B: 每 tick 读 decorated 列表跟随客体开/关/移动（sync 增删
     // item 并更新 rect/z 序），并轮询镜像文件补帧。
-    [self syncAutoPiPItems];
-    [self pollMirrorFiles];
+    // mac27 sync/poll 降到2Hz，截帧tick不被目录遍历/convertRect拖抽
+    static CFTimeInterval lastSyncPoll = 0;
+    if (now - lastSyncPoll > 0.5) { lastSyncPoll = now; [self syncAutoPiPItems]; [self pollMirrorFiles]; }
     // 整容器镜像：前台实时截宿主整窗；PiP active 时后台也截（方法内判定+日志，
     // 白/空白帧保留上一好帧），不再后台冻结。
     [self captureHostMirrorFrameForce:NO];

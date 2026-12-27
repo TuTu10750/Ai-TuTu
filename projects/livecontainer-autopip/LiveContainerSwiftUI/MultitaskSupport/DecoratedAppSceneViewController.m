@@ -85,11 +85,31 @@
 }
 @end
 
-// 扇形键容器：只让按键本身吃触摸，容器空白处透传给客体。
+// 扇形键容器：mac27 识别区域扇形三分区（用户图），无底色。
+// 锚点为圆心、朝窗内为扇面，按角度分给关闭/最大/最小，整扇面都可点，
+// 不再三键同框叠一起点不到。扇面外透传客体。
 @interface LCFanContainerView : UIView
+@property(nonatomic) CGPoint sectorAnchor;
+@property(nonatomic) CGFloat sectorFX;
+@property(nonatomic) CGFloat sectorFY;
+@property(nonatomic) CGFloat sectorRadius;
+@property(nonatomic) BOOL sectorOpen;
 @end
 @implementation LCFanContainerView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.sectorOpen && self.subviews.count >= 3) {
+        CGFloat ix = self.sectorFX * (point.x - self.sectorAnchor.x);
+        CGFloat iy = self.sectorFY * (point.y - self.sectorAnchor.y);
+        CGFloat r = hypot(ix, iy);
+        if (ix >= -12 && iy >= -12 && r <= self.sectorRadius + 12) {
+            CGFloat deg = atan2(MAX(iy, 0), MAX(ix, 0)) * 180.0 / M_PI;
+            NSInteger idx = deg > 67.5 ? 0 : (deg > 22.5 ? 1 : 2);
+            UIView *button = self.subviews[idx];
+            if (!button.hidden && button.userInteractionEnabled && button.alpha >= 0.01)
+                return button;
+        }
+        return nil;
+    }
     for (UIView *subview in self.subviews.reverseObjectEnumerator) {
         if (subview.hidden || !subview.userInteractionEnabled || subview.alpha < 0.01) continue;
         CGPoint subPoint = [self convertPoint:point toView:subview];
@@ -587,7 +607,7 @@
     // 隐藏把手视觉，长按拖动判定继续留着。试验版。
     UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
     strip.backgroundColor = UIColor.clearColor;
-    strip.userInteractionEnabled = YES;
+    strip.userInteractionEnabled = NO; // mac27 只作区域标记，触摸透传客体、根长按过滤
     UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(42, 8, 36, 4)];
     visual.backgroundColor = UIColor.clearColor; visual.hidden = YES; // mac26 常隐
     visual.layer.cornerRadius = 2;
@@ -599,10 +619,13 @@
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
         initWithTarget:self action:@selector(topHandleLongPressed:)];
     lp.minimumPressDuration = 0.5;
-    lp.allowableMovement = 24;
-    lp.cancelsTouchesInView = YES;
+    lp.allowableMovement = 32;
+    lp.cancelsTouchesInView = NO; // mac27 不取消客体触摸，长按成立才拖
     lp.delegate = self;
-    [strip addGestureRecognizer:lp];
+    // mac27 长按挂窗口根视图：祖先手势必收触摸，不再靠 strip 本体命中
+    // （客体内容/缩放层盖住 strip 时旧版长按收不到，顶拖失效）。
+    // shouldReceiveTouch 按顶部居中区域过滤，区域外不收。
+    [self.view addGestureRecognizer:lp];
     self.topHandleLongPress = lp;
     UIPanGestureRecognizer *stripPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(topStripPanned:)];
     stripPan.minimumNumberOfTouches = 1;
@@ -610,7 +633,8 @@
     stripPan.cancelsTouchesInView = YES;
     stripPan.delegate = self;
     self.topStripPanGesture = stripPan;
-    [strip addGestureRecognizer:stripPan];
+    // mac27 stripPan 不再挂载：它 shouldBegin=NO 失败会搅长按触摸序列，长按本体拖已够。
+    (void)stripPan;
 
     LCFanContainerView *fan = [[LCFanContainerView alloc] initWithFrame:CGRectZero];
     fan.backgroundColor = UIColor.clearColor;
@@ -655,26 +679,26 @@
     }
     // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
-    CGFloat handleW = MIN(120, MAX(80, size.width * 0.45));
-    self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, 0, handleW, 40);
+    CGFloat handleW = MIN(180, MAX(120, size.width * 0.55));
+    self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, 0, handleW, 48);
     self.topHandleVisualView.frame = CGRectMake((handleW - 36) / 2, 8, 36, 4);
     self.topHandleVisualView.hidden = YES; // mac26 把手常隐，区域常驻长按
     self.topDragStripView.hidden = self.isMaximized;
-    self.topDragStripView.userInteractionEnabled = !self.isMaximized;
+    self.topDragStripView.userInteractionEnabled = NO;
 
     CGPoint anchor = [self fanAnchorPoint];
     // 容器覆盖扇形展开范围（锚点向内 134），空白透传只按键吃触摸。
     CGFloat fx = self.fanSideIsRight ? -1 : 1;
     CGFloat fy = self.fanVertIsBottom ? -1 : 1;
     CGFloat fanScale = [self fanButtonSize] / 34.0;
-    CGFloat fanExtent = 134 * fanScale;
+    CGFloat fanExtent = 150 * fanScale;
     CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * fanExtent),
                                  MIN(anchor.y, anchor.y + fy * fanExtent), fanExtent, fanExtent);
     self.fanContainerView.frame = fanFrame;
     CGPoint localAnchor = CGPointMake(anchor.x - fanFrame.origin.x, anchor.y - fanFrame.origin.y);
     // 三球 44pt 沿扇形弧展开，球心距约 48 不重叠、图标不裁。
     NSArray<UIButton *> *buttons = [self fanButtons];
-    CGPoint offsets[3] = {CGPointMake(6, 70), CGPointMake(50, 50), CGPointMake(70, 6)};
+    CGPoint offsets[3] = {CGPointMake(8, 86), CGPointMake(62, 62), CGPointMake(86, 8)};
     CGFloat bs = [self fanButtonSize];
     for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
         UIButton *button = buttons[i];
@@ -695,6 +719,12 @@
         button.center = center;
     }
 
+    // mac27 扇形分区参数同步给容器 hitTest
+    if ([self.fanContainerView isKindOfClass:LCFanContainerView.class]) {
+        LCFanContainerView *fc = (LCFanContainerView *)self.fanContainerView;
+        fc.sectorAnchor = localAnchor; fc.sectorFX = fx; fc.sectorFY = fy;
+        fc.sectorRadius = fanExtent; fc.sectorOpen = self.fanOpen && !self.fanResizing;
+    }
     // 「」标志：只随按键出现，全屏无标志。
     BOOL markVisible = self.fanOpen && !self.isMaximized;
     self.resizeHandle.hidden = !markVisible;
@@ -896,6 +926,8 @@
     // 识别，斜滑先凑齐阈值呼扇形，扇形锁定随即禁用侧栏。
     if ([self.cornerZoneViews containsObject:gestureRecognizer.view]) return YES;
     if (gestureRecognizer == self.topStripPanGesture) return YES;
+    if (gestureRecognizer == self.topHandleLongPress) return YES; // mac27 与客体/三指同时识别
+    if (otherGestureRecognizer == self.topHandleLongPress) return YES;
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
@@ -917,11 +949,16 @@
 // 最大化时不收（全屏无移位，顶部全归客体）。
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer != self.topStripPanGesture) return YES;
+    if (gestureRecognizer != self.topStripPanGesture &&
+        gestureRecognizer != self.topHandleLongPress) return YES;
     if (self.isMaximized || self.view.hidden || self.view.alpha < 0.01) return NO;
     if ([touch.view isKindOfClass:UIButton.class]) return NO;
     CGPoint local = [touch locationInView:self.view];
-    return CGRectContainsPoint(self.topDragStripView.frame, local);
+    BOOL hit = CGRectContainsPoint(CGRectInset(self.topDragStripView.frame, -8, -4), local);
+    if (gestureRecognizer == self.topHandleLongPress)
+        LCPiPLog(@"window top-handle touch %@ local=%@ strip=%@ hit=%d", self.title,
+                 NSStringFromCGPoint(local), NSStringFromCGRect(self.topDragStripView.frame), hit);
+    return hit;
 }
 
 // 方向门控：角区只认斜向（内滑呼出/外滑回收），非斜向放行客体；
