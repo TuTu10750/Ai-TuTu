@@ -246,6 +246,68 @@ struct LCClockWidget: View {
     }
 }
 
+// Blued 虚拟面板水（mac22 真落地）：多层正弦波纹线流动 + 高光扫过。
+// 独立 struct + 拆函数，免 Canvas 闭包表达式过大类型检查超时。
+struct LCWaterWallpaper: View {
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 1.0 / 30.0)) { context in
+            Canvas { ctx, size in
+                draw(ctx: &ctx, size: size,
+                     t: context.date.timeIntervalSinceReferenceDate)
+            }
+        }
+    }
+
+    private func wavePath(size: CGSize, t: Double, layer: Int) -> Path {
+        let lf = Double(layer)
+        let baseY: Double = Double(size.height) * (0.16 + lf * 0.15)
+        let amp: Double = 16.0 + lf * 5.0
+        let wavelength: Double = 190.0 + lf * 55.0
+        let speed: Double = 1.15 - lf * 0.11
+        var path = Path()
+        var x: Double = -10.0
+        let maxX: Double = Double(size.width) + 10.0
+        while x <= maxX {
+            let a1: Double = sin(x / wavelength * 2.0 * Double.pi + t * speed + lf * 1.35) * amp
+            let a2: Double = sin(x / (wavelength * 0.37) * 2.0 * Double.pi - t * speed * 1.6) * amp * 0.28
+            let y: Double = baseY + a1 + a2
+            if x < 0 { path.move(to: CGPoint(x: x, y: y)) }
+            else { path.addLine(to: CGPoint(x: x, y: y)) }
+            x += 7.0
+        }
+        return path
+    }
+
+    private func draw(ctx: inout GraphicsContext, size: CGSize, t: Double) {
+        let c1 = Color(red: 0.08, green: 0.18, blue: 0.48)
+        let c2 = Color(red: 0.14, green: 0.10, blue: 0.46)
+        let c3 = Color(red: 0.04, green: 0.26, blue: 0.44)
+        let base = Gradient(colors: [c1, c2, c3])
+        let rect = Path(CGRect(origin: .zero, size: size))
+        ctx.fill(rect, with: .linearGradient(
+            base, startPoint: .zero,
+            endPoint: CGPoint(x: size.width, y: size.height)))
+        for layer in 0..<6 {
+            let path = wavePath(size: size, t: t, layer: layer)
+            let lf = Double(layer)
+            ctx.stroke(path, with: .color(Color.cyan.opacity(0.34 - lf * 0.035)),
+                       lineWidth: 2.2)
+            let shifted = path.applying(CGAffineTransform(translationX: 0, y: -3))
+            ctx.stroke(shifted, with: .color(Color.white.opacity(0.20 - lf * 0.02)),
+                       lineWidth: 1.0)
+        }
+        let phase: Double = t.truncatingRemainder(dividingBy: 7.0) / 7.0
+        let sweepX: CGFloat = CGFloat(phase) * (size.width + 420) - 210
+        var band = Path()
+        band.move(to: CGPoint(x: sweepX, y: -40))
+        band.addLine(to: CGPoint(x: sweepX + 150, y: -40))
+        band.addLine(to: CGPoint(x: sweepX + 40, y: size.height + 40))
+        band.addLine(to: CGPoint(x: sweepX - 110, y: size.height + 40))
+        band.closeSubpath()
+        ctx.fill(band, with: .color(Color.white.opacity(0.07)))
+    }
+}
+
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var didAppear = false
     // ipa choosing stuff
@@ -662,54 +724,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // 壁纸渐变背景（仿真手机面板）：深蓝紫渐变 + 两团柔光。
     private var wallpaperBackground: some View {
-        // Blued 虚拟面板水（mac22 真落地）：多层正弦波纹线流动 + 高光扫过，
-        // 波线本身在动（旧版只有模糊光团，真机看就是死渐变）。
-        TimelineView(.periodic(from: Date(), by: 1.0 / 30.0)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, size in
-                let base = Gradient(colors: [Color(red: 0.08, green: 0.18, blue: 0.48),
-                                             Color(red: 0.14, green: 0.10, blue: 0.46),
-                                             Color(red: 0.04, green: 0.26, blue: 0.44)])
-                ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                         with: .linearGradient(base, startPoint: .zero,
-                                               endPoint: CGPoint(x: size.width, y: size.height)))
-                // 流动波纹：6 层正弦线相位随时间推进，振幅/波长各异。
-                for layer in 0..<6 {
-                    let lf = Double(layer)
-                    let baseY = size.height * (0.16 + lf * 0.15)
-                    let amp = 16.0 + lf * 5.0
-                    let wavelength = 190.0 + lf * 55.0
-                    let speed = 1.15 - lf * 0.11
-                    var path = Path()
-                    var x = -10.0
-                    while x <= Double(size.width) + 10 {
-                        let y = baseY
-                            + sin(x / wavelength * 2 * .pi + t * speed + lf * 1.35) * amp
-                            + sin(x / (wavelength * 0.37) * 2 * .pi - t * speed * 1.6) * amp * 0.28
-                        if x < 0 { path.move(to: CGPoint(x: x, y: y)) }
-                        else { path.addLine(to: CGPoint(x: x, y: y)) }
-                        x += 7
-                    }
-                    ctx.stroke(path,
-                               with: .color(Color.cyan.opacity(0.34 - lf * 0.035)),
-                               lineWidth: 2.2)
-                    // 波峰高光：同波形上移 3pt 的细白线。
-                    ctx.stroke(path.applying(CGAffineTransform(translationX: 0, y: -3)),
-                               with: .color(Color.white.opacity(0.20 - lf * 0.02)),
-                               lineWidth: 1.0)
-                }
-                // 高光扫过：斜向亮带随时间横移。
-                let sweepX = CGFloat((t.truncatingRemainder(dividingBy: 7.0)) / 7.0)
-                    * (size.width + 420) - 210
-                var band = Path()
-                band.move(to: CGPoint(x: sweepX, y: -40))
-                band.addLine(to: CGPoint(x: sweepX + 150, y: -40))
-                band.addLine(to: CGPoint(x: sweepX + 40, y: size.height + 40))
-                band.addLine(to: CGPoint(x: sweepX - 110, y: size.height + 40))
-                band.closeSubpath()
-                ctx.fill(band, with: .color(Color.white.opacity(0.07)))
-            }
-        }
+        LCWaterWallpaper()
     }
 
     // 分页点 + 给悬浮 Dock（LCTabView 层）让出的底部空间。
