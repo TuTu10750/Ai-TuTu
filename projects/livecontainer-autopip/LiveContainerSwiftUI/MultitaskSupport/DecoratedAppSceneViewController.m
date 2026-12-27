@@ -495,11 +495,19 @@
     return buttons;
 }
 
+// mac23 三按键随窗口大小等比缩小：窗宽 360+ 用 44，窗越小球越小（下限 28 保点按）。
+- (CGFloat)fanButtonSize {
+    CGFloat w = self.view.bounds.size.width;
+    if (w < 40) return 44;
+    return MIN(44, MAX(28, 44 * w / 360.0));
+}
 - (void)resetFanButtonsHidden {
+    CGFloat bs = [self fanButtonSize];
     for (UIButton *button in [self fanButtons]) {
         [button.layer removeAllAnimations];
         button.transform = CGAffineTransformIdentity;
-        button.bounds = CGRectMake(0, 0, 44, 44);
+        button.bounds = CGRectMake(0, 0, bs, bs);
+        button.layer.cornerRadius = bs / 2;
         button.alpha = 0;
         button.hidden = YES;
         button.userInteractionEnabled = NO;
@@ -531,6 +539,7 @@
     UIView *tintView = [[UIView alloc] initWithFrame:button.bounds];
     tintView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     tintView.backgroundColor = tint;
+    tintView.tag = 7701;
     tintView.layer.cornerRadius = 22;
     tintView.layer.masksToBounds = YES;
     tintView.userInteractionEnabled = NO;
@@ -587,19 +596,21 @@
     // 自身不吃触摸（点按透传客体）；pan 挂窗口根视图，shouldReceiveTouch
     // 只收落在顶部条范围内的触摸，免长按武装、免扇形键先开，直接拖移位。
     // 旧版 pan 挂 strip 本体 + 长按武装门控，真机顶部拖无效。
+    // mac23 顶部拖真修：旧版 strip 不吃触摸、pan 挂根视图靠落点过滤，
+    // 客体/角区先赢真机拖不动。现 strip 本体吃触摸、pan 直接挂 strip，
+    // 顶部条就是拖把手（左右留角区，客体顶栏按钮不被盖）。
     UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
     strip.backgroundColor = UIColor.clearColor;
-    strip.userInteractionEnabled = NO;
+    strip.userInteractionEnabled = YES;
     self.topDragStripView = strip;
     [self.view addSubview:strip];
     UIPanGestureRecognizer *stripPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(topStripPanned:)];
     stripPan.minimumNumberOfTouches = 1;
     stripPan.maximumNumberOfTouches = 1;
-    // 拖动识别后取消客体触摸，防窗口移位与客体滚动同时发生。
     stripPan.cancelsTouchesInView = YES;
     stripPan.delegate = self;
     self.topStripPanGesture = stripPan;
-    [self.view addGestureRecognizer:stripPan];
+    [strip addGestureRecognizer:stripPan];
 
     LCFanContainerView *fan = [[LCFanContainerView alloc] initWithFrame:CGRectZero];
     fan.backgroundColor = UIColor.clearColor;
@@ -644,31 +655,41 @@
     }
     // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
-    CGFloat stripInset = MAX(44, size.width * 0.12);
+    CGFloat stripInset = MIN(52, MAX(28, size.width * 0.14));
     self.topDragStripView.frame = CGRectMake(stripInset, 0,
-        MAX(0, size.width - stripInset * 2), 48);
-    self.topDragStripView.hidden = NO;
-    self.topDragStripView.userInteractionEnabled = NO;
+        MAX(0, size.width - stripInset * 2), 56);
+    self.topDragStripView.hidden = self.isMaximized;
+    self.topDragStripView.userInteractionEnabled = !self.isMaximized;
 
     CGPoint anchor = [self fanAnchorPoint];
     // 容器覆盖扇形展开范围（锚点向内 134），空白透传只按键吃触摸。
     CGFloat fx = self.fanSideIsRight ? -1 : 1;
     CGFloat fy = self.fanVertIsBottom ? -1 : 1;
-    CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * 134),
-                                 MIN(anchor.y, anchor.y + fy * 134), 134, 134);
+    CGFloat fanScale = [self fanButtonSize] / 44.0;
+    CGFloat fanExtent = 134 * fanScale;
+    CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * fanExtent),
+                                 MIN(anchor.y, anchor.y + fy * fanExtent), fanExtent, fanExtent);
     self.fanContainerView.frame = fanFrame;
     CGPoint localAnchor = CGPointMake(anchor.x - fanFrame.origin.x, anchor.y - fanFrame.origin.y);
     // 三球 44pt 沿扇形弧展开，球心距约 48 不重叠、图标不裁。
     NSArray<UIButton *> *buttons = [self fanButtons];
     CGPoint offsets[3] = {CGPointMake(6, 70), CGPointMake(50, 50), CGPointMake(70, 6)};
+    CGFloat bs = [self fanButtonSize];
     for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
         UIButton *button = buttons[i];
         button.transform = CGAffineTransformIdentity;
-        if (!CGSizeEqualToSize(button.bounds.size, CGSizeMake(44, 44))) {
-            button.bounds = CGRectMake(0, 0, 44, 44);
+        if (!CGSizeEqualToSize(button.bounds.size, CGSizeMake(bs, bs))) {
+            button.bounds = CGRectMake(0, 0, bs, bs);
+        }
+        button.layer.cornerRadius = bs / 2;
+        for (UIView *sub in button.subviews) {
+            if ([sub isKindOfClass:UIVisualEffectView.class] || sub.tag == 7701) {
+                sub.layer.cornerRadius = bs / 2;
+            }
         }
         CGPoint center = self.fanOpen && !self.fanResizing
-            ? CGPointMake(localAnchor.x + fx * offsets[i].x, localAnchor.y + fy * offsets[i].y)
+            ? CGPointMake(localAnchor.x + fx * offsets[i].x * fanScale,
+                          localAnchor.y + fy * offsets[i].y * fanScale)
             : localAnchor;
         button.center = center;
     }
@@ -687,6 +708,7 @@
     }
     // mac19 层级：角区在客体之上、扇形键在角区之上。
     for (UIView *zone in self.cornerZoneViews) [self.view bringSubviewToFront:zone];
+    [self.view bringSubviewToFront:self.topDragStripView];
     [self.view bringSubviewToFront:self.fanContainerView];
     [self.view bringSubviewToFront:self.resizeHandle];
 }
@@ -700,7 +722,7 @@
                 button.hidden = NO;
                 button.alpha = 1;
                 button.transform = CGAffineTransformIdentity;
-                button.bounds = CGRectMake(0, 0, 44, 44);
+                CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = fbs / 2;
                 button.userInteractionEnabled = !self.fanResizing;
             }
             [self layoutFanChrome];
@@ -725,7 +747,7 @@
         for (UIButton *button in [self fanButtons]) {
             button.hidden = NO;
             button.transform = CGAffineTransformIdentity;
-            button.bounds = CGRectMake(0, 0, 44, 44);
+            CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = fbs / 2;
         }
     }
     void (^apply)(void) = ^{
@@ -750,8 +772,8 @@
         finish(YES);
     }
     if (open) [self scheduleFanAutoHide];
-    LCPiPLog(@"fan %@ %@ buttons=%lu size=44x44", open ? @"open" : @"closed",
-             self.title, (unsigned long)[self fanButtons].count);
+    LCPiPLog(@"fan %@ %@ buttons=%lu size=%.0fx%.0f", open ? @"open" : @"closed",
+             self.title, (unsigned long)[self fanButtons].count, [self fanButtonSize], [self fanButtonSize]);
 }
 
 - (void)scheduleFanAutoHide {
@@ -871,6 +893,7 @@
     // 竞争，旧版互斥时边缘手势先赢、角区被 fail。角区允许与它们同时
     // 识别，斜滑先凑齐阈值呼扇形，扇形锁定随即禁用侧栏。
     if ([self.cornerZoneViews containsObject:gestureRecognizer.view]) return YES;
+    if (gestureRecognizer == self.topStripPanGesture) return YES;
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
@@ -1385,7 +1408,7 @@
                     button.alpha = 1;
                     button.userInteractionEnabled = YES;
                     button.transform = CGAffineTransformIdentity;
-                    button.bounds = CGRectMake(0, 0, 44, 44);
+                    CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = fbs / 2;
                 }
                 [self layoutFanChrome];
             } completion:nil];

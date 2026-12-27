@@ -161,10 +161,10 @@ class AppInfoProvider {
     internal var hostingController: UIHostingController<AnyView>?
 
     public struct Constants {
-        static let railWidth: CGFloat = 132
-        static let railHeight: CGFloat = 440
-        static let wheelHeight: CGFloat = 252
-        static let wheelRadius: CGFloat = 92
+        static let railWidth: CGFloat = 108
+        static let railHeight: CGFloat = 376
+        static let wheelHeight: CGFloat = 212
+        static let wheelRadius: CGFloat = 76
         static let wheelStepDegrees: Double = 48
         static let edgeSwipeThreshold: CGFloat = 14
         static let standardAnimationDuration: TimeInterval = 0.3
@@ -741,7 +741,17 @@ class AppInfoProvider {
             view.layer.removeAllAnimations()
             view.isHidden = true
             view.transform = .identity
-            let origFrame = view.frame
+            var origFrame = view.frame
+            // mac23 最小化点图标恢复：最小化后 frame 可能缩成小框，
+            // 恢复时小框就给默认居中窗口尺寸，不原样缩回去看不见。
+            if origFrame.width < 90 || origFrame.height < 90 {
+                let host = window.bounds.size
+                let w = min(host.width * 0.84, 360)
+                let h = min(host.height * 0.72, 640)
+                origFrame = CGRect(x: (host.width - w) / 2,
+                                   y: max(54, (host.height - h) / 2),
+                                   width: w, height: h)
+            }
             let pipManager = PiPManager.shared!
             if let decoratedVC = view._viewDelegate(), pipManager.isPiP(withDecoratedVC: decoratedVC) {
                 pipManager.stopPiP()
@@ -762,6 +772,7 @@ class AppInfoProvider {
                 options: .curveEaseInOut,
                 animations: {
                     view.alpha = 1.0
+                    view.isHidden = false
                     view.transform = .identity
                     view.frame = origFrame
                 }
@@ -939,19 +950,30 @@ public struct MultitaskDockSwiftView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            // mac23 左右 Dock 过渡：逐个缩小滑入/滑出，不硬切。
             fixedIcons
                 .opacity(dockManager.railVisible ? 1 : 0)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 36 : -36))
-                .animation(.spring(response: 0.42, dampingFraction: 0.84).delay(0.04),
+                .scaleEffect(dockManager.railVisible ? 1 : 0.6,
+                             anchor: right ? .trailing : .leading)
+                .offset(x: dockManager.railVisible ? 0 : (right ? 44 : -44))
+                .animation(.spring(response: 0.42, dampingFraction: 0.82).delay(0.02),
                            value: dockManager.railVisible)
             separator
             wheel
                 .opacity(dockManager.railVisible ? 1 : 0)
-                .offset(x: dockManager.railVisible ? 0 : (right ? 52 : -52))
-                .animation(.spring(response: 0.48, dampingFraction: 0.84).delay(0.10),
+                .scaleEffect(dockManager.railVisible ? 1 : 0.72,
+                             anchor: right ? .trailing : .leading)
+                .offset(x: dockManager.railVisible ? 0 : (right ? 60 : -60))
+                .animation(.spring(response: 0.5, dampingFraction: 0.82).delay(0.09),
                            value: dockManager.railVisible)
             separator
             homeButton
+                .opacity(dockManager.railVisible ? 1 : 0)
+                .scaleEffect(dockManager.railVisible ? 1 : 0.6,
+                             anchor: right ? .trailing : .leading)
+                .offset(x: dockManager.railVisible ? 0 : (right ? 44 : -44))
+                .animation(.spring(response: 0.42, dampingFraction: 0.82).delay(0.16),
+                           value: dockManager.railVisible)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 4)
@@ -985,18 +1007,18 @@ public struct MultitaskDockSwiftView: View {
 
     // 固定三图标：应用/模块/设置竖排贴边，不跟轮盘转。
     private var fixedIcons: some View {
+        // mac23 首页按钮就是回应用页，上面应用页按钮去掉，只剩模块/设置/画中画。
         VStack(spacing: 2) {
-            fixedButton(.apps) { RailAppMarkIcon() }
             if DataManager.shared.model.multiLCStatus != 2 {
                 fixedButton(.tweaks) {
                     Image(systemName: "hexagon")
-                        .font(.system(size: 20, weight: .medium))
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
                 }
             }
             fixedButton(.settings) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
             }
             // mac19 侧栏显式 PiP 按钮兜底（手势坏了也能开整容器画中画）。
@@ -1009,12 +1031,12 @@ public struct MultitaskDockSwiftView: View {
                 Image(systemName: "pip.enter")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundColor(Color(red: 0.16, green: 0.18, blue: 0.22))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .padding(4)
+        .padding(3)
         .background(
             RoundedRectangle(cornerRadius: 17, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -1031,7 +1053,7 @@ public struct MultitaskDockSwiftView: View {
                 .stroke(Color.white.opacity(0.55), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
-        .padding(right ? .trailing : .leading, 2)
+        .padding(right ? .trailing : .leading, 0)
         .frame(maxWidth: .infinity, alignment: edgeAlignment)
         // 固定区纵向拖动只吞不移：侧栏不上下滑，轮盘转就够。
         .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in })
@@ -1045,7 +1067,7 @@ public struct MultitaskDockSwiftView: View {
             dockManager.armRailAutoHide()
         } label: {
             icon()
-                .frame(width: 34, height: 34)
+                .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(sharedModel.selectedTab == tab ? Color.white.opacity(0.32) : Color.clear)
@@ -1063,7 +1085,7 @@ public struct MultitaskDockSwiftView: View {
             Image(systemName: "house")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(.white)
-                .frame(width: 34, height: 34)
+                .frame(width: 30, height: 30)
                 .background(Circle().fill(.ultraThinMaterial))
                 .background(Circle().fill(Color.white.opacity(0.25)))
                 .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 1))
@@ -1149,7 +1171,7 @@ public struct MultitaskDockSwiftView: View {
             ForEach(0..<8, id: \.self) { i in
                 Rectangle()
                     .fill(Color.white.opacity(0.16))
-                    .frame(width: 2, height: 224 * dockManager.wheelScale)
+                    .frame(width: 2, height: 188 * dockManager.wheelScale)
                     .rotationEffect(.degrees(Double(i) * 48))
             }
             Circle()
@@ -1169,7 +1191,7 @@ public struct MultitaskDockSwiftView: View {
                 .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1))
                 .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
         }
-        .frame(width: 224 * dockManager.wheelScale, height: 224 * dockManager.wheelScale)
+        .frame(width: 188 * dockManager.wheelScale, height: 188 * dockManager.wheelScale)
         .clipShape(Circle())
         .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
         .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
@@ -1192,7 +1214,7 @@ public struct MultitaskDockSwiftView: View {
             dockManager.selectWheelApp(at: index)
         } label: {
             WheelAppIconView(app: app)
-                .frame(width: 44, height: 44)
+                .frame(width: 38, height: 38)
                 .clipShape(Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
                 .overlay(

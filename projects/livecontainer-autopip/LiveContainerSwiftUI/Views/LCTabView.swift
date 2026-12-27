@@ -60,8 +60,11 @@ struct LCTabView: View {
         }
         // 三指上下只应用页生效：页签/副页变化即广播门控给 PiPManager
         // （另一路消费 LCPiPThreeFingerEnabled），设置页出现时禁用。
-        .onChange(of: sharedModel.selectedTab) { _ in
+        .onChange(of: sharedModel.selectedTab) { newTab in
             hideSideRail()
+            // mac23 三指门控翻转修：回应用页副页计数对账清零，
+            // 计数卡死会让三指在应用页也时好时坏。
+            if newTab == .apps { dockState.resetSubpageDepth() }
             postThreeFingerGate()
         }
         .onChange(of: dockState.subpageDepth) { _ in
@@ -136,9 +139,13 @@ struct LCTabView: View {
         }
     }
     
+    @State private var lastThreeFingerGate: Bool? = nil
     private func postThreeFingerGate() {
         let enabled = sharedModel.selectedTab == .apps
             && dockState.subpageDepth == 0
+        // 同值不重复广播，门控不翻转刷日志。
+        guard lastThreeFingerGate != enabled else { return }
+        lastThreeFingerGate = enabled
         NotificationCenter.default.post(
             name: Notification.Name("LCPiPThreeFingerEnabled"),
             object: nil, userInfo: ["enabled": enabled])

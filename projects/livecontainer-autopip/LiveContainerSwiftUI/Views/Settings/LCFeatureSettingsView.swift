@@ -776,7 +776,22 @@ private struct VCamPhotosPickerButton: View {
 extension View {
     @ViewBuilder func lcGlassDetailList() -> some View {
         if #available(iOS 16.0, *) {
+            // mac23 面板分类液态卡：行背景玻璃、去白列表、说明行限高精简。
             self.scrollContentBackground(.hidden)
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.white.opacity(0.15),
+                                                      Color.white.opacity(0.06),
+                                                      Color.white.opacity(0.11)],
+                                             startPoint: .topLeading,
+                                             endPoint: .bottomTrailing))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.white.opacity(0.26), lineWidth: 0.8))
+                        .padding(.vertical, 2)
+                )
+                .listRowSeparator(.hidden)
+                .environment(\.colorScheme, .dark)
+                .foregroundColor(.white)
                 .background(LinearGradient(colors: [Color(red: 0.05, green: 0.07, blue: 0.16),
                                                     Color(red: 0.10, green: 0.08, blue: 0.22),
                                                     Color(red: 0.03, green: 0.10, blue: 0.18)],

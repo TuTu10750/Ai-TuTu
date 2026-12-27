@@ -6,6 +6,7 @@
 //
 
 import Combine
+import CoreMotion
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -246,66 +247,241 @@ struct LCClockWidget: View {
     }
 }
 
-// Blued 虚拟面板水（mac22 真落地）：多层正弦波纹线流动 + 高光扫过。
-// 独立 struct + 拆函数，免 Canvas 闭包表达式过大类型检查超时。
-struct LCWaterWallpaper: View {
-    var body: some View {
-        TimelineView(.periodic(from: Date(), by: 1.0 / 30.0)) { context in
-            Canvas { ctx, size in
-                draw(ctx: &ctx, size: size,
-                     t: context.date.timeIntervalSinceReferenceDate)
+// mac23 液态水桌布：照 Blued 虚拟定位面板参数（BHVLocPanel，EXP28 冻结）
+// 水体网格 166x190 双缓冲、阻尼 0.985、扰动 strength*cos(d/radius*pi/2)、
+// 着色 shade=(L-R)*1.5+(U-D)*2.1，白 alpha min(165,shade*125)、
+// 灰120 alpha min(52,-shade*46)，calm 30 帧停机，纯白高光淡灰影不要蓝。
+// 玻璃三层：ultraThin alpha0.62 + 白渐变 0.30/0.10/0.20 + 反射带
+// 0.28/0/0.14。点击 3 环波纹 + 色散环，cancelsTouchesInView=NO，
+// 不扫光，减弱动态不门控。点击发 LCWaterTap 通知冲动桌面图标。
+final class LCWaterUIView: UIView {
+    private let gw = 166
+    private let gh = 190
+    private var cur: [Float]
+    private var prev: [Float]
+    private var pixels: [UInt8]
+    private var link: CADisplayLink?
+    private var calmFrames = 0
+    private var lastAmbient = Date()
+    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let glassLayer = CAGradientLayer()
+    private let reflectLayer = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        cur = [Float](repeating: 0, count: 166 * 190)
+        prev = [Float](repeating: 0, count: 166 * 190)
+        pixels = [UInt8](repeating: 0, count: 166 * 190 * 4)
+        super.init(frame: frame)
+        isOpaque = true
+        contentMode = .redraw
+        blurView.alpha = 0.62
+        blurView.isUserInteractionEnabled = false
+        addSubview(blurView)
+        glassLayer.colors = [UIColor.white.withAlphaComponent(0.30).cgColor,
+                             UIColor.white.withAlphaComponent(0.10).cgColor,
+                             UIColor.white.withAlphaComponent(0.20).cgColor]
+        glassLayer.locations = [0, 0.45, 1]
+        glassLayer.startPoint = CGPoint(x: 0, y: 0)
+        glassLayer.endPoint = CGPoint(x: 0.75, y: 1)
+        layer.addSublayer(glassLayer)
+        reflectLayer.colors = [UIColor.white.withAlphaComponent(0.28).cgColor,
+                               UIColor.white.withAlphaComponent(0).cgColor,
+                               UIColor.white.withAlphaComponent(0.14).cgColor]
+        reflectLayer.locations = [0, 0.55, 1]
+        reflectLayer.startPoint = CGPoint(x: 0, y: 0)
+        reflectLayer.endPoint = CGPoint(x: 1, y: 1)
+        layer.addSublayer(reflectLayer)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
+        // 桌面层点按（图标区外）经通知进来扰动，桌布在背景层摸不到触摸。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(disturbRequested(_:)),
+            name: Notification.Name("LCWaterDisturbRequest"), object: nil)
+        disturb(at: CGPoint(x: 0.5, y: 0.35), radius: 14, strength: 10)
+        startLink()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        blurView.frame = bounds
+        glassLayer.frame = bounds
+        reflectLayer.frame = bounds
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { link?.invalidate(); link = nil } else { startLink() }
+    }
+    private func startLink() {
+        guard link == nil else { return }
+        let l = CADisplayLink(target: self, selector: #selector(step))
+        l.preferredFramesPerSecond = 30
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    // 扰动：prev += strength * cos(d/radius * pi/2)，半径内余弦衰减。
+    func disturb(at unit: CGPoint, radius: Int, strength: Float) {
+        let cx = Int(unit.x * CGFloat(gw))
+        let cy = Int(unit.y * CGFloat(gh))
+        for dy in -radius...radius {
+            for dx in -radius...radius {
+                let x = cx + dx, y = cy + dy
+                guard x > 0, x < gw - 1, y > 0, y < gh - 1 else { continue }
+                let d = sqrt(Float(dx * dx + dy * dy))
+                guard d < Float(radius) else { continue }
+                prev[y * gw + x] += strength * cos(d / Float(radius) * Float.pi / 2)
             }
         }
+        calmFrames = 0
+        startLink()
     }
-
-    private func wavePath(size: CGSize, t: Double, layer: Int) -> Path {
-        let lf = Double(layer)
-        let baseY: Double = Double(size.height) * (0.16 + lf * 0.15)
-        let amp: Double = 16.0 + lf * 5.0
-        let wavelength: Double = 190.0 + lf * 55.0
-        let speed: Double = 1.15 - lf * 0.11
-        var path = Path()
-        var x: Double = -10.0
-        let maxX: Double = Double(size.width) + 10.0
-        while x <= maxX {
-            let a1: Double = sin(x / wavelength * 2.0 * Double.pi + t * speed + lf * 1.35) * amp
-            let a2: Double = sin(x / (wavelength * 0.37) * 2.0 * Double.pi - t * speed * 1.6) * amp * 0.28
-            let y: Double = baseY + a1 + a2
-            if x < 0 { path.move(to: CGPoint(x: x, y: y)) }
-            else { path.addLine(to: CGPoint(x: x, y: y)) }
-            x += 7.0
+    @objc private func step() {
+        // 环境微扰保持水活，2.5 秒一小滴。
+        if Date().timeIntervalSince(lastAmbient) > 2.5 {
+            lastAmbient = Date()
+            disturb(at: CGPoint(x: CGFloat.random(in: 0.15...0.85),
+                                y: CGFloat.random(in: 0.15...0.85)),
+                    radius: 9, strength: 3)
         }
-        return path
-    }
-
-    private func draw(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let c1 = Color(red: 0.08, green: 0.18, blue: 0.48)
-        let c2 = Color(red: 0.14, green: 0.10, blue: 0.46)
-        let c3 = Color(red: 0.04, green: 0.26, blue: 0.44)
-        let base = Gradient(colors: [c1, c2, c3])
-        let rect = Path(CGRect(origin: .zero, size: size))
-        ctx.fill(rect, with: .linearGradient(
-            base, startPoint: .zero,
-            endPoint: CGPoint(x: size.width, y: size.height)))
-        for layer in 0..<6 {
-            let path = wavePath(size: size, t: t, layer: layer)
-            let lf = Double(layer)
-            ctx.stroke(path, with: .color(Color.cyan.opacity(0.34 - lf * 0.035)),
-                       lineWidth: 2.2)
-            let shifted = path.applying(CGAffineTransform(translationX: 0, y: -3))
-            ctx.stroke(shifted, with: .color(Color.white.opacity(0.20 - lf * 0.02)),
-                       lineWidth: 1.0)
+        var maxAbs: Float = 0
+        for y in 1..<(gh - 1) {
+            let row = y * gw
+            for x in 1..<(gw - 1) {
+                let i = row + x
+                let v = ((cur[i - 1] + cur[i + 1] + cur[i - gw] + cur[i + gw]) / 2 - prev[i]) * 0.985
+                prev[i] = v
+                if abs(v) > maxAbs { maxAbs = abs(v) }
+            }
         }
-        let phase: Double = t.truncatingRemainder(dividingBy: 7.0) / 7.0
-        let sweepX: CGFloat = CGFloat(phase) * (size.width + 420) - 210
-        var band = Path()
-        band.move(to: CGPoint(x: sweepX, y: -40))
-        band.addLine(to: CGPoint(x: sweepX + 150, y: -40))
-        band.addLine(to: CGPoint(x: sweepX + 40, y: size.height + 40))
-        band.addLine(to: CGPoint(x: sweepX - 110, y: size.height + 40))
-        band.closeSubpath()
-        ctx.fill(band, with: .color(Color.white.opacity(0.07)))
+        swap(&cur, &prev)
+        if maxAbs < 0.02 {
+            calmFrames += 1
+            if calmFrames >= 30 {
+                // calm 30 帧停机，点击/环境扰动再起。
+                link?.invalidate(); link = nil
+                lastAmbient = Date()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    self?.startLink()
+                }
+            }
+        } else {
+            calmFrames = 0
+        }
+        setNeedsDisplay()
     }
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        // 深蓝底（水纯白高光淡灰影，底色承托玻璃）。
+        let colors = [UIColor(red: 0.05, green: 0.10, blue: 0.34, alpha: 1).cgColor,
+                      UIColor(red: 0.10, green: 0.08, blue: 0.36, alpha: 1).cgColor,
+                      UIColor(red: 0.03, green: 0.16, blue: 0.32, alpha: 1).cgColor] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: colors, locations: [0, 0.55, 1]) {
+            ctx.drawLinearGradient(grad, start: .zero,
+                                   end: CGPoint(x: bounds.width, y: bounds.height),
+                                   options: [])
+        }
+        // 着色：shade=(L-R)*1.5+(U-D)*2.1
+        for y in 1..<(gh - 1) {
+            let row = y * gw
+            for x in 1..<(gw - 1) {
+                let i = row + x
+                let shade = (cur[i - 1] - cur[i + 1]) * 1.5 + (cur[i - gw] - cur[i + gw]) * 2.1
+                let o = i * 4
+                if shade > 0 {
+                    pixels[o] = 255; pixels[o + 1] = 255; pixels[o + 2] = 255
+                    pixels[o + 3] = UInt8(min(165, shade * 125))
+                } else {
+                    pixels[o] = 120; pixels[o + 1] = 120; pixels[o + 2] = 120
+                    pixels[o + 3] = UInt8(min(52, -shade * 46))
+                }
+            }
+        }
+        let provider = CGDataProvider(data: Data(bytes: pixels, count: pixels.count) as CFData)
+        if let provider,
+           let img = CGImage(width: gw, height: gh, bitsPerComponent: 8, bitsPerPixel: 32,
+                             bytesPerRow: gw * 4, space: CGColorSpaceCreateDeviceRGB(),
+                             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                             provider: provider, decode: nil, shouldInterpolate: true,
+                             intent: .defaultIntent) {
+            ctx.interpolationQuality = .medium
+            ctx.draw(img, in: bounds)
+        }
+    }
+    @objc private func disturbRequested(_ note: Notification) {
+        guard let x = note.userInfo?["x"] as? CGFloat,
+              let y = note.userInfo?["y"] as? CGFloat else { return }
+        handleTap(at: CGPoint(x: x, y: y), postIconWave: false)
+    }
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        handleTap(at: gesture.location(in: self), postIconWave: true)
+    }
+    private func handleTap(at point: CGPoint, postIconWave: Bool) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let unit = CGPoint(x: point.x / bounds.width, y: point.y / bounds.height)
+        disturb(at: unit, radius: 10, strength: 14)
+        disturb(at: CGPoint(x: unit.x + 0.03, y: unit.y + 0.02), radius: 8, strength: 6)
+        // 点击波纹 3 环 + 色散环（红1.6/蓝3.2/白1.2）。
+        for i in 0..<3 {
+            let ring = CAShapeLayer()
+            ring.fillColor = UIColor.clear.cgColor
+            ring.strokeColor = UIColor.white.withAlphaComponent(0.95).cgColor
+            ring.lineWidth = 3
+            let d0 = CGFloat(26 + i * 6)
+            ring.path = UIBezierPath(ovalIn: CGRect(x: -d0 / 2, y: -d0 / 2, width: d0, height: d0)).cgPath
+            ring.position = point
+            layer.addSublayer(ring)
+            let d1 = CGFloat(148 + i * 34)
+            let anim = CABasicAnimation(keyPath: "transform.scale")
+            anim.fromValue = 1
+            anim.toValue = d1 / d0
+            anim.duration = 0.72 + Double(i) * 0.12
+            anim.beginTime = CACurrentMediaTime() + Double(i) * 0.06
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.95; fade.toValue = 0
+            fade.duration = anim.duration; fade.beginTime = anim.beginTime
+            ring.add(anim, forKey: "scale")
+            ring.add(fade, forKey: "fade")
+            ring.opacity = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + anim.duration + Double(i) * 0.06 + 0.1) {
+                ring.removeFromSuperlayer()
+            }
+        }
+        let chroma: [(CGFloat, UIColor)] = [
+            (1.6, UIColor(red: 1, green: 0.43, blue: 0.43, alpha: 0.42)),
+            (3.2, UIColor(red: 0.43, green: 0.75, blue: 1, alpha: 0.32)),
+            (1.2, UIColor.white.withAlphaComponent(0.85)),
+        ]
+        for (width, color) in chroma {
+            let ring = CAShapeLayer()
+            ring.fillColor = UIColor.clear.cgColor
+            ring.strokeColor = color.cgColor
+            ring.lineWidth = width
+            ring.path = UIBezierPath(ovalIn: CGRect(x: -15, y: -15, width: 30, height: 30)).cgPath
+            ring.position = point
+            layer.addSublayer(ring)
+            let anim = CABasicAnimation(keyPath: "transform.scale")
+            anim.fromValue = 1; anim.toValue = 4.5; anim.duration = 0.72
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.72
+            ring.add(anim, forKey: "scale"); ring.add(fade, forKey: "fade")
+            ring.opacity = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { ring.removeFromSuperlayer() }
+        }
+        if postIconWave {
+            NotificationCenter.default.post(name: Notification.Name("LCWaterTap"),
+                                            object: nil,
+                                            userInfo: ["x": point.x, "y": point.y])
+        }
+    }
+}
+
+struct LCWaterWallpaper: UIViewRepresentable {
+    func makeUIView(context: Context) -> LCWaterUIView { LCWaterUIView() }
+    func updateUIView(_ uiView: LCWaterUIView, context: Context) {}
 }
 
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
@@ -363,6 +539,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var isEditingDesktop = false
     @State private var desktopPage = 0
     @State private var iconsFallen = false
+    // mac23 掉落图标活起来：体感倾斜晃动 + 液态水点击波浪冲动。
+    @State private var tiltX: CGFloat = 0
+    @State private var tiltY: CGFloat = 0
+    @State private var waveTapX: CGFloat = -9999
+    @State private var waveTapY: CGFloat = -9999
+    @State private var waveTapAt: Double = 0
+    @State private var hiddenDropIn = false
+    private let motionManager = CMMotionManager()
     @State private var desktopOrder: [LCAppModel] = []
     @State private var draggingApp: LCAppModel?
     
@@ -447,12 +631,27 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     let pileX = min(max(gridX + jitterX, 42), geo.size.width - 42)
                                     let pileY = geo.size.height - 72 - CGFloat(pileRow) * 92
                                     let fallen = iconsFallen && !isEditingDesktop
+                                    // 体感晃动：倾斜带图标横移+微转，每图标相位不同；
+                                    // 波浪冲动：点击点近的图标被推开再弹回（衰减）。
+                                    let swayX = fallen ? tiltX * (10 + CGFloat(index % 3) * 4) : 0
+                                    let swayY = fallen ? tiltY * 6 : 0
+                                    let waveAge = Date().timeIntervalSinceReferenceDate - waveTapAt
+                                    let waveDX = pileX - waveTapX
+                                    let waveDY = pileY - waveTapY
+                                    let waveDist = max(1, sqrt(waveDX * waveDX + waveDY * waveDY))
+                                    let waveAmp: CGFloat = (fallen && waveAge < 1.2)
+                                        ? CGFloat(exp(-waveAge * 3.2) * sin(waveAge * 14)) * 26 * max(0, 1 - waveDist / 420)
+                                        : 0
+                                    let impulseX = waveDX / waveDist * waveAmp
+                                    let impulseY = waveDY / waveDist * waveAmp * 0.6
                                     desktopCell(app: app, index: index)
                                         .frame(width: 76)
-                                        .position(x: fallen ? pileX : gridX,
-                                                  y: fallen ? pileY : gridY)
+                                        .position(x: (fallen ? pileX : gridX) + swayX + impulseX,
+                                                  y: (fallen ? pileY : gridY) + swayY + impulseY)
+                                        .animation(.spring(response: 0.45, dampingFraction: 0.55),
+                                                   value: waveTapAt)
                                         .rotationEffect(.degrees(fallen
-                                            ? sin(Double(index) * 7.13) * 6 : 0))
+                                            ? sin(Double(index) * 7.13) * 6 + Double(tiltX) * 4 : 0))
                                         .animation(.spring(response: 0.95,
                                                            dampingFraction: 0.52)
                                             .delay(Double(local) * 0.06),
@@ -482,10 +681,35 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                     }
                 }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onEnded { value in
+                            // 点桌面空处：液态水起波 + 图标被冲动；
+                            // 拖动分页/点图标不触发（位移小才算点）。
+                            guard abs(value.translation.width) < 10,
+                                  abs(value.translation.height) < 10 else { return }
+                            let point = value.location
+                            NotificationCenter.default.post(
+                                name: Notification.Name("LCWaterDisturbRequest"),
+                                object: nil, userInfo: ["x": point.x, "y": point.y])
+                            waveTapX = point.x; waveTapY = point.y
+                            waveTapAt = Date().timeIntervalSinceReferenceDate
+                        }
+                )
                 .onAppear {
                     iconsFallen = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         iconsFallen = true
+                    }
+                    startTiltMotion()
+                }
+                .onDisappear { motionManager.stopDeviceMotionUpdates() }
+                .onReceive(NotificationCenter.default.publisher(
+                    for: Notification.Name("LCWaterTap"))) { note in
+                    if let x = note.userInfo?["x"] as? CGFloat,
+                       let y = note.userInfo?["y"] as? CGFloat {
+                        waveTapX = x; waveTapY = y
+                        waveTapAt = Date().timeIntervalSinceReferenceDate
                     }
                 }
                 if displayedApps.isEmpty {
@@ -531,7 +755,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 if sharedModel.isHiddenAppUnlocked { lockHiddenApps() }
             }
             .overlay {
-                if sharedModel.isHiddenAppUnlocked { hiddenFloatingPanel }
+                if sharedModel.isHiddenAppUnlocked { hiddenDropOverlay }
             }
             // mac19 无底栏：分页点在网格区内 overlay，不再留 Dock 空间。
             .overlay(alignment: .top) {
@@ -899,57 +1123,56 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     // 锁格子点按：未解锁走现有 FaceID/密码认证（成功后 LCUtils 置
-    @ViewBuilder var hiddenFloatingPanel: some View {
-        // 小方块居中：面板尺寸随隐藏 App 数量自适应（2 个就两个格子宽），
-        // 上限 4 列、宽不超屏边距、高不超屏高留白，超了面板内滚动。
-        // 点空白关；面板本体吞点按不穿透到空白层。
-        ZStack {
-            Color.black.opacity(0.35).ignoresSafeArea()
+    // mac23 隐藏应用无面板：面容通过后从顶栏左侧掉出来，
+    // 小到大、透明到明显，落到桌面上方一排；点空白收回。
+    // 日常应用同款入场（掉落堆叠 spring 已是此效果）。
+    @ViewBuilder var hiddenDropOverlay: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(hiddenDropIn ? 0.18 : 0).ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { lockHiddenApps() }
-            GeometryReader { geo in
-                let count = filteredHiddenApps.count
-                let columns = min(4, max(1, count))
-                let rows = max(1, (count + columns - 1) / columns)
-                let cellW: CGFloat = 76
-                let cellH: CGFloat = 88
-                let panelW = min(geo.size.width - 36,
-                                 CGFloat(columns) * cellW
-                                     + CGFloat(columns - 1) * 16 + 40)
-                let panelH = min(geo.size.height - 160, 460,
-                                 max(132, CGFloat(rows) * cellH
-                                     + CGFloat(rows - 1) * 20 + 40))
-                ScrollView {
-                    if count == 0 {
-                        Text("没有隐藏应用")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.white.opacity(0.85))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
-                    } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(cellW), spacing: 16), count: columns), spacing: 20) {
-                            ForEach(filteredHiddenApps, id: \.self) { app in
-                                LCAppGridCell(model: app, delegate: self) { msg in
-                                    errorInfo = msg; errorShow = true
-                                }
-                                .frame(width: cellW)
-                            }
-                        }
-                        .padding(20)
+            HStack(spacing: 18) {
+                ForEach(Array(filteredHiddenApps.enumerated()), id: \.element) { index, app in
+                    LCAppGridCell(model: app, delegate: self) { msg in
+                        errorInfo = msg; errorShow = true
                     }
+                    .frame(width: 76)
+                    .scaleEffect(hiddenDropIn ? 1 : 0.2, anchor: .topLeading)
+                    .opacity(hiddenDropIn ? 1 : 0)
+                    .offset(x: hiddenDropIn ? 0 : -30,
+                            y: hiddenDropIn ? 0 : -90)
+                    .animation(.spring(response: 0.62, dampingFraction: 0.68)
+                        .delay(Double(index) * 0.09), value: hiddenDropIn)
                 }
-                .frame(width: panelW, height: panelH)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous)
-                    .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.12), .white.opacity(0.4)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2))
-                .shadow(color: .black.opacity(0.35), radius: 28, y: 12)
-                .contentShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
-                .onTapGesture { }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                if filteredHiddenApps.isEmpty {
+                    Text("没有隐藏应用")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white.opacity(0.9))
+                        .opacity(hiddenDropIn ? 1 : 0)
+                }
+            }
+            .padding(.leading, 22)
+            .padding(.top, 64)
+        }
+        .onAppear {
+            hiddenDropIn = false
+            DispatchQueue.main.async {
+                withAnimation { hiddenDropIn = true }
             }
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        .onDisappear { hiddenDropIn = false }
+    }
+
+    private func startTiltMotion() {
+        guard motionManager.isDeviceMotionAvailable,
+              !motionManager.isDeviceMotionActive else { return }
+        motionManager.deviceMotionUpdateInterval = 1.0 / 20.0
+        motionManager.startDeviceMotionUpdates(to: .main) { motion, _ in
+            guard let gravity = motion?.gravity else { return }
+            // 低通平滑，晃动跟手不抖。
+            tiltX += (CGFloat(gravity.x) - tiltX) * 0.18
+            tiltY += (CGFloat(gravity.y + 1) - tiltY) * 0.18
+        }
     }
 
     // isHiddenAppUnlocked=true）；已解锁再点即重新锁定。

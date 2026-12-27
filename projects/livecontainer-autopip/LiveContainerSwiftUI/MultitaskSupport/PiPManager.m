@@ -225,7 +225,8 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     if (hostSize.width < 2 || hostSize.height < 2) return hostSize;
     if (!LCWideLayoutEnabled() || hostSize.width >= hostSize.height)
         return hostSize;
-    CGFloat aspect = MIN(MAX(LCCanvasAspect(), 1.33), 2.33);
+    // mac23 画中画窄修：21:9 画布宿主只占 20% 宽内容小，比例封顶 16:9.5。
+    CGFloat aspect = MIN(MAX(LCCanvasAspect(), 1.33), 1099.0 / 652.0);
     return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
@@ -2358,7 +2359,10 @@ static PiPManager* sharedInstance = nil;
             CGContextRestoreGState(ctx);
             drew = YES; // 无返回值，白/空白由采样检测判定
         } else {
-            drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:NO];
+            // mac23 帧涨画面不动修：强制刷新界面树再截，后台远程操作也进帧。
+            [window layoutIfNeeded];
+            [window.layer displayIfNeeded];
+            drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:YES];
         }
         // REV3 B 统一合成：客体 JPEG 镜像帧按实际 rect（宿主坐标 +
         // canvasOffsetX）/z 序（autoItems 顺序 = host subviews 顺序）贴上。
@@ -2466,7 +2470,7 @@ static PiPManager* sharedInstance = nil;
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < 0.18) return;
+    if (!force && now - self.hostMirrorLastCaptureAt < 0.12) return;
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -2602,6 +2606,9 @@ static PiPManager* sharedInstance = nil;
     self.hostMirrorConsecutiveBlank = 0;
     self.guestSeqAtLastGood = self.guestFrameSeq;
     [self.autoContainer bringSubviewToFront:self.hostMirrorView];
+    // 时钟/stale 标签永远在镜像层之上（旧版被镜像盖住看不见帧推进）。
+    if (self.clockOverlayLabel) [self.autoContainer bringSubviewToFront:self.clockOverlayLabel];
+    if (self.staleOverlayLabel) [self.autoContainer bringSubviewToFront:self.staleOverlayLabel];
     [self updateStaleOverlay];
     self.hostMirrorFrameCount++;
     [self updateClockOverlay];

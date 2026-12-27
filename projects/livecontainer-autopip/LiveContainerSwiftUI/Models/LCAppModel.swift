@@ -543,12 +543,12 @@ class LCAppModel: ObservableObject, Hashable {
             if let urlScheme {
                 UserDefaults.standard.setValue(urlScheme, forKey: "launchAppUrlScheme")
             }
-            var found = false
-            if #available(iOS 16.1, *) {
+            // mac23 最小化点图标恢复：先走 Dock 拉回虚拟窗口（最小化
+            // 恢复在这条），旧版先 openExisting 返回 true 就短路，
+            // 最小化窗口永远拉不回来。
+            var found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: dataUUID)
+            if !found, #available(iOS 16.1, *) {
                 found = MultitaskWindowManager.openExistingAppWindow(dataUUID: dataUUID)
-            }
-            if !found {
-                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: dataUUID)
             }
             if let urlScheme, !found  {
                 UserDefaults.standard.removeObject(forKey: "launchAppUrlScheme")
