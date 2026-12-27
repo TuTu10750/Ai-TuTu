@@ -2610,7 +2610,9 @@ static PiPManager* sharedInstance = nil;
         if (guestImages.count >= 3) break;
         [guestImages addObject:(item.imageView.image && !item.imageView.hidden) ? item.imageView.image : [NSNull null]]; // mac32 保位不串槽
     }
-    NSUInteger guestCount = MAX(guestViews.count, (NSUInteger)[guestImages filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self != %@", [NSNull null]]].count);
+    NSUInteger guestImageCount = 0;
+    for (id gi in guestImages) if ([gi isKindOfClass:UIImage.class]) guestImageCount++;
+    NSUInteger guestCount = MAX(guestViews.count, guestImageCount);
 
     CGFloat outScale = 1152.0 / MAX(canvasSize.width, canvasSize.height);
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
