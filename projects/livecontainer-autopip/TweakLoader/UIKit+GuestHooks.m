@@ -3717,7 +3717,9 @@ static void LCGuestFramePushStart(void) {
         LCGuestFrameBusySince = now;
         dispatch_async(dispatch_get_main_queue(), ^{
             // mac42 后台续命:PiP期间客体别被系统冻住,20秒续一次后台任务
-            static UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+            static UIBackgroundTaskIdentifier bgTask;
+            static BOOL bgTaskInit = NO;
+            if (!bgTaskInit) { bgTaskInit = YES; bgTask = UIBackgroundTaskInvalid; }
             static CFTimeInterval bgRenewAt = 0;
             CFTimeInterval nowM = CACurrentMediaTime();
             if (full && nowM - bgRenewAt > 20.0) {
