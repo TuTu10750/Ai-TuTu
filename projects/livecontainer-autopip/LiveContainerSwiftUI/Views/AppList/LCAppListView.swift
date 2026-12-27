@@ -341,9 +341,9 @@ final class LCWaterUIView: UIView {
         waterLayer.frame = bounds
         for ring in edgeRings {
             ring.frame = bounds
-            ring.layer.cornerRadius = 48
+            ring.layer.cornerRadius = 0 // mac30 全屏桌布不切底边，旧 48 圆角把底裁了
         }
-        waterLayer.cornerRadius = 48
+        waterLayer.cornerRadius = 0
         guard bounds.width > 40, bounds.height > 40 else { return }
         let wantGW = max(8, Int((bounds.width / 2.0).rounded()))
         let wantGH = max(8, Int((bounds.height / 2.16).rounded()))
@@ -476,14 +476,350 @@ struct LCWaterWallpaper: UIViewRepresentable {
 }
 
 
-// mac25 Graviboard 真刚体：每图标位置+速度+角度+角速度，
-// 重力 2800pt/s² 随姿态转、弹性0.50、摩擦0.30、空气阻力0.04/s、
-// 角阻尼0.10/s、体感60Hz（icon-drop-motion 报告实读参数）。
-struct LCIconBody {
-    var x: CGFloat; var y: CGFloat
-    var vx: CGFloat = 0; var vy: CGFloat = 0
-    var angle: Double = 0; var av: Double = 0
-    var scale: CGFloat = 0.2; var opacity: Double = 0
+// MARK: - mac30 图标物理桌面（UIDynamicAnimator 系统引擎，Julio Gravity 同路）
+// 旧自写圆碰撞（LCIconBody + Task 步进 + 位置分离）整套退役：堆叠/睡眠/
+// 碰撞交系统管，不再主线程每帧全量重渲染。参数见
+// graviboard-deep-2026-12-27.md A 路，真机再调。
+struct LCPhysicsIconItem {
+    let key: String
+    let app: LCAppModel
+    let icon: UIImage?
+}
+
+// 物理图标本体：外层 64 归 animator 管 center/旋转，内层 60 图管入场
+// 缩放透明，两套 transform 不打架。去名字只要图标。
+final class LCPhysicsIconView: UIView {
+    let key: String
+    private(set) var app: LCAppModel
+    var onTap: ((LCAppModel) -> Void)?
+    var onLongPress: (() -> Void)?
+    private let imageView = UIImageView()
+    private var longPressFiredAt: Date?
+
+    init(item: LCPhysicsIconItem) {
+        key = item.key
+        app = item.app
+        super.init(frame: CGRect(x: 0, y: 0, width: 64, height: 64))
+        imageView.frame = CGRect(x: 2, y: 2, width: 60, height: 60)
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.layer.cornerRadius = 16
+        imageView.layer.cornerCurve = .continuous
+        imageView.image = item.icon
+        imageView.isUserInteractionEnabled = false
+        // 入场顶栏小透明：先缩到 0.2 全透明，交给重力后放大显形。
+        imageView.alpha = 0
+        imageView.transform = CGAffineTransform(scaleX: 0.2, y: 0.2)
+        addSubview(imageView)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.35
+        layer.shadowRadius = 5
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+        layer.shadowPath = UIBezierPath(roundedRect: imageView.frame,
+                                        cornerRadius: 16).cgPath
+        addGestureRecognizer(UITapGestureRecognizer(
+            target: self, action: #selector(handleTap)))
+        let longPress = UILongPressGestureRecognizer(
+            target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        addGestureRecognizer(longPress)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(item: LCPhysicsIconItem) {
+        app = item.app
+        if imageView.image !== item.icon { imageView.image = item.icon }
+    }
+
+    func playEntrance(delay: TimeInterval) {
+        UIView.animate(withDuration: 0.45, delay: delay,
+                       usingSpringWithDamping: 0.75, initialSpringVelocity: 0.4,
+                       options: [.allowUserInteraction]) { [weak self] in
+            self?.imageView.alpha = 1
+            self?.imageView.transform = .identity
+        }
+    }
+
+    @objc private func handleTap() {
+        // 长按进编辑后松手那一下不算点按，避免误启动（同网格格子）。
+        if let firedAt = longPressFiredAt,
+           Date().timeIntervalSince(firedAt) < 0.6 { return }
+        onTap?(app)
+    }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        longPressFiredAt = Date()
+        onLongPress?()
+    }
+}
+
+// 一页一个 animator 只管本页图标，治旧版跨页同坐标系互撞。
+// 离页/进编辑/退后台停体感；编辑时拆 behaviors 图标原地不动，
+// 退出编辑重挂 behaviors 从原位置继续堆，不重新掉一遍。
+final class LCPhysicsDesktopView: UIView {
+    var onTapApp: ((LCAppModel) -> Void)?
+    var onLongPress: (() -> Void)?
+    var onEmptyTap: ((CGPoint) -> Void)?
+
+    private var animator: UIDynamicAnimator?
+    private var gravity: UIGravityBehavior?
+    private var collision: UICollisionBehavior?
+    private var itemBehavior: UIDynamicItemBehavior?
+    private var iconViews: [String: LCPhysicsIconView] = [:]
+    private var pendingItems: [LCPhysicsIconItem] = []
+    private var isActivePage = false
+    private var isPausedForEditing = false
+    private let motionManager = CMMotionManager()
+    private var filteredDirection = CGVector(dx: 0, dy: 1)
+    private var appliedDirection = CGVector(dx: 0, dy: 1)
+    private var observers: [NSObjectProtocol] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        // 点空处水波：不取消 touches，分页滑动照常；落在图标上不触发。
+        let tap = UITapGestureRecognizer(
+            target: self, action: #selector(handleBackgroundTap(_:)))
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.stopMotion() })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.startMotionIfNeeded() })
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 80, bounds.height > 80 else { return }
+        ensureAnimator()
+        applyFloorBoundary()
+        syncPendingItems()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopMotion() } else { startMotionIfNeeded() }
+    }
+
+    func teardown() {
+        stopMotion()
+        teardownBehaviors()
+        animator = nil
+    }
+
+    func sync(items: [LCPhysicsIconItem], isActivePage active: Bool, isEditing editing: Bool) {
+        pendingItems = items
+        if editing != isPausedForEditing {
+            isPausedForEditing = editing
+            if editing {
+                teardownBehaviors()
+                stopMotion()
+            } else {
+                ensureAnimator()
+                setupBehaviors()
+                startMotionIfNeeded()
+            }
+        }
+        if active != isActivePage {
+            isActivePage = active
+            if active { startMotionIfNeeded() } else { stopMotion() }
+        }
+        if bounds.width > 80, bounds.height > 80 {
+            ensureAnimator()
+            syncPendingItems()
+        }
+    }
+
+    private func ensureAnimator() {
+        guard animator == nil, bounds.width > 80, bounds.height > 80 else { return }
+        animator = UIDynamicAnimator(referenceView: self)
+        if !isPausedForEditing { setupBehaviors() }
+    }
+
+    private func setupBehaviors() {
+        guard let animator, gravity == nil else { return }
+        let icons = Array(iconViews.values).map { $0 as UIDynamicItem }
+        let gravityBehavior = UIGravityBehavior(items: icons)
+        gravityBehavior.magnitude = 1.2
+        gravityBehavior.gravityDirection = appliedDirection
+        let collisionBehavior = UICollisionBehavior(items: icons)
+        collisionBehavior.collisionMode = .everything // 互撞 + 四墙
+        let behavior = UIDynamicItemBehavior(items: icons)
+        behavior.elasticity = 0.35
+        behavior.friction = 0.5
+        behavior.resistance = 0.4
+        behavior.angularResistance = 0.6
+        behavior.allowsRotation = true
+        behavior.density = 1
+        animator.addBehavior(gravityBehavior)
+        animator.addBehavior(collisionBehavior)
+        animator.addBehavior(behavior)
+        gravity = gravityBehavior
+        collision = collisionBehavior
+        itemBehavior = behavior
+        applyFloorBoundary()
+    }
+
+    private func teardownBehaviors() {
+        animator?.removeAllBehaviors()
+        gravity = nil
+        collision = nil
+        itemBehavior = nil
+    }
+
+    // 底界修正：容器 bounds 含安全区时地板抬到安全区之上再留 12，
+    // 图标不沉到 home 条/分页点底下被切；容器不含安全区时只留 12。
+    private func applyFloorBoundary() {
+        collision?.translatesReferenceBoundsIntoBoundary(
+            with: UIEdgeInsets(top: 0, left: 0,
+                               bottom: safeAreaInsets.bottom + 12, right: 0))
+    }
+
+    private func syncPendingItems() {
+        guard bounds.width > 80, bounds.height > 80 else { return }
+        let wanted = Dictionary(uniqueKeysWithValues: pendingItems.map { ($0.key, $0) })
+        for key in Array(iconViews.keys) where wanted[key] == nil {
+            guard let icon = iconViews[key] else { continue }
+            gravity?.removeItem(icon)
+            collision?.removeItem(icon)
+            itemBehavior?.removeItem(icon)
+            icon.removeFromSuperview()
+            iconViews[key] = nil
+        }
+        for (index, item) in pendingItems.enumerated() {
+            if let existing = iconViews[item.key] {
+                existing.update(item: item)
+                existing.onTap = onTapApp
+                existing.onLongPress = onLongPress
+                continue
+            }
+            let icon = LCPhysicsIconView(item: item)
+            icon.onTap = onTapApp
+            icon.onLongPress = onLongPress
+            icon.center = spawnPoint(index: index)
+            addSubview(icon)
+            iconViews[item.key] = icon
+            gravity?.addItem(icon)
+            collision?.addItem(icon)
+            itemBehavior?.addItem(icon)
+            icon.playEntrance(delay: min(0.5, Double(index) * 0.04))
+            // 初速向下 + 小横向散开，交给重力互撞堆底，不钉位置。
+            let vx = CGFloat(sin(Double(index) * 12.9898) * 60)
+            itemBehavior?.addLinearVelocity(CGPoint(x: vx, y: 40), for: icon)
+        }
+    }
+
+    private func spawnPoint(index: Int) -> CGPoint {
+        let columns = max(1, Int(bounds.width / 76))
+        let col = index % columns
+        let row = index / columns
+        let x = min(max(42 + CGFloat(col) * 76, 36), max(36, bounds.width - 36))
+        let y = min(48 + CGFloat(row) * 76, max(48, bounds.height - 120))
+        return CGPoint(x: x, y: y)
+    }
+
+    private func startMotionIfNeeded() {
+        guard isActivePage, !isPausedForEditing, window != nil,
+              motionManager.isDeviceMotionAvailable,
+              !motionManager.isDeviceMotionActive else { return }
+        motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self, let motion else { return }
+            // Motion 模式 a = gravity + userAcceleration * 0.70，方向 (a.x, -a.y)。
+            let raw = CGVector(
+                dx: CGFloat(motion.gravity.x + motion.userAcceleration.x * 0.70),
+                dy: CGFloat(-(motion.gravity.y + motion.userAcceleration.y * 0.70)))
+            // 低通 alpha 0.2：手抖噪声不直通，静止拿着重力方向不抖。
+            self.filteredDirection.dx += (raw.dx - self.filteredDirection.dx) * 0.2
+            self.filteredDirection.dy += (raw.dy - self.filteredDirection.dy) * 0.2
+            // 死区 0.02：方向没真变不更新，静止时 animator 自停不常醒乱晃。
+            let delta = hypot(self.filteredDirection.dx - self.appliedDirection.dx,
+                              self.filteredDirection.dy - self.appliedDirection.dy)
+            guard delta >= 0.02 else { return }
+            self.appliedDirection = self.filteredDirection
+            self.gravity?.gravityDirection = self.appliedDirection
+        }
+    }
+
+    private func stopMotion() {
+        if motionManager.isDeviceMotionActive {
+            motionManager.stopDeviceMotionUpdates()
+        }
+    }
+
+    @objc private func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: self)
+        // 落在图标上不触发水波，图标自己开应用。用 center 判，
+        // 旋转中 frame 不可靠。
+        if iconViews.values.contains(where: {
+            abs($0.center.x - point.x) <= 34 && abs($0.center.y - point.y) <= 34
+        }) { return }
+        onEmptyTap?(point)
+        applyWaveImpulse(at: point)
+    }
+
+    private func applyWaveImpulse(at point: CGPoint) {
+        // 水波冲量加在速度上不改位置：径向、按距离延迟衰减、带上抛，
+        // 沿用旧公式，执行换 addLinearVelocity。
+        for icon in iconViews.values {
+            let dx = icon.center.x - point.x
+            let dy = icon.center.y - point.y
+            let distance = max(1, hypot(dx, dy))
+            let delay = Double(distance) / 600.0
+            let magnitude = 260 * exp(-Double(distance) / 220.0)
+            let velocity = CGPoint(
+                x: dx / distance * CGFloat(magnitude),
+                y: dy / distance * CGFloat(magnitude) - CGFloat(magnitude) * 0.35)
+            let angular = CGFloat(dx / distance) * 1.2
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak icon] in
+                guard let self, let icon, let itemBehavior = self.itemBehavior else { return }
+                itemBehavior.addLinearVelocity(velocity, for: icon)
+                itemBehavior.addAngularVelocity(angular, for: icon)
+            }
+        }
+        NSLog("[LCPhysics] wave impulse at %.0f,%.0f icons=%d",
+              point.x, point.y, iconViews.count)
+    }
+}
+
+struct LCPhysicsDesktopPage: UIViewRepresentable {
+    var items: [LCPhysicsIconItem]
+    var isActivePage: Bool
+    var isEditing: Bool
+    var onTapApp: (LCAppModel) -> Void
+    var onLongPress: () -> Void
+    var onEmptyTap: (CGPoint) -> Void
+
+    final class Coordinator {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> LCPhysicsDesktopView {
+        let view = LCPhysicsDesktopView()
+        apply(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: LCPhysicsDesktopView, context: Context) {
+        apply(to: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: LCPhysicsDesktopView, coordinator: Coordinator) {
+        uiView.teardown()
+    }
+
+    private func apply(to view: LCPhysicsDesktopView) {
+        view.onTapApp = onTapApp
+        view.onLongPress = onLongPress
+        view.onEmptyTap = onEmptyTap
+        view.sync(items: items, isActivePage: isActivePage, isEditing: isEditing)
+    }
 }
 
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
@@ -540,23 +876,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // 自定义排序机制（LCCustomSortOrder）持久化。
     @State private var isEditingDesktop = false
     @State private var desktopPage = 0
-    @State private var iconsFallen = false
-    // mac23 掉落图标活起来：体感倾斜晃动 + 液态水点击波浪冲动。
-    @State private var tiltX: CGFloat = 0
-    @State private var tiltY: CGFloat = 0
-    @State private var waveTapX: CGFloat = -9999
-    @State private var waveTapY: CGFloat = -9999
-    @State private var waveTapAt: Double = 0
-    @State private var waveTick: Double = 0
-    @State private var hiddenUnlockedAt: Double = 0
     @State private var hiddenDropIn = false
-    // mac25 真物理状态
-    @State private var iconBodies: [String: LCIconBody] = [:]
-    @State private var desktopSize: CGSize = .zero
-    @State private var gravX: CGFloat = 0
-    @State private var gravY: CGFloat = 2800
-    @State private var physicsRunning = false
-    private let motionManager = CMMotionManager()
+    // mac30 图标物理状态全在每页 LCPhysicsDesktopView 里（animator/体感/
+    // 水波），SwiftUI 侧不再存刚体、不再每帧重渲染。
     @State private var desktopOrder: [LCAppModel] = []
     @State private var draggingApp: LCAppModel?
     
@@ -634,30 +956,48 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     let pages = max(1, (displayedApps.count + perPage - 1) / perPage)
                     TabView(selection: $desktopPage) {
                         ForEach(0..<pages, id: \.self) { page in
+                            let pageApps = Array(displayedApps.enumerated().filter {
+                                $0.offset >= page * perPage && $0.offset < (page + 1) * perPage
+                            })
                             ZStack {
-                                ForEach(Array(displayedApps.enumerated().filter {
-                                    $0.offset >= page * perPage && $0.offset < (page + 1) * perPage
-                                }), id: \.element) { index, app in
-                                    let local = index - page * perPage
-                                    let col = local % columns
-                                    let row = local / columns
-                                    let cellW = geo.size.width / CGFloat(columns)
-                                    let gridX = cellW * (CGFloat(col) + 0.5)
-                                    let gridY = 70 + CGFloat(row) * 102
-                                    // mac25 真物理：位置/角度/缩放全由刚体驱动，
-                                    // 入场顶栏左侧小透明，交给重力互撞堆底。
-                                    let body = iconBodies[iconKey(app)]
-                                    desktopCell(app: app, index: index)
-                                        .frame(width: 64)
-                                        .scaleEffect(isEditingDesktop ? 1 : (body?.scale ?? 0.2),
-                                                     anchor: .center)
-                                        .opacity(isEditingDesktop ? 1 : (body?.opacity ?? 0))
-                                        .position(x: isEditingDesktop ? gridX
-                                                  : min(max(body?.x ?? 36, 34), max(34, geo.size.width - 34)),
-                                                  y: isEditingDesktop ? gridY
-                                                  : min(max(body?.y ?? 40, 34), max(34, geo.size.height - 34)))
-                                        .rotationEffect(.degrees(isEditingDesktop ? 0 : (body?.angle ?? 0)))
-                                        .zIndex(Double(local))
+                                // mac30 每页一个 UIDynamicAnimator 只管本页图标；
+                                // 长按进编辑回网格（物理层隐藏+拆 behaviors 原地停），
+                                // 完成退出从原位置继续堆。隐藏应用解锁后并入
+                                // displayedApps 照常同页掉落。
+                                LCPhysicsDesktopPage(
+                                    items: pageApps.map { _, app in
+                                        LCPhysicsIconItem(
+                                            key: iconKey(app), app: app,
+                                            icon: app.appInfo.iconIsDarkIcon(darkModeIcon))
+                                    },
+                                    isActivePage: page == desktopPage
+                                        && sharedModel.selectedTab == .apps,
+                                    isEditing: isEditingDesktop,
+                                    onTapApp: { app in runAppFromDesktop(app) },
+                                    onLongPress: { enterDesktopEditMode() },
+                                    onEmptyTap: { point in
+                                        // 水面是全屏坐标，桌面是 geo 坐标，
+                                        // 换算全局再发，波心对准手指。
+                                        let origin = geo.frame(in: .global).origin
+                                        NotificationCenter.default.post(
+                                            name: Notification.Name("LCWaterDisturbRequest"),
+                                            object: nil,
+                                            userInfo: ["x": point.x + origin.x,
+                                                       "y": point.y + origin.y])
+                                    })
+                                .opacity(isEditingDesktop ? 0 : 1)
+                                .allowsHitTesting(!isEditingDesktop)
+                                if isEditingDesktop {
+                                    ForEach(pageApps, id: \.element) { index, app in
+                                        let local = index - page * perPage
+                                        let col = local % columns
+                                        let row = local / columns
+                                        let cellW = geo.size.width / CGFloat(columns)
+                                        desktopCell(app: app, index: index)
+                                            .frame(width: 64)
+                                            .position(x: cellW * (CGFloat(col) + 0.5),
+                                                      y: 70 + CGFloat(row) * 102)
+                                    }
                                 }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -680,53 +1020,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
                             .padding(.bottom, 10)
                         }
-                    }
-                    .onAppear {
-                        desktopSize = geo.size
-                        ensureIconBodies()
-                        iconsFallen = true
-                        startTiltMotion()
-                        startPhysicsLoop()
-                    }
-                    .onChange(of: geo.size) { newSize in desktopSize = newSize }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onEnded { value in
-                            // 点桌面空处：液态水起波 + 图标被冲动；
-                            // 拖动分页/点图标不触发（位移小才算点）。
-                            guard abs(value.translation.width) < 10,
-                                  abs(value.translation.height) < 10 else { return }
-                            let point = value.location
-                            // 落在图标上不触发水波（图标自己开应用）
-                            if iconBodies.values.contains(where: {
-                                hypot($0.x - point.x, $0.y - point.y) < 38
-                            }) { return }
-                            // mac28 水面是全屏坐标，桌面是 geo 坐标，换算全局再发，
-                            // 波心对准手指、不再偏一个安全区双发叠波。
-                            let origin = geo.frame(in: .global).origin
-                            NotificationCenter.default.post(
-                                name: Notification.Name("LCWaterDisturbRequest"),
-                                object: nil, userInfo: ["x": point.x + origin.x,
-                                                        "y": point.y + origin.y])
-                            waveTapX = point.x; waveTapY = point.y
-                            waveTick = Date().timeIntervalSinceReferenceDate
-                            waveTapAt = waveTick
-                            applyWaveImpulse(at: point)
-                        }
-                )
-                }
-                .onChange(of: displayedApps.map { iconKey($0) }) { _ in ensureIconBodies() }
-                .onDisappear {
-                    motionManager.stopDeviceMotionUpdates()
-                    physicsRunning = false
-                }
-                .onReceive(NotificationCenter.default.publisher(
-                    for: Notification.Name("LCWaterTap"))) { note in
-                    if let x = note.userInfo?["x"] as? CGFloat,
-                       let y = note.userInfo?["y"] as? CGFloat {
-                        waveTapX = x; waveTapY = y
-                        waveTapAt = Date().timeIntervalSinceReferenceDate
-                        applyWaveImpulse(at: CGPoint(x: x, y: y))
                     }
                 }
                 if displayedApps.isEmpty {
@@ -786,9 +1079,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // mac25 本次活动一直显示，切页不关隐藏。
             }
             .onChange(of: sharedModel.isHiddenAppUnlocked) { unlocked in
-                if unlocked {
-                    hiddenUnlockedAt = Date().timeIntervalSinceReferenceDate
-                }
                 // REV3 A10: overlayOpen 单写入者，经 Dock 合并断言。
                 if #available(iOS 16.0, *) {
                     MultitaskDockManager.shared.syncBottomDock()
@@ -1102,6 +1392,40 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
 
+    // 物理图标点按开应用：与网格格子 runTapped 同逻辑（多任务已开先
+    // 找回窗口、锁定应用先认证）。
+    private func runAppFromDesktop(_ app: LCAppModel) {
+        if #available(iOS 16.0, *),
+           let currentDataFolder = app.uiSelectedContainer?.folderName,
+           MultitaskManager.isUsing(container: currentDataFolder) {
+            var found = false
+            if #available(iOS 16.1, *) {
+                found = MultitaskWindowManager.openExistingAppWindow(dataUUID: currentDataFolder)
+            }
+            if !found {
+                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: currentDataFolder)
+            }
+            if found { return }
+        }
+        Task {
+            if app.appInfo.isLocked && !DataManager.shared.model.isHiddenAppUnlocked {
+                do {
+                    if !(try await LCUtils.authenticateUser()) { return }
+                } catch {
+                    errorInfo = error.localizedDescription
+                    errorShow = true
+                    return
+                }
+            }
+            do {
+                try await app.runApp()
+            } catch {
+                errorInfo = error.localizedDescription
+                errorShow = true
+            }
+        }
+    }
+
     private func enterDesktopEditMode() {
         guard !isEditingDesktop else { return }
         desktopOrder = filteredApps
@@ -1166,161 +1490,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
         }
         .onDisappear { hiddenDropIn = false }
-    }
-
-    private func startTiltMotion() {
-        guard motionManager.isDeviceMotionAvailable,
-              !motionManager.isDeviceMotionActive else { return }
-        // mac25 Graviboard Motion 模式 60Hz：
-        // a = gravity + userAcceleration*0.70，重力=(a.x,-a.y)*2800。
-        motionManager.deviceMotionUpdateInterval = 1.0 / 30.0 // mac26 体感降频
-        motionManager.startDeviceMotionUpdates(to: .main) { motion, _ in
-            guard let motion else { return }
-            let ax = motion.gravity.x + motion.userAcceleration.x * 0.70
-            let ay = motion.gravity.y + motion.userAcceleration.y * 0.70
-            // mac29 重力封顶：晃动 userAcceleration 叠加不许爆速穿墙穿图标
-            var gx = CGFloat(ax) * 2800, gy = CGFloat(-ay) * 2800
-            let gmag = sqrt(gx * gx + gy * gy)
-            if gmag > 4200 { gx *= 4200 / gmag; gy *= 4200 / gmag }
-            gravX = gx; gravY = gy
-            tiltX = CGFloat(motion.gravity.x)
-            tiltY = CGFloat(motion.gravity.y + 1)
-        }
-    }
-
-    // MARK: - mac25 图标真物理
-    private func ensureIconBodies() {
-        var bodies = iconBodies
-        var changed = false
-        for (i, app) in displayedApps.enumerated() {
-            let key = iconKey(app)
-            if bodies[key] == nil {
-                // 顶栏左侧小透明出，初速度向下+随机横向散开（explosion 量级）。
-                // mac26 出生横向散开+错高，不再同点叠着出生
-                let spreadW = max(120, desktopSize.width - 80)
-                bodies[key] = LCIconBody(
-                    x: 40 + spreadW * CGFloat(i % 5) / 4,
-                    y: 44 + CGFloat(i / 5) * 74,
-                    vx: CGFloat(sin(Double(i) * 12.9898) * 60),
-                    vy: 40, angle: sin(Double(i) * 7.13) * 4)
-                changed = true
-            }
-        }
-        if changed { iconBodies = bodies }
-    }
-
-    private func applyWaveImpulse(at point: CGPoint) {
-        // 波浪冲量加在物理速度上：径向、按距离延迟衰减、带上抛。
-        for (key, body) in iconBodies {
-            let dx = body.x - point.x, dy = body.y - point.y
-            let d = max(1, sqrt(dx * dx + dy * dy))
-            let delay = Double(d) / 600.0
-            let mag = 260 * exp(-Double(d) / 220.0)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard var b = iconBodies[key] else { return }
-                b.vx += dx / d * CGFloat(mag)
-                b.vy += dy / d * CGFloat(mag) - CGFloat(mag) * 0.35
-                b.av += Double(dx / d) * 1.2
-                iconBodies[key] = b
-            }
-        }
-        NSLog("[LCPhysics] wave impulse at %.0f,%.0f bodies=%d", point.x, point.y, iconBodies.count)
-    }
-
-    private func startPhysicsLoop() {
-        guard !physicsRunning else { return }
-        physicsRunning = true
-        Task { @MainActor in
-            var last = Date().timeIntervalSinceReferenceDate
-            while physicsRunning {
-                try? await Task.sleep(nanoseconds: 16_000_000)
-                let now = Date().timeIntervalSinceReferenceDate
-                let dt = CGFloat(min(0.033, max(0.001, now - last)))
-                last = now
-                // mac26 PiP/后台停物理让主线程给截帧
-                if !isEditingDesktop, UIApplication.shared.applicationState == .active { stepPhysics(dt: dt) }
-            }
-        }
-    }
-
-    private func stepPhysics(dt: CGFloat) {
-        let w = desktopSize.width, h = desktopSize.height
-        guard w > 80, h > 80, !iconBodies.isEmpty else { return }
-        let r: CGFloat = 34 // mac29 图标60+框，半径34关桌布内不重叠
-        var bodies = iconBodies
-        let keys = displayedApps.map { iconKey($0) }.filter { bodies[$0] != nil }
-        // mac29 子步4x：dt封顶0.033时重力2800单步位移过大穿图标/深重叠，
-        // 子步+速度上限1500+全量分离+迭代6轮，晃动也不重叠不出框。
-        let subSteps = 4
-        let sdt = dt / CGFloat(subSteps)
-        for _ in 0..<subSteps {
-            for key in keys {
-                guard var b = bodies[key] else { continue }
-                b.vx += gravX * sdt; b.vy += gravY * sdt
-                let damp = CGFloat(exp(-0.04 * Double(sdt)))
-                b.vx *= damp; b.vy *= damp
-                // 睡眠静止：慢速近底竖直重力强阻尼趋零，但不冻结跳过碰撞，
-                // 堆叠分离照常推开，不再睡死压着重叠抖。
-                let speed0 = sqrt(b.vx * b.vx + b.vy * b.vy)
-                if speed0 < 26, b.y > h - 150, abs(gravX) < 350, gravY > 1200 {
-                    b.vx *= 0.55; b.vy *= 0.55; b.av *= 0.7; b.angle *= 0.94
-                }
-                let sp = sqrt(b.vx * b.vx + b.vy * b.vy)
-                if sp > 1500 { b.vx *= 1500 / sp; b.vy *= 1500 / sp }
-                b.x += b.vx * sdt; b.y += b.vy * sdt
-                b.av *= exp(-0.10 * Double(sdt))
-                b.av += -b.angle * 1.5 * Double(sdt)
-                b.angle = max(-40, min(40, b.angle + b.av * Double(sdt) * 57.3 * 0.2))
-                if b.scale < 1 { b.scale = min(1, b.scale + dt * 2.2 / CGFloat(subSteps)) }
-                if b.opacity < 1 { b.opacity = min(1, b.opacity + Double(dt) * 2.5 / Double(subSteps)) }
-                // 四墙钳制：弹性0.50，撞速<45不弹，摩擦0.30
-                if b.x < r { b.x = r; b.vx = abs(b.vx) > 45 ? abs(b.vx) * 0.5 : 0; b.vy *= 0.7 }
-                if b.x > w - r { b.x = w - r; b.vx = abs(b.vx) > 45 ? -abs(b.vx) * 0.5 : 0; b.vy *= 0.7 }
-                if b.y < r { b.y = r; b.vy = abs(b.vy) > 45 ? abs(b.vy) * 0.5 : 0; b.vx *= 0.7 }
-                if b.y > h - r { b.y = h - r; b.vy = abs(b.vy) > 45 ? -abs(b.vy) * 0.5 : 0; b.vx *= 0.7; b.av *= 0.7 }
-                bodies[key] = b
-            }
-            // 互撞：全量分离（旧0.85留残重叠）+冲量弹性0.5摩擦0.3，迭代6轮
-            for _ in 0..<6 {
-                for i in keys.indices {
-                    for j in keys.indices where j > i {
-                        guard var a = bodies[keys[i]], var c = bodies[keys[j]] else { continue }
-                        var dx = c.x - a.x, dy = c.y - a.y
-                        var dist = sqrt(dx * dx + dy * dy)
-                        let minDist = r * 2 + 4
-                        if dist < 0.01 { dx = 1; dy = 0; dist = 1 }
-                        guard dist < minDist else { continue }
-                        let nx = dx / dist, ny = dy / dist
-                        let overlap = (minDist - dist) / 2
-                        a.x -= nx * overlap; a.y -= ny * overlap
-                        c.x += nx * overlap; c.y += ny * overlap
-                        a.x = min(max(a.x, r), max(r, w - r)); a.y = min(max(a.y, r), max(r, h - r))
-                        c.x = min(max(c.x, r), max(r, w - r)); c.y = min(max(c.y, r), max(r, h - r))
-                        let rvx = c.vx - a.vx, rvy = c.vy - a.vy
-                        let vn = rvx * nx + rvy * ny
-                        if vn < 0 {
-                            let e: CGFloat = abs(vn) > 45 ? 0.5 : 0
-                            let impulse = -(1 + e) * vn / 2
-                            a.vx -= impulse * nx; a.vy -= impulse * ny
-                            c.vx += impulse * nx; c.vy += impulse * ny
-                            let tx = -ny, ty = nx
-                            let vt = rvx * tx + rvy * ty
-                            a.vx += vt * 0.15 * tx; a.vy += vt * 0.15 * ty
-                            c.vx -= vt * 0.15 * tx; c.vy -= vt * 0.15 * ty
-                            a.av += Double(vt) * 0.002; c.av -= Double(vt) * 0.002
-                        }
-                        bodies[keys[i]] = a; bodies[keys[j]] = c
-                    }
-                }
-            }
-        }
-        for key in keys {
-            guard var b = bodies[key] else { continue }
-            b.x = min(max(b.x, r), max(r, w - r))
-            b.y = min(max(b.y, r), max(r, h - r))
-            bodies[key] = b
-        }
-        iconBodies = bodies
     }
 
     // isHiddenAppUnlocked=true）；已解锁再点即重新锁定。
