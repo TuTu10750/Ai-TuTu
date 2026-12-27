@@ -1055,7 +1055,7 @@ final class LCDebugService: ObservableObject {
     }
 
 
-    // mac39 语义树(点字直达回验):宿主+客体无障碍元素(label/frame/center),点字直达
+    // mac39 语义树(点字直达回验!):宿主+客体无障碍元素(label/frame/center),点字直达
     // 不猜坐标;动作后立刻回验状态变化(市面大模型三招补齐)。
     private struct SemanticItem {
         var label: String; var value: String; var frame: CGRect
