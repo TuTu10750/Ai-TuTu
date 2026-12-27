@@ -655,7 +655,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                         .position(x: isEditingDesktop ? gridX
                                                   : min(max(body?.x ?? 36, 34), max(34, geo.size.width - 34)),
                                                   y: isEditingDesktop ? gridY
-                                                  : min(max(body?.y ?? 54, 54), max(54, geo.size.height - 54)))
+                                                  : min(max(body?.y ?? 40, 34), max(34, geo.size.height - 34)))
                                         .rotationEffect(.degrees(isEditingDesktop ? 0 : (body?.angle ?? 0)))
                                         .zIndex(Double(local))
                                 }
@@ -1178,8 +1178,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             guard let motion else { return }
             let ax = motion.gravity.x + motion.userAcceleration.x * 0.70
             let ay = motion.gravity.y + motion.userAcceleration.y * 0.70
-            gravX = CGFloat(ax) * 2800
-            gravY = CGFloat(-ay) * 2800
+            // mac29 重力封顶：晃动 userAcceleration 叠加不许爆速穿墙穿图标
+            var gx = CGFloat(ax) * 2800, gy = CGFloat(-ay) * 2800
+            let gmag = sqrt(gx * gx + gy * gy)
+            if gmag > 4200 { gx *= 4200 / gmag; gy *= 4200 / gmag }
+            gravX = gx; gravY = gy
             tiltX = CGFloat(motion.gravity.x)
             tiltY = CGFloat(motion.gravity.y + 1)
         }
@@ -1197,7 +1200,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 let spreadW = max(120, desktopSize.width - 80)
                 bodies[key] = LCIconBody(
                     x: 40 + spreadW * CGFloat(i % 5) / 4,
-                    y: 54 + CGFloat(i / 5) * 70,
+                    y: 44 + CGFloat(i / 5) * 74,
                     vx: CGFloat(sin(Double(i) * 12.9898) * 60),
                     vy: 40, angle: sin(Double(i) * 7.13) * 4)
                 changed = true
@@ -1243,77 +1246,78 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     private func stepPhysics(dt: CGFloat) {
         let w = desktopSize.width, h = desktopSize.height
         guard w > 80, h > 80, !iconBodies.isEmpty else { return }
-        let r: CGFloat = 32 // mac26 去名后图标60，半径按图标算不重叠
+        let r: CGFloat = 34 // mac29 图标60+框，半径34关桌布内不重叠
         var bodies = iconBodies
         let keys = displayedApps.map { iconKey($0) }.filter { bodies[$0] != nil }
-        for key in keys {
-            guard var b = bodies[key] else { continue }
-            // mac28 睡眠：慢速+近底+重力近竖直才睡；堆叠中被分离顶着的不睡，
-            // 免分离每帧推、睡眠每帧停的莫名晃。倾斜明显自动醒。
-            let speed = sqrt(b.vx * b.vx + b.vy * b.vy)
-            if speed < 14, b.y > h - 140, abs(gravX) < 350, gravY > 1200 {
-                b.vx = 0; b.vy = 0; b.av *= 0.8
-                b.angle *= 0.92
-                if b.scale < 1 { b.scale = min(1, b.scale + dt * 2.2) }
-                if b.opacity < 1 { b.opacity = min(1, b.opacity + Double(dt) * 2.5) }
-                bodies[key] = b; continue
-            }
-            b.vx += gravX * dt; b.vy += gravY * dt
-            let damp = CGFloat(exp(-0.04 * Double(dt)))
-            b.vx *= damp; b.vy *= damp
-            b.x += b.vx * dt; b.y += b.vy * dt
-            b.av *= exp(-0.10 * Double(dt))
-            b.av += -b.angle * 1.5 * Double(dt) // 回正力矩，标签不翻死
-            b.angle = max(-40, min(40, b.angle + b.av * Double(dt) * 57.3 * 0.2))
-            if b.scale < 1 { b.scale = min(1, b.scale + dt * 2.2) }
-            if b.opacity < 1 { b.opacity = min(1, b.opacity + Double(dt) * 2.5) }
-            // 四墙：弹性0.50，撞速<45 不弹，摩擦0.30
-            if b.x < r { b.x = r; b.vx = abs(b.vx) > 45 ? abs(b.vx) * 0.5 : 0; b.vy *= 0.7 }
-            if b.x > w - r { b.x = w - r; b.vx = abs(b.vx) > 45 ? -abs(b.vx) * 0.5 : 0; b.vy *= 0.7 }
-            if b.y < 54 { b.y = 54; b.vy = abs(b.vy) > 45 ? abs(b.vy) * 0.5 : 0; b.vx *= 0.7 }
-            if b.y > h - 54 { b.y = h - 54; b.vy = abs(b.vy) > 45 ? -abs(b.vy) * 0.5 : 0; b.vx *= 0.7; b.av *= 0.7 }
-            bodies[key] = b
-        }
-        // 互撞：圆碰撞分离+冲量，弹性0.5摩擦0.3；mac26 分离迭代3轮去重叠
-        for _ in 0..<4 { // mac28 碰撞迭代4轮真分离
-        for i in keys.indices {
-            for j in keys.indices where j > i {
-                guard var a = bodies[keys[i]], var c = bodies[keys[j]] else { continue }
-                var dx = c.x - a.x, dy = c.y - a.y
-                var dist = sqrt(dx * dx + dy * dy)
-                let minDist = r * 2 + 4 // mac28 图标60不重叠留缝
-                if dist < 0.01 { dx = 1; dy = 0; dist = 1 }
-                guard dist < minDist else { continue }
-                let nx = dx / dist, ny = dy / dist
-                let overlap = (minDist - dist) / 2 * 0.85
-                a.x -= nx * overlap; a.y -= ny * overlap
-                c.x += nx * overlap; c.y += ny * overlap
-                // 分离后立刻钳墙，挤不出桌布外
-                a.x = min(max(a.x, r), max(r, w - r)); a.y = min(max(a.y, 54), max(54, h - 54))
-                c.x = min(max(c.x, r), max(r, w - r)); c.y = min(max(c.y, 54), max(54, h - 54))
-                let rvx = c.vx - a.vx, rvy = c.vy - a.vy
-                let vn = rvx * nx + rvy * ny
-                if vn < 0 {
-                    let e: CGFloat = abs(vn) > 45 ? 0.5 : 0
-                    let impulse = -(1 + e) * vn / 2
-                    a.vx -= impulse * nx; a.vy -= impulse * ny
-                    c.vx += impulse * nx; c.vy += impulse * ny
-                    // 切向摩擦
-                    let tx = -ny, ty = nx
-                    let vt = rvx * tx + rvy * ty
-                    a.vx += vt * 0.15 * tx; a.vy += vt * 0.15 * ty
-                    c.vx -= vt * 0.15 * tx; c.vy -= vt * 0.15 * ty
-                    a.av += Double(vt) * 0.002; c.av -= Double(vt) * 0.002
+        // mac29 子步4x：dt封顶0.033时重力2800单步位移过大穿图标/深重叠，
+        // 子步+速度上限1500+全量分离+迭代6轮，晃动也不重叠不出框。
+        let subSteps = 4
+        let sdt = dt / CGFloat(subSteps)
+        for _ in 0..<subSteps {
+            for key in keys {
+                guard var b = bodies[key] else { continue }
+                b.vx += gravX * sdt; b.vy += gravY * sdt
+                let damp = CGFloat(exp(-0.04 * Double(sdt)))
+                b.vx *= damp; b.vy *= damp
+                // 睡眠静止：慢速近底竖直重力强阻尼趋零，但不冻结跳过碰撞，
+                // 堆叠分离照常推开，不再睡死压着重叠抖。
+                let speed0 = sqrt(b.vx * b.vx + b.vy * b.vy)
+                if speed0 < 26, b.y > h - 150, abs(gravX) < 350, gravY > 1200 {
+                    b.vx *= 0.55; b.vy *= 0.55; b.av *= 0.7; b.angle *= 0.94
                 }
-                bodies[keys[i]] = a; bodies[keys[j]] = c
+                let sp = sqrt(b.vx * b.vx + b.vy * b.vy)
+                if sp > 1500 { b.vx *= 1500 / sp; b.vy *= 1500 / sp }
+                b.x += b.vx * sdt; b.y += b.vy * sdt
+                b.av *= exp(-0.10 * Double(sdt))
+                b.av += -b.angle * 1.5 * Double(sdt)
+                b.angle = max(-40, min(40, b.angle + b.av * Double(sdt) * 57.3 * 0.2))
+                if b.scale < 1 { b.scale = min(1, b.scale + dt * 2.2 / CGFloat(subSteps)) }
+                if b.opacity < 1 { b.opacity = min(1, b.opacity + Double(dt) * 2.5 / Double(subSteps)) }
+                // 四墙钳制：弹性0.50，撞速<45不弹，摩擦0.30
+                if b.x < r { b.x = r; b.vx = abs(b.vx) > 45 ? abs(b.vx) * 0.5 : 0; b.vy *= 0.7 }
+                if b.x > w - r { b.x = w - r; b.vx = abs(b.vx) > 45 ? -abs(b.vx) * 0.5 : 0; b.vy *= 0.7 }
+                if b.y < r { b.y = r; b.vy = abs(b.vy) > 45 ? abs(b.vy) * 0.5 : 0; b.vx *= 0.7 }
+                if b.y > h - r { b.y = h - r; b.vy = abs(b.vy) > 45 ? -abs(b.vy) * 0.5 : 0; b.vx *= 0.7; b.av *= 0.7 }
+                bodies[key] = b
+            }
+            // 互撞：全量分离（旧0.85留残重叠）+冲量弹性0.5摩擦0.3，迭代6轮
+            for _ in 0..<6 {
+                for i in keys.indices {
+                    for j in keys.indices where j > i {
+                        guard var a = bodies[keys[i]], var c = bodies[keys[j]] else { continue }
+                        var dx = c.x - a.x, dy = c.y - a.y
+                        var dist = sqrt(dx * dx + dy * dy)
+                        let minDist = r * 2 + 4
+                        if dist < 0.01 { dx = 1; dy = 0; dist = 1 }
+                        guard dist < minDist else { continue }
+                        let nx = dx / dist, ny = dy / dist
+                        let overlap = (minDist - dist) / 2
+                        a.x -= nx * overlap; a.y -= ny * overlap
+                        c.x += nx * overlap; c.y += ny * overlap
+                        a.x = min(max(a.x, r), max(r, w - r)); a.y = min(max(a.y, r), max(r, h - r))
+                        c.x = min(max(c.x, r), max(r, w - r)); c.y = min(max(c.y, r), max(r, h - r))
+                        let rvx = c.vx - a.vx, rvy = c.vy - a.vy
+                        let vn = rvx * nx + rvy * ny
+                        if vn < 0 {
+                            let e: CGFloat = abs(vn) > 45 ? 0.5 : 0
+                            let impulse = -(1 + e) * vn / 2
+                            a.vx -= impulse * nx; a.vy -= impulse * ny
+                            c.vx += impulse * nx; c.vy += impulse * ny
+                            let tx = -ny, ty = nx
+                            let vt = rvx * tx + rvy * ty
+                            a.vx += vt * 0.15 * tx; a.vy += vt * 0.15 * ty
+                            c.vx -= vt * 0.15 * tx; c.vy -= vt * 0.15 * ty
+                            a.av += Double(vt) * 0.002; c.av -= Double(vt) * 0.002
+                        }
+                        bodies[keys[i]] = a; bodies[keys[j]] = c
+                    }
+                }
             }
         }
-        }
-        // mac27 互撞分离后最终钳墙：图标关在桌布内，不被挤出右/下边缘
         for key in keys {
             guard var b = bodies[key] else { continue }
             b.x = min(max(b.x, r), max(r, w - r))
-            b.y = min(max(b.y, 54), max(54, h - 54))
+            b.y = min(max(b.y, r), max(r, h - r))
             bodies[key] = b
         }
         iconBodies = bodies

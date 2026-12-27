@@ -2428,90 +2428,118 @@ static PiPManager* sharedInstance = nil;
                                     pts:(CFTimeInterval)pts
                                     seq:(NSUInteger)seq
                                    drew:(BOOL *)drewOut {
+    // mac29 三槽真合成（mac28窄条27%+白板+空槽黑实锤后重写）：
+    // 画布1611x956左中右三槽各537x956，客体用layer法（draw/snapshot
+    // white=1.0只有layer有图）等比填满缩放裁进槽；空槽填宿主桌面快照
+    // 不黑；无客体时宿主桌面等比居中高占满+两侧桌面填满背景不窄条黑边。
+    (void)holes; (void)useLayerRender; (void)hostInWindow;
     CGSize canvasSize = self.autoContainer.bounds.size;
-    CGSize hostSize = self.hostMirrorHostSize;
-    if (hostSize.width < 2 || hostSize.height < 2) hostSize = canvasSize;
-    CGRect hostRect = CGRectMake(self.hostMirrorCanvasOffsetX, 0,
-                                 hostSize.width, hostSize.height);
+    if (canvasSize.width < 2 || canvasSize.height < 2) {
+        if (drewOut) *drewOut = NO;
+        return nil;
+    }
+    // 1) 宿主桌面快照：layer法渲整窗（桌面图标/壁纸有图，客体窗白板区
+    //    后面被槽内客体盖住，空槽只露桌面部分）。
+    UIImage *hostImage = nil;
+    {
+        UIGraphicsImageRendererFormat *hf = [UIGraphicsImageRendererFormat defaultFormat];
+        hf.scale = 0.75; hf.opaque = YES;
+        UIGraphicsImageRenderer *hr = [[UIGraphicsImageRenderer alloc]
+            initWithSize:window.bounds.size format:hf];
+        hostImage = [hr imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            CGContextSetRGBFillColor(c.CGContext, 0.08, 0.10, 0.22, 1);
+            CGContextFillRect(c.CGContext, window.bounds);
+            [window.layer renderInContext:c.CGContext];
+        }];
+    }
+    // 2) 收集客体：attached live content 优先（layer法），JPEG帧兜底。
+    NSMutableArray<UIView *> *guestViews = [NSMutableArray array];
+    for (NSDictionary *entry in self.autoAttachedViews) {
+        UIView *content = entry[@"view"];
+        if (content && guestViews.count < 3) [guestViews addObject:content];
+    }
+    NSMutableArray<UIImage *> *guestImages = [NSMutableArray array];
+    if (guestViews.count == 0) {
+        for (LCPiPWindowItem *item in self.autoItems) {
+            if (item.imageView.image && !item.imageView.hidden &&
+                guestImages.count < 3)
+                [guestImages addObject:item.imageView.image];
+        }
+    }
+    NSUInteger guestCount = MAX(guestViews.count, guestImages.count);
+    // 3) 合成画布：长边1152清晰（旧540模糊），scale=1152/1611≈0.715
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    // PiP 窗口远小于整画布，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
-    format.scale = MIN(0.45, MAX(0.25, MIN(1.0, 720.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale())); // mac27 截帧再降长边720稳帧
-    format.opaque = NO;
+    format.scale = MIN(1.0, MAX(0.5, 1152.0 / MAX(canvasSize.width, canvasSize.height)))
+                   * LCCanvasScale();
+    format.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:canvasSize format:format];
-    __block BOOL drew = NO;
+    __block BOOL drew = hostImage != nil || guestCount > 0;
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextRef ctx = context.CGContext;
-        // mac28 有客体三槽占满时两侧面板被完全盖住，不再每帧画渐变+文字。
-        if (self.hostMirrorCanvasOffsetX > 1.0 && self.autoItems.count == 0) {
-            [self drawWideSidePanelsInContext:ctx canvasSize:canvasSize
-                                     hostRect:hostRect state:state pts:pts seq:seq];
-        }
-        // 快照按 host 在窗口中的偏移对齐，再整体右移 offsetX 落进中间区，
-        // 挖洞矩形（画布坐标）才和宿主界面严丝合缝。
-        CGRect drawRect = CGRectMake(self.hostMirrorCanvasOffsetX - hostInWindow.origin.x,
-                                     -hostInWindow.origin.y,
-                                     window.bounds.size.width, window.bounds.size.height);
-        if (useLayerRender) {
-            CGContextSaveGState(ctx);
-            CGContextTranslateCTM(ctx, drawRect.origin.x, drawRect.origin.y);
-            [window.layer renderInContext:ctx];
-            CGContextRestoreGState(ctx);
-            drew = YES; // 无返回值，白/空白由采样检测判定
-        } else {
-            // mac28 截帧降成本：PiP 已开时不再每帧 layout/display/等屏更新，
-            // 用当前界面树截，下一帧自然跟上远程操作；首帧/未开才强制刷新。
-            BOOL pipActive = self.pipController.isPictureInPictureActive;
-            if (!pipActive) {
-                [window layoutIfNeeded];
-                [window.layer displayIfNeeded];
+        // 底：深蓝渐变壁纸色，永不纯黑
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat colors[] = {0.16,0.10,0.38,1.0, 0.05,0.16,0.34,1.0};
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, colors, NULL, 2);
+        CGContextDrawLinearGradient(ctx, grad, CGPointZero,
+            CGPointMake(canvasSize.width, canvasSize.height), 0);
+        CGGradientRelease(grad); CGColorSpaceRelease(cs);
+        CGFloat slotW = canvasSize.width / 3.0;
+        if (guestCount == 0) {
+            // 无客体：桌面填满背景(填满裁边,压暗) + 中间等比高占满原样
+            if (hostImage) {
+                CGFloat fs = MAX(canvasSize.width / hostImage.size.width,
+                                 canvasSize.height / hostImage.size.height);
+                CGSize fd = CGSizeMake(hostImage.size.width * fs,
+                                       hostImage.size.height * fs);
+                CGContextSaveGState(ctx);
+                CGContextSetAlpha(ctx, 0.55);
+                [hostImage drawInRect:CGRectMake((canvasSize.width - fd.width) / 2,
+                    (canvasSize.height - fd.height) / 2, fd.width, fd.height)];
+                CGContextRestoreGState(ctx);
+                CGFloat is = canvasSize.height / hostImage.size.height;
+                CGSize idd = CGSizeMake(hostImage.size.width * is, canvasSize.height);
+                [hostImage drawInRect:CGRectMake((canvasSize.width - idd.width) / 2,
+                    0, idd.width, idd.height)];
             }
-            drew = [window drawViewHierarchyInRect:drawRect
-                                afterScreenUpdates:!pipActive];
+            return;
         }
-        // REV3 B 统一合成：客体 JPEG 镜像帧按实际 rect（宿主坐标 +
-        // canvasOffsetX）/z 序（autoItems 顺序 = host subviews 顺序）贴上。
-        // 有帧的客体不再挖洞；无帧客体的洞由调用方传入透出 live view。
-        // mac26 三屏：客体帧按左中右槽位占满（等比填满裁边）
-        NSInteger slotIdx = 0;
-        for (LCPiPWindowItem *item in self.autoItems) {
-            if (slotIdx >= 3) break;
-            UIImage *guestImage = item.imageView.image;
-            if (!guestImage || item.imageView.hidden) { slotIdx++; continue; }
-            CGFloat slotW = canvasSize.width / 3.0;
-            CGRect slot = CGRectMake(slotW * slotIdx, 0, slotW, canvasSize.height);
-            CGFloat gs = MAX(slot.size.width / guestImage.size.width,
-                             slot.size.height / guestImage.size.height);
-            CGSize gd = CGSizeMake(guestImage.size.width * gs, guestImage.size.height * gs);
-            CGRect rect = CGRectMake(CGRectGetMidX(slot) - gd.width / 2,
-                                     CGRectGetMidY(slot) - gd.height / 2, gd.width, gd.height);
+        for (NSInteger i = 0; i < 3; i++) {
+            CGRect slot = CGRectMake(slotW * i, 0, slotW, canvasSize.height);
             CGContextSaveGState(ctx);
             CGContextClipToRect(ctx, slot);
-            [guestImage drawInRect:rect];
-            CGContextRestoreGState(ctx);
-            slotIdx++;
-        }
-        // mac28 不再挖洞透普通视图（真视频层盖住后洞=黑条）：
-        // 无 JPEG 帧的客体直接把 slot live view 渲进合成帧左中右槽。
-        for (NSDictionary *entry in self.autoAttachedViews) {
-            UIView *slotView = entry[@"slotView"];
-            UIView *content = entry[@"view"];
-            BOOL hasFrame = NO;
-            for (LCPiPWindowItem *item in self.autoItems) {
-                if (item.decorated.appSceneVC.contentView == content &&
-                    item.imageView.image && !item.imageView.hidden) {
-                    hasFrame = YES; break;
+            if (i < (NSInteger)guestViews.count) {
+                UIView *content = guestViews[i];
+                CGSize cs2 = content.bounds.size;
+                if (cs2.width > 2 && cs2.height > 2) {
+                    // 等比填满槽缩放裁边，居中；layer法渲客体不白板
+                    CGFloat gs = MAX(slotW / cs2.width,
+                                     canvasSize.height / cs2.height);
+                    CGContextTranslateCTM(ctx,
+                        slot.origin.x + (slotW - cs2.width * gs) / 2,
+                        (canvasSize.height - cs2.height * gs) / 2);
+                    CGContextScaleCTM(ctx, gs, gs);
+                    [content.layer renderInContext:ctx];
                 }
+            } else if (i < (NSInteger)guestImages.count) {
+                UIImage *gi = guestImages[i];
+                CGFloat gs = MAX(slotW / gi.size.width,
+                                 canvasSize.height / gi.size.height);
+                CGSize gd = CGSizeMake(gi.size.width * gs, gi.size.height * gs);
+                [gi drawInRect:CGRectMake(CGRectGetMidX(slot) - gd.width / 2,
+                    CGRectGetMidY(slot) - gd.height / 2, gd.width, gd.height)];
+            } else if (hostImage) {
+                // 空槽填桌面快照等比填满，不黑
+                CGFloat gs = MAX(slotW / hostImage.size.width,
+                                 canvasSize.height / hostImage.size.height);
+                CGSize gd = CGSizeMake(hostImage.size.width * gs,
+                                       hostImage.size.height * gs);
+                [hostImage drawInRect:CGRectMake(CGRectGetMidX(slot) - gd.width / 2,
+                    CGRectGetMidY(slot) - gd.height / 2, gd.width, gd.height)];
             }
-            if (hasFrame || !slotView) continue;
-            CGContextSaveGState(ctx);
-            CGContextClipToRect(ctx, slotView.frame);
-            CGContextTranslateCTM(ctx, slotView.frame.origin.x,
-                                  slotView.frame.origin.y);
-            [slotView.layer renderInContext:ctx];
             CGContextRestoreGState(ctx);
         }
-        (void)holes;
+        (void)state; (void)pts; (void)seq;
     }];
     if (drewOut) *drewOut = drew;
     return image;
@@ -2661,9 +2689,8 @@ static PiPManager* sharedInstance = nil;
     }
     CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
     CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
-    // CGImage 画进 BGRA buffer 要翻 Y，否则画面上下颠倒
-    CGContextTranslateCTM(ctx, 0, height);
-    CGContextScaleCTM(ctx, 1, -1);
+    // mac29 不翻Y：mac28手动翻转实锤上下颠倒（图标底排变顶排），
+    // CGBitmapContext画CGImage本身方向正确，直画。
     CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), cgImage);
     CGContextRelease(ctx);
     CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
@@ -2733,8 +2760,7 @@ static PiPManager* sharedInstance = nil;
     NSUInteger seq = ++self.hostMirrorAttemptSeq;
     CGSize hostSize = self.hostMirrorHostSize;
     if (hostSize.width < 2 || hostSize.height < 2) hostSize = canvasSize;
-    CGRect hostRect = CGRectMake(self.hostMirrorCanvasOffsetX, 0,
-                                 hostSize.width, hostSize.height);
+    CGRect hostRect = CGRectMake(0, 0, canvasSize.width, canvasSize.height); // mac29 全画布判定
     UIView *host = [self autoHostView];
     CGRect hostInWindow = host ? [host convertRect:host.bounds toView:nil] : window.bounds;
     NSMutableArray<NSValue *> *holes = [NSMutableArray array];
@@ -2841,7 +2867,7 @@ static PiPManager* sharedInstance = nil;
         [self updateClockOverlay]; // 拒绝帧时时钟照走
         return; // 保留上一好帧，绝不刷白；stale 标记如实显示帧龄
     }
-    self.hostMirrorView.image = image; // 兜底图，真显示走 sample layer
+    if (self.hostMirrorFrameCount == 0) self.hostMirrorView.image = image;
     [self enqueueSampleBufferImage:image pts:now];
     self.hostMirrorLastGoodImage = image;
     self.hostMirrorLastGoodPTS = now;

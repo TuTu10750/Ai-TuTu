@@ -624,9 +624,9 @@
     // mac28 把手本体吃触摸：根视图长按坐标系对不上（9条全hit=0），
     // 长按直接挂把手区，落点天然在区内；区宽120-180高48死区别太小。
     strip.userInteractionEnabled = YES;
-    UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(42, 8, 36, 4)];
-    // mac28 把手显示但明显度极低几乎看不到，长按拖时稍明显。
-    visual.backgroundColor = [UIColor colorWithWhite:0.35 alpha:0.14];
+    UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(42, 2, 44, 3)];
+    // mac29 把手贴窗口上边贴边、左右居中、显眼度比0.14再低(0.07)，长按稍明显。
+    visual.backgroundColor = [UIColor colorWithWhite:0.35 alpha:0.07];
     visual.hidden = NO;
     visual.layer.cornerRadius = 2;
     visual.userInteractionEnabled = NO;
@@ -674,8 +674,8 @@
 // 最小 (62,4)，方向朝窗口内侧。「」标志中心压在角点上，半露窗外。
 - (CGPoint)fanAnchorPoint {
     CGSize size = self.view.bounds.size;
-    CGFloat x = self.fanSideIsRight ? size.width - 10 : 10;
-    CGFloat y = self.fanVertIsBottom ? size.height - 10 : 10;
+    CGFloat x = self.fanSideIsRight ? size.width - 6 : 6;
+    CGFloat y = self.fanVertIsBottom ? size.height - 6 : 6;
     return CGPointMake(x, y);
 }
 
@@ -697,13 +697,13 @@
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
     CGFloat handleW = MIN(180, MAX(120, size.width * 0.55));
     self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, 0, handleW, 48);
-    self.topHandleVisualView.frame = CGRectMake((handleW - 36) / 2, 8, 36, 4);
-    self.topHandleVisualView.hidden = self.isMaximized; // mac28 极低明显度显示
+    self.topHandleVisualView.frame = CGRectMake((handleW - 44) / 2, 2, 44, 3);
+    self.topHandleVisualView.hidden = NO; // mac29 最大化也留把手视觉(不拖移)
     if (!self.topDragArmed) {
         self.topHandleVisualView.backgroundColor =
-            [UIColor colorWithWhite:0.35 alpha:0.14];
+            [UIColor colorWithWhite:0.35 alpha:0.07];
     }
-    self.topDragStripView.hidden = self.isMaximized;
+    self.topDragStripView.hidden = NO;
     self.topDragStripView.userInteractionEnabled = !self.isMaximized;
 
     CGPoint anchor = [self fanAnchorPoint];
@@ -711,14 +711,14 @@
     CGFloat fx = self.fanSideIsRight ? -1 : 1;
     CGFloat fy = self.fanVertIsBottom ? -1 : 1;
     CGFloat fanScale = [self fanButtonSize] / 34.0;
-    CGFloat fanExtent = 150 * fanScale;
+    CGFloat fanExtent = 104 * fanScale; // mac29 三键往角落缩不占窗口面积，扇面判定仍整扇可点
     CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * fanExtent),
                                  MIN(anchor.y, anchor.y + fy * fanExtent), fanExtent, fanExtent);
     self.fanContainerView.frame = fanFrame;
     CGPoint localAnchor = CGPointMake(anchor.x - fanFrame.origin.x, anchor.y - fanFrame.origin.y);
     // 三球 44pt 沿扇形弧展开，球心距约 48 不重叠、图标不裁。
     NSArray<UIButton *> *buttons = [self fanButtons];
-    CGPoint offsets[3] = {CGPointMake(8, 86), CGPointMake(62, 62), CGPointMake(86, 8)};
+    CGPoint offsets[3] = {CGPointMake(4, 58), CGPointMake(42, 42), CGPointMake(58, 4)}; // mac29 图标贴角不跑远
     CGFloat bs = [self fanButtonSize];
     (void)bs;
     for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
@@ -1054,7 +1054,7 @@
         self.topHandleEverWorked = YES;
         self.topHandleVisualView.hidden = NO;
         self.topHandleVisualView.backgroundColor =
-            [UIColor colorWithWhite:0.35 alpha:0.45]; // 长按拖时稍明显
+            [UIColor colorWithWhite:0.35 alpha:0.30]; // mac29 长按拖时稍明显
         self.moveStripStartCenter = self.view.center;
         self.topDragStartTouch = [sender locationInView:self.view.superview];
         [self.topStripPanGesture setTranslation:CGPointZero inView:self.view.superview];
@@ -1084,9 +1084,9 @@
             [self updateOriginalFrame];
             [self saveWindowState]; // mac26 拖完存位置
         }
-        self.topHandleVisualView.hidden = self.isMaximized;
+        self.topHandleVisualView.hidden = NO;
         self.topHandleVisualView.backgroundColor =
-            [UIColor colorWithWhite:0.35 alpha:0.14]; // 回极低明显度，常驻判定
+            [UIColor colorWithWhite:0.35 alpha:0.07]; // 回极低明显度，常驻判定一直生效
         self.topDragArmed = NO;
     }
 }
@@ -1129,8 +1129,12 @@
 // settings，这里补推（最大化已在 updateVerticalConstraints 内推，不重复）。
 // 高度按目标状态算（显 44 / 隐 0），不等动画结束，避免客体底栏被压住。
 - (void)pushSceneFrameForWindowBar {
-    if (self.isMaximized || !self.appSceneVC.isAppRunning) return;
+    // mac29 最大化也推scene frame（旧版最大化早退，客体按小窗布局白板/卡住）
+    if (!self.appSceneVC.isAppRunning) return;
     CGFloat navBarHeight = ([self windowBarAutoHideEnabled] && !self.windowBarRevealed) ? 0 : 44;
+    [self.view setNeedsLayout];
+    [self.appSceneVC.view setNeedsLayout];
+    [self.appSceneVC.contentView setNeedsLayout];
     self.appSceneVC.shouldSkipDebounceOnce = YES;
     __weak typeof(self) weakSelf = self;
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
@@ -1264,6 +1268,13 @@
 
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
+            self.view.frame = newFrame;
+            [self.view layoutIfNeeded];
+            [self pushSceneFrameForWindowBar];
+            [self layoutFanChrome];
+            [self setFanOpen:YES animated:YES]; // 缩小后三键入口保留
+            LCPiPLog(@"window unmaximized %@ frame=%@ maximized=%d",
+                     self.title, NSStringFromCGRect(self.view.frame), self.isMaximized);
             UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
             UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];
@@ -1275,20 +1286,28 @@
         [self updateOriginalFrame];
         // REV3 A6 状态先行：标志+落盘在动画前完成，动画只负责视觉过渡。
         self.isMaximized = YES;
-        {
-            CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
-            [self saveWindowStateWithFrame:maxFrame maximized:YES];
-        }
+        // mac29 最大化真铺满：frame直接设maxFrame，不再只靠settings回调撑
+        // （mac28 maximized=1 frame仍256x419实锤）。window缺失退superview。
+        CGRect maxFrame = self.view.window
+            ? UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets)
+            : self.view.superview.bounds;
+        [self saveWindowStateWithFrame:maxFrame maximized:YES];
         [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.view.frame = maxFrame;
             [self updateVerticalConstraints];
-            
             self.view.layer.borderWidth = 0;
             self.appSceneVC.view.layer.cornerRadius = 0;
-            
             [self.appSceneVC updateSettingsWithBlock:updateSettingsBlock];
-            
             [self.view layoutIfNeeded];
         } completion:^(BOOL finished) {
+            self.view.frame = maxFrame; // 状态与frame一致兜底
+            [self.view layoutIfNeeded];
+            [self pushSceneFrameForWindowBar]; // 客体按新尺寸重排重绘不白板
+            [self layoutFanChrome];
+            [self setFanOpen:YES animated:YES]; // mac29 最大化保留三键返回缩小入口
+            LCPiPLog(@"window maximized %@ frame=%@ maximized=%d fanOpen=%d",
+                     self.title, NSStringFromCGRect(self.view.frame),
+                     self.isMaximized, self.fanOpen);
             UIImage *restoreImage = [UIImage systemImageNamed:@"arrow.down.right.and.arrow.up.left.circle"];
             UIImageConfiguration *restoreConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [restoreImage imageWithConfiguration:restoreConfig];
@@ -1297,6 +1316,7 @@
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    [self saveWindowState]; // mac29 关闭即存位置+大小，重开原样
     // mac16 定版：App 被终止（手动关闭/被系统杀/崩溃）一律自动关窗，
     // 不留「App 已被终止」白屏。自动重启语义不变：scheduleRelaunchIfNeeded
     // 内部仍按 LCSkipTerminatedScreen+LCRestartTerminatedApp+非手动三重把关。
@@ -1714,6 +1734,9 @@
          fabs(sz.height - self.lastPushedSceneSize.height) > 2)) {
         self.lastPushedSceneSize = sz;
         [self pushSceneFrameForWindowBar];
+        [self.appSceneVC.view setNeedsLayout];
+        [self.appSceneVC.contentView setNeedsLayout];
+        [self.appSceneVC.contentView.layer displayIfNeeded];
     }
 }
 
@@ -1883,8 +1906,8 @@
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
         CGFloat w = [st[@"w"] doubleValue];
         CGFloat h = [st[@"h"] doubleValue];
-        CGFloat x = [st[@"x"] doubleValue] * maxFrame.size.width;
-        CGFloat y = [st[@"y"] doubleValue] * maxFrame.size.height;
+        CGFloat x = maxFrame.origin.x + [st[@"x"] doubleValue] * maxFrame.size.width;
+        CGFloat y = maxFrame.origin.y + [st[@"y"] doubleValue] * maxFrame.size.height;
         if (w > 50 && h > 50) {
             CGRect frame = CGRectMake(x, y, MIN(w, maxFrame.size.width), MIN(h, maxFrame.size.height));
             // mac28 小窗记忆位置大小生效：完整钳回安全区内，存哪开哪多大开多大。
@@ -1895,6 +1918,21 @@
             self.view.frame = frame;
             LCPiPLog(@"window memory restore %@ frame=%@", self.title,
                      NSStringFromCGRect(frame));
+            // mac29 restore不被默认放置覆盖：0.4s后复核，漂了拽回存档帧
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                DecoratedAppSceneViewController *s = weakSelf;
+                if (!s || s.isMaximized || s.view.hidden || !s.view.window) return;
+                if (!CGRectEqualToRect(s.view.frame, frame)) {
+                    LCPiPLog(@"window memory reassert %@ %@ -> %@",
+                             s.title, NSStringFromCGRect(s.view.frame),
+                             NSStringFromCGRect(frame));
+                    s.view.frame = frame;
+                    [s.view layoutIfNeeded];
+                    [s pushSceneFrameForWindowBar];
+                }
+            });
             self.originalFrame = CGRectMake(x / maxFrame.size.width, y / maxFrame.size.height, frame.size.width, frame.size.height);
             [self updateOriginalFrame];
         }
@@ -1909,6 +1947,12 @@
 - (void)saveWindowStateWithFrame:(CGRect)frame maximized:(BOOL)maximized {
     if (![self windowStateMemoryEnabled]) return;
     if (!self.view.window || self.dataUUID.length == 0) return;
+    // mac29 未完成restore前默认帧不许覆盖存档（关闭重开默认位置根因之一）
+    if (!self.hasRestoredWindowState &&
+        [NSUserDefaults.lcSharedDefaults dictionaryForKey:[self windowStateKey]]) {
+        LCPiPLog(@"window memory save skipped pre-restore %@", self.title);
+        return;
+    }
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
     if (maxFrame.size.width < 1 || maxFrame.size.height < 1) return;
     // 最大化时 x/y/w/h 存悬浮原帧（originalFrame 归一化原点），
@@ -1930,6 +1974,7 @@
         @"maximized": @(maximized)
     };
     [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];
+    [NSUserDefaults.lcSharedDefaults synchronize];
     LCPiPLog(@"window memory save %@ frame=%@ maximized=%d", self.title,
              NSStringFromCGRect(storeFrame), maximized);
 }

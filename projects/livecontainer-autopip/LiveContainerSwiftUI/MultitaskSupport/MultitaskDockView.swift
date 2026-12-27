@@ -327,9 +327,11 @@ class AppInfoProvider {
         let open = (note.userInfo?["open"] as? NSNumber)?.boolValue ?? false
         DispatchQueue.main.async {
             self.fanLocked = open
-            self.leftEdgeGesture?.isEnabled = !open
-            self.rightEdgeGesture?.isEnabled = !open
-            self.edgePanGesture?.isEnabled = !open
+            // mac29 最大化三键常驻时侧边滑呼出侧Dock必须活着：
+            // 扇形开不再禁用边缘手势（角区斜滑与边缘内滑方向不同不冲突）
+            self.leftEdgeGesture?.isEnabled = true
+            self.rightEdgeGesture?.isEnabled = true
+            self.edgePanGesture?.isEnabled = true
             // mac24 扇形锁定看门狗：扇形 3 秒自收，锁定超 4 秒必是
             // 通知丢失卡死，自动解锁免侧 Dock 永远滑不出。
             self.fanLockGeneration += 1
@@ -591,7 +593,7 @@ class AppInfoProvider {
         let name = gesture.name ?? ""
         switch gesture.state {
         case .changed:
-            guard !fanLocked, !edgeGestureTriggered.contains(name) else { return }
+            guard !edgeGestureTriggered.contains(name) else { return } // mac29 fan开也滑Dock
             let translation = gesture.translation(in: gesture.view)
             let fromRight = gesture.edges == .right
             let inward = fromRight ? -translation.x : translation.x
@@ -609,7 +611,7 @@ class AppInfoProvider {
     }
 
     @objc private func handleEdgePanFallback(_ gesture: UIPanGestureRecognizer) {
-        guard gesture.state == .changed, !fanLocked, !railVisible,
+        guard gesture.state == .changed, !railVisible, // mac29 fan开也滑Dock
               let view = gesture.view else { return }
         let start = gesture.location(in: view)
         let t = gesture.translation(in: view)
