@@ -141,8 +141,9 @@ struct LCTabView: View {
     
     @State private var lastThreeFingerGate: Bool? = nil
     private func postThreeFingerGate() {
-        let enabled = sharedModel.selectedTab == .apps
-            && dockState.subpageDepth == 0
+        // mac25 三指全页启用（上滑开PiP到处能用，下滑隐藏由应用页
+        // handler 自己把关）；旧门控翻转是时好时坏根。
+        let enabled = true
         // 同值不重复广播，门控不翻转刷日志。
         guard lastThreeFingerGate != enabled else { return }
         lastThreeFingerGate = enabled

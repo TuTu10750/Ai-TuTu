@@ -168,7 +168,7 @@ class AppInfoProvider {
         static let wheelHeight: CGFloat = 212
         static let wheelRadius: CGFloat = 76
         static let wheelStepDegrees: Double = 48
-        static let edgeSwipeThreshold: CGFloat = 14
+        static let edgeSwipeThreshold: CGFloat = 10
         static let standardAnimationDuration: TimeInterval = 0.3
         static let longAnimationDuration: TimeInterval = 0.4
         static let shortAnimationDuration1: TimeInterval = 0.15
@@ -272,7 +272,7 @@ class AppInfoProvider {
             object: nil
         )
         setupDockView()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.installRail() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.setupEdgeGestureRecognizers(); self?.installRail() }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(userDefaultsDidChange),
@@ -475,7 +475,12 @@ class AppInfoProvider {
         // 设置/源页侧滑是返回，不呼出轮盘侧栏；三图标只跟轮盘一起出。
         let tab = DataManager.shared.model.selectedTab
         guard !fanLocked, tab != .settings, tab != .sources,
-              LCDockState.shared.subpageDepth == 0 else { return }
+              LCDockState.shared.subpageDepth == 0 else {
+            NSLog("[LCDock] showRail blocked fanLocked=%d tab=%@ depth=%d",
+                  fanLocked ? 1 : 0, String(describing: tab), LCDockState.shared.subpageDepth)
+            return
+        }
+        NSLog("[LCDock] showRail fromRight=%d apps=%d", fromRight ? 1 : 0, apps.count)
         noteTouchSide(right: fromRight)
         // 轮盘对准当前前台 App。
         if let uuid = lastBroughtUUID,
@@ -592,7 +597,7 @@ class AppInfoProvider {
             let inward = fromRight ? -translation.x : translation.x
             let onSubpage = LCDockState.shared.subpageDepth > 0
                 || DataManager.shared.model.selectedTab == .sources
-            if !onSubpage && inward > Constants.edgeSwipeThreshold && inward > abs(translation.y) * 1.4 {
+            if !onSubpage && inward > Constants.edgeSwipeThreshold && inward > abs(translation.y) * 1.0 {
                 edgeGestureTriggered.insert(name)
                 showRail(fromRight: fromRight)
             }
@@ -609,11 +614,11 @@ class AppInfoProvider {
         let start = gesture.location(in: view)
         let t = gesture.translation(in: view)
         let originX = start.x - t.x
-        let fromRight = originX > view.bounds.width - 24
-        let fromLeft = originX < 24
+        let fromRight = originX > view.bounds.width - 40
+        let fromLeft = originX < 40
         guard fromRight || fromLeft else { return }
         let inward = fromRight ? -t.x : t.x
-        if inward > 18, inward > abs(t.y) * 1.2,
+        if inward > 10, inward > abs(t.y) * 1.0,
            LCDockState.shared.subpageDepth == 0 {
             showRail(fromRight: fromRight)
         }
@@ -957,8 +962,12 @@ extension MultitaskDockManager: UIGestureRecognizerDelegate {
     // 全局点按只旁听：与客体/按钮的手势同时识别，不拦截任何触摸。
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // mac25 侧Dock滑不出修：边缘手势与桌面分页/水层/客体同时识别，
+        // 不再被先赢的手势 fail 掉。
         return gestureRecognizer.name == "LCFanDismissTap"
             || gestureRecognizer.name == "LCRailEdgePanFallback"
+            || gestureRecognizer.name == "LCRailEdgeLeft"
+            || gestureRecognizer.name == "LCRailEdgeRight"
     }
 
     // REV3 A3: 边缘 pan 上下文门控——副页/源页/设置页/无客体前台/

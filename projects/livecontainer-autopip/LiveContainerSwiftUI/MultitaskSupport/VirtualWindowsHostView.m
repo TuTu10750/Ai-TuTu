@@ -67,10 +67,8 @@
 - (void)lcDidBecomeActive {
     self.shouldForwardTapAction = NO;
     self.lcLastHitClassName = nil;
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:@"LCHiddenAppsDismissRequest" object:self
-        userInfo:@{@"reason": @"becomeActive"}];
-    LCPiPLog(@"host lifecycle becomeActive: visibleWindows=%lu subviews=%lu dismissHiddenPanel=1",
+    // mac25 隐藏本次活动一直显示，生命周期不关。
+    LCPiPLog(@"host lifecycle becomeActive: visibleWindows=%lu subviews=%lu dismissHiddenPanel=0",
              (unsigned long)[self lcVisibleWindowCount],
              (unsigned long)self.subviews.count);
 }
@@ -78,11 +76,7 @@
 - (void)lcDidEnterBackground {
     self.shouldForwardTapAction = NO;
     self.lcLastHitClassName = nil;
-    // 进后台就关隐藏面板：返回时不再压屏，任务切换器截图也不露隐藏 App。
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:@"LCHiddenAppsDismissRequest" object:self
-        userInfo:@{@"reason": @"enterBackground"}];
-    LCPiPLog(@"host lifecycle enterBackground: visibleWindows=%lu dismissHiddenPanel=1",
+    LCPiPLog(@"host lifecycle enterBackground: visibleWindows=%lu dismissHiddenPanel=0",
              (unsigned long)[self lcVisibleWindowCount]);
 }
 

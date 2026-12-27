@@ -53,6 +53,10 @@
 // pan 挂窗口根视图、shouldReceiveTouch 按落点过滤，点按透传客体。
 @property(nonatomic) BOOL cornerGestureFired;
 @property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
+@property(nonatomic, strong) UILongPressGestureRecognizer *topHandleLongPress;
+@property(nonatomic, strong) UIView *topHandleVisualView;
+@property(nonatomic) BOOL topDragArmed;
+@property(nonatomic) BOOL topHandleEverWorked;
 - (void)saveWindowStateWithFrame:(CGRect)frame maximized:(BOOL)maximized;
 - (void)saveWindowState;
 - (NSArray<UIButton *> *)fanButtons;
@@ -509,7 +513,7 @@
         [button.layer removeAllAnimations];
         button.transform = CGAffineTransformIdentity;
         button.bounds = CGRectMake(0, 0, bs, bs);
-        button.layer.cornerRadius = bs / 2;
+        button.layer.cornerRadius = 0;
         button.alpha = 0;
         button.hidden = YES;
         button.userInteractionEnabled = NO;
@@ -517,47 +521,22 @@
 }
 
 - (UIButton *)makeFanButtonWithSymbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
+    // mac25 三键去圆圈去底色去胶囊条，只留细线图标。
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = CGRectMake(0, 0, 44, 44);
-    button.layer.cornerRadius = 22;
-    button.layer.masksToBounds = NO;
-    button.clipsToBounds = NO;
-    button.layer.borderWidth = 1;
-    button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
+    button.backgroundColor = UIColor.clearColor;
+    button.layer.cornerRadius = 0;
+    button.layer.borderWidth = 0;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity = 0.35;
-    button.layer.shadowRadius = 10;
-    button.layer.shadowOffset = CGSizeMake(0, 6);
-    // 液态玻璃：毛玻璃垫底 + 彩色半透明罩 + 顶部高光，图标白色压在最上。
-    // 垫底子视图跟随 bounds 拉伸，按钮尺寸变化时不裁不露边。
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
-        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-    blur.frame = button.bounds;
-    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    blur.layer.cornerRadius = 22;
-    blur.layer.masksToBounds = YES;
-    blur.userInteractionEnabled = NO;
-    [button addSubview:blur];
-    UIView *tintView = [[UIView alloc] initWithFrame:button.bounds];
-    tintView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    tintView.backgroundColor = tint;
-    tintView.tag = 7701;
-    tintView.layer.cornerRadius = 22;
-    tintView.layer.masksToBounds = YES;
-    tintView.userInteractionEnabled = NO;
-    [button addSubview:tintView];
-    UIView *highlight = [[UIView alloc] initWithFrame:CGRectMake(6, 3, 32, 16)];
-    highlight.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
-    highlight.layer.cornerRadius = 8;
-    highlight.userInteractionEnabled = NO;
-    [button addSubview:highlight];
+    button.layer.shadowOpacity = 0.45;
+    button.layer.shadowRadius = 3;
+    button.layer.shadowOffset = CGSizeMake(0, 1);
     UIImage *image = [UIImage systemImageNamed:symbol];
-    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightBold];
+    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightLight];
     [button setImage:[image imageWithConfiguration:config] forState:UIControlStateNormal];
-    button.tintColor = UIColor.whiteColor;
+    button.tintColor = tint;
     button.imageView.contentMode = UIViewContentModeCenter;
     button.imageView.clipsToBounds = NO;
-    [button bringSubviewToFront:button.imageView];
     button.contentEdgeInsets = UIEdgeInsetsZero;
     button.imageEdgeInsets = UIEdgeInsetsZero;
     button.alpha = 0;
@@ -601,11 +580,28 @@
     // mac23 顶部拖真修：旧版 strip 不吃触摸、pan 挂根视图靠落点过滤，
     // 客体/角区先赢真机拖不动。现 strip 本体吃触摸、pan 直接挂 strip，
     // 顶部条就是拖把手（左右留角区，客体顶栏按钮不被盖）。
+    // mac25 顶把手新策略：顶部居中小细把手，长按0.5秒识别后自由拖；
+    // 把手视觉小而细、明显度低，命中死区别太小（120x40）；手势生效后
+    // 隐藏把手视觉，长按拖动判定继续留着。试验版。
     UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
     strip.backgroundColor = UIColor.clearColor;
     strip.userInteractionEnabled = YES;
+    UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(42, 8, 36, 4)];
+    visual.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.35];
+    visual.layer.cornerRadius = 2;
+    visual.userInteractionEnabled = NO;
+    [strip addSubview:visual];
+    self.topHandleVisualView = visual;
     self.topDragStripView = strip;
     [self.view addSubview:strip];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
+        initWithTarget:self action:@selector(topHandleLongPressed:)];
+    lp.minimumPressDuration = 0.5;
+    lp.allowableMovement = 24;
+    lp.cancelsTouchesInView = YES;
+    lp.delegate = self;
+    [strip addGestureRecognizer:lp];
+    self.topHandleLongPress = lp;
     UIPanGestureRecognizer *stripPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(topStripPanned:)];
     stripPan.minimumNumberOfTouches = 1;
     stripPan.maximumNumberOfTouches = 1;
@@ -657,9 +653,10 @@
     }
     // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
-    CGFloat stripInset = MIN(52, MAX(28, size.width * 0.14));
-    self.topDragStripView.frame = CGRectMake(stripInset, 0,
-        MAX(0, size.width - stripInset * 2), 56);
+    CGFloat handleW = MIN(120, MAX(80, size.width * 0.45));
+    self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, 0, handleW, 40);
+    self.topHandleVisualView.frame = CGRectMake((handleW - 36) / 2, 8, 36, 4);
+    self.topHandleVisualView.hidden = self.topHandleEverWorked;
     self.topDragStripView.hidden = self.isMaximized;
     self.topDragStripView.userInteractionEnabled = !self.isMaximized;
 
@@ -683,7 +680,7 @@
         if (!CGSizeEqualToSize(button.bounds.size, CGSizeMake(bs, bs))) {
             button.bounds = CGRectMake(0, 0, bs, bs);
         }
-        button.layer.cornerRadius = bs / 2;
+        button.layer.cornerRadius = 0;
         for (UIView *sub in button.subviews) {
             if ([sub isKindOfClass:UIVisualEffectView.class] || sub.tag == 7701) {
                 sub.layer.cornerRadius = bs / 2;
@@ -725,7 +722,7 @@
                 button.hidden = NO;
                 button.alpha = 1;
                 button.transform = CGAffineTransformIdentity;
-                CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = fbs / 2;
+                CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = 0;
                 button.userInteractionEnabled = !self.fanResizing;
             }
             [self layoutFanChrome];
@@ -750,7 +747,7 @@
         for (UIButton *button in [self fanButtons]) {
             button.hidden = NO;
             button.transform = CGAffineTransformIdentity;
-            CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = fbs / 2;
+            CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = 0;
         }
     }
     void (^apply)(void) = ^{
@@ -936,7 +933,7 @@
         return YES;
     }
     if (gestureRecognizer == self.topStripPanGesture) {
-        return !self.isMaximized && !self.view.hidden;
+        return self.topDragArmed && !self.isMaximized && !self.view.hidden;
     }
     if (gestureRecognizer == self.resizePanGesture) {
         return self.markArmed;
@@ -965,7 +962,27 @@
 
 // 顶部隐形区直接拖窗口：Began 记起点，Changed/Ended 按累计位移落位，
 // Ended/Cancelled/Failed 一律收尾存档（旧版 Cancelled 被早退吞掉）。
+- (void)topHandleLongPressed:(UILongPressGestureRecognizer *)sender {
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        self.topDragArmed = YES;
+        self.moveStripStartCenter = self.view.center;
+        [self.topStripPanGesture setTranslation:CGPointZero inView:self.view.superview];
+        [self.view.superview bringSubviewToFront:self.view];
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+        [haptic impactOccurred];
+        LCPiPLog(@"window top-handle long-press armed %@ frame=%@", self.title, NSStringFromCGRect(self.view.frame));
+    } else if (sender.state == UIGestureRecognizerStateEnded ||
+               sender.state == UIGestureRecognizerStateCancelled ||
+               sender.state == UIGestureRecognizerStateFailed) {
+        // 松手解除武装；生效过就藏把手视觉，判定留着下次长按照样拖。
+        if (self.topDragArmed && self.topHandleEverWorked) {
+            self.topHandleVisualView.hidden = YES;
+        }
+        self.topDragArmed = NO;
+    }
+}
 - (void)topStripPanned:(UIPanGestureRecognizer *)sender {
+    if (!self.topDragArmed) return; // mac25 长按0.5秒武装后才拖
     if (self.isMaximized || !self.view.superview) return;
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.moveStripStartCenter = self.view.center;
@@ -977,6 +994,7 @@
     if (sender.state == UIGestureRecognizerStateChanged ||
         sender.state == UIGestureRecognizerStateEnded) {
         CGPoint translation = [sender translationInView:self.view.superview];
+        if (hypot(translation.x, translation.y) > 4) self.topHandleEverWorked = YES;
         CGSize hostSize = self.view.superview.bounds.size;
         CGSize winSize = self.view.bounds.size;
         // 预览钳制：横向至少留 90 可抓回，纵向不钻进状态栏、不沉到底部抓不到。
@@ -1411,7 +1429,7 @@
                     button.alpha = 1;
                     button.userInteractionEnabled = YES;
                     button.transform = CGAffineTransformIdentity;
-                    CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = fbs / 2;
+                    CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = 0;
                 }
                 [self layoutFanChrome];
             } completion:nil];

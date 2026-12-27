@@ -226,7 +226,7 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     if (!LCWideLayoutEnabled() || hostSize.width >= hostSize.height)
         return hostSize;
     // mac23 画中画窄修：21:9 画布宿主只占 20% 宽内容小，比例封顶 16:9.5。
-    CGFloat aspect = MIN(MAX(LCCanvasAspect(), 1.33), 1099.0 / 652.0);
+    CGFloat aspect = MIN(MAX(LCCanvasAspect(), 1.20), 1.33); // mac25 内容占满：画布收窄宿主占比变大，不再27%窄条
     return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
@@ -1399,8 +1399,8 @@ static PiPManager* sharedInstance = nil;
     }
     if (recognizer.state != UIGestureRecognizerStateChanged) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
-    if (fabs(t.y) < fabs(t.x) * 1.0) return;
-    if (t.y <= -24 && !self.threeFingerFired) {
+    if (fabs(t.y) < fabs(t.x) * 0.8) return;
+    if (t.y <= -16 && !self.threeFingerFired) {
         self.threeFingerFired = YES;
         if (self.pipController.isPictureInPictureActive) {
             LCPiPLog(@"three-finger swipe-up ignored: PiP already active");
@@ -1408,7 +1408,7 @@ static PiPManager* sharedInstance = nil;
         }
         LCPiPLog(@"three-finger swipe-up: startAutoPiP");
         [self startAutoPiP];
-    } else if (t.y >= 24 && !self.threeFingerDownFired) {
+    } else if (t.y >= 16 && !self.threeFingerDownFired) {
         self.threeFingerDownFired = YES;
         LCPiPLog(@"three-finger swipe-down: hidden apps Face ID");
         [[NSNotificationCenter defaultCenter]
@@ -2357,7 +2357,7 @@ static PiPManager* sharedInstance = nil;
                                  hostSize.width, hostSize.height);
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     // PiP 窗口远小于整画布，scale 封顶 1.0（长边 1200px）够清晰且省内存/CPU。
-    format.scale = MIN(1.5, MAX(0.35, MIN(1.0, 1200.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale()));
+    format.scale = MIN(0.65, MAX(0.35, MIN(1.0, 900.0 / MAX(MAX(canvasSize.width, canvasSize.height), 1.0)) * LCCanvasScale())); // mac25 降截帧成本提帧率
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
         initWithSize:canvasSize format:format];
@@ -2491,7 +2491,7 @@ static PiPManager* sharedInstance = nil;
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < 0.08) return;
+    if (!force && now - self.hostMirrorLastCaptureAt < 0.05) return;
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -2557,7 +2557,7 @@ static PiPManager* sharedInstance = nil;
                             hasHoles:holes.count > 0 whiteFrac:&whiteFrac
                                 mean:&mean std:&std opaqueFrac:&opaqueFrac];
     NSString *method = @"drawHierarchy";
-    if (blank) {
+    if (!drew || !image) { // mac25 只真失败才兜底重渲，空白启发式不再双重渲染拖帧
         // 兜底：layer renderInContext 重渲一帧（后台主靠这条）。
         BOOL drewFallback = NO;
         UIImage *fallback = [self renderHostMirrorWithWindow:window hostInWindow:hostInWindow
