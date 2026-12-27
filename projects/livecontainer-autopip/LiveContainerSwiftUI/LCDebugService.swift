@@ -1083,18 +1083,9 @@ final class LCDebugService: ObservableObject {
                     add(label: e.accessibilityLabel, value: e.accessibilityValue,
                         frame: e.accessibilityFrame, traits: e.accessibilityTraits)
                 }
-                if let obj = el as? UIAccessibilityContainer {
-                    let count = obj.accessibilityElementCount()
-                    if count != NSNotFound, count > 0, count < 500 {
-                        for i in 0..<count {
-                            if let child = obj.accessibilityElement(at: i) {
-                                walkElement(child, depth: depth + 1)
-                            }
-                        }
-                    }
-                    if let nsobj = el as? NSObject, let els = nsobj.accessibilityElements {
-                        for child in els { walkElement(child, depth: depth + 1) }
-                    }
+                if let nsobj = el as? NSObject,
+                   let els = nsobj.value(forKey: "accessibilityElements") as? [Any] {
+                    for child in els { walkElement(child, depth: depth + 1) }
                 }
             }
             func walk(_ view: UIView, depth: Int) {
