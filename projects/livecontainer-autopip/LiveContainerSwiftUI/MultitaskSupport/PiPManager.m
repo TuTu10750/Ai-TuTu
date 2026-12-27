@@ -2009,7 +2009,7 @@ static PiPManager* sharedInstance = nil;
                                             @"index": @([originalSuper.subviews indexOfObject:content])}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
-        [decorated minimizeWindowPiP];
+        // mac31 不隐藏客窗: 隐藏后截帧只剩桌布, 三app同屏靠客体可见截帧
         // mac26 三屏槽位：前3个客体左中右占满，槽容器裁边，内容等比填高
         NSInteger slotIdx = moved + already;
         CGSize canvas = self.autoContainer.bounds.size;
@@ -2532,7 +2532,7 @@ static PiPManager* sharedInstance = nil;
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *c) {
         CGContextClearRect(c.CGContext, CGRectMake(0, 0, bounds.width, bounds.height));
         drew = [content drawViewHierarchyInRect:CGRectMake(0, 0, bounds.width, bounds.height)
-                             afterScreenUpdates:NO];
+                             afterScreenUpdates:YES]; // mac31 后台截客体真像素
         if (!drew) {
             [content.layer renderInContext:c.CGContext];
         }
@@ -2589,6 +2589,13 @@ static PiPManager* sharedInstance = nil;
     for (NSDictionary *entry in self.autoAttachedViews) {
         UIView *content = entry[@"view"];
         if (content && guestViews.count < 3) [guestViews addObject:content];
+    }
+    if (guestViews.count == 0) {
+        // mac31 attach没挂上时直接从客窗取content截帧, 不只露桌布
+        for (LCPiPWindowItem *item in self.autoItems) {
+            UIView *c = item.decorated.appSceneVC.contentView;
+            if (c && guestViews.count < 3) [guestViews addObject:c];
+        }
     }
     NSMutableArray<UIImage *> *guestImages = [NSMutableArray array];
     for (LCPiPWindowItem *item in self.autoItems) {

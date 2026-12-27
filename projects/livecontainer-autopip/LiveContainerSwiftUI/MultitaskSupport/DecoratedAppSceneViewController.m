@@ -381,6 +381,18 @@
 
     [defaults addObserver:self forKeyPath:@"LCMultitaskBottomWindowBar" options:NSKeyValueObservingOptionNew context:NULL];
     [self updateOriginalFrame];
+    // mac31 app卡启动页: 打开后多次推scene帧+重排, 客体按窗尺寸进首页
+    __weak typeof(self) weakSelf2 = self;
+    for (NSNumber *d in @[@0.4, @1.2, @2.5]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            DecoratedAppSceneViewController *s = weakSelf2;
+            if (!s || s.view.hidden) return;
+            [s pushSceneFrameForWindowBar];
+            [s.appSceneVC.view setNeedsLayout];
+            [s.appSceneVC.contentView setNeedsLayout];
+            [s.view setNeedsLayout];
+        });
+    }
 }
 
 
@@ -580,8 +592,8 @@
 - (NSArray<UIButton *> *)fanButtons {
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
     if (self.fanCloseButton) [buttons addObject:self.fanCloseButton];
-    if (self.fanMaxButton) [buttons addObject:self.fanMaxButton];
     if (self.fanMinButton) [buttons addObject:self.fanMinButton];
+    if (self.fanMaxButton) [buttons addObject:self.fanMaxButton]; // mac31 红黄绿顺序
     return buttons;
 }
 
@@ -609,17 +621,18 @@
     // mac25 三键去圆圈去底色去胶囊条，只留细线图标。
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = CGRectMake(0, 0, 44, 44);
-    button.backgroundColor = UIColor.clearColor;
-    button.layer.cornerRadius = 0;
-    button.layer.borderWidth = 0;
+    button.backgroundColor = tint; // mac31 MacBook红黄绿圆点
+    button.layer.cornerRadius = 14;
+    button.layer.borderWidth = 0.5;
+    button.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.18].CGColor;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
     button.layer.shadowOpacity = 0.85; // mac26 三键加深不被内容盖住
     button.layer.shadowRadius = 3;
     button.layer.shadowOffset = CGSizeMake(0, 1);
     UIImage *image = [UIImage systemImageNamed:symbol];
-    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightMedium]; // mac30 细线图标再小一号贴角
+    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:9 weight:UIImageSymbolWeightBold]; // mac31 圆点内小符号
     [button setImage:[image imageWithConfiguration:config] forState:UIControlStateNormal];
-    button.tintColor = tint;
+    button.tintColor = [UIColor colorWithWhite:0 alpha:0.55];
     button.imageView.contentMode = UIViewContentModeCenter;
     button.imageView.clipsToBounds = NO;
     button.contentEdgeInsets = UIEdgeInsetsZero;
@@ -741,6 +754,7 @@
         // 外延 20pt（最大化安全区内缩时角区落在 bounds 外也摸得到；
         // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
         // mac19 角区扩大到 64（窗内 44+外延 20），斜滑更容易摸到。
+        zone.userInteractionEnabled = bottom; // mac31 上两角不出三键, 仅下两角
         zone.frame = CGRectMake(right ? size.width - 56 : -20,
                                 bottom ? size.height - 56 : -20, 76, 76); // mac28 四角滑区加大
     }
@@ -753,7 +767,7 @@
     // 逐窗 hitTest，窗外那截摸得到；长按拖常驻（lp 挂 strip 本体）。
     CGFloat handleW = MIN(240, MAX(160, size.width * 0.7));
     self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, -34, handleW, 40);
-    self.topHandleVisualView.frame = CGRectMake((handleW - 56) / 2, 24, 56, 3);
+    self.topHandleVisualView.frame = CGRectMake((handleW - 56) / 2, 33, 56, 3); // mac31 把手贴窗口上边(原-10太高)
     self.topHandleVisualView.hidden = NO; // mac29 最大化也留把手视觉(不拖移)
     if (!self.topDragArmed) {
         self.topHandleVisualView.backgroundColor =
@@ -762,59 +776,30 @@
     self.topDragStripView.hidden = NO;
     self.topDragStripView.userInteractionEnabled = !self.isMaximized;
 
-    CGPoint anchor = [self fanAnchorPoint];
-    // 容器覆盖扇形展开范围（锚点向内 134），空白透传只按键吃触摸。
-    CGFloat fx = self.fanSideIsRight ? -1 : 1;
-    CGFloat fy = self.fanVertIsBottom ? -1 : 1;
-    CGFloat fanScale = [self fanButtonSize] / 28.0;
-    CGFloat fanExtent = 60 * fanScale; // mac30 扇形 extent 再缩(104→60)，整扇面判定无底色细线
-    CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * fanExtent),
-                                 MIN(anchor.y, anchor.y + fy * fanExtent), fanExtent, fanExtent);
+    // mac31 三键贴右侧上部横排红黄绿, 不再扇形占角
+    CGFloat dot = 28, gap = 8;
+    CGFloat fanW = dot * 3 + gap * 2 + 12, fanH = dot + 12;
+    CGRect fanFrame = CGRectMake(size.width - fanW - 6, 10, fanW, fanH);
     self.fanContainerView.frame = fanFrame;
-    CGPoint localAnchor = CGPointMake(anchor.x - fanFrame.origin.x, anchor.y - fanFrame.origin.y);
-    // 三球 44pt 沿扇形弧展开，球心距约 48 不重叠、图标不裁。
     NSArray<UIButton *> *buttons = [self fanButtons];
-    CGPoint offsets[3] = {CGPointMake(2, 36), CGPointMake(26, 26), CGPointMake(36, 2)}; // mac30 图标贴角不跑远
-    CGFloat bs = [self fanButtonSize];
-    (void)bs;
     for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
         UIButton *button = buttons[i];
-        button.transform = CGAffineTransformIdentity;
-        button.layer.cornerRadius = 0;
-        button.backgroundColor = UIColor.clearColor; // mac28 扇面无底色
-        // mac28 判定区真放大：按钮 frame 就是扇区包围盒（整扇面可点），
-        // 不再 20-34 小框叠一起；图标用 imageEdgeInsets 挪到弧上位置。
-        CGFloat E = fanExtent;
-        CGRect sectorFrame;
-        if (i == 0) {          // 关闭：靠竖边扇区
-            sectorFrame = CGRectMake(fx > 0 ? localAnchor.x - 12 : localAnchor.x - E * 0.62 + 12,
-                                     fy > 0 ? localAnchor.y - 12 : localAnchor.y - E + 12,
-                                     E * 0.62, E);
-        } else if (i == 2) {   // 最小：靠横边扇区
-            sectorFrame = CGRectMake(fx > 0 ? localAnchor.x - 12 : localAnchor.x - E + 12,
-                                     fy > 0 ? localAnchor.y - 12 : localAnchor.y - E * 0.62 + 12,
-                                     E, E * 0.62);
-        } else {               // 最大：斜向扇区
-            sectorFrame = CGRectMake(fx > 0 ? localAnchor.x - 12 : localAnchor.x - E * 0.78 + 12,
-                                     fy > 0 ? localAnchor.y - 12 : localAnchor.y - E * 0.78 + 12,
-                                     E * 0.78, E * 0.78);
-        }
         if (!self.fanOpen || self.fanResizing) {
-            sectorFrame = CGRectMake(localAnchor.x - 14, localAnchor.y - 14, 28, 28);
+            button.frame = CGRectMake(6 + i * (dot + gap), 6, dot, dot);
+        } else {
+            button.frame = CGRectMake(6 + i * (dot + gap), 6, dot, dot);
         }
-        button.frame = sectorFrame;
-        CGPoint iconCenter = CGPointMake(localAnchor.x + fx * offsets[i].x * fanScale,
-                                         localAnchor.y + fy * offsets[i].y * fanScale);
-        CGFloat dx = iconCenter.x - CGRectGetMidX(sectorFrame);
-        CGFloat dy = iconCenter.y - CGRectGetMidY(sectorFrame);
-        button.imageEdgeInsets = UIEdgeInsetsMake(dy * 2, dx * 2, -dy * 2, -dx * 2);
+        button.layer.cornerRadius = dot / 2;
+        button.imageEdgeInsets = UIEdgeInsetsZero;
     }
-
+    CGPoint localAnchor = CGPointMake(fanW, 0);
+    CGFloat fx = -1, fy = 1;
+    CGFloat fanExtent = fanW;
     // mac27 扇形分区参数同步给容器 hitTest
     if ([self.fanContainerView isKindOfClass:LCFanContainerView.class]) {
         LCFanContainerView *fc = (LCFanContainerView *)self.fanContainerView;
         fc.sectorAnchor = localAnchor; fc.sectorFX = fx; fc.sectorFY = fy;
-        fc.sectorRadius = fanExtent; fc.sectorOpen = self.fanOpen && !self.fanResizing;
+        fc.sectorRadius = fanExtent; fc.sectorOpen = NO; // mac31 红黄绿圆点普通命中, 不扇区
         [fc setNeedsDisplay]; // mac30 细线扇面随开合/尺寸重描
     }
     // 「」标志：只随按键出现，全屏无标志。
@@ -889,9 +874,22 @@
         // 期间被重新打开（fanOpen=YES）则不藏。
         if (!open && !self.fanOpen) [self resetFanButtonsHidden];
     };
-    if (animated) {
-        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.4
-                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
+    if (animated && open) {
+        // mac31 三键依次从小到大渐变出现
+        [self layoutFanChrome];
+        NSArray<UIButton *> *btns = [self fanButtons];
+        for (NSInteger i = 0; i < (NSInteger)btns.count; i++) {
+            UIButton *b = btns[i];
+            b.alpha = 0; b.transform = CGAffineTransformMakeScale(0.3, 0.3);
+            b.userInteractionEnabled = !self.fanResizing;
+            [UIView animateWithDuration:0.32 delay:i * 0.09 usingSpringWithDamping:0.65 initialSpringVelocity:0.5
+                                options:UIViewAnimationOptionCurveEaseOut
+                             animations:^{ b.alpha = 1; b.transform = CGAffineTransformIdentity; }
+                             completion:nil];
+        }
+        finish(YES);
+    } else if (animated) {
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn
                          animations:apply completion:finish];
     } else {
         apply();
@@ -2033,8 +2031,8 @@
                                 self.originalFrame.size.height);
     }
     NSDictionary *st = @{
-        @"x": @(storeFrame.origin.x / maxFrame.size.width),
-        @"y": @(storeFrame.origin.y / maxFrame.size.height),
+        @"x": @((storeFrame.origin.x - maxFrame.origin.x) / maxFrame.size.width), // mac31 记忆口径与restore一致
+        @"y": @((storeFrame.origin.y - maxFrame.origin.y) / maxFrame.size.height),
         @"w": @(storeFrame.size.width),
         @"h": @(storeFrame.size.height),
         @"scale": @(self.scaleRatio),

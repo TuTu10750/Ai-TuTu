@@ -646,17 +646,17 @@ final class LCPhysicsDesktopView: UIView {
         guard let animator, gravity == nil else { return }
         let icons = Array(iconViews.values).map { $0 as UIDynamicItem }
         let gravityBehavior = UIGravityBehavior(items: icons)
-        gravityBehavior.magnitude = 1.2
+        gravityBehavior.magnitude = 1.9 // mac31 图标加重重量感
         gravityBehavior.gravityDirection = appliedDirection
         let collisionBehavior = UICollisionBehavior(items: icons)
         collisionBehavior.collisionMode = .everything // 互撞 + 四墙
         let behavior = UIDynamicItemBehavior(items: icons)
-        behavior.elasticity = 0.35
-        behavior.friction = 0.5
-        behavior.resistance = 0.4
-        behavior.angularResistance = 0.6
+        behavior.elasticity = 0.22 // mac31 少弹更沉
+        behavior.friction = 0.65
+        behavior.resistance = 0.7 // mac31 阻尼压住不飘
+        behavior.angularResistance = 0.9
         behavior.allowsRotation = true
-        behavior.density = 1
+        behavior.density = 2.2 // mac31 密度加重
         animator.addBehavior(gravityBehavior)
         animator.addBehavior(collisionBehavior)
         animator.addBehavior(behavior)

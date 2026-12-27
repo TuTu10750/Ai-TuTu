@@ -166,7 +166,7 @@ class AppInfoProvider {
         static let railWidth: CGFloat = 108
         static let railHeight: CGFloat = 376
         static let wheelHeight: CGFloat = 212
-        static let wheelRadius: CGFloat = 76
+        static let wheelRadius: CGFloat = 90 // mac31 摩天轮图标挂轮缘
         static let wheelStepDegrees: Double = 48
         static let edgeSwipeThreshold: CGFloat = 10
         static let standardAnimationDuration: TimeInterval = 0.3
@@ -1270,7 +1270,14 @@ public struct MultitaskDockSwiftView: View {
             guard !dockManager.fanLocked, !dockManager.wheelDragged else { return }
             dockManager.selectWheelApp(at: index)
         } label: {
-            WheelAppIconView(app: app)
+            ZStack {
+                // mac31 摩天轮吊杆: 竖直垂着, 座舱(图标)保持正向
+                VStack(spacing: 0) {
+                    Circle().fill(Color.white.opacity(0.8)).frame(width: 5, height: 5)
+                    Rectangle().fill(Color.white.opacity(0.55)).frame(width: 2, height: 14)
+                }
+                .offset(y: -26)
+                WheelAppIconView(app: app)
                 .frame(width: 38, height: 38)
                 .clipShape(Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
@@ -1282,6 +1289,7 @@ public struct MultitaskDockSwiftView: View {
                 .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
                 .saturation(isMinimized ? 0.5 : 1)
                 .contentShape(Circle())
+            }
         }
         .buttonStyle(.plain)
         .scaleEffect(scale)
