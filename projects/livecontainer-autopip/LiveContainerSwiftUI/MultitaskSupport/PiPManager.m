@@ -2630,9 +2630,11 @@ static PiPManager* sharedInstance = nil;
             (NSString *)kCVPixelBufferCGImageCompatibilityKey: @YES,
             (NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES,
         };
+        CVPixelBufferPoolRef newPool = NULL;
         CVReturn pr = CVPixelBufferPoolCreate(kCFAllocatorDefault, NULL,
                                               (__bridge CFDictionaryRef)attrs,
-                                              &self.autoPiPPixelPool);
+                                              &newPool);
+        self.autoPiPPixelPool = newPool;
         if (pr != kCVReturnSuccess || !self.autoPiPPixelPool) {
             LCPiPLog(@"sample pool create fail=%d %zux%zu", pr, width, height);
             return NO;
