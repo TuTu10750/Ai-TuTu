@@ -105,8 +105,11 @@
             CGFloat deg = atan2(MAX(iy, 0), MAX(ix, 0)) * 180.0 / M_PI;
             NSInteger idx = deg > 67.5 ? 0 : (deg > 22.5 ? 1 : 2);
             UIView *button = self.subviews[idx];
-            if (!button.hidden && button.userInteractionEnabled && button.alpha >= 0.01)
+            if (!button.hidden && button.userInteractionEnabled && button.alpha >= 0.01) {
+                LCPiPLog(@"fan sector hit idx=%ld point=%.0f,%.0f r=%.0f deg=%.0f",
+                         (long)idx, point.x, point.y, r, deg);
                 return button;
+            }
         }
         return nil;
     }
@@ -209,10 +212,22 @@
     CGRect safe = kw ? UIEdgeInsetsInsetRect(kw.bounds, kw.safeAreaInsets)
                      : UIScreen.mainScreen.bounds;
     if (safe.size.width < 100) safe = UIScreen.mainScreen.bounds;
+    // mac28 两窗口小：已有窗口时新窗默认小窗错位叠放，不整屏盖住前窗；
+    // 有记忆位置/大小的 restoreSavedWindowState 随后覆盖，记忆优先。
+    NSInteger siblingWindows = 0;
+    for (UIView *sibling in self.view.superview.subviews) {
+        if ([sibling isKindOfClass:LCDecoratedWindowView.class]) siblingWindows++;
+    }
+    if (siblingWindows >= 2 && !isLandscape) {
+        frame.size = CGSizeMake(260, 390 + navBarHeight);
+    }
     frame.size.width = MIN(frame.size.width, safe.size.width);
     frame.size.height = MIN(frame.size.height, safe.size.height);
-    frame.origin = CGPointMake(CGRectGetMidX(safe) - frame.size.width / 2,
-                               CGRectGetMidY(safe) - frame.size.height / 2);
+    CGFloat cascade = siblingWindows >= 2 ? (siblingWindows - 1) * 24 : 0;
+    frame.origin = CGPointMake(CGRectGetMidX(safe) - frame.size.width / 2 + cascade,
+                               CGRectGetMidY(safe) - frame.size.height / 2 + cascade);
+    frame.origin.x = MIN(frame.origin.x, CGRectGetMaxX(safe) - frame.size.width);
+    frame.origin.y = MIN(frame.origin.y, CGRectGetMaxY(safe) - frame.size.height);
     
     if(_isMaximized) {
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
@@ -534,7 +549,6 @@
     for (UIButton *button in [self fanButtons]) {
         [button.layer removeAllAnimations];
         button.transform = CGAffineTransformIdentity;
-        button.bounds = CGRectMake(0, 0, bs, bs);
         button.layer.cornerRadius = 0;
         button.alpha = 0;
         button.hidden = YES;
@@ -564,8 +578,8 @@
     button.alpha = 0;
     button.hidden = YES;
     button.userInteractionEnabled = NO;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [button addTarget:self action:@selector(fanButtonTouchedDown:) forControlEvents:UIControlEventTouchDown];
+    // mac28 按下即触发：TouchUpInside 在扇面大判定区+全局回收 tap 下易丢。
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchDown];
     return button;
 }
 
@@ -607,9 +621,13 @@
     // 隐藏把手视觉，长按拖动判定继续留着。试验版。
     UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
     strip.backgroundColor = UIColor.clearColor;
-    strip.userInteractionEnabled = NO; // mac27 只作区域标记，触摸透传客体、根长按过滤
+    // mac28 把手本体吃触摸：根视图长按坐标系对不上（9条全hit=0），
+    // 长按直接挂把手区，落点天然在区内；区宽120-180高48死区别太小。
+    strip.userInteractionEnabled = YES;
     UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(42, 8, 36, 4)];
-    visual.backgroundColor = UIColor.clearColor; visual.hidden = YES; // mac26 常隐
+    // mac28 把手显示但明显度极低几乎看不到，长按拖时稍明显。
+    visual.backgroundColor = [UIColor colorWithWhite:0.35 alpha:0.14];
+    visual.hidden = NO;
     visual.layer.cornerRadius = 2;
     visual.userInteractionEnabled = NO;
     [strip addSubview:visual];
@@ -619,13 +637,11 @@
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
         initWithTarget:self action:@selector(topHandleLongPressed:)];
     lp.minimumPressDuration = 0.5;
-    lp.allowableMovement = 32;
-    lp.cancelsTouchesInView = NO; // mac27 不取消客体触摸，长按成立才拖
+    lp.allowableMovement = 64;
+    lp.cancelsTouchesInView = YES;
     lp.delegate = self;
-    // mac27 长按挂窗口根视图：祖先手势必收触摸，不再靠 strip 本体命中
-    // （客体内容/缩放层盖住 strip 时旧版长按收不到，顶拖失效）。
-    // shouldReceiveTouch 按顶部居中区域过滤，区域外不收。
-    [self.view addGestureRecognizer:lp];
+    // mac28 长按挂把手本体，常驻判定（不是一次性），每次长按都能拖。
+    [strip addGestureRecognizer:lp];
     self.topHandleLongPress = lp;
     UIPanGestureRecognizer *stripPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(topStripPanned:)];
     stripPan.minimumNumberOfTouches = 1;
@@ -674,17 +690,21 @@
         // 外延 20pt（最大化安全区内缩时角区落在 bounds 外也摸得到；
         // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
         // mac19 角区扩大到 64（窗内 44+外延 20），斜滑更容易摸到。
-        zone.frame = CGRectMake(right ? size.width - 44 : -20,
-                                bottom ? size.height - 44 : -20, 64, 64);
+        zone.frame = CGRectMake(right ? size.width - 56 : -20,
+                                bottom ? size.height - 56 : -20, 76, 76); // mac28 四角滑区加大
     }
     // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
     CGFloat handleW = MIN(180, MAX(120, size.width * 0.55));
     self.topDragStripView.frame = CGRectMake((size.width - handleW) / 2, 0, handleW, 48);
     self.topHandleVisualView.frame = CGRectMake((handleW - 36) / 2, 8, 36, 4);
-    self.topHandleVisualView.hidden = YES; // mac26 把手常隐，区域常驻长按
+    self.topHandleVisualView.hidden = self.isMaximized; // mac28 极低明显度显示
+    if (!self.topDragArmed) {
+        self.topHandleVisualView.backgroundColor =
+            [UIColor colorWithWhite:0.35 alpha:0.14];
+    }
     self.topDragStripView.hidden = self.isMaximized;
-    self.topDragStripView.userInteractionEnabled = NO;
+    self.topDragStripView.userInteractionEnabled = !self.isMaximized;
 
     CGPoint anchor = [self fanAnchorPoint];
     // 容器覆盖扇形展开范围（锚点向内 134），空白透传只按键吃触摸。
@@ -700,23 +720,38 @@
     NSArray<UIButton *> *buttons = [self fanButtons];
     CGPoint offsets[3] = {CGPointMake(8, 86), CGPointMake(62, 62), CGPointMake(86, 8)};
     CGFloat bs = [self fanButtonSize];
+    (void)bs;
     for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
         UIButton *button = buttons[i];
         button.transform = CGAffineTransformIdentity;
-        if (!CGSizeEqualToSize(button.bounds.size, CGSizeMake(bs, bs))) {
-            button.bounds = CGRectMake(0, 0, bs, bs);
-        }
         button.layer.cornerRadius = 0;
-        for (UIView *sub in button.subviews) {
-            if ([sub isKindOfClass:UIVisualEffectView.class] || sub.tag == 7701) {
-                sub.layer.cornerRadius = bs / 2;
-            }
+        button.backgroundColor = UIColor.clearColor; // mac28 扇面无底色
+        // mac28 判定区真放大：按钮 frame 就是扇区包围盒（整扇面可点），
+        // 不再 20-34 小框叠一起；图标用 imageEdgeInsets 挪到弧上位置。
+        CGFloat E = fanExtent;
+        CGRect sectorFrame;
+        if (i == 0) {          // 关闭：靠竖边扇区
+            sectorFrame = CGRectMake(fx > 0 ? localAnchor.x - 12 : localAnchor.x - E * 0.62 + 12,
+                                     fy > 0 ? localAnchor.y - 12 : localAnchor.y - E + 12,
+                                     E * 0.62, E);
+        } else if (i == 2) {   // 最小：靠横边扇区
+            sectorFrame = CGRectMake(fx > 0 ? localAnchor.x - 12 : localAnchor.x - E + 12,
+                                     fy > 0 ? localAnchor.y - 12 : localAnchor.y - E * 0.62 + 12,
+                                     E, E * 0.62);
+        } else {               // 最大：斜向扇区
+            sectorFrame = CGRectMake(fx > 0 ? localAnchor.x - 12 : localAnchor.x - E * 0.78 + 12,
+                                     fy > 0 ? localAnchor.y - 12 : localAnchor.y - E * 0.78 + 12,
+                                     E * 0.78, E * 0.78);
         }
-        CGPoint center = self.fanOpen && !self.fanResizing
-            ? CGPointMake(localAnchor.x + fx * offsets[i].x * fanScale,
-                          localAnchor.y + fy * offsets[i].y * fanScale)
-            : localAnchor;
-        button.center = center;
+        if (!self.fanOpen || self.fanResizing) {
+            sectorFrame = CGRectMake(localAnchor.x - 17, localAnchor.y - 17, 34, 34);
+        }
+        button.frame = sectorFrame;
+        CGPoint iconCenter = CGPointMake(localAnchor.x + fx * offsets[i].x * fanScale,
+                                         localAnchor.y + fy * offsets[i].y * fanScale);
+        CGFloat dx = iconCenter.x - CGRectGetMidX(sectorFrame);
+        CGFloat dy = iconCenter.y - CGRectGetMidY(sectorFrame);
+        button.imageEdgeInsets = UIEdgeInsetsMake(dy * 2, dx * 2, -dy * 2, -dx * 2);
     }
 
     // mac27 扇形分区参数同步给容器 hitTest
@@ -741,8 +776,10 @@
     for (UIView *zone in self.cornerZoneViews) [self.view bringSubviewToFront:zone];
     [self.view bringSubviewToFront:self.fanContainerView];
     [self.view bringSubviewToFront:self.resizeHandle];
-    // mac24 顶拖条最后置顶：扇形容器/标志不再盖住顶部拖动区。
+    // mac28 顶把手在客体之上、扇形键之下（角区扇面优先于把手区）。
     if (!self.isMaximized) [self.view bringSubviewToFront:self.topDragStripView];
+    [self.view bringSubviewToFront:self.fanContainerView];
+    [self.view bringSubviewToFront:self.resizeHandle];
 }
 
 - (void)setFanOpen:(BOOL)open animated:(BOOL)animated {
@@ -754,7 +791,7 @@
                 button.hidden = NO;
                 button.alpha = 1;
                 button.transform = CGAffineTransformIdentity;
-                CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = 0;
+                button.layer.cornerRadius = 0;
                 button.userInteractionEnabled = !self.fanResizing;
             }
             [self layoutFanChrome];
@@ -779,7 +816,7 @@
         for (UIButton *button in [self fanButtons]) {
             button.hidden = NO;
             button.transform = CGAffineTransformIdentity;
-            CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = 0;
+            button.layer.cornerRadius = 0;
         }
     }
     void (^apply)(void) = ^{
@@ -810,6 +847,13 @@
 
 - (void)scheduleFanAutoHide {
     if (!self.fanOpen || self.fanResizing) return;
+    // mac28 大窗三键不隐藏：最大化或宽>=340 时不自动回收，
+    // 反向四角滑/点键本身才收；小窗保持 3 秒自动收。
+    if (self.isMaximized || self.view.bounds.size.width >= 340) {
+        LCPiPLog(@"fan large window keep open %@ w=%.0f maximized=%d",
+                 self.title, self.view.bounds.size.width, self.isMaximized);
+        return;
+    }
     NSInteger generation = ++self.fanAutoHideGeneration;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -863,7 +907,7 @@
     CGPoint translation = [sender translationInView:self.view];
     CGFloat ix = right ? -translation.x : translation.x;
     CGFloat iy = bottom ? -translation.y : translation.y;
-    if (ix > 2 && iy > 2 && ix + iy > 8) {
+    if (ix > 2 && iy > 2 && ix + iy > 6) { // mac28 四角三键滑更灵敏
         self.cornerGestureFired = YES;
         if (!self.fanOpen) [self summonFanFromRight:right bottom:bottom];
     } else if (ix < -2 && iy < -2 && ix + iy < -8) {
@@ -880,6 +924,8 @@
 
 - (void)fanDismissRequested:(NSNotification *)note {
     if (!self.fanOpen || self.fanResizing) return;
+    // mac28 大窗点别处也不隐藏三键（反向滑才收）
+    if (self.isMaximized || self.view.bounds.size.width >= 340) return;
     NSValue *pointValue = note.userInfo[@"point"];
     if (!pointValue) {
         [self setFanOpen:NO animated:YES];
@@ -953,11 +999,12 @@
         gestureRecognizer != self.topHandleLongPress) return YES;
     if (self.isMaximized || self.view.hidden || self.view.alpha < 0.01) return NO;
     if ([touch.view isKindOfClass:UIButton.class]) return NO;
-    CGPoint local = [touch locationInView:self.view];
-    BOOL hit = CGRectContainsPoint(CGRectInset(self.topDragStripView.frame, -8, -4), local);
+    // mac28 长按挂把手本体，touch.view 就是把手区，天然命中不再算坐标。
+    BOOL hit = (touch.view == self.topDragStripView);
     if (gestureRecognizer == self.topHandleLongPress)
-        LCPiPLog(@"window top-handle touch %@ local=%@ strip=%@ hit=%d", self.title,
-                 NSStringFromCGPoint(local), NSStringFromCGRect(self.topDragStripView.frame), hit);
+        LCPiPLog(@"window top-handle touch %@ view=%@ strip=%@ hit=%d", self.title,
+                 NSStringFromClass(touch.view.class),
+                 NSStringFromCGRect(self.topDragStripView.frame), hit);
     return hit;
 }
 
@@ -1005,6 +1052,9 @@
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.topDragArmed = YES;
         self.topHandleEverWorked = YES;
+        self.topHandleVisualView.hidden = NO;
+        self.topHandleVisualView.backgroundColor =
+            [UIColor colorWithWhite:0.35 alpha:0.45]; // 长按拖时稍明显
         self.moveStripStartCenter = self.view.center;
         self.topDragStartTouch = [sender locationInView:self.view.superview];
         [self.topStripPanGesture setTranslation:CGPointZero inView:self.view.superview];
@@ -1034,7 +1084,9 @@
             [self updateOriginalFrame];
             [self saveWindowState]; // mac26 拖完存位置
         }
-        self.topHandleVisualView.hidden = YES;
+        self.topHandleVisualView.hidden = self.isMaximized;
+        self.topHandleVisualView.backgroundColor =
+            [UIColor colorWithWhite:0.35 alpha:0.14]; // 回极低明显度，常驻判定
         self.topDragArmed = NO;
     }
 }
@@ -1488,16 +1540,15 @@
                     button.alpha = 1;
                     button.userInteractionEnabled = YES;
                     button.transform = CGAffineTransformIdentity;
-                    CGFloat fbs = [self fanButtonSize]; button.bounds = CGRectMake(0, 0, fbs, fbs); button.layer.cornerRadius = 0;
+                    button.layer.cornerRadius = 0; // mac28 扇区 frame 由 layoutFanChrome 定
                 }
                 [self layoutFanChrome];
             } completion:nil];
             [self scheduleFanAutoHide];
         }
-        // mac26 全局开关显示在设置里可关，覆盖旧 per-app 存值
-        id globalRestart = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCGlobalRestartOnResize"];
-        BOOL relaunch = globalRestart ? [globalRestart boolValue]
-            : [NSUserDefaults.lcSharedDefaults boolForKey:[NSString stringWithFormat:@"LCRestartOnResize.%@", self.dataUUID]];
+        // mac28 拖动重启设置去掉、默认关：拖窗绝不重启，旧存值一律忽略并清掉。
+        [NSUserDefaults.lcSharedDefaults setBool:NO forKey:@"LCGlobalRestartOnResize"];
+        BOOL relaunch = NO;
         if (relaunch && sender.state == UIGestureRecognizerStateEnded && !self.isRestartingForReflow) {
             // Many apps ignore scene resize, so the only way to make them reflow is to
             // start them again at the new size. Window frame is already saved above.
@@ -1836,10 +1887,14 @@
         CGFloat y = [st[@"y"] doubleValue] * maxFrame.size.height;
         if (w > 50 && h > 50) {
             CGRect frame = CGRectMake(x, y, MIN(w, maxFrame.size.width), MIN(h, maxFrame.size.height));
-            frame.origin.x = MAX(maxFrame.origin.x - MAX(30, frame.size.width - 30), MIN(CGRectGetMaxX(maxFrame) - frame.size.width + MAX(30, frame.size.width - 30), frame.origin.x));
-            frame.origin.y = MAX(maxFrame.origin.y, MIN(CGRectGetMaxY(maxFrame) - frame.size.height, frame.origin.y));
-            // mac26 记忆位置：存哪开哪，不再强制居中改位。
+            // mac28 小窗记忆位置大小生效：完整钳回安全区内，存哪开哪多大开多大。
+            frame.origin.x = MAX(maxFrame.origin.x,
+                                 MIN(CGRectGetMaxX(maxFrame) - frame.size.width, frame.origin.x));
+            frame.origin.y = MAX(maxFrame.origin.y,
+                                 MIN(CGRectGetMaxY(maxFrame) - frame.size.height, frame.origin.y));
             self.view.frame = frame;
+            LCPiPLog(@"window memory restore %@ frame=%@", self.title,
+                     NSStringFromCGRect(frame));
             self.originalFrame = CGRectMake(x / maxFrame.size.width, y / maxFrame.size.height, frame.size.width, frame.size.height);
             [self updateOriginalFrame];
         }
@@ -1875,6 +1930,8 @@
         @"maximized": @(maximized)
     };
     [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];
+    LCPiPLog(@"window memory save %@ frame=%@ maximized=%d", self.title,
+             NSStringFromCGRect(storeFrame), maximized);
 }
 
 // 关隐藏应用面板：面板本体在 SwiftUI（SharedModel.isHiddenAppUnlocked，

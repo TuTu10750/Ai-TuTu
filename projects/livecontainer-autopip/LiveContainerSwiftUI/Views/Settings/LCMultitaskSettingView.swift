@@ -17,7 +17,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
-    @AppStorage("LCGlobalRestartOnResize", store: LCUtils.appGroupUserDefault) var restartOnResize = false
+    // mac28 拖动重启设置去掉，拖窗不重启；记忆窗口位置保留。
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
@@ -51,9 +51,6 @@ struct LCMultitaskSettingView: View {
 
                     Toggle(isOn: $windowStateMemory) {
                         Text("记忆窗口位置（上次关闭位置打开）")
-                    }
-                    Toggle(isOn: $restartOnResize) {
-                        Text("拖动窗口重启应用")
                     }
                     Toggle(isOn: $skipTerminatedScreen) {
                         Text("lc.settings.skipTerminatedScreen".loc)

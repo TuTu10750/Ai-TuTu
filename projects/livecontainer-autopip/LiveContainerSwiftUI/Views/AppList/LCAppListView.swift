@@ -268,11 +268,13 @@ final class LCWaterUIView: UIView {
         super.init(frame: frame)
         isOpaque = false
         backgroundColor = .clear
-        // mac27 流程第九节：水无色≠底纯白。底保留极淡真实壁纸层，
-        // 白高光才看得见、灰影不成团。极淡中性灰蓝，不是蓝底紫底。
-        baseLayer.colors = [UIColor(red: 0.90, green: 0.92, blue: 0.95, alpha: 1).cgColor,
-                            UIColor(red: 0.84, green: 0.87, blue: 0.91, alpha: 1).cgColor,
-                            UIColor(red: 0.88, green: 0.90, blue: 0.94, alpha: 1).cgColor]
+        // mac28 流程第十节：底下保留真实壁纸层在玻璃之下，透不出判失败。
+        // 容器原壁纸是彩色渐变+柔光；浅灰白底采不到内容只剩奶白大波。
+        // 用有色但清透的壁纸渐变（蓝青->粉桃->暖黄），水本身仍纯透明无色，
+        // 白高光/淡灰影在有色底上看得见，静止透出壁纸。
+        baseLayer.colors = [UIColor(red: 0.45, green: 0.72, blue: 0.95, alpha: 1).cgColor,
+                            UIColor(red: 0.98, green: 0.72, blue: 0.78, alpha: 1).cgColor,
+                            UIColor(red: 1.00, green: 0.86, blue: 0.62, alpha: 1).cgColor]
         baseLayer.locations = [0, 0.55, 1]
         baseLayer.startPoint = CGPoint(x: 0, y: 0)
         baseLayer.endPoint = CGPoint(x: 1, y: 1)
@@ -316,9 +318,8 @@ final class LCWaterUIView: UIView {
         waterLayer.cornerCurve = .continuous
         waterLayer.masksToBounds = true
         layer.addSublayer(waterLayer)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
-        tap.cancelsTouchesInView = false
-        addGestureRecognizer(tap)
+        // mac28 扰动单发：只认桌面 DragGesture 通知（全局坐标），
+        // 水面自己不再挂 tap，避免同一次点击双发扰动叠成奶白大波。
         NotificationCenter.default.addObserver(
             self, selector: #selector(disturbRequested(_:)),
             name: Notification.Name("LCWaterDisturbRequest"), object: nil)
@@ -455,7 +456,7 @@ final class LCWaterUIView: UIView {
         guard bounds.width > 0, bounds.height > 0 else { return }
         // mac27 去重：水面tap与桌面DragGesture同一次点击双发，扰动翻倍成灰团
         let now = Date().timeIntervalSinceReferenceDate
-        if now - lastTapAt < 0.35, hypot(point.x - lastTapPoint.x, point.y - lastTapPoint.y) < 30 { return }
+        if now - lastTapAt < 0.5, hypot(point.x - lastTapPoint.x, point.y - lastTapPoint.y) < 90 { return }
         lastTapAt = now; lastTapPoint = point
         disturb(at: point, radius: 10, strength: 14)
         disturb(at: CGPoint(x: point.x - 26, y: point.y - 18), radius: 8, strength: 6)
@@ -651,8 +652,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                         .scaleEffect(isEditingDesktop ? 1 : (body?.scale ?? 0.2),
                                                      anchor: .center)
                                         .opacity(isEditingDesktop ? 1 : (body?.opacity ?? 0))
-                                        .position(x: isEditingDesktop ? gridX : (body?.x ?? 36),
-                                                  y: isEditingDesktop ? gridY : (body?.y ?? 54))
+                                        .position(x: isEditingDesktop ? gridX
+                                                  : min(max(body?.x ?? 36, 34), max(34, geo.size.width - 34)),
+                                                  y: isEditingDesktop ? gridY
+                                                  : min(max(body?.y ?? 54, 54), max(54, geo.size.height - 54)))
                                         .rotationEffect(.degrees(isEditingDesktop ? 0 : (body?.angle ?? 0)))
                                         .zIndex(Double(local))
                                 }
@@ -695,9 +698,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             guard abs(value.translation.width) < 10,
                                   abs(value.translation.height) < 10 else { return }
                             let point = value.location
+                            // 落在图标上不触发水波（图标自己开应用）
+                            if iconBodies.values.contains(where: {
+                                hypot($0.x - point.x, $0.y - point.y) < 38
+                            }) { return }
+                            // mac28 水面是全屏坐标，桌面是 geo 坐标，换算全局再发，
+                            // 波心对准手指、不再偏一个安全区双发叠波。
+                            let origin = geo.frame(in: .global).origin
                             NotificationCenter.default.post(
                                 name: Notification.Name("LCWaterDisturbRequest"),
-                                object: nil, userInfo: ["x": point.x, "y": point.y])
+                                object: nil, userInfo: ["x": point.x + origin.x,
+                                                        "y": point.y + origin.y])
                             waveTapX = point.x; waveTapY = point.y
                             waveTick = Date().timeIntervalSinceReferenceDate
                             waveTapAt = waveTick
@@ -1237,9 +1248,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         let keys = displayedApps.map { iconKey($0) }.filter { bodies[$0] != nil }
         for key in keys {
             guard var b = bodies[key] else { continue }
-            // mac26 睡眠死区：慢速贴底/贴堆就停，不莫名晃
+            // mac28 睡眠：慢速+近底+重力近竖直才睡；堆叠中被分离顶着的不睡，
+            // 免分离每帧推、睡眠每帧停的莫名晃。倾斜明显自动醒。
             let speed = sqrt(b.vx * b.vx + b.vy * b.vy)
-            if speed < 10, b.y > h - 120, abs(gravX) < 500 {
+            if speed < 14, b.y > h - 140, abs(gravX) < 350, gravY > 1200 {
                 b.vx = 0; b.vy = 0; b.av *= 0.8
                 b.angle *= 0.92
                 if b.scale < 1 { b.scale = min(1, b.scale + dt * 2.2) }
@@ -1263,19 +1275,22 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             bodies[key] = b
         }
         // 互撞：圆碰撞分离+冲量，弹性0.5摩擦0.3；mac26 分离迭代3轮去重叠
-        for _ in 0..<3 {
+        for _ in 0..<4 { // mac28 碰撞迭代4轮真分离
         for i in keys.indices {
             for j in keys.indices where j > i {
                 guard var a = bodies[keys[i]], var c = bodies[keys[j]] else { continue }
                 var dx = c.x - a.x, dy = c.y - a.y
                 var dist = sqrt(dx * dx + dy * dy)
-                let minDist = r * 2 + 2
+                let minDist = r * 2 + 4 // mac28 图标60不重叠留缝
                 if dist < 0.01 { dx = 1; dy = 0; dist = 1 }
                 guard dist < minDist else { continue }
                 let nx = dx / dist, ny = dy / dist
-                let overlap = (minDist - dist) / 2
+                let overlap = (minDist - dist) / 2 * 0.85
                 a.x -= nx * overlap; a.y -= ny * overlap
                 c.x += nx * overlap; c.y += ny * overlap
+                // 分离后立刻钳墙，挤不出桌布外
+                a.x = min(max(a.x, r), max(r, w - r)); a.y = min(max(a.y, 54), max(54, h - 54))
+                c.x = min(max(c.x, r), max(r, w - r)); c.y = min(max(c.y, 54), max(54, h - 54))
                 let rvx = c.vx - a.vx, rvy = c.vy - a.vy
                 let vn = rvx * nx + rvy * ny
                 if vn < 0 {

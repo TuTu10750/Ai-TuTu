@@ -228,8 +228,9 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     // mac27 三屏+默认大窗：画布比例回到 16:9.5（preferred 1099x652，
     // 系统给横屏最大档；mac26 画布 1320x956 比例1.38 系统只给 308x223
     // 小窗，用户手动放大那么大才是默认）。画布内左中右三槽分放客体。
-    CGFloat aspect = LCCanvasAspect();
-    if (aspect < 1.6) aspect = 1099.0 / 652.0;
+    // mac28 单一事实源：整容器画布比例冻结 16:9.5，旧存值 21:9(2.333)
+    // 与 1.686 打架是画布翻跳/窗变矮/闪乱跳根，设置存值不再决定整容器比例。
+    CGFloat aspect = 1099.0 / 652.0;
     return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
@@ -745,6 +746,29 @@ static char kAutoPiPBoundsContext;
 @implementation LCPiPWindowItem
 @end
 
+// mac28 系统级画中画显示通道：VideoCallVC 里只放真视频层
+// (AVSampleBufferDisplayLayer)，学微信视频通话喂 CMSampleBuffer，
+// 不再塞普通 UIView 镜像层被系统后台节流抽搐。
+@interface LCSampleBufferVideoCallView : UIView
+@property(nonatomic, readonly) AVSampleBufferDisplayLayer *sampleLayer;
+@end
+@implementation LCSampleBufferVideoCallView
++ (Class)layerClass { return AVSampleBufferDisplayLayer.class; }
+- (AVSampleBufferDisplayLayer *)sampleLayer {
+    return (AVSampleBufferDisplayLayer *)self.layer;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = UIColor.blackColor;
+        self.userInteractionEnabled = NO;
+        self.sampleLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+        self.sampleLayer.backgroundColor = UIColor.blackColor.CGColor;
+    }
+    return self;
+}
+@end
+
 API_AVAILABLE(ios(16.0))
 @interface PiPManager() <AVPictureInPictureSampleBufferPlaybackDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIView *pipVideoCallContentView;
@@ -753,8 +777,11 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) AppSceneViewController* displayingVC;
 @property(nonatomic) BOOL autoPipMode;
 @property(nonatomic, strong) NSMutableArray<NSDictionary*>* autoPipSaved;
-@property(nonatomic, strong) AVSampleBufferDisplayLayer *autoPiPLayer;
-@property(nonatomic, strong) UIView *autoPiPLayerHost;
+@property(nonatomic, strong) LCSampleBufferVideoCallView *autoPiPSampleView;
+@property(nonatomic) CVPixelBufferPoolRef autoPiPPixelPool;
+@property(nonatomic) CGSize autoPiPPixelPoolSize;
+@property(nonatomic) NSUInteger autoPiPEnqueueCount;
+@property(nonatomic) NSUInteger autoPiPDropCount;
 @property(nonatomic, weak) UIWindow *autoPiPWindow;
 @property(nonatomic) BOOL pipBoundsObserving;
 // Auto PiP: live guest frame mirroring, no view reparenting at all.
@@ -1255,6 +1282,12 @@ static PiPManager* sharedInstance = nil;
 // 客窗比例/档位/杠杆不再决定开窗比例；锁定捏大仍可临时覆盖（见下）。
 - (void)refreshAutoPiPOrientationIfNeeded:(NSString *)reason force:(BOOL)force {
     if (!self.autoPipMode || !self.pipVideoCallViewController) return;
+    // mac28 preferred 冻结：PiP 已开后绝不再改 preferredContentSize，
+    // tick/方向/画布刷新只缩放容器。preferredSet 涨到 230 是闪小根。
+    if (self.pipController.isPictureInPictureActive) {
+        [self applyAutoContainerScale];
+        return;
+    }
     CGRect rect = self.autoContainer ? self.autoContainer.bounds : CGRectZero;
     if (rect.size.width < 2 || rect.size.height < 2) {
         rect = [self lcKeyWindow].bounds;
@@ -1519,7 +1552,9 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)pollLockPinchSize {
-    if (!self.autoPipMode || !self.pipController.isPictureInPictureActive) return;
+    // mac28 整容器禁用杠杆/锁定捏大改报 preferred（冻结，见 refresh）。
+    if (self.autoPipMode) return;
+    if (!self.pipController.isPictureInPictureActive) return;
     if (!LCPiPLockPinchEnabled()) {
         if (self.lockWantSize.width >= 2) {
             LCPiPLog(@"lock off: clear lockWant=%.0fx%.0f", self.lockWantSize.width, self.lockWantSize.height);
@@ -1683,7 +1718,7 @@ static PiPManager* sharedInstance = nil;
     staleLabel.textAlignment = NSTextAlignmentCenter;
     staleLabel.layer.cornerRadius = 8;
     staleLabel.layer.masksToBounds = YES;
-    staleLabel.hidden = YES;
+    staleLabel.hidden = YES; // mac28 不进 PiP 窗，帧龄只记日志
     staleLabel.userInteractionEnabled = NO;
     [container addSubview:staleLabel];
     self.staleOverlayLabel = staleLabel;
@@ -1700,6 +1735,7 @@ static PiPManager* sharedInstance = nil;
     clockLabel.layer.cornerRadius = 8;
     clockLabel.layer.masksToBounds = YES;
     clockLabel.userInteractionEnabled = NO;
+    clockLabel.hidden = YES; // mac28 不进 PiP 窗，帧号只记日志
     clockLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [container addSubview:clockLabel];
     self.clockOverlayLabel = clockLabel;
@@ -1734,6 +1770,18 @@ static PiPManager* sharedInstance = nil;
     videoCallVC.view.backgroundColor = UIColor.systemBackgroundColor;
     videoCallVC.view.frame = CGRectMake(0, 0, canvasSize.width, canvasSize.height);
     [videoCallVC.view addSubview:container];
+    // mac28 真视频层盖在普通容器之上：系统只认这层实时显示，
+    // 容器留作客体 live view 挂载/合成源，不再靠它显示。
+    LCSampleBufferVideoCallView *sampleView =
+        [[LCSampleBufferVideoCallView alloc] initWithFrame:videoCallVC.view.bounds];
+    sampleView.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [videoCallVC.view addSubview:sampleView];
+    self.autoPiPSampleView = sampleView;
+    self.autoPiPEnqueueCount = 0;
+    self.autoPiPDropCount = 0;
+    LCPiPLog(@"sample buffer layer armed: gravity=resizeAspect canvas=%.0fx%.0f",
+             canvasSize.width, canvasSize.height);
     self.pipVideoCallViewController = videoCallVC;
 
     AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc] initWithActiveVideoCallSourceView:host contentViewController:videoCallVC];
@@ -1855,10 +1903,15 @@ static PiPManager* sharedInstance = nil;
         CGFloat slotW = canvas.width / 3.0;
         UIView *slotView = [[UIView alloc] initWithFrame:CGRectMake(slotW * MIN(slotIdx,2), 0, slotW, canvas.height)];
         slotView.clipsToBounds = YES;
-        slotView.backgroundColor = UIColor.blackColor;
+        slotView.backgroundColor = UIColor.clearColor; // mac28 去槽间黑条
         [self.autoContainer addSubview:slotView];
         [slotView addSubview:content];
-        CGFloat fillScale = content.bounds.size.height > 2 ? canvas.height / content.bounds.size.height : 1.0;
+        // mac28 填满槽宽高（等比放大裁边），不再只填高留左右黑条。
+        CGFloat fillScale = 1.0;
+        if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
+            fillScale = MAX(slotW / content.bounds.size.width,
+                            canvas.height / content.bounds.size.height);
+        }
         content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
         content.layer.anchorPoint = CGPointMake(0.5, 0.5);
         content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
@@ -1972,6 +2025,9 @@ static PiPManager* sharedInstance = nil;
     CGAffineTransform transform = CGAffineTransformMakeScale(scaleX, scaleY);
     transform = CGAffineTransformTranslate(transform, dx / scaleX - rect.origin.x, dy / scaleY - rect.origin.y);
     container.transform = transform;
+    if (self.autoPiPSampleView.superview == pipView) {
+        self.autoPiPSampleView.frame = bounds;
+    }
 }
 
 - (void)syncAutoPiPItems {
@@ -2386,7 +2442,8 @@ static PiPManager* sharedInstance = nil;
     __block BOOL drew = NO;
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextRef ctx = context.CGContext;
-        if (self.hostMirrorCanvasOffsetX > 1.0) {
+        // mac28 有客体三槽占满时两侧面板被完全盖住，不再每帧画渐变+文字。
+        if (self.hostMirrorCanvasOffsetX > 1.0 && self.autoItems.count == 0) {
             [self drawWideSidePanelsInContext:ctx canvasSize:canvasSize
                                      hostRect:hostRect state:state pts:pts seq:seq];
         }
@@ -2402,10 +2459,15 @@ static PiPManager* sharedInstance = nil;
             CGContextRestoreGState(ctx);
             drew = YES; // 无返回值，白/空白由采样检测判定
         } else {
-            // mac23 帧涨画面不动修：强制刷新界面树再截，后台远程操作也进帧。
-            [window layoutIfNeeded];
-            [window.layer displayIfNeeded];
-            drew = [window drawViewHierarchyInRect:drawRect afterScreenUpdates:YES];
+            // mac28 截帧降成本：PiP 已开时不再每帧 layout/display/等屏更新，
+            // 用当前界面树截，下一帧自然跟上远程操作；首帧/未开才强制刷新。
+            BOOL pipActive = self.pipController.isPictureInPictureActive;
+            if (!pipActive) {
+                [window layoutIfNeeded];
+                [window.layer displayIfNeeded];
+            }
+            drew = [window drawViewHierarchyInRect:drawRect
+                                afterScreenUpdates:!pipActive];
         }
         // REV3 B 统一合成：客体 JPEG 镜像帧按实际 rect（宿主坐标 +
         // canvasOffsetX）/z 序（autoItems 顺序 = host subviews 顺序）贴上。
@@ -2429,9 +2491,27 @@ static PiPManager* sharedInstance = nil;
             CGContextRestoreGState(ctx);
             slotIdx++;
         }
-        for (NSValue *holeValue in holes) {
-            CGContextClearRect(ctx, holeValue.CGRectValue);
+        // mac28 不再挖洞透普通视图（真视频层盖住后洞=黑条）：
+        // 无 JPEG 帧的客体直接把 slot live view 渲进合成帧左中右槽。
+        for (NSDictionary *entry in self.autoAttachedViews) {
+            UIView *slotView = entry[@"slotView"];
+            UIView *content = entry[@"view"];
+            BOOL hasFrame = NO;
+            for (LCPiPWindowItem *item in self.autoItems) {
+                if (item.decorated.appSceneVC.contentView == content &&
+                    item.imageView.image && !item.imageView.hidden) {
+                    hasFrame = YES; break;
+                }
+            }
+            if (hasFrame || !slotView) continue;
+            CGContextSaveGState(ctx);
+            CGContextClipToRect(ctx, slotView.frame);
+            CGContextTranslateCTM(ctx, slotView.frame.origin.x,
+                                  slotView.frame.origin.y);
+            [slotView.layer renderInContext:ctx];
+            CGContextRestoreGState(ctx);
         }
+        (void)holes;
     }];
     if (drewOut) *drewOut = drew;
     return image;
@@ -2466,9 +2546,6 @@ static PiPManager* sharedInstance = nil;
             ? [NSString stringWithFormat:@"非实时 · 末帧 %@",
                   [formatter stringFromDate:lastDate]]
             : @"非实时 · 暂无帧";
-        if (self.staleOverlayLabel.superview == self.autoContainer) {
-            [self.autoContainer bringSubviewToFront:self.staleOverlayLabel];
-        }
     }
 }
 
@@ -2490,9 +2567,6 @@ static PiPManager* sharedInstance = nil;
         [formatter stringFromDate:nowDate],
         (unsigned long)self.hostMirrorFrameCount,
         (unsigned long)self.guestFrameSeq];
-    if (self.clockOverlayLabel.superview == self.autoContainer) {
-        [self.autoContainer bringSubviewToFront:self.clockOverlayLabel];
-    }
 }
 
 // mac20 宿主旋转/尺寸变：画布跟随窗口新尺寸重设（旧版画布 arm 时定死，
@@ -2500,6 +2574,8 @@ static PiPManager* sharedInstance = nil;
 // 宿主自己重排客窗，JPEG 贴图 rect 每 tick sync 跟随），只记日志。
 - (void)resizeCanvasIfWindowChanged:(UIWindow *)window {
     if (!window || !self.autoContainer) return;
+    // mac28 PiP 已开冻结画布尺寸/比例，不许中途翻跳闪窗。
+    if (self.pipController.isPictureInPictureActive) return;
     CGSize win = window.bounds.size;
     CGSize canvas = self.autoContainer.bounds.size;
     if (win.width < 2 || win.height < 2) return;
@@ -2520,10 +2596,117 @@ static PiPManager* sharedInstance = nil;
     [self refreshAutoPiPOrientationIfNeeded:@"canvas-resize" force:YES];
 }
 
+// mac28 合成帧 -> CVPixelBufferPool -> CMSampleBuffer -> 真视频层。
+// PTS 单调、DisplayImmediately、背压丢帧不排队；status failed 先 flush。
+- (BOOL)enqueueSampleBufferImage:(UIImage *)image pts:(CFTimeInterval)pts {
+    AVSampleBufferDisplayLayer *layer = self.autoPiPSampleView.sampleLayer;
+    CGImageRef cgImage = image.CGImage;
+    if (!layer || !cgImage) return NO;
+    if (layer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+        LCPiPLog(@"sample layer failed, flush err=%@", layer.error);
+        [layer flush];
+    }
+    if (!layer.isReadyForMoreMediaData) {
+        self.autoPiPDropCount++;
+        return NO;
+    }
+    size_t width = CGImageGetWidth(cgImage);
+    size_t height = CGImageGetHeight(cgImage);
+    if (width < 2 || height < 2) return NO;
+    // 偶数尺寸对视频层更友好
+    width &= ~(size_t)1; height &= ~(size_t)1;
+    if (!self.autoPiPPixelPool ||
+        (size_t)self.autoPiPPixelPoolSize.width != width ||
+        (size_t)self.autoPiPPixelPoolSize.height != height) {
+        if (self.autoPiPPixelPool) {
+            CFRelease(self.autoPiPPixelPool);
+            self.autoPiPPixelPool = NULL;
+        }
+        NSDictionary *attrs = @{
+            (NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (NSString *)kCVPixelBufferWidthKey: @(width),
+            (NSString *)kCVPixelBufferHeightKey: @(height),
+            (NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+            (NSString *)kCVPixelBufferCGImageCompatibilityKey: @YES,
+            (NSString *)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES,
+        };
+        CVReturn pr = CVPixelBufferPoolCreate(kCFAllocatorDefault, NULL,
+                                              (__bridge CFDictionaryRef)attrs,
+                                              &self.autoPiPPixelPool);
+        if (pr != kCVReturnSuccess || !self.autoPiPPixelPool) {
+            LCPiPLog(@"sample pool create fail=%d %zux%zu", pr, width, height);
+            return NO;
+        }
+        self.autoPiPPixelPoolSize = CGSizeMake(width, height);
+    }
+    CVPixelBufferRef pixelBuffer = NULL;
+    CVReturn pr = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault,
+                                                     self.autoPiPPixelPool,
+                                                     &pixelBuffer);
+    if (pr != kCVReturnSuccess || !pixelBuffer) return NO;
+    CVPixelBufferLockBaseAddress(pixelBuffer, 0);
+    void *base = CVPixelBufferGetBaseAddress(pixelBuffer);
+    size_t bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(
+        base, width, height, 8, bytesPerRow, cs,
+        (CGBitmapInfo)(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little));
+    CGColorSpaceRelease(cs);
+    if (!ctx) {
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
+        CVPixelBufferRelease(pixelBuffer);
+        return NO;
+    }
+    CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
+    // CGImage 画进 BGRA buffer 要翻 Y，否则画面上下颠倒
+    CGContextTranslateCTM(ctx, 0, height);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), cgImage);
+    CGContextRelease(ctx);
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, 0);
+
+    CMVideoFormatDescriptionRef format = NULL;
+    OSStatus st = CMVideoFormatDescriptionCreateForImageBuffer(
+        kCFAllocatorDefault, pixelBuffer, &format);
+    if (st != noErr || !format) {
+        CVPixelBufferRelease(pixelBuffer);
+        return NO;
+    }
+    CMSampleTimingInfo timing = {
+        .duration = CMTimeMake(1, 15),
+        .presentationTimeStamp = CMTimeMakeWithSeconds(pts, 600),
+        .decodeTimeStamp = kCMTimeInvalid,
+    };
+    CMSampleBufferRef sample = NULL;
+    st = CMSampleBufferCreateReadyWithImageBuffer(
+        kCFAllocatorDefault, pixelBuffer, format, &timing, &sample);
+    CFRelease(format);
+    CVPixelBufferRelease(pixelBuffer);
+    if (st != noErr || !sample) return NO;
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, YES);
+    if (attachments && CFArrayGetCount(attachments) > 0) {
+        CFMutableDictionaryRef dict =
+            (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+        CFDictionarySetValue(dict, kCMSampleAttachmentKey_DisplayImmediately,
+                             kCFBooleanTrue);
+    }
+    [layer enqueueSampleBuffer:sample];
+    CFRelease(sample);
+    self.autoPiPEnqueueCount++;
+    if (self.autoPiPEnqueueCount == 1 || (self.autoPiPEnqueueCount % 150) == 0) {
+        LCPiPLog(@"sample enqueue=%lu drops=%lu size=%zux%zu status=%ld ready=%d",
+                 (unsigned long)self.autoPiPEnqueueCount,
+                 (unsigned long)self.autoPiPDropCount, width, height,
+                 (long)layer.status, layer.isReadyForMoreMediaData);
+    }
+    return YES;
+}
+
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < 0.1) return; // mac27 稳定10fps不抽
+    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 15.0)) return; // mac28 目标15fps
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -2583,11 +2766,14 @@ static PiPManager* sharedInstance = nil;
     UIImage *image = [self renderHostMirrorWithWindow:window hostInWindow:hostInWindow
                                                 holes:holes useLayerRender:NO
                                                 state:state pts:now seq:seq drew:&drew];
-    double whiteFrac = 0, mean = 0, std = 0, opaqueFrac = 0;
-    BOOL blank = !drew || !image ||
+    double whiteFrac = 0, mean = 0, std = 0, opaqueFrac = 1;
+    // mac28 空白全图采样降为每5帧一次（PiP 已开且有好帧时），省主线程。
+    BOOL skipBlankScan = pipActive && self.hostMirrorLastGoodImage &&
+                         (seq % 5) != 0;
+    BOOL blank = !drew || !image || (!skipBlankScan &&
         [self hostMirrorImageIsBlank:image centerRect:hostRect canvasSize:canvasSize
                             hasHoles:holes.count > 0 whiteFrac:&whiteFrac
-                                mean:&mean std:&std opaqueFrac:&opaqueFrac];
+                                mean:&mean std:&std opaqueFrac:&opaqueFrac]);
     NSString *method = @"drawHierarchy";
     if (!drew || !image) { // mac25 只真失败才兜底重渲，空白启发式不再双重渲染拖帧
         // 兜底：layer renderInContext 重渲一帧（后台主靠这条）。
@@ -2653,15 +2839,13 @@ static PiPManager* sharedInstance = nil;
         [self updateClockOverlay]; // 拒绝帧时时钟照走
         return; // 保留上一好帧，绝不刷白；stale 标记如实显示帧龄
     }
-    self.hostMirrorView.image = image;
+    self.hostMirrorView.image = image; // 兜底图，真显示走 sample layer
+    [self enqueueSampleBufferImage:image pts:now];
     self.hostMirrorLastGoodImage = image;
     self.hostMirrorLastGoodPTS = now;
     self.hostMirrorConsecutiveBlank = 0;
     self.guestSeqAtLastGood = self.guestFrameSeq;
-    [self.autoContainer bringSubviewToFront:self.hostMirrorView];
-    // 时钟/stale 标签永远在镜像层之上（旧版被镜像盖住看不见帧推进）。
-    if (self.clockOverlayLabel) [self.autoContainer bringSubviewToFront:self.clockOverlayLabel];
-    if (self.staleOverlayLabel) [self.autoContainer bringSubviewToFront:self.staleOverlayLabel];
+    // mac28 不再每帧 bringSubviewToFront 镜像/标签（普通视图合成成本+盖视频层）。
     [self updateStaleOverlay];
     self.hostMirrorFrameCount++;
     [self updateClockOverlay];
@@ -2698,10 +2882,7 @@ static PiPManager* sharedInstance = nil;
         [self assertAllGuestsForeground:@"pip-tick"];
     }
     // 跟随方向：PiP 开着时每 0.5s 看客窗比例，feed 竖 -> 视频横就动态改报。
-    if (self.pipController.isPictureInPictureActive && now - self.autoLastOrientationCheck > 0.5) {
-        self.autoLastOrientationCheck = now;
-        [self refreshAutoPiPOrientationIfNeeded:@"tick" force:NO];
-    }
+    // mac28 PiP 期间 preferred/画布冻结，tick 不再查方向改报。
     // REV3 B: 每 tick 读 decorated 列表跟随客体开/关/移动（sync 增删
     // item 并更新 rect/z 序），并轮询镜像文件补帧。
     // mac27 sync/poll 降到2Hz，截帧tick不被目录遍历/convertRect拖抽
@@ -2973,6 +3154,14 @@ static PiPManager* sharedInstance = nil;
     self.guestSeqAtLastGood = 0;
     [self.hostMirrorView removeFromSuperview];
     self.hostMirrorView = nil;
+    [self.autoPiPSampleView.sampleLayer flush];
+    [self.autoPiPSampleView removeFromSuperview];
+    self.autoPiPSampleView = nil;
+    if (self.autoPiPPixelPool) {
+        CFRelease(self.autoPiPPixelPool);
+        self.autoPiPPixelPool = NULL;
+        self.autoPiPPixelPoolSize = CGSizeZero;
+    }
     [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:NO];
     self.hostMirrorFrameCount = 0;
     self.hostMirrorSkipCount = 0;
