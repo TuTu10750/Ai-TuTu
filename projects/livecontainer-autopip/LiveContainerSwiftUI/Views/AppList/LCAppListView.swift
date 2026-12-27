@@ -300,6 +300,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // 自定义排序机制（LCCustomSortOrder）持久化。
     @State private var isEditingDesktop = false
     @State private var desktopPage = 0
+    @State private var iconsFallen = false
     @State private var desktopOrder: [LCAppModel] = []
     @State private var draggingApp: LCAppModel?
     
@@ -351,13 +352,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // mac19 桌面不上下滑动：时钟固定，应用左右分页，
             // 应用多了自动增页，没满一页无小白点（pageDots 按实际页数）。
             VStack(spacing: 0) {
-                LCClockWidget()
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .onLongPressGesture(minimumDuration: 0.5) { enterDesktopEditMode() }
-                    .onTapGesture(count: 3) {
-                        Task { await authenticateUser() }
-                    }
+                // mac21 桌面顶部时钟卡去掉（原生顶栏看时间），只留图标；
+                // 图标不固定排序：掉落物理堆叠（越狱演示式），点图标开应用，
+                // 长按进编辑时回网格。应用多了左右分页，没满一页无小白点。
                 NavigationLink(
                     destination: navigateTo,
                     isActive: $isNavigationActive,
@@ -371,17 +368,37 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     let pages = max(1, (displayedApps.count + perPage - 1) / perPage)
                     TabView(selection: $desktopPage) {
                         ForEach(0..<pages, id: \.self) { page in
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns),
-                                      spacing: 20) {
+                            ZStack {
                                 ForEach(Array(displayedApps.enumerated().filter {
                                     $0.offset >= page * perPage && $0.offset < (page + 1) * perPage
                                 }), id: \.element) { index, app in
+                                    let local = index - page * perPage
+                                    let col = local % columns
+                                    let row = local / columns
+                                    let cellW = geo.size.width / CGFloat(columns)
+                                    let gridX = cellW * (CGFloat(col) + 0.5)
+                                    let gridY = 70 + CGFloat(row) * 102
+                                    // 掉落堆：底排先落、上层压叠，横向抖动+倾斜，
+                                    // 确定性伪随机（sin 种子）每次落点一致不乱跳。
+                                    let pileRow = local / columns
+                                    let jitterX = CGFloat(sin(Double(index) * 12.9898) * 14)
+                                    let pileX = min(max(gridX + jitterX, 42), geo.size.width - 42)
+                                    let pileY = geo.size.height - 64 - CGFloat(pileRow) * 58
+                                    let fallen = iconsFallen && !isEditingDesktop
                                     desktopCell(app: app, index: index)
+                                        .frame(width: 76)
+                                        .position(x: fallen ? pileX : gridX,
+                                                  y: fallen ? pileY : gridY)
+                                        .rotationEffect(.degrees(fallen
+                                            ? sin(Double(index) * 7.13) * 16 : 0))
+                                        .animation(.spring(response: 0.95,
+                                                           dampingFraction: 0.52)
+                                            .delay(Double(local) * 0.06),
+                                                   value: fallen)
+                                        .zIndex(Double(local))
                                 }
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.top, 22)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .tag(page)
                         }
                     }
@@ -401,6 +418,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             .shadow(color: .black.opacity(0.3), radius: 2, x: 0, y: 1)
                             .padding(.bottom, 10)
                         }
+                    }
+                }
+                .onAppear {
+                    iconsFallen = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        iconsFallen = true
                     }
                 }
                 if displayedApps.isEmpty {
