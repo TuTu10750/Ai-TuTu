@@ -12,12 +12,19 @@ echo "==== 依赖 ===="
 sh .github/prepare_dependencies.sh
 
 echo "==== Archive ===="
+set +e
 xcodebuild archive \
   -archivePath "$archive_path" \
   -scheme "$scheme" \
   -project LiveContainer.xcodeproj \
   -sdk iphoneos -arch arm64 -configuration Release \
-  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO 2>&1 | tee /tmp/xcodebuild.log
+xcode_code=${PIPESTATUS[0]}
+set -e
+if [ "$xcode_code" != "0" ]; then
+  grep -E "error:" /tmp/xcodebuild.log | head -30 | while IFS= read -r l; do echo "::error::$l"; done
+  exit $xcode_code
+fi
 
 echo "==== 组装 Payload ===="
 rm -rf Payload out && mkdir out
