@@ -522,7 +522,7 @@ class AppInfoProvider {
     func armRailAutoHide() {
         railAutoHideGeneration += 1
         let generation = railAutoHideGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) // mac39 上下贴边隐藏别久露 { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { // mac39 上下贴边隐藏别久露 [weak self] in
             guard let self, generation == self.railAutoHideGeneration else { return }
             self.hideRail()
         }
