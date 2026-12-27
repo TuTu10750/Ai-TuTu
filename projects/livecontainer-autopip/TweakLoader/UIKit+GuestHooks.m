@@ -934,7 +934,8 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"log-summary"] ||
            [line hasPrefix:@"beauty ball"] ||
            [line containsString:@"vcam preview overlay"] ||
-           [line containsString:@"mic demand stop"];
+           [line containsString:@"mic demand stop"] ||
+           [line containsString:@"guest frame"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。
 static BOOL LCGuestProbeAppendRaw(NSString *line) {
@@ -3653,6 +3654,95 @@ static void LCInstallMicProbe(void) {
 }
 
 
+
+// ===== mac41 客体帧推流（真入口版）=====
+// 根因实锤：XPC 推帧(LivePlugIn.m LCStartGuestMirror)与文件镜像
+// (LCBootstrap LCGuestFileMirrorStart)都挂在 LivePlugInMain/LCRunGuestExtension，
+// 而客体根本不走那条入口(guestDiagPid=0、mic 零行，mac24 已定层)，
+// 两条客体帧通道全是死的，guestSeq 恒 0，画中画只剩桌布。
+// 美颜/麦克风证明 TweakLoader constructor 才是客体真入口，故推帧搬到这里：
+// 截客体 key window -> JPEG 写共享容器 pip/<bundle>.jpg，宿主 pollMirrorFiles 读。
+static BOOL LCGuestFrameBusy = NO;
+static NSUInteger LCGuestFrameTick = 0;
+static NSUInteger LCGuestFrameWritten = 0;
+static void LCGuestFramePushStart(void) {
+    static dispatch_source_t timer = NULL;
+    if (timer) return;
+    dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.framepush", DISPATCH_QUEUE_SERIAL);
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    uint64_t interval = NSEC_PER_SEC / 12;
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
+    dispatch_source_set_event_handler(timer, ^{
+        NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
+        BOOL on = [d boolForKey:@"LCMirrorOn"] || LCMicSwitch(@"LCMirrorOn");
+        if (!on) return;
+        BOOL active = [d boolForKey:@"LCMirrorActive"] || LCMicSwitch(@"LCMirrorActive");
+        LCGuestFrameTick++;
+        if (!active && (LCGuestFrameTick % 12) != 0) return; // 无PiP 1fps心跳
+        if (LCGuestFrameBusy) return;
+        LCGuestFrameBusy = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIApplication *app = UIApplication.sharedApplication;
+            UIWindow *window = app.keyWindow;
+            if (!window || window.hidden || window.bounds.size.width < 2) {
+                window = nil;
+                for (UIWindow *c in app.windows) {
+                    if (!c.hidden && c.bounds.size.width >= 2 && c.bounds.size.height >= 2) { window = c; break; }
+                }
+            }
+            if (!window) {
+                LCGuestFrameBusy = NO;
+                if ((LCGuestFrameTick % 120) == 0)
+                    LCGuestLogWrite(@"guest frame push fail: no window", @"[LCFrame] no window");
+                return;
+            }
+            CGSize size = window.bounds.size;
+            CGFloat ratio = MIN(MAX(448.0 / MAX(size.width, 1.0), 0.5), 2.0);
+            UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+            format.scale = ratio;
+            format.opaque = YES;
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+            UIImage *image = nil;
+            @try {
+                image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                    [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+                }];
+            } @catch (__unused NSException *e) { image = nil; }
+            NSString *bundleId = NSUserDefaults.lcGuestAppId ?: [NSBundle mainBundle].bundleIdentifier;
+            NSString *gp = [NSUserDefaults lcAppGroupPath];
+            dispatch_async(queue, ^{
+                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.6) : nil;
+                BOOL ok = NO;
+                if (jpeg.length && gp.length && bundleId.length) {
+                    NSString *dir = [gp stringByAppendingPathComponent:@"pip"];
+                    [NSFileManager.defaultManager createDirectoryAtPath:dir
+                        withIntermediateDirectories:YES attributes:nil error:nil];
+                    NSString *path = [dir stringByAppendingPathComponent:
+                        [bundleId stringByAppendingPathExtension:@"jpg"]];
+                    ok = [jpeg writeToFile:path atomically:YES];
+                }
+                LCGuestFrameBusy = NO;
+                if (ok) {
+                    LCGuestFrameWritten++;
+                    if (LCGuestFrameWritten == 1 || (LCGuestFrameWritten % 300) == 0)
+                        LCGuestLogWrite([NSString stringWithFormat:
+                            @"guest frame push ok count=%lu bundle=%@ bytes=%lu win=%.0fx%.0f",
+                            (unsigned long)LCGuestFrameWritten, bundleId,
+                            (unsigned long)jpeg.length, size.width, size.height],
+                            @"[LCFrame] push ok");
+                } else if ((LCGuestFrameTick % 120) == 0) {
+                    LCGuestLogWrite([NSString stringWithFormat:
+                        @"guest frame push fail: jpeg=%lu gp=%@ bundle=%@",
+                        (unsigned long)jpeg.length, gp ?: @"-", bundleId ?: @"-"],
+                        @"[LCFrame] push fail");
+                }
+            });
+        });
+    });
+    dispatch_resume(timer);
+    LCGuestLogWrite(@"guest frame push installed (tweakloader entry)", @"[LCFrame] installed");
+}
+
 __attribute__((constructor))
 static void LCBeautyInit(void) {
     if (!NSUserDefaults.lcGuestAppId) return;
@@ -3667,5 +3757,6 @@ static void LCBeautyInit(void) {
         [LCBeautyDefaults() boolForKey:@"LCBeautyMirror"],
         LCGuestAppGroupID() ?: @"-", [NSUserDefaults lcAppGroupPath] ?: @"-");
     LCInstallMicProbe(); // 客体入口装麦克风探针/转发，无条件日志在安装内
+    LCGuestFramePushStart(); // mac41 客体帧推流真入口
     LCBeautyBallStart();
 }

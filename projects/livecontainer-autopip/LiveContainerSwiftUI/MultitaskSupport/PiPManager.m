@@ -1231,7 +1231,7 @@ static PiPManager* sharedInstance = nil;
 
 - (void)broadcastMirrorState:(BOOL)enabled {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
-    if (!enabled) [self lcSetLiveDirectFlag:NO];
+    [self lcSetLiveDirectFlag:NO]; // mac41 开也清残留,客体别降1fps
     BOOL keepAlive = !enabled && LCKeepAliveEnabledHost();
     // 保命开时关 PiP 不断链：LCMirrorOn 保持、Active 关，客体自动降 1fps 心跳续期。
     [defaults setBool:(enabled || keepAlive) forKey:@"LCMirrorOn"];
@@ -2622,6 +2622,26 @@ static PiPManager* sharedInstance = nil;
     NSString *dir = [self mirrorDirectory];
     if (!dir) return;
     NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+    {   // mac41 槽位空诊断:目录里到底有没有客体帧文件,一眼定层不靠截图
+        static CFTimeInterval lastPollDiagAt = 0;
+        CFTimeInterval nowD = CACurrentMediaTime();
+        if (nowD - lastPollDiagAt > 5.0) {
+            lastPollDiagAt = nowD;
+            NSMutableString *desc = [NSMutableString string];
+            for (NSString *n in names) {
+                NSDictionary *a = [[NSFileManager defaultManager]
+                    attributesOfItemAtPath:[dir stringByAppendingPathComponent:n] error:nil];
+                double age = a[NSFileModificationDate]
+                    ? -[a[NSFileModificationDate] timeIntervalSinceNow] : -1;
+                [desc appendFormat:@"%@:age=%.1fs,%lluB ", n, age,
+                    [a[NSFileSize] unsignedLongLongValue]];
+            }
+            LCPiPLog(@"guest frame poll dir=%@ files=%lu guestSeq=%lu %@",
+                     dir, (unsigned long)names.count,
+                     (unsigned long)self.guestFrameSeq,
+                     desc.length ? desc : @"(empty)");
+        }
+    }
     if (names.count == 0) return;
     for (NSString *name in names) {
         if (![name.pathExtension.lowercaseString isEqualToString:@"jpg"]) continue;
