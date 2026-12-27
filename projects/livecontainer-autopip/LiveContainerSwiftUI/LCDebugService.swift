@@ -151,8 +151,9 @@ final class LCDebugService: ObservableObject {
     private var bannerLabel: UILabel? = nil
     private var bannerQueue: [String] = []
     private var bannerShowing = false
-    // mac22: 横幅只在真有远程请求进来时弹一次（中继自己连上不算接入），断线后重置。
-    private var remoteSessionAnnounced = false
+    // mac34: 横幅只在真有远程请求进来时弹（中继自己连上不算接入），
+    // 断线重连不重置，10分钟冷却去重，防30秒断连循环反复跳假接入。
+    private var lastRemoteBannerAt: Date? = nil
     private var trashForegroundObserver: NSObjectProtocol? = nil
     private var trashCleanupRunning = false
 
@@ -213,6 +214,11 @@ final class LCDebugService: ObservableObject {
                 forName: UIApplication.didBecomeActiveNotification,
                 object: nil, queue: .main) { [weak self] _ in
                 self?.cleanupExpiredTrash(reason: "foreground")
+                // mac34 回前台立刻拉中继(后台挂起watchdog不跑,回来别装死离线)
+                guard let self, self.listener != nil,
+                      LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
+                      self.relay == nil else { return }
+                self.queue.async { [weak self] in self?.startRelay() }
             }
         }
         if LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
@@ -604,7 +610,6 @@ final class LCDebugService: ObservableObject {
             }
             if isComplete || error != nil {
                 conn.cancel()
-                self.remoteSessionAnnounced = false
                 if self.relay === conn { self.relay = nil }
                 self.scheduleRelayReconnect()
                 return
@@ -622,8 +627,8 @@ final class LCDebugService: ObservableObject {
         }
         while let parsed = Self.parseHTTPRequest(relayBuffer) {
             relayBuffer.removeSubrange(0..<parsed.consumed)
-            if !remoteSessionAnnounced {
-                remoteSessionAnnounced = true
+            if lastRemoteBannerAt.map({ Date().timeIntervalSince($0) > 600 }) ?? true {
+                lastRemoteBannerAt = Date()
                 showBanner("远程设备已接入")
             }
             let (status, type, body) = routeData(method: parsed.method,

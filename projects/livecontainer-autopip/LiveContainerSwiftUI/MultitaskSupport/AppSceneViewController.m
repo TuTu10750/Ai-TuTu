@@ -152,6 +152,9 @@ static BOOL LCKeepAliveEnabledScene(void) {
         settings.cornerRadiusConfiguration = [[PrivClass(BSCornerRadiusConfiguration) alloc] initWithTopLeft:self.view.layer.cornerRadius bottomLeft:self.view.layer.cornerRadius bottomRight:self.view.layer.cornerRadius topRight:self.view.layer.cornerRadius];
         settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
         settings.foreground = YES;
+        // mac34 初始帧就按窗口尺寸,客体别以整屏metrics启动选错布局(侧边栏骨架)
+        if (self.view.bounds.size.width > 50 && self.view.bounds.size.height > 50)
+            settings.frame = self.view.bounds;
         //settings.interruptionPolicy = 2; // reconnect
         settings.level = 1;
         settings.persistenceIdentifier = self.dataUUID;
@@ -213,6 +216,12 @@ static BOOL LCKeepAliveEnabledScene(void) {
         // Now it's time to get the initial settings from decorated VC
         [self.delegate appSceneVCWillActivateScene:self];
         [self addChildViewController:self.hostingController.sceneViewController];
+        // mac34 VC/view层级断裂appearance传不到hosted scene,手工转发激活客体
+        // (Flutter lifecycle停inactive=骨架不动点不了有声音);已appear时系统会忽略重复begin?用isBeingPresented守卫避免异常
+        if (!self.hostingController.sceneViewController.isBeingPresented) {
+            [self.hostingController.sceneViewController beginAppearanceTransition:YES animated:NO];
+            [self.hostingController.sceneViewController endAppearanceTransition];
+        }
         
         // For new API, let FBSSceneObserver send host scene events instead of NSExtensionContext
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -258,6 +267,15 @@ static BOOL LCKeepAliveEnabledScene(void) {
     
     [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
     [self lcAssertForegroundPinned:@"scene-setup"];
+    // mac34 一行定层诊断:窗/content bounds/transform/scene fg/deact/frame
+    __weak typeof(self) weakDiag = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        AppSceneViewController *d = weakDiag; if (!d) return;
+        LCPiPLog(@"guest diag %@ view=%@ contentBounds=%@ transform=%.2f scale=%.2f %@",
+                 d.bundleId, NSStringFromCGRect(d.view.bounds),
+                 NSStringFromCGRect(d.contentView.bounds),
+                 d.contentView.transform.a, d.scaleRatio, [d lcSceneDiag]);
+    });
 }
 
 - (NSString *)lcSceneDiag {

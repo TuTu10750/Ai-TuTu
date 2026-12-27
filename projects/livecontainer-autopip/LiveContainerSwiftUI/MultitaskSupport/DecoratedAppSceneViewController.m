@@ -785,8 +785,8 @@
         // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
         // mac19 角区扩大到 64（窗内 44+外延 20），斜滑更容易摸到。
         zone.userInteractionEnabled = bottom; // mac31 上两角不出三键, 仅下两角
-        zone.frame = CGRectMake(right ? size.width - 56 : -20,
-                                bottom ? size.height - 56 : -20, 76, 76); // mac28 四角滑区加大
+        zone.frame = CGRectMake(right ? size.width - 28 : -20,
+                                bottom ? size.height - 28 : -20, 48, 48); // mac34 窗内足迹真缩28,别吃客体底栏
     }
     // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
     // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。

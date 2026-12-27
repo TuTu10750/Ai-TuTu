@@ -209,7 +209,7 @@ static BOOL LCWideLayoutEnabled(void) {
 // PiP 吃宽画布铺满横窗；宽了桌面列数随 LCWideLayout 放更多窗口/图标。
 static CGFloat LCCanvasAspect(void) {
     double v = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCCanvasAspect"];
-    if (!(v >= 1.2 && v <= 2.6)) return 1099.0 / 652.0;
+    if (!(v >= 1.2 && v <= 2.6)) return 1099.0 / 710.0; // mac34 高度再高:比例1.686->1.548,窗更高更大
     return (CGFloat)v;
 }
 // mac30: PiP 合成倍率不再乘此存值（0.75 把长边1152打成864实锤）, 保留函数兼容设置页存值。
@@ -231,7 +231,7 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     // 小窗，用户手动放大那么大才是默认）。画布内左中右三槽分放客体。
     // mac28 单一事实源：整容器画布比例冻结 16:9.5，旧存值 21:9(2.333)
     // 与 1.686 打架是画布翻跳/窗变矮/闪乱跳根，设置存值不再决定整容器比例。
-    CGFloat aspect = 1099.0 / 652.0;
+    CGFloat aspect = 1099.0 / 710.0; // mac34 与preferred同口径
     return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
@@ -240,7 +240,7 @@ static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     CGSize base = LCWideCanvasSize(hostSize);
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
-    if (base.width < 2 || base.height < 2) base = CGSizeMake(1099, 652);
+    if (base.width < 2 || base.height < 2) base = CGSizeMake(1099, 710);
     CGFloat factor = 1099.0 / MAX(base.width, base.height);
     return CGSizeMake(base.width * factor, base.height * factor);
 }
