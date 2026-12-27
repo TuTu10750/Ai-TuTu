@@ -3663,8 +3663,21 @@ static void LCInstallMicProbe(void) {
 // 美颜/麦克风证明 TweakLoader constructor 才是客体真入口，故推帧搬到这里：
 // 截客体 key window -> JPEG 写共享容器 pip/<bundle>.jpg，宿主 pollMirrorFiles 读。
 static BOOL LCGuestFrameBusy = NO;
+static CFTimeInterval LCGuestFrameBusySince = 0;
 static NSUInteger LCGuestFrameTick = 0;
 static NSUInteger LCGuestFrameWritten = 0;
+static NSUInteger LCGuestFrameFail = 0;
+// mac42: 宿主 tick 每秒写 pip/host-alive,客体看文件新鲜度判全速。
+// defaults suite 两边对不上时 LCMirrorActive 读不到=降1fps假死,
+// 文件通道已实锤通(Gear jpg/guest-probe 都到宿主),不单靠 suite。
+static BOOL LCGuestFrameHostAliveFresh(NSString *gp) {
+    if (!gp.length) return NO;
+    NSString *path = [[gp stringByAppendingPathComponent:@"pip"]
+        stringByAppendingPathComponent:@"host-alive"];
+    NSDictionary *a = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    NSDate *m = a[NSFileModificationDate];
+    return m && -[m timeIntervalSinceNow] < 3.0;
+}
 static void LCGuestFramePushStart(void) {
     static dispatch_source_t timer = NULL;
     if (timer) return;
@@ -3673,27 +3686,72 @@ static void LCGuestFramePushStart(void) {
     uint64_t interval = NSEC_PER_SEC / 12;
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     dispatch_source_set_event_handler(timer, ^{
+        LCGuestFrameTick++;
         NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
         BOOL on = [d boolForKey:@"LCMirrorOn"] || LCMicSwitch(@"LCMirrorOn");
-        if (!on) return;
         BOOL active = [d boolForKey:@"LCMirrorActive"] || LCMicSwitch(@"LCMirrorActive");
-        LCGuestFrameTick++;
-        if (!active && (LCGuestFrameTick % 12) != 0) return; // 无PiP 1fps心跳
+        NSString *gp = [NSUserDefaults lcAppGroupPath];
+        BOOL hostAlive = LCGuestFrameHostAliveFresh(gp);
+        BOOL full = active || hostAlive;
+        CFTimeInterval now = CACurrentMediaTime();
+        // mac42 诊断每5秒一行:tick/written/on/active/hostAlive/busy一眼定层
+        static CFTimeInterval lastDiagAt = 0;
+        if (now - lastDiagAt > 5.0 && (on || hostAlive)) {
+            lastDiagAt = now;
+            LCGuestLogWrite([NSString stringWithFormat:
+                @"guest frame diag tick=%lu written=%lu fail=%lu on=%d active=%d hostAlive=%d busy=%d state=%ld",
+                (unsigned long)LCGuestFrameTick, (unsigned long)LCGuestFrameWritten,
+                (unsigned long)LCGuestFrameFail, on, active, hostAlive,
+                LCGuestFrameBusy, (long)UIApplication.sharedApplication.applicationState],
+                @"[LCFrame] diag");
+        }
+        if (!on && !hostAlive) return;
+        if (!full && (LCGuestFrameTick % 12) != 0) return; // 无PiP 1fps心跳
+        // mac42 Busy看门狗:主线程截帧卡住busy永不清=推帧冻死,2秒强制复位
+        if (LCGuestFrameBusy && now - LCGuestFrameBusySince > 2.0) {
+            LCGuestFrameBusy = NO;
+            LCGuestLogWrite(@"guest frame busy reset (capture stuck >2s)", @"[LCFrame] busy reset");
+        }
         if (LCGuestFrameBusy) return;
         LCGuestFrameBusy = YES;
+        LCGuestFrameBusySince = now;
         dispatch_async(dispatch_get_main_queue(), ^{
+            // mac42 后台续命:PiP期间客体别被系统冻住,20秒续一次后台任务
+            static UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+            static CFTimeInterval bgRenewAt = 0;
+            CFTimeInterval nowM = CACurrentMediaTime();
+            if (full && nowM - bgRenewAt > 20.0) {
+                bgRenewAt = nowM;
+                UIApplication *app0 = UIApplication.sharedApplication;
+                if (bgTask != UIBackgroundTaskInvalid) [app0 endBackgroundTask:bgTask];
+                bgTask = [app0 beginBackgroundTaskWithName:@"LCGuestFramePush" expirationHandler:^{
+                    [app0 endBackgroundTask:bgTask];
+                    bgTask = UIBackgroundTaskInvalid;
+                }];
+            }
             UIApplication *app = UIApplication.sharedApplication;
+            // mac42 选最大窗,不管hidden:宿主进后台客窗全hidden,
+            // 旧版跳过hidden=PiP时无窗可截。key窗优先但尺寸要够。
             UIWindow *window = app.keyWindow;
-            if (!window || window.hidden || window.bounds.size.width < 2) {
+            if (!window || window.bounds.size.width < 50 || window.bounds.size.height < 50) {
                 window = nil;
+                CGFloat bestArea = 0;
                 for (UIWindow *c in app.windows) {
-                    if (!c.hidden && c.bounds.size.width >= 2 && c.bounds.size.height >= 2) { window = c; break; }
+                    CGFloat area = c.bounds.size.width * c.bounds.size.height;
+                    if (area > bestArea && c.bounds.size.width >= 50) { bestArea = area; window = c; }
                 }
             }
             if (!window) {
                 LCGuestFrameBusy = NO;
-                if ((LCGuestFrameTick % 120) == 0)
-                    LCGuestLogWrite(@"guest frame push fail: no window", @"[LCFrame] no window");
+                LCGuestFrameFail++;
+                static CFTimeInterval lastFailAt = 0;
+                if (CACurrentMediaTime() - lastFailAt > 5.0) {
+                    lastFailAt = CACurrentMediaTime();
+                    LCGuestLogWrite([NSString stringWithFormat:
+                        @"guest frame push fail: no window windows=%lu state=%ld",
+                        (unsigned long)app.windows.count, (long)app.applicationState],
+                        @"[LCFrame] no window");
+                }
                 return;
             }
             CGSize size = window.bounds.size;
@@ -3708,10 +3766,17 @@ static void LCGuestFramePushStart(void) {
                     [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
                 }];
             } @catch (__unused NSException *e) { image = nil; }
+            if (!image) { // mac42 drawHierarchy失败兜底layer渲染
+                @try {
+                    image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                        [window.layer renderInContext:ctx.CGContext];
+                    }];
+                } @catch (__unused NSException *e) { image = nil; }
+            }
             NSString *bundleId = NSUserDefaults.lcGuestAppId ?: [NSBundle mainBundle].bundleIdentifier;
-            NSString *gp = [NSUserDefaults lcAppGroupPath];
+            BOOL winHidden = window.hidden;
             dispatch_async(queue, ^{
-                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.6) : nil;
+                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.55) : nil;
                 BOOL ok = NO;
                 if (jpeg.length && gp.length && bundleId.length) {
                     NSString *dir = [gp stringByAppendingPathComponent:@"pip"];
@@ -3724,17 +3789,22 @@ static void LCGuestFramePushStart(void) {
                 LCGuestFrameBusy = NO;
                 if (ok) {
                     LCGuestFrameWritten++;
-                    if (LCGuestFrameWritten == 1 || (LCGuestFrameWritten % 300) == 0)
+                    if (LCGuestFrameWritten == 1 || (LCGuestFrameWritten % 120) == 0)
                         LCGuestLogWrite([NSString stringWithFormat:
-                            @"guest frame push ok count=%lu bundle=%@ bytes=%lu win=%.0fx%.0f",
+                            @"guest frame push ok count=%lu bundle=%@ bytes=%lu win=%.0fx%.0f hidden=%d",
                             (unsigned long)LCGuestFrameWritten, bundleId,
-                            (unsigned long)jpeg.length, size.width, size.height],
+                            (unsigned long)jpeg.length, size.width, size.height, winHidden],
                             @"[LCFrame] push ok");
-                } else if ((LCGuestFrameTick % 120) == 0) {
-                    LCGuestLogWrite([NSString stringWithFormat:
-                        @"guest frame push fail: jpeg=%lu gp=%@ bundle=%@",
-                        (unsigned long)jpeg.length, gp ?: @"-", bundleId ?: @"-"],
-                        @"[LCFrame] push fail");
+                } else {
+                    LCGuestFrameFail++;
+                    static CFTimeInterval lastFail2At = 0;
+                    if (CACurrentMediaTime() - lastFail2At > 5.0) {
+                        lastFail2At = CACurrentMediaTime();
+                        LCGuestLogWrite([NSString stringWithFormat:
+                            @"guest frame push fail: jpeg=%lu gp=%@ bundle=%@",
+                            (unsigned long)jpeg.length, gp ?: @"-", bundleId ?: @"-"],
+                            @"[LCFrame] push fail");
+                    }
                 }
             });
         });

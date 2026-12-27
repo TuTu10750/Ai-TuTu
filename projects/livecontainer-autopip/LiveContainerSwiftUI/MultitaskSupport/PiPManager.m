@@ -290,6 +290,9 @@ static BOOL LCLogHasRealError(NSString *m) {
 }
 static BOOL LCLogIsNoisy(NSString *m) {
     if (LCLogHasRealError(m)) return NO;
+    // mac42 帧诊断永不掐:mac41 poll/push诊断被"guest "前缀门控全含没
+    if ([m containsString:@"guest frame"] || [m containsString:@"frame poll"] ||
+        [m containsString:@"frame diag"]) return NO;
     return [m hasPrefix:@"lock poll"] || [m hasPrefix:@"scene state"] ||
            [m containsString:@"scene diff"] ||
            [m hasPrefix:@"host mirror frame="] ||
@@ -550,8 +553,17 @@ static void LCMicHostDrainGuestFile(void) {
         NSData *data = [fh readDataToEndOfFile];
         LCGuestProbeOffset = size;
         NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        for (NSString *line in [text componentsSeparatedByString:@"\n"])
-            if (line.length) LCPiPLog(@"guest %@", line);
+        // mac42 连续重复行合并计数(mic fake同秒65行刷屏根)
+        NSString *prevLine = nil; NSUInteger dupCount = 0;
+        for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+            if (!line.length) continue;
+            if ([line isEqualToString:prevLine]) { dupCount++; continue; }
+            if (prevLine) LCPiPLog(@"guest %@%@", prevLine,
+                dupCount ? [NSString stringWithFormat:@" (x%lu merged)", (unsigned long)dupCount + 1] : @"");
+            prevLine = line; dupCount = 0;
+        }
+        if (prevLine) LCPiPLog(@"guest %@%@", prevLine,
+            dupCount ? [NSString stringWithFormat:@" (x%lu merged)", (unsigned long)dupCount + 1] : @"");
     } @catch (__unused NSException *e) {}
     [fh closeFile];
 }
@@ -2600,7 +2612,7 @@ static PiPManager* sharedInstance = nil;
     self.guestLastFramePTS = target.lastFramePTS;
     self.guestFrameSeq++;
     self.autoFrameCount++;
-    if ((self.autoFrameCount % 300) == 1) {
+    if ((self.autoFrameCount % 60) == 1) { // mac42 60帧一行看得见涨没涨
         LCPiPLog(@"frames=%lu (pid=%d)", (unsigned long)self.autoFrameCount, pid);
     }
     if (!self.autoLoggedFirstFrame) {
@@ -2636,7 +2648,7 @@ static PiPManager* sharedInstance = nil;
                 [desc appendFormat:@"%@:age=%.1fs,%lluB ", n, age,
                     [a[NSFileSize] unsignedLongLongValue]];
             }
-            LCPiPLog(@"guest frame poll dir=%@ files=%lu guestSeq=%lu %@",
+            LCPiPLog(@"frame poll dir=%@ files=%lu guestSeq=%lu %@",
                      dir, (unsigned long)names.count,
                      (unsigned long)self.guestFrameSeq,
                      desc.length ? desc : @"(empty)");
@@ -3427,6 +3439,20 @@ static PiPManager* sharedInstance = nil;
     if (now - lastSyncPoll > 1.0) { lastSyncPoll = now; [self syncAutoPiPItems];
     }
     [self pollMirrorFiles]; // mac40 客体帧每tick读,旧1Hz=客体画面1fps假死
+    {   // mac42 宿主心跳文件:客体看新鲜度判全速,不单靠defaults suite
+        static CFTimeInterval lastAliveAt = 0;
+        if (now - lastAliveAt > 1.0) {
+            lastAliveAt = now;
+            NSString *dir = [self mirrorDirectory];
+            if (dir) {
+                [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                    withIntermediateDirectories:YES attributes:nil error:nil];
+                [[NSString stringWithFormat:@"%.3f", now] writeToFile:
+                    [dir stringByAppendingPathComponent:@"host-alive"]
+                    atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }
+        }
+    }
     // mac36 槽位对账1Hz->4Hz: 摩天轮转顺序跟换+空槽桌面刷图跟手,
     // 返回transform漂移自愈也更快。attach内部空槽0.2秒节流防截帧烧。
     static CFTimeInterval lastAttachReconcile = 0;
