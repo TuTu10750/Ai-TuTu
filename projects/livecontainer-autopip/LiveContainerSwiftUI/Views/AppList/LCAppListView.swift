@@ -655,6 +655,14 @@ final class LCPhysicsDesktopView: UIView {
                 teardownBehaviors()
                 stopMotion()
             } else {
+                // mac38 编辑完成/返回:图标先回到编辑网格位置再物理掉下去,
+                // 不闪回编辑前堆叠位置。
+                for (index, item) in pendingItems.enumerated() {
+                    if let icon = iconViews[item.key] {
+                        icon.transform = .identity
+                        icon.center = spawnPoint(index: index)
+                    }
+                }
                 ensureAnimator()
                 setupBehaviors()
                 startMotionIfNeeded()
@@ -1114,17 +1122,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             // mac36 编辑页底部粉碎机: 拖图标到这里=卸载(先确认,数据保留)
             .overlay(alignment: .bottom) {
                 if isEditingDesktop {
-                    VStack(spacing: 2) {
-                        Image(systemName: "trash.fill")
-                            .font(.system(size: 26, weight: .bold))
-                        Text("粉碎机 · 拖到这里卸载")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 12)
-                    .background(Color.red.opacity(0.85), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
+                    Image(systemName: "trash.fill") // mac38 只留垃圾桶标志不带说明
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 64, height: 64)
+                        .background(Color.red.opacity(0.85), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 1))
                     .shadow(color: .black.opacity(0.35), radius: 14, y: 5)
                     .padding(.bottom, 26)
                     .onDrop(of: [.text], isTargeted: nil) { _ in

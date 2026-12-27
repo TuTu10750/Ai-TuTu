@@ -297,7 +297,7 @@ static BOOL LCLogIsNoisy(NSString *m) {
            [m containsString:@" mic]"] || [m containsString:@"beauty"] ||
            [m containsString:@"AVAudioSession"] ||
            [m hasPrefix:@"guest "] || [m containsString:@"relay ring"] ||
-           [m containsString:@"audio arbitration"];
+           [m containsString:@"audio arbitration"] || [m hasPrefix:@"live views attached"]; // mac38刷屏3816行源头掐
 }
 static BOOL LCLogIsKeyEvent(NSString *m) {
     if (LCLogHasRealError(m)) return YES;
@@ -393,10 +393,10 @@ void LCPiPLog(NSString *format, ...) {
         if (noisy) suppressedNoisy++;
         BOOL summaryDue = lastSummaryAt > 0 &&
                           (suppressedNoisy + suppressedOrdinary) > 0 &&
-                          nowTs - lastSummaryAt >= 30.0;
+                          nowTs - lastSummaryAt >= 300.0;
         if (summaryDue) {
             LCLogEmitLocked([NSString stringWithFormat:
-                @"log-summary suppressed %lu mic/beauty + %lu ordinary lines in last 30s (LCVerboseLog=1 for detail)",
+                @"log-summary suppressed %lu mic/beauty + %lu ordinary lines in last 300s (LCVerboseLog=1 for detail)",
                 (unsigned long)suppressedNoisy,
                 (unsigned long)suppressedOrdinary]);
             suppressedNoisy = 0;
@@ -2034,7 +2034,12 @@ static PiPManager* sharedInstance = nil;
     {
         NSMutableArray<UIView *> *visibleWins = [NSMutableArray array];
         for (UIView *v in host.subviews) {
-            if (!v.hidden && [self decoratedForWindowView:v]) [visibleWins addObject:v];
+            // mac38 已挂客窗壳被隐藏(mac37去白块),不能因此判掉出前3:
+            // 旧版隐藏->desired排除->还原->再挂循环=白块闪+不流畅根。
+            BOOL attached = NO;
+            for (NSDictionary *e in self.autoAttachedViews)
+                if (e[@"windowView"] == v) { attached = YES; break; }
+            if ((!v.hidden || attached) && [self decoratedForWindowView:v]) [visibleWins addObject:v];
         }
         desiredWins = [NSSet setWithArray:
             visibleWins.count > 3 ? [visibleWins subarrayWithRange:NSMakeRange(visibleWins.count - 3, 3)] : visibleWins];
@@ -2068,7 +2073,7 @@ static PiPManager* sharedInstance = nil;
         if (moved + already >= 3) {
             DecoratedAppSceneViewController *extra = [self decoratedForWindowView:view];
             if (extra && !view.hidden) {
-                LCPiPLog(@"live view not attached (3 slots full): %@", extra.title);
+                /* mac38 去刷屏 */ (void)extra;
             }
             continue;
         }
