@@ -503,7 +503,7 @@ final class LCPhysicsIconView: UIView {
     let key: String
     private(set) var app: LCAppModel
     var onTap: ((LCAppModel) -> Void)?
-    var onLongPress: (() -> Void)?
+    var onLongPress: ((LCAppModel) -> Void)? // mac36 长按应用快捷菜单带app
     private let imageView = UIImageView()
     private var longPressFiredAt: Date?
 
@@ -561,7 +561,7 @@ final class LCPhysicsIconView: UIView {
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         longPressFiredAt = Date()
-        onLongPress?()
+        onLongPress?(app)
     }
 }
 
@@ -570,8 +570,9 @@ final class LCPhysicsIconView: UIView {
 // 退出编辑重挂 behaviors 从原位置继续堆，不重新掉一遍。
 final class LCPhysicsDesktopView: UIView {
     var onTapApp: ((LCAppModel) -> Void)?
-    var onLongPress: (() -> Void)?
+    var onLongPress: ((LCAppModel) -> Void)?
     var onEmptyTap: ((CGPoint) -> Void)?
+    var onEmptyLongPress: (() -> Void)? // mac36 长按桌面任意处进编辑
 
     private var animator: UIDynamicAnimator?
     private var gravity: UIGravityBehavior?
@@ -596,6 +597,12 @@ final class LCPhysicsDesktopView: UIView {
             target: self, action: #selector(handleBackgroundTap(_:)))
         tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
+        // mac36 长按桌面空白进编辑(落在图标上不触发,图标长按走快捷菜单)
+        let emptyLong = UILongPressGestureRecognizer(
+            target: self, action: #selector(handleBackgroundLongPress(_:)))
+        emptyLong.minimumPressDuration = 0.5
+        emptyLong.cancelsTouchesInView = false
+        addGestureRecognizer(emptyLong)
         observers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.willResignActiveNotification,
             object: nil, queue: .main) { [weak self] _ in self?.stopMotion() })
@@ -780,6 +787,15 @@ final class LCPhysicsDesktopView: UIView {
         }
     }
 
+    @objc private func handleBackgroundLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let point = gesture.location(in: self)
+        if iconViews.values.contains(where: {
+            abs($0.center.x - point.x) <= 34 && abs($0.center.y - point.y) <= 34
+        }) { return }
+        onEmptyLongPress?()
+    }
+
     @objc private func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
         // 落在图标上不触发水波，图标自己开应用。用 center 判，
@@ -820,8 +836,9 @@ struct LCPhysicsDesktopPage: UIViewRepresentable {
     var isActivePage: Bool
     var isEditing: Bool
     var onTapApp: (LCAppModel) -> Void
-    var onLongPress: () -> Void
+    var onLongPress: (LCAppModel) -> Void
     var onEmptyTap: (CGPoint) -> Void
+    var onEmptyLongPress: () -> Void = {}
 
     final class Coordinator {}
 
@@ -845,6 +862,7 @@ struct LCPhysicsDesktopPage: UIViewRepresentable {
         view.onTapApp = onTapApp
         view.onLongPress = onLongPress
         view.onEmptyTap = onEmptyTap
+        view.onEmptyLongPress = onEmptyLongPress
         view.sync(items: items, isActivePage: isActivePage, isEditing: isEditing)
     }
 }
@@ -908,6 +926,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // 水波），SwiftUI 侧不再存刚体、不再每帧重渲染。
     @State private var desktopOrder: [LCAppModel] = []
     @State private var draggingApp: LCAppModel?
+    @State private var shortcutApp: LCAppModel? // mac36 长按应用快捷菜单
+    @State private var shredderCandidate: LCAppModel? // mac36 粉碎机待确认卸载
     
     @ObservedObject var searchContext: SearchContext = SearchContext()
     var sortedApps: [LCAppModel] {
@@ -1001,7 +1021,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                         && sharedModel.selectedTab == .apps,
                                     isEditing: isEditingDesktop,
                                     onTapApp: { app in runAppFromDesktop(app) },
-                                    onLongPress: { enterDesktopEditMode() },
+                                    onLongPress: { app in shortcutApp = app }, // mac36 长按应用快捷菜单
                                     onEmptyTap: { point in
                                         // 水面是全屏坐标，桌面是 geo 坐标，
                                         // 换算全局再发，波心对准手指。
@@ -1011,7 +1031,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                             object: nil,
                                             userInfo: ["x": point.x + origin.x,
                                                        "y": point.y + origin.y])
-                                    })
+                                    },
+                                    onEmptyLongPress: { enterDesktopEditMode() }) // mac36 长按桌面进编辑
                                 .opacity(isEditingDesktop ? 0 : 1)
                                 .allowsHitTesting(!isEditingDesktop)
                                 if isEditingDesktop {
@@ -1089,6 +1110,64 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 } else if installprogressVisible {
                     installProgressCapsule
                 }
+            }
+            // mac36 编辑页底部粉碎机: 拖图标到这里=卸载(先确认,数据保留)
+            .overlay(alignment: .bottom) {
+                if isEditingDesktop {
+                    VStack(spacing: 2) {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 26, weight: .bold))
+                        Text("粉碎机 · 拖到这里卸载")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 12)
+                    .background(Color.red.opacity(0.85), in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.35), radius: 14, y: 5)
+                    .padding(.bottom, 26)
+                    .onDrop(of: [.text], isTargeted: nil) { _ in
+                        if let app = draggingApp { shredderCandidate = app }
+                        draggingApp = nil
+                        return true
+                    }
+                }
+            }
+            // mac36 长按应用快捷菜单: 美颜/自动点击开关+完整菜单
+            .confirmationDialog(
+                shortcutApp?.displayName ?? "",
+                isPresented: Binding(get: { shortcutApp != nil },
+                                     set: { if !$0 { shortcutApp = nil } }),
+                titleVisibility: .visible) {
+                if let app = shortcutApp {
+                    Button(LCUtils.appGroupUserDefault.bool(forKey: "LCBeautyEnabled")
+                           ? "关闭美颜" : "开启美颜") {
+                        let d = LCUtils.appGroupUserDefault
+                        d.set(!d.bool(forKey: "LCBeautyEnabled"), forKey: "LCBeautyEnabled")
+                        shortcutApp = nil
+                    }
+                    Button(app.uiAutoClickEnabled ? "关闭自动点击" : "开启自动点击") {
+                        app.uiAutoClickEnabled.toggle()
+                        shortcutApp = nil
+                    }
+                    Button("完整菜单（包名/沙盒等）") {
+                        shortcutApp = nil
+                        openNavigationView(view: AnyView(LCAppSettingsView(model: app)))
+                    }
+                }
+                Button("取消", role: .cancel) { shortcutApp = nil }
+            }
+            .alert("卸载应用？", isPresented: Binding(
+                get: { shredderCandidate != nil },
+                set: { if !$0 { shredderCandidate = nil } })) {
+                Button("取消", role: .cancel) { shredderCandidate = nil }
+                Button("卸载", role: .destructive) {
+                    if let app = shredderCandidate { shredderUninstall(app) }
+                    shredderCandidate = nil
+                }
+            } message: {
+                Text("将卸载 \(shredderCandidate?.displayName ?? "")，沙盒数据保留。")
             }
             .navigationBarProgressBar(show:$installprogressVisible, progress: $installProgressPercentage)
             .coordinateSpace(name: "scroll")
@@ -1458,6 +1537,20 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         desktopOrder = filteredApps
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         withAnimation(.easeInOut(duration: 0.22)) { isEditingDesktop = true }
+    }
+
+    // mac36 粉碎机卸载: 删bundle+移出列表,沙盒数据保留(彻底删走完整菜单)
+    private func shredderUninstall(_ app: LCAppModel) {
+        do {
+            if let bundlePath = app.appInfo.bundlePath() {
+                try FileManager.default.removeItem(atPath: bundlePath)
+            }
+            removeApp(app: app)
+            desktopOrder.removeAll { $0 == app }
+        } catch {
+            errorInfo = error.localizedDescription
+            errorShow = true
+        }
     }
 
     private func exitDesktopEditMode() {

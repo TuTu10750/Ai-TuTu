@@ -180,6 +180,11 @@ final class LCDebugService: ObservableObject {
     @Published private(set) var relayStatusText: String =
         "未连 · 远程ID \(LCDebugService.deviceID)"
     private var relayAttemptedOnce = false
+    // mac36 远程保连: 心跳PING/PONG+僵尸连接判定。旧看门狗只看relay==nil,
+    // 后台/NAT把连接掐了本机却没收到FIN时relay非nil装活,永远不重连(几轮连不上根)。
+    private var relayLastPongAt: Date?
+    private var relayLastPingAt: Date?
+    private var relayBgTask: UIBackgroundTaskIdentifier = .invalid
 
     private func setRelayStatus(_ state: String) {
         let text = "\(state) · 远程ID \(Self.deviceID)"
@@ -223,6 +228,32 @@ final class LCDebugService: ObservableObject {
                       LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
                       self.relay == nil else { return }
                 self.queue.async { [weak self] in self?.startRelay() }
+            }
+            // mac36 退后台/挂画中画: 开后台任务续命+立刻心跳探活,
+            // 回前台先查僵尸(超25秒没PONG直接取消重连,不等看门狗)。
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                if self.relayBgTask == .invalid {
+                    self.relayBgTask = UIApplication.shared.beginBackgroundTask(
+                        withName: "LCRelayKeepAlive") { [weak self] in
+                        guard let self else { return }
+                        UIApplication.shared.endBackgroundTask(self.relayBgTask)
+                        self.relayBgTask = .invalid
+                    }
+                }
+                self.queue.async { [weak self] in self?.relayPing(force: true) }
+            }
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.willEnterForegroundNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                if self.relayBgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.relayBgTask)
+                    self.relayBgTask = .invalid
+                }
+                self.queue.async { [weak self] in self?.relayStaleCheck() }
             }
         }
         if LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
@@ -544,6 +575,7 @@ final class LCDebugService: ObservableObject {
             guard let self else { return }
             switch state {
             case .ready:
+                self.relayLastPongAt = Date()
                 self.setRelayStatus("已连")
                 self.log("debug relay connected id=\(Self.deviceID)")
                 conn.send(content: Data("HELLO \(Self.deviceID)\n".utf8),
@@ -583,9 +615,9 @@ final class LCDebugService: ObservableObject {
                 guard let self else { return }
                 // mac26 PiP/后台断线自动重连看门狗
                 if self.listener != nil,
-                   LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
-                   self.relay == nil {
-                    self.startRelay()
+                   LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
+                    if self.relay == nil { self.startRelay() }
+                    else { self.relayStaleCheck(); self.relayPing(force: false) }
                 }
                 tick()
             }
@@ -605,12 +637,38 @@ final class LCDebugService: ObservableObject {
         }
     }
 
+    // mac36 心跳: 10秒一PING,服务器回PONG;25秒没PONG判僵尸取消重连。
+    private func relayPing(force: Bool) {
+        guard let conn = relay else { return }
+        if !force, let last = relayLastPingAt,
+           Date().timeIntervalSince(last) < 10 { return }
+        relayLastPingAt = Date()
+        conn.send(content: Data("PING\n".utf8),
+                  completion: .contentProcessed { _ in })
+    }
+    private func relayStaleCheck() {
+        guard let conn = relay, let last = relayLastPongAt else { return }
+        if Date().timeIntervalSince(last) > 25 {
+            log("debug relay zombie stale=\(Int(Date().timeIntervalSince(last)))s, cancel+reconnect")
+            relay = nil
+            conn.cancel()
+            scheduleRelayReconnect()
+        }
+    }
+
     private func relayReceive(_ conn: NWConnection) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
+                self.relayLastPongAt = Date()
                 self.relayBuffer.append(data)
-                self.drainRelayRequests(conn)
+                // mac36 剥PONG心跳行,别喂HTTP解析器。
+                if let pong = "PONG\n".data(using: .utf8) {
+                    while let r = self.relayBuffer.range(of: pong) {
+                        self.relayBuffer.removeSubrange(r)
+                    }
+                }
+                if !self.relayBuffer.isEmpty { self.drainRelayRequests(conn) }
             }
             if isComplete || error != nil {
                 conn.cancel()

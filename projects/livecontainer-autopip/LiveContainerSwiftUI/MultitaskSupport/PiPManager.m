@@ -2127,6 +2127,21 @@ static PiPManager* sharedInstance = nil;
         (void)rect; (void)anchor;
         moved++;
     }
+    // mac36 摩天轮转动/切前台后三屏顺序跟换: 已挂条目按当前客窗
+    // 前后序(desiredWins子视图序)重排,再走下面槽位布局。
+    if (desiredWins) {
+        NSMutableArray<NSDictionary *> *ordered = [NSMutableArray array];
+        for (UIView *v in host.subviews) {
+            if (![desiredWins containsObject:v]) continue;
+            DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
+            for (NSDictionary *e in self.autoAttachedViews)
+                if (e[@"view"] == d.appSceneVC.contentView && ![ordered containsObject:e])
+                    [ordered addObject:e];
+        }
+        for (NSDictionary *e in self.autoAttachedViews)
+            if (![ordered containsObject:e]) [ordered addObject:e];
+        self.autoAttachedViews = ordered;
+    }
     // mac30 已挂客体按当前顺序重排三槽: 客体增减/顺序变后槽位与
     // 合成顺序一致, content 等比填满槽（transform+居中+槽裁边）。
     {
@@ -2138,7 +2153,7 @@ static PiPManager* sharedInstance = nil;
             UIView *slotView = entry[@"slotView"];
             UIView *content = entry[@"view"];
             if (!slotView || !content) continue;
-            slotView.frame = CGRectMake(slotW * idx, 0, slotW, canvas.height);
+            slotView.frame = CGRectMake(slotW * idx, 0, slotW + 2, canvas.height); // mac36 槽重叠2pt去白线分割
             if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
                 CGFloat fillScale = MIN(slotW / content.bounds.size.width,
                                         canvas.height / content.bounds.size.height); // mac35 fit完整
@@ -2163,7 +2178,19 @@ static PiPManager* sharedInstance = nil;
         static CFTimeInterval lastBackdropAt = 0;
         NSInteger wantBackdrop = 3 - (moved + already);
         CFTimeInterval nowB = CACurrentMediaTime();
-        if ((NSInteger)self.autoBackdropViews.count == wantBackdrop && nowB - lastBackdropAt < 5.0) goto backdropDone;
+        // mac36 空槽桌面0.2秒刷图(旧5秒节流=桌面槽假死延迟根),原地换图不重建防闪。
+        if ((NSInteger)self.autoBackdropViews.count == wantBackdrop && wantBackdrop > 0) {
+            if (nowB - lastBackdropAt < 0.2) goto backdropDone;
+            lastBackdropAt = nowB;
+            UIImage *fresh = [self cachedHostDesktopImageWithWindow:self.autoPiPWindow force:NO];
+            if (fresh) {
+                if (self.hostMirrorView) self.hostMirrorView.image = fresh;
+                for (UIView *b in self.autoBackdropViews)
+                    for (UIView *sub in b.subviews)
+                        if ([sub isKindOfClass:UIImageView.class]) ((UIImageView *)sub).image = fresh;
+            }
+            goto backdropDone;
+        }
         lastBackdropAt = nowB;
         UIImage *desktop = [self cachedHostDesktopImageWithWindow:self.autoPiPWindow force:NO];
         if (desktop && self.hostMirrorView) {
@@ -2626,12 +2653,12 @@ static PiPManager* sharedInstance = nil;
 - (UIImage *)cachedHostDesktopImageWithWindow:(UIWindow *)window force:(BOOL)force {
     CFTimeInterval now = CACurrentMediaTime();
     if (!force && self.cachedHostImage &&
-        now - self.cachedHostImageAt < 0.5) {
+        now - self.cachedHostImageAt < 0.1) { // mac36 桌面快照2Hz->10Hz,图标飞同步不慢半拍
         return self.cachedHostImage;
     }
     if (!window || window.bounds.size.width < 2) return self.cachedHostImage;
     UIGraphicsImageRendererFormat *hf = [UIGraphicsImageRendererFormat defaultFormat];
-    hf.scale = 0.75;
+    hf.scale = 0.5; // mac36 降截帧成本换频率
     hf.opaque = YES;
     UIGraphicsImageRenderer *hr = [[UIGraphicsImageRenderer alloc]
         initWithSize:window.bounds.size format:hf];
@@ -3077,7 +3104,7 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 10.0)) return; // mac33 15->10fps 降频
+    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 15.0)) return; // mac36 恢复15fps实时
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
@@ -3258,7 +3285,12 @@ static PiPManager* sharedInstance = nil;
     // mac30 sync/poll 降到1Hz，截帧tick不被目录遍历/convertRect拖抽
     static CFTimeInterval lastSyncPoll = 0;
     if (now - lastSyncPoll > 1.0) { lastSyncPoll = now; [self syncAutoPiPItems]; [self pollMirrorFiles];
-        // mac35 每秒对账槽位: 四应用轮换换槽+返回/切后台后transform漂移自愈不缩指甲盖
+    }
+    // mac36 槽位对账1Hz->4Hz: 摩天轮转顺序跟换+空槽桌面刷图跟手,
+    // 返回transform漂移自愈也更快。attach内部空槽0.2秒节流防截帧烧。
+    static CFTimeInterval lastAttachReconcile = 0;
+    if (now - lastAttachReconcile > 0.25) {
+        lastAttachReconcile = now;
         if (self.pipController.isPictureInPictureActive && self.autoLiveViews) [self attachLiveViews];
     }
     // 整容器镜像：前台实时截宿主整窗；PiP active 时后台也截（方法内判定+日志，
