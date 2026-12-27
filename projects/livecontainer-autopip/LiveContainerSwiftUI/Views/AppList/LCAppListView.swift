@@ -689,7 +689,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         startPhysicsLoop()
                     }
                     .onChange(of: geo.size) { newSize in desktopSize = newSize }
-                }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
                         .onEnded { value in
@@ -715,6 +714,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             applyWaveImpulse(at: point)
                         }
                 )
+                }
                 .onChange(of: displayedApps.map { iconKey($0) }) { _ in ensureIconBodies() }
                 .onDisappear {
                     motionManager.stopDeviceMotionUpdates()
