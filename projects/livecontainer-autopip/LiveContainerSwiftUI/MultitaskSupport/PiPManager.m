@@ -18,6 +18,7 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <math.h>
+#import <ctype.h>
 #import <dlfcn.h>
 void LCPiPLog(NSString *format, ...);
 
@@ -217,8 +218,13 @@ static CGFloat LCCanvasScale(void) {
     return (CGFloat)v;
 }
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
-    // mac15 宽比例默认档：PiP preferred 16:10 宽窗，面积比竖档大，铺满跟随。
-    if (LCWideLayoutEnabled()) return CGSizeMake(1099.0, 1099.0 / LCCanvasAspect());
+    // mac20 窄条根治：preferred 比例必须等于宿主整容器比例。
+    // mac16-19 宽画布数学上必然窄条：宿主 440x956 塞进 1.685 宽画布
+    // (1611x956) 只占宽 27%，两侧 73% 只能填深色面板，帧一冻时钟跟着冻，
+    // 真机判「窄条两边深色空底冻帧」。不裁不变形又要铺满，唯一解是
+    // 画布=宿主尺寸、preferred=宿主比例（竖屏报竖、横屏报横），
+    // 整容器原样多窗口铺满 PiP 窗，无两侧空底。LCWideLayout/
+    // LCCanvasAspect 不再决定 PiP 几何（设置保留兼容，不再造窄条）。
     CGSize base = hostSize;
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
     if (base.width < 2 || base.height < 2) base = CGSizeMake(440, 956);
@@ -226,19 +232,15 @@ static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     return CGSizeMake(base.width * factor, base.height * factor);
 }
 
-// mac16 宽画布：容器坐标系本身扩成 16:9.5（与 preferred 同比例），
-// 宿主竖屏画面原样居中占用（不裁切不变形），两侧留给真实容器信息面板
-// （时钟/状态/运行中 App 列表，绘制进镜像帧两侧）。guest live view 与
-// 挖洞矩形整体右移 offsetX 与中间宿主画面对齐；fit 进 PiP 窗即整窗铺满，
-// 不再有 mac15 的两侧空白。宿主已是横屏或宽布局关时画布=宿主尺寸、偏移 0。
+// mac20：画布恒等于宿主尺寸、偏移恒 0（见上）。函数保留供调用方不变，
+// guest live view/挖洞/JPEG 贴图坐标即宿主坐标，不再右移。
 static CGSize LCWideCanvasSize(CGSize hostSize) {
-    if (!LCWideLayoutEnabled() || hostSize.width < 2 || hostSize.height < 2) return hostSize;
-    CGFloat canvasWidth = hostSize.height * LCCanvasAspect();
-    if (canvasWidth <= hostSize.width) return hostSize;
-    return CGSizeMake(canvasWidth, hostSize.height);
+    (void)LCWideLayoutEnabled; (void)LCCanvasAspect;
+    return hostSize;
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
-    return MAX(0.0, (canvasSize.width - hostSize.width) * 0.5);
+    (void)hostSize; (void)canvasSize;
+    return 0.0;
 }
 
 static NSString *LCPiPOrientationName(CGSize size) {
@@ -248,75 +250,108 @@ static NSString *LCPiPOrientationName(CGSize size) {
 }
 
 void LCPiPLogString(NSString *message) { LCPiPLog(@"%@", message); }
-// mac19 日志精简限流（参考 Blued 探针整合）：mic/beauty/音频会话刷屏行
-// 默认不落盘，只计数合并，5 秒或关键事件时汇一行；诊断开关
-// LCVerboseLog 开才详细。错误/失败/拒绝行永远保留。连续重复行合并计数。
-// 这样日志尾能看到 PiP 帧/手势关键行，不被 1400 行/秒淹没。
+// mac20 日志精简真落地（mac19 没压住的根子逐条修）：
+// 1) 旧噪判定见 "err" 就放行，err=0/verr=- 每行都带，mic/beauty 全绕过
+//    限流（日志 193/199 是 mic guest 实锤）。现只认真错误：err=非零、
+//    fail/denied/reject/exception/crash；err=0、verr=- 不算错误。
+// 2) 旧落盘 dispatch 到并发全局队列，多 NSFileHandle seek-end 竞态，
+//    行序乱、行首截断、整段三毫秒爆发。现串行队列单写保序不截断，
+//    汇总行在关键事件之前同调用内先发，不再 dispatch_async 乱序补发。
+// 3) 关键事件（生命周期/触摸命中/手势/PiP 状态/帧序号/沙盒横幅回收站）
+//    永不合并、永不限速、不被 mic/beauty 淹；普通行限速 30 行/秒超限
+//    计数汇总；mic/beauty 默认只计数，30 秒汇一行（LCVerboseLog
+//    详细开关默认关、诊断才开，开时逐行）。
 static BOOL LCVerboseLogEnabled(void) {
     return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCVerboseLog"];
 }
-static BOOL LCLogIsNoisy(NSString *m) {
-    if ([m containsString:@"err"] || [m containsString:@"fail"] ||
-        [m containsString:@"denied"] || [m containsString:@"reject"]) return NO;
-    return [m hasPrefix:@"mic "] || [m containsString:@" mic "] ||
-           [m containsString:@"beauty"] || [m containsString:@"AVAudioSession"] ||
-           [m hasPrefix:@"guest mic"] || [m containsString:@"relay ring"] ||
-           [m containsString:@"hooks installed"];
+static BOOL LCLogHasRealError(NSString *m) {
+    NSString *lower = m.lowercaseString;
+    if ([lower containsString:@"fail"] || [lower containsString:@"denied"] ||
+        [lower containsString:@"reject"] || [lower containsString:@"exception"] ||
+        [lower containsString:@"crash"] || [lower containsString:@"forbidden"])
+        return YES;
+    // err=<非零整数> 才算错误；err=0 / err=- / verr=- 都是正常行。
+    NSRange search = NSMakeRange(0, lower.length);
+    while (search.length > 0) {
+        NSRange r = [lower rangeOfString:@"err=" options:0 range:search];
+        if (r.location == NSNotFound) break;
+        NSUInteger i = NSMaxRange(r);
+        if (i < lower.length) {
+            unichar c = [lower characterAtIndex:i];
+            if (c == '-' && i + 1 < lower.length &&
+                isdigit([lower characterAtIndex:i + 1])) return YES;
+            if (isdigit(c) && c != '0') return YES;
+        }
+        search = NSMakeRange(NSMaxRange(r), lower.length - NSMaxRange(r));
+    }
+    return NO;
 }
-void LCPiPLog(NSString *format, ...) {
-    va_list args;
-    va_start(args, format);
-    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
-    va_end(args);
-    static NSUInteger suppressedNoisy = 0;
-    static NSString *lastMessage = nil;
-    static NSUInteger duplicateCount = 0;
-    static NSTimeInterval lastSummaryAt = 0;
-    NSTimeInterval nowTs = [NSDate date].timeIntervalSince1970;
-    @synchronized (LCPiPDiagLines()) {
-        if (!LCVerboseLogEnabled() && LCLogIsNoisy(message)) {
-            suppressedNoisy++;
-            if (nowTs - lastSummaryAt < 5.0) return;
-            message = [NSString stringWithFormat:@"log-throttle: suppressed %lu mic/beauty lines (LCVerboseLog=1 for detail)",
-                       (unsigned long)suppressedNoisy];
-            suppressedNoisy = 0;
-            lastSummaryAt = nowTs;
-        } else if (suppressedNoisy > 0 && nowTs - lastSummaryAt >= 5.0) {
-            // 关键事件前先汇一行被压计数（走正常落盘路，递归深度 1）。
-            NSUInteger n = suppressedNoisy; suppressedNoisy = 0; lastSummaryAt = nowTs;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                LCPiPLog(@"log-throttle: suppressed %lu mic/beauty lines", (unsigned long)n);
-            });
-        }
-        if (lastMessage && [message isEqualToString:lastMessage] && !LCVerboseLogEnabled()) {
-            duplicateCount++;
-            if (duplicateCount < 20) return;
-            message = [message stringByAppendingFormat:@" (x%lu merged)", (unsigned long)duplicateCount];
-            duplicateCount = 0;
-        } else {
-            lastMessage = [message copy];
-            duplicateCount = 0;
-        }
-    }
-    NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.dateFormat = @"HH:mm:ss.SSS";
-    NSString *line = [NSString stringWithFormat:@"[%@] %@", [formatter stringFromDate:[NSDate date]], message];
+static BOOL LCLogIsNoisy(NSString *m) {
+    if (LCLogHasRealError(m)) return NO;
+    return [m hasPrefix:@"mic "] || [m containsString:@" mic "] ||
+           [m containsString:@" mic]"] || [m containsString:@"beauty"] ||
+           [m containsString:@"AVAudioSession"] ||
+           [m hasPrefix:@"guest "] || [m containsString:@"relay ring"] ||
+           [m containsString:@"audio arbitration"];
+}
+static BOOL LCLogIsKeyEvent(NSString *m) {
+    if (LCLogHasRealError(m)) return YES;
+    static NSArray<NSString *> *keys = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[@"log-summary", @"log-throttle", @"three-finger", @"tap on PiP",
+                 @"host mirror", @"frame=", @"seq=", @"willStart", @"didStart",
+                 @"willStop", @"didStop", @"PiP did start", @"startAutoPiP",
+                 @"start(", @"armed", @"arm:", @"orientation(", @"lock ",
+                 @"lever", @"foreground", @"background", @"resign",
+                 @"becomeActive", @"scene state", @"keepalive", @"hitTest",
+                 @"touch", @"gesture", @"sandbox", @"banner", @"trash",
+                 @"回收站", @"横幅", @"debug service", @"mirror broadcast",
+                 @"live views", @"attach", @"detach", @"restore",
+                 @"isPictureInPicturePossible", @"failed", @"memory warning",
+                 @"screen-off", @"screen-on", @"hooks installed"];
+    });
+    for (NSString *k in keys) if ([m containsString:k]) return YES;
+    return NO;
+}
+// 串行落盘队列：入队顺序=调用顺序，单行单 writeData，不攒批不截断。
+static dispatch_queue_t LCLogFileQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.kdt.livecontainer.logfile",
+                                      DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+// 调用方须持 LCPiPDiagLines 锁，保证多线程下行序与入队序一致。
+static void LCLogEmitLocked(NSString *message) {
+    static NSDateFormatter *formatter = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        formatter = [NSDateFormatter new];
+        formatter.dateFormat = @"HH:mm:ss.SSS";
+    });
+    NSString *line = [NSString stringWithFormat:@"[%@] %@",
+                      [formatter stringFromDate:[NSDate date]], message];
     NSLog(@"[AutoPiP] %@", line);
-    @synchronized (LCPiPDiagLines()) {
-        [LCPiPDiagLines() addObject:line];
-        while (LCPiPDiagLines().count > 80) {
-            [LCPiPDiagLines() removeObjectAtIndex:0];
-        }
+    [LCPiPDiagLines() addObject:line];
+    while (LCPiPDiagLines().count > 200) {
+        [LCPiPDiagLines() removeObjectAtIndex:0];
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    dispatch_async(LCLogFileQueue(), ^{
         NSString *path = LCPiPDiagFilePath();
         if (!path) return;
         NSFileManager *manager = [NSFileManager defaultManager];
         NSDictionary *attributes = [manager attributesOfItemAtPath:path error:nil];
-        if (attributes && [attributes fileSize] > 256 * 1024) {
-            [manager removeItemAtPath:path error:nil];
+        if (attributes && [attributes fileSize] > 512 * 1024) {
+            // 轮转保留一份 .1，不再整文件删掉诊断史。
+            NSString *old = [path stringByAppendingString:@".1"];
+            [manager removeItemAtPath:old error:nil];
+            [manager moveItemAtPath:path toPath:old error:nil];
         }
-        NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *data = [[line stringByAppendingString:@"\n"]
+                        dataUsingEncoding:NSUTF8StringEncoding];
         if (![manager fileExistsAtPath:path]) {
             [data writeToFile:path atomically:YES];
             return;
@@ -330,6 +365,75 @@ void LCPiPLog(NSString *format, ...) {
         }
         [handle closeFile];
     });
+}
+void LCPiPLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    if (!message.length) return;
+    static NSUInteger suppressedNoisy = 0;
+    static NSUInteger suppressedOrdinary = 0;
+    static NSString *lastMessage = nil;
+    static NSUInteger duplicateCount = 0;
+    static NSTimeInterval lastSummaryAt = 0;
+    static NSTimeInterval rateWindowStart = 0;
+    static NSUInteger rateWindowCount = 0;
+    NSTimeInterval nowTs = [NSDate date].timeIntervalSince1970;
+    BOOL verbose = LCVerboseLogEnabled();
+    BOOL noisy = !verbose && LCLogIsNoisy(message);
+    BOOL key = LCLogIsKeyEvent(message);
+    @synchronized (LCPiPDiagLines()) {
+        // 汇总到期先发（在当前行之前，保序），30 秒一行。
+        if (noisy) suppressedNoisy++;
+        BOOL summaryDue = lastSummaryAt > 0 &&
+                          (suppressedNoisy + suppressedOrdinary) > 0 &&
+                          nowTs - lastSummaryAt >= 30.0;
+        if (summaryDue) {
+            LCLogEmitLocked([NSString stringWithFormat:
+                @"log-summary suppressed %lu mic/beauty + %lu ordinary lines in last 30s (LCVerboseLog=1 for detail)",
+                (unsigned long)suppressedNoisy,
+                (unsigned long)suppressedOrdinary]);
+            suppressedNoisy = 0;
+            suppressedOrdinary = 0;
+            lastSummaryAt = nowTs;
+            if (noisy) return;
+        } else if (lastSummaryAt == 0) {
+            lastSummaryAt = nowTs;
+        }
+        if (noisy) return;
+        // 普通行限速：关键事件与详细模式不限。
+        if (!verbose && !key) {
+            if (nowTs - rateWindowStart >= 1.0) {
+                rateWindowStart = nowTs;
+                rateWindowCount = 0;
+            }
+            if (++rateWindowCount > 30) {
+                suppressedOrdinary++;
+                return;
+            }
+        }
+        // 连续重复普通行合并计数；关键事件永不合并（生命周期/手势/帧）。
+        if (!verbose && !key && lastMessage &&
+            [message isEqualToString:lastMessage]) {
+            duplicateCount++;
+            if (duplicateCount < 20) return;
+            LCLogEmitLocked([message stringByAppendingFormat:
+                             @" (x%lu merged repeats)",
+                             (unsigned long)duplicateCount]);
+            duplicateCount = 0;
+            return;
+        }
+        if (duplicateCount > 0 && lastMessage) {
+            // 重复段结束，先补合并计数行再发新行，顺序不乱。
+            LCLogEmitLocked([lastMessage stringByAppendingFormat:
+                             @" (x%lu merged repeats)",
+                             (unsigned long)duplicateCount]);
+            duplicateCount = 0;
+        }
+        lastMessage = [message copy];
+        LCLogEmitLocked(message);
+    }
 }
 
 
@@ -677,6 +781,19 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) BOOL threeFingerFired;
 @property(nonatomic) BOOL threeFingerDownFired;
 @property(nonatomic, weak) UIWindow *threeFingerWindow;
+// mac20 三指只应用页：默认启用；另一路在非应用页（设置/模块/源）发
+// LCPiPThreeFingerEnabled 通知 userInfo[@"enabled"]=@NO 禁用、@YES 启用，
+// 禁用时 shouldBegin 直接 NO 不抢触摸，设置页滑动点击不受三指截。
+@property(nonatomic) BOOL threeFingerEnabled;
+@property(nonatomic) CFTimeInterval threeFingerDisabledLogAt;
+// mac20 冻帧治理：连续空白拒绝计数（到阈值接受当前帧不冻死）、
+// 上一好帧时客体帧序号（客体有新帧则提前接受）、独立时钟 overlay
+// （tick 更新，不随合成帧拒绝而冻）、tick 合并防主队列攒批。
+@property(nonatomic) NSUInteger hostMirrorConsecutiveBlank;
+@property(nonatomic) NSUInteger guestSeqAtLastGood;
+@property(nonatomic, strong) UILabel *clockOverlayLabel;
+@property(nonatomic) NSInteger lastClockSecond;
+@property(nonatomic) BOOL captureTickPending;
 @property(nonatomic, strong) NSMutableArray<LCPiPWindowItem*> *autoItems;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIImage *> *autoFrameCache;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *autoMirrorStamps;
@@ -818,6 +935,8 @@ static PiPManager* sharedInstance = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleProtectedDataAvailable) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    self.threeFingerEnabled = YES; // 默认启用，禁用通知到才关（见属性注释）
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handleThreeFingerEnabledNotification:) name:@"LCPiPThreeFingerEnabled" object:nil];
     LCMicHostStartPolling();
     // 三指上滑入口：init 时窗口可能还没建好，didBecomeActive 时再补装一次。
     dispatch_async(dispatch_get_main_queue(), ^{ [self installThreeFingerSwipeUp]; });
@@ -1205,6 +1324,23 @@ static PiPManager* sharedInstance = nil;
     }
 }
 
+// mac20 三指门控通知：userInfo[@"enabled"] 或 object 为 NSNumber；
+// 无载荷按启用处理（另一路切回应用页可只发通知名）。禁用即摘识别
+// (enabled=NO) + shouldBegin 双门，设置页不被三指抢触摸。
+- (void)handleThreeFingerEnabledNotification:(NSNotification *)notification {
+    id value = notification.userInfo[@"enabled"] ?: notification.object;
+    BOOL enabled = [value isKindOfClass:NSNumber.class]
+        ? [value boolValue] : YES;
+    if (enabled == self.threeFingerEnabled &&
+        self.threeFingerSwipeUp.enabled == enabled) return;
+    self.threeFingerEnabled = enabled;
+    self.threeFingerSwipeUp.enabled = enabled;
+    self.threeFingerSwipeDown.enabled = enabled;
+    self.threeFingerFired = NO;
+    self.threeFingerDownFired = NO;
+    LCPiPLog(@"three-finger gate enabled=%d (LCPiPThreeFingerEnabled)", enabled);
+}
+
 - (void)installThreeFingerSwipeUp {
     UIWindow *window = [self lcKeyWindow];
     if (!window) return;
@@ -1248,11 +1384,15 @@ static PiPManager* sharedInstance = nil;
         [window addGestureRecognizer:self.threeFingerSwipeDown];
     }
     self.threeFingerWindow = window;
-    LCPiPLog(@"three-finger swipe-up installed on keyWindow %.0fx%.0f",
-             window.bounds.size.width, window.bounds.size.height);
+    self.threeFingerSwipeUp.enabled = self.threeFingerEnabled;
+    self.threeFingerSwipeDown.enabled = self.threeFingerEnabled;
+    LCPiPLog(@"three-finger swipe-up installed on keyWindow %.0fx%.0f enabled=%d",
+             window.bounds.size.width, window.bounds.size.height,
+             self.threeFingerEnabled);
 }
 
 - (void)handleThreeFingerSwipeUp:(UIPanGestureRecognizer *)recognizer {
+    if (!self.threeFingerEnabled) return; // 非应用页禁用，不触发
     if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerFired = NO;
     if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerFired) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
@@ -1267,6 +1407,7 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)handleThreeFingerSwipeDown:(UIPanGestureRecognizer *)recognizer {
+    if (!self.threeFingerEnabled) return; // 非应用页禁用，不触发
     if (recognizer.state == UIGestureRecognizerStateBegan) self.threeFingerDownFired = NO;
     if (recognizer.state != UIGestureRecognizerStateChanged || self.threeFingerDownFired) return;
     CGPoint t = [recognizer translationInView:recognizer.view];
@@ -1286,6 +1427,18 @@ static PiPManager* sharedInstance = nil;
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     // mac19: 去掉 velocity 门控（慢滑/初判错直接 fail 是三指没反应的根子），
     // 方向由 handler 累计位移定夺；上滑在 PiP 已开时不识别。
+    // mac20: 非应用页禁用通知到后 shouldBegin 直接 NO，触摸原样留给
+    // 设置页滚动/点击，三指不抢（日志节流 5 秒一条防刷）。
+    if ((gestureRecognizer == self.threeFingerSwipeUp ||
+         gestureRecognizer == self.threeFingerSwipeDown) &&
+        !self.threeFingerEnabled) {
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - self.threeFingerDisabledLogAt > 5.0) {
+            self.threeFingerDisabledLogAt = now;
+            LCPiPLog(@"three-finger gate: disabled, touch left to current page");
+        }
+        return NO;
+    }
     if (gestureRecognizer == self.threeFingerSwipeUp &&
         self.pipController.isPictureInPictureActive) return NO;
     return YES;
@@ -1498,8 +1651,9 @@ static PiPManager* sharedInstance = nil;
     [self configurePiPAudioSession];
 
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, canvasSize.width, canvasSize.height)];
-    // REV3 B: 两侧深色底（不再三页拼盘）。
-    container.backgroundColor = [UIColor colorWithRed:0.05 green:0.07 blue:0.14 alpha:1.0];
+    // mac20: 画布=宿主尺寸无两侧，深色空底删除；系统比例偶有偏差时
+    // 露出的边用自适应系统底色，不再深色条。
+    container.backgroundColor = UIColor.systemBackgroundColor;
     container.clipsToBounds = YES;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
@@ -1533,6 +1687,25 @@ static PiPManager* sharedInstance = nil;
     staleLabel.userInteractionEnabled = NO;
     [container addSubview:staleLabel];
     self.staleOverlayLabel = staleLabel;
+    // mac20 独立时钟 overlay：tick 直接更新 HH:mm:ss+帧序号，不画进
+    // 合成位图，合成帧被空白拒绝时时钟照走，冻帧一眼定层
+    // （时钟走帧序号停=截帧路死；都停=tick/主线程死）。
+    UILabel *clockLabel = [[UILabel alloc] initWithFrame:
+        CGRectMake(MAX(0, canvasSize.width - 150), 12, 138, 24)];
+    clockLabel.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+    clockLabel.textColor = UIColor.whiteColor;
+    clockLabel.font = [UIFont monospacedDigitSystemFontOfSize:12
+                                                       weight:UIFontWeightMedium];
+    clockLabel.textAlignment = NSTextAlignmentCenter;
+    clockLabel.layer.cornerRadius = 8;
+    clockLabel.layer.masksToBounds = YES;
+    clockLabel.userInteractionEnabled = NO;
+    clockLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [container addSubview:clockLabel];
+    self.clockOverlayLabel = clockLabel;
+    self.lastClockSecond = -1;
+    self.hostMirrorConsecutiveBlank = 0;
+    self.guestSeqAtLastGood = 0;
     self.guestLastFramePTS = 0;
     self.guestFrameSeq = 0;
     self.hostMirrorFrameCount = 0;
@@ -1558,7 +1731,7 @@ static PiPManager* sharedInstance = nil;
         self.autoReportedAspect = window.bounds.size.width / window.bounds.size.height;
     }
     videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
-    videoCallVC.view.backgroundColor = [UIColor colorWithRed:0.05 green:0.07 blue:0.14 alpha:1.0];
+    videoCallVC.view.backgroundColor = UIColor.systemBackgroundColor;
     videoCallVC.view.frame = CGRectMake(0, 0, canvasSize.width, canvasSize.height);
     [videoCallVC.view addSubview:container];
     self.pipVideoCallViewController = videoCallVC;
@@ -1770,28 +1943,17 @@ static PiPManager* sharedInstance = nil;
     UIView *pipView = self.pipVideoCallViewController.view;
     if (!container || !pipView) return;
     CGRect bounds = pipView.bounds;
-    // mac16 宽画布矩形（16:9.5）等比 fit 进 PiP 窗：与 preferred 同比例，
-    // fit 即整窗铺满、中间宿主画面不裁切不变形；矩形无效时退回整画布。
+    // mac20: 画布=宿主尺寸、preferred=宿主比例，等比 fit 即整窗铺满，
+    // 整容器原样多窗口不裁不变形；矩形无效时退回整画布。
     CGRect rect = self.autoContentRect;
     if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
     container.clipsToBounds = YES;
-    // 拉伸 X/Y 只作兜底保留（只在 PiP 期间，容器 transform 不影响正常容器内 App）：
-    // 整容器比例已对齐时自动档 scaleX=fitScale 不变形；手动档仍可独立拉伸。
-    // 两轴下限都锁死 fitScale：任何存值都不许把内容缩到比完整 fit 更小（防全黑小条）。
-    // 结束 PiP 容器销毁、live view 恢复原位，平时使用不受影响。
+    // 拉伸 X/Y 存值不再作用于整容器（非等比拉伸=变形，违定版口径）；
+    // 两轴恒 fitScale，任何存值都不许把内容缩到比完整 fit 更小。
     CGFloat fitScale = MIN(bounds.size.width / rect.size.width, bounds.size.height / rect.size.height);
-    CGFloat scaleX, scaleY;
-    if (LCWideLayoutEnabled()) {
-        // 竖屏手机用横版容器：整画面等比 fit 完整显示，不裁切不变形。
-        scaleX = fitScale; scaleY = fitScale;
-    } else if (LCPiPZoomAutoEnabled()) {
-        scaleX = MAX(fitScale, bounds.size.width / rect.size.width);
-        scaleY = fitScale;
-    } else {
-        scaleX = MAX(fitScale, fitScale * (CGFloat)LCPiPZoomXSetting());
-        scaleY = MAX(fitScale, fitScale * (CGFloat)LCPiPZoomYSetting());
-    }
+    CGFloat scaleX = fitScale, scaleY = fitScale;
+    (void)LCPiPZoomAutoEnabled; (void)LCPiPZoomXSetting; (void)LCPiPZoomYSetting;
     CGFloat dx = (bounds.size.width - rect.size.width * scaleX) * 0.5;
     CGFloat dy = (bounds.size.height - rect.size.height * scaleY) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scaleX, scaleY);
@@ -1867,7 +2029,17 @@ static PiPManager* sharedInstance = nil;
     dispatch_source_set_event_handler(timer, ^{
         PiPManager *strongSelf = weakSelf;
         if (!strongSelf) return;
+        // mac20 tick 合并：主线程忙（截帧渲染）时旧版每 100ms 往主队列
+        // 塞一个 block 攒批，忙完一股脑爆发（操作/日志同构卡顿）。
+        // 现只许一个待执行 tick，多余直接丢弃不排队。
+        @synchronized (strongSelf) {
+            if (strongSelf.captureTickPending) return;
+            strongSelf.captureTickPending = YES;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
+            @synchronized (strongSelf) {
+                strongSelf.captureTickPending = NO;
+            }
             [strongSelf captureAutoPiPFrames];
         });
     });
@@ -2259,6 +2431,52 @@ static PiPManager* sharedInstance = nil;
     }
 }
 
+// mac20 独立时钟：每秒更新一次（tick 10fps 调用，秒变才写 label），
+// 显示当前时间+宿主帧序号+客体帧序号，帧推进肉眼可验。
+- (void)updateClockOverlay {
+    if (!self.clockOverlayLabel) return;
+    NSDate *nowDate = [NSDate date];
+    NSInteger second = (NSInteger)nowDate.timeIntervalSince1970;
+    if (second == self.lastClockSecond) return;
+    self.lastClockSecond = second;
+    static NSDateFormatter *formatter = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        formatter = [NSDateFormatter new];
+        formatter.dateFormat = @"HH:mm:ss";
+    });
+    self.clockOverlayLabel.text = [NSString stringWithFormat:@"%@ 帧%lu/%lu",
+        [formatter stringFromDate:nowDate],
+        (unsigned long)self.hostMirrorFrameCount,
+        (unsigned long)self.guestFrameSeq];
+    if (self.clockOverlayLabel.superview == self.autoContainer) {
+        [self.autoContainer bringSubviewToFront:self.clockOverlayLabel];
+    }
+}
+
+// mac20 宿主旋转/尺寸变：画布跟随窗口新尺寸重设（旧版画布 arm 时定死，
+// 旋转后快照被旧画布裁切/留边）。guest live view 位置不强改（旋转时
+// 宿主自己重排客窗，JPEG 贴图 rect 每 tick sync 跟随），只记日志。
+- (void)resizeCanvasIfWindowChanged:(UIWindow *)window {
+    if (!window || !self.autoContainer) return;
+    CGSize win = window.bounds.size;
+    CGSize canvas = self.autoContainer.bounds.size;
+    if (win.width < 2 || win.height < 2) return;
+    if (fabs(win.width - canvas.width) < 2 &&
+        fabs(win.height - canvas.height) < 2) return;
+    LCPiPLog(@"host mirror canvas resize %.0fx%.0f -> %.0fx%.0f (window changed)",
+             canvas.width, canvas.height, win.width, win.height);
+    self.hostMirrorHostSize = win;
+    self.hostMirrorCanvasOffsetX = 0;
+    self.autoContentRect = CGRectMake(0, 0, win.width, win.height);
+    self.autoContainer.bounds = CGRectMake(0, 0, win.width, win.height);
+    self.hostMirrorView.frame = self.autoContainer.bounds;
+    self.clockOverlayLabel.frame =
+        CGRectMake(MAX(0, win.width - 150), 12, 138, 24);
+    [self applyAutoContainerScale];
+    [self refreshAutoPiPOrientationIfNeeded:@"canvas-resize" force:YES];
+}
+
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     CFTimeInterval now = CACurrentMediaTime();
@@ -2277,8 +2495,10 @@ static PiPManager* sharedInstance = nil;
                      (unsigned long)self.hostMirrorFrameCount, self.hostMirrorLastGoodPTS,
                      (unsigned long)self.hostMirrorSkipCount);
         }
+        [self updateClockOverlay]; // 跳帧时时钟照走，不冻
         return;
     }
+    [self resizeCanvasIfWindowChanged:window];
     CGSize canvasSize = self.autoContainer.bounds.size;
     if (canvasSize.width < 2 || canvasSize.height < 2) return;
     self.hostMirrorLastCaptureAt = now;
@@ -2352,6 +2572,28 @@ static PiPManager* sharedInstance = nil;
         } else {
             whiteFrac = fbWhite; mean = fbMean; std = fbStd; opaqueFrac = fbOpaque;
             method = @"drawHierarchy+layerRender";
+            if (fallback) image = fallback; // 兜底帧优先，空白接受时用它
+        }
+    }
+    if (blank && image) {
+        // mac20 冻帧根治：空白判定会误杀真白页（设置页近全白）与
+        // 后台 layer 树帧，旧版无限拒绝=永远停在上一好帧（时钟冻、
+        // 两侧深色）。连续拒绝到阈值且画面不透明（真渲染内容）就
+        // 接受当前帧；客体已有新 JPEG 帧时提前接受（多窗口实时优先）；
+        // 尚无好帧时更早接受，不停在深色占位。透明/纯黑均匀帧
+        // (opaque 低) 仍拒绝，stale 标记如实报帧龄。
+        self.hostMirrorConsecutiveBlank++;
+        BOOL guestAdvanced = self.guestFrameSeq > self.guestSeqAtLastGood;
+        NSUInteger threshold = !self.hostMirrorLastGoodImage ? 2
+            : guestAdvanced ? 3 : 8;
+        if (opaqueFrac > 0.5 &&
+            self.hostMirrorConsecutiveBlank >= threshold) {
+            LCPiPLog(@"host mirror blank accept: seq=%lu streak=%lu guestAdvanced=%d opaque=%.3f white=%.3f method=%@ (accept current frame, no freeze)",
+                     (unsigned long)seq,
+                     (unsigned long)self.hostMirrorConsecutiveBlank,
+                     guestAdvanced, opaqueFrac, whiteFrac, method);
+            blank = NO;
+            method = [method stringByAppendingString:@"+blankAccept"];
         }
     }
     if (blank || !image) {
@@ -2365,18 +2607,25 @@ static PiPManager* sharedInstance = nil;
                      (unsigned long)self.hostMirrorSkipCount);
         }
         [self updateStaleOverlay];
+        [self updateClockOverlay]; // 拒绝帧时时钟照走
         return; // 保留上一好帧，绝不刷白；stale 标记如实显示帧龄
     }
     self.hostMirrorView.image = image;
     self.hostMirrorLastGoodImage = image;
     self.hostMirrorLastGoodPTS = now;
+    self.hostMirrorConsecutiveBlank = 0;
+    self.guestSeqAtLastGood = self.guestFrameSeq;
     [self.autoContainer bringSubviewToFront:self.hostMirrorView];
     [self updateStaleOverlay];
     self.hostMirrorFrameCount++;
-    if (self.hostMirrorFrameCount == 1 || (self.hostMirrorFrameCount % 60) == 0) {
-        LCPiPLog(@"host mirror frame=%lu seq=%lu pts=%.3f state=%ld pipActive=%d method=%@ canvas=%.0fx%.0f host=%.0fx%.0f offsetX=%.0f holes=%lu white=%.3f opaque=%.3f",
-                 (unsigned long)self.hostMirrorFrameCount, (unsigned long)seq, now,
-                 (long)state, pipActive, method,
+    [self updateClockOverlay];
+    // 帧序号推进日志：每 10 帧一条（约 1.8 秒），带客体序号与时钟，
+    // 冻没冻看日志序号走不走，不再 60 帧一条看不出停滞。
+    if (self.hostMirrorFrameCount == 1 || (self.hostMirrorFrameCount % 10) == 0) {
+        LCPiPLog(@"host mirror frame=%lu seq=%lu guestSeq=%lu pts=%.3f clock=%@ state=%ld pipActive=%d method=%@ canvas=%.0fx%.0f host=%.0fx%.0f offsetX=%.0f holes=%lu white=%.3f opaque=%.3f",
+                 (unsigned long)self.hostMirrorFrameCount, (unsigned long)seq,
+                 (unsigned long)self.guestFrameSeq, now,
+                 self.clockOverlayLabel.text ?: @"-", (long)state, pipActive, method,
                  canvasSize.width, canvasSize.height, hostSize.width, hostSize.height,
                  self.hostMirrorCanvasOffsetX, (unsigned long)holes.count,
                  whiteFrac, opaqueFrac);
@@ -2415,6 +2664,7 @@ static PiPManager* sharedInstance = nil;
     // 白/空白帧保留上一好帧），不再后台冻结。
     [self captureHostMirrorFrameForce:NO];
     [self updateStaleOverlay];
+    [self updateClockOverlay];
     if (now - self.autoLastProbe > 5.0) {
         self.autoLastProbe = now;
         NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
@@ -2664,6 +2914,11 @@ static PiPManager* sharedInstance = nil;
     self.autoItems = nil;
     [self.staleOverlayLabel removeFromSuperview];
     self.staleOverlayLabel = nil;
+    [self.clockOverlayLabel removeFromSuperview];
+    self.clockOverlayLabel = nil;
+    self.lastClockSecond = -1;
+    self.hostMirrorConsecutiveBlank = 0;
+    self.guestSeqAtLastGood = 0;
     [self.hostMirrorView removeFromSuperview];
     self.hostMirrorView = nil;
     [self applyAudioSessionMicDemand:LCMicHostRelayOrProbeOn() pipActive:NO];

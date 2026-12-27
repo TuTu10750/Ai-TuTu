@@ -292,6 +292,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     
     @State private var isViewAppeared = false
+    // 隐藏面板生命周期对账：退后台时面板开着就先锁，回前台再补关一次。
+    @State private var hiddenPanelOpenAtResign = false
+    @State private var hiddenPanelResignDate: Date? = nil
 
     // mac16 桌面编辑模式：长按抖动 + 拖动换位，顺序复用现有
     // 自定义排序机制（LCCustomSortOrder）持久化。
@@ -414,9 +417,35 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
             .background(wallpaperBackground.ignoresSafeArea())
             // mac19 三指下滑统一在 PiPManager，发通知到这里扫脸（App 内也触发）。
+            // 三指只应用页生效：设置/源/副页时 PiPManager 就算发了通知也不扫脸不开面板。
             .onReceive(NotificationCenter.default.publisher(
                 for: Notification.Name("LCHiddenAppsFaceIDRequest"))) { _ in
+                guard sharedModel.selectedTab == .apps,
+                      LCDockState.shared.subpageDepth == 0 else { return }
                 Task { await authenticateUser() }
+            }
+            // 隐藏面板后台返回自动关：退后台（willResign）先锁上，
+            // 回前台（didBecomeActive）对账再补关。扫脸时面板还没开，
+            // resign 时 unlocked=false 不误关刚扫开的面板。
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIApplication.willResignActiveNotification)) { _ in
+                if sharedModel.isHiddenAppUnlocked {
+                    hiddenPanelOpenAtResign = true
+                    hiddenPanelResignDate = Date()
+                    lockHiddenApps()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIApplication.didBecomeActiveNotification)) { _ in
+                if hiddenPanelOpenAtResign {
+                    hiddenPanelOpenAtResign = false
+                    hiddenPanelResignDate = nil
+                    if sharedModel.isHiddenAppUnlocked { lockHiddenApps() }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: Notification.Name("LCHiddenAppsDismissRequest"))) { _ in
+                if sharedModel.isHiddenAppUnlocked { lockHiddenApps() }
             }
             .overlay {
                 if sharedModel.isHiddenAppUnlocked { hiddenFloatingPanel }
@@ -440,8 +469,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .onChange(of: filteredApps.map(\.displayName)) { _ in
                 if !isEditingDesktop { desktopOrder = filteredApps }
             }
-            .onChange(of: sharedModel.selectedTab) { _ in
+            .onChange(of: sharedModel.selectedTab) { newTab in
                 if isEditingDesktop { exitDesktopEditMode() }
+                // 离开应用页（进设置等）隐藏面板立刻关，不带过去。
+                if newTab != .apps, sharedModel.isHiddenAppUnlocked {
+                    lockHiddenApps()
+                }
             }
             .onChange(of: sharedModel.isHiddenAppUnlocked) { _ in
                 // REV3 A10: overlayOpen 单写入者，经 Dock 合并断言。
@@ -800,29 +833,53 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // 锁格子点按：未解锁走现有 FaceID/密码认证（成功后 LCUtils 置
     @ViewBuilder var hiddenFloatingPanel: some View {
-        // 屏幕中间偏正方形浮窗，液态玻璃，无标题直接列隐藏App。
+        // 小方块居中：面板尺寸随隐藏 App 数量自适应（2 个就两个格子宽），
+        // 上限 4 列、宽不超屏边距、高不超屏高留白，超了面板内滚动。
+        // 点空白关；面板本体吞点按不穿透到空白层。
         ZStack {
             Color.black.opacity(0.35).ignoresSafeArea()
+                .contentShape(Rectangle())
                 .onTapGesture { lockHiddenApps() }
             GeometryReader { geo in
-                let side = min(geo.size.width - 36, geo.size.height - 120, 460)
+                let count = filteredHiddenApps.count
+                let columns = min(4, max(1, count))
+                let rows = max(1, (count + columns - 1) / columns)
+                let cellW: CGFloat = 76
+                let cellH: CGFloat = 88
+                let panelW = min(geo.size.width - 36,
+                                 CGFloat(columns) * cellW
+                                     + CGFloat(columns - 1) * 16 + 40)
+                let panelH = min(geo.size.height - 160, 460,
+                                 max(132, CGFloat(rows) * cellH
+                                     + CGFloat(rows - 1) * 20 + 40))
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4), spacing: 20) {
-                        ForEach(filteredHiddenApps, id: \.self) { app in
-                            LCAppGridCell(model: app, delegate: self) { msg in
-                                errorInfo = msg; errorShow = true
+                    if count == 0 {
+                        Text("没有隐藏应用")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.white.opacity(0.85))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(cellW), spacing: 16), count: columns), spacing: 20) {
+                            ForEach(filteredHiddenApps, id: \.self) { app in
+                                LCAppGridCell(model: app, delegate: self) { msg in
+                                    errorInfo = msg; errorShow = true
+                                }
+                                .frame(width: cellW)
                             }
                         }
+                        .padding(20)
                     }
-                    .padding(20)
                 }
-                .frame(width: side, height: side)
+                .frame(width: panelW, height: panelH)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous)
                     .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.12), .white.opacity(0.4)],
                                            startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2))
                 .shadow(color: .black.opacity(0.35), radius: 28, y: 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+                .onTapGesture { }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
         }
         .transition(.opacity.combined(with: .scale(scale: 0.96)))

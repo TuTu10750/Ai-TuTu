@@ -32,8 +32,10 @@
 //    GET /window[?app=&action=maximize|restore|minimize|status]
 //    GET /settings?page=  切 tab / 进设置二级页
 //    GET /events[?limit=] 结构化事件（操作ID/时间戳/类型/详情）
-//    POST /write?path=&sha256=  body=内容（写开关默认关+逐文件批准）
-//    POST /delete?path=&sha256=        （同上，删除先移回收站）
+//    POST /write?path=&sha256=  body=内容（写开关默认关；开关开=用户授权，
+//                                     自动批准不弹大卡，顶部小横幅显示文件）
+//    POST /delete?path=&sha256=        （同上，删除先移回收站，保留七天
+//                                     启动/回前台自动清过期）
 //    GET /approvals       批准队列状态
 //  /tap /swipe 坐标 = 宿主窗口 pt（与 /screenshot、/tree 同一坐标系）；
 //  客体窗口是宿主窗口的子视图，点客体就按截图上看到的位置点。
@@ -43,7 +45,9 @@
 //  guest:<folder>/... = 该客体数据目录；也可给沙盒内绝对路径。
 //  解析后（含符号链接）必须落在宿主容器/AppGroup/客体数据目录内，
 //  穿越到沙盒外一律 403。写/删另有独立开关 LCDebugWriteEnabled
-//  （默认关，关时 403）+ 逐文件本机批准 + 审计日志，见 REV3 D。
+//  （默认关，关时 403）；开关开即用户授权，自动批准不弹大卡，改删时
+//  顶部小横幅显示文件 + 审计日志保留。未授权范围（.app 内/证书/审计/
+//  回收站本身）绝对不动，执行前复验开关与 SHA256。
 //
 
 import Foundation
@@ -142,6 +146,13 @@ final class LCDebugService: ObservableObject {
     }
     private var approvals: [Approval] = []
     private var presentingApprovalID: String? = nil
+    // mac20 顶部小横幅（替代批准大卡）：串行显示改删文件，不挡触摸。
+    private var bannerView: UIView? = nil
+    private var bannerLabel: UILabel? = nil
+    private var bannerQueue: [String] = []
+    private var bannerShowing = false
+    private var trashForegroundObserver: NSObjectProtocol? = nil
+    private var trashCleanupRunning = false
 
     // REV3 E 主线程卡顿探针：queue 每秒 ping 主线程，延迟>0.5s 记事件。
     private var stallTimer: DispatchSourceTimer? = nil
@@ -191,6 +202,17 @@ final class LCDebugService: ObservableObject {
     }
 
     func startIfEnabled() {
+        // mac20 回收站保留七天：启动检查一次，回前台再检查，过期真删
+        // （只删 LC-DebugTrash 内过期文件，审计保留）。与调试开关无关，
+        // 回收站是宿主自己的诊断垃圾，过期清理不碰任何 App 文件。
+        cleanupExpiredTrash(reason: "launch")
+        if trashForegroundObserver == nil {
+            trashForegroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil, queue: .main) { [weak self] _ in
+                self?.cleanupExpiredTrash(reason: "foreground")
+            }
+        }
         if LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
             start()
         }
@@ -367,7 +389,13 @@ final class LCDebugService: ObservableObject {
         for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
         let opID = LCEventLog.shared.record(
             type: "http", detail: "\(method) \(path)")
-        log("debug \(method) \(path) \(opID)")
+        // mac20 日志精简：高频只读轮询不逐行落盘（事件日志仍记），
+        // 关键操作（写/删/PiP/打开关闭）照记不被轮询淹。
+        let pollPaths: Set<String> = ["/status", "/log", "/logs", "/events",
+            "/approvals", "/guests", "/sandbox", "/tree", "/files"]
+        if !(method == "GET" && pollPaths.contains(path)) {
+            log("debug \(method) \(path) \(opID)")
+        }
         func t(_ status: Int, _ s: String) -> (Int, String, Data) {
             (status, "text/plain; charset=utf-8", Data(s.utf8))
         }
@@ -624,9 +652,12 @@ final class LCDebugService: ObservableObject {
           GET /events[?limit=200]  structured events (op id/timestamp/type)
           POST /write?path=<path>&sha256=<expected current sha256|none>
               body=content. Needs LCDebugWriteEnabled (default off, 403)
-              + per-file approval on device. 202 + approval id.
+              write switch on = user authorization: auto-approved, no
+              big alert card, top banner shows the file, audit kept.
+              202 + approval id, poll /approvals.
           POST /delete?path=<path>&sha256=<expected current sha256>
-              same gate; approved delete moves file to LC-DebugTrash.
+              same gate; delete moves file to LC-DebugTrash (kept 7 days,
+              expired entries auto-deleted on launch/foreground).
           GET /approvals           approval queue status
         coordinates are host-window points (pt), same space as /screenshot
         and /tree; guest windows are subviews of the host window, so tap a
@@ -1803,7 +1834,121 @@ final class LCDebugService: ObservableObject {
         }
     }
 
-    // MARK: - REV3 D 沙盒改删（开关默认关 + 逐文件批准 + 审计）
+    // MARK: - mac20 顶部小横幅 + 回收站七天清理
+
+    /// 顶部小横幅：改删/清理时显示文件，不弹大卡、不挡触摸，串行队列
+    /// 逐条显示（批量清理每个文件都露脸）。无窗口（后台）时只记日志审计。
+    private func showBanner(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.bannerQueue.append(text)
+            self.log("banner \(text)")
+            self.showNextBanner()
+        }
+    }
+
+    private func showNextBanner() {
+        guard !bannerShowing, !bannerQueue.isEmpty else { return }
+        guard let window = mainWindow() else {
+            bannerQueue.removeAll()
+            return
+        }
+        bannerShowing = true
+        let text = bannerQueue.removeFirst()
+        if bannerView == nil {
+            let view = UIView()
+            view.backgroundColor = UIColor.black.withAlphaComponent(0.78)
+            view.layer.cornerRadius = 12
+            view.isUserInteractionEnabled = false
+            let label = UILabel()
+            label.textColor = .white
+            label.font = .systemFont(ofSize: 13, weight: .medium)
+            label.numberOfLines = 2
+            label.lineBreakMode = .byTruncatingMiddle
+            view.addSubview(label)
+            bannerView = view
+            bannerLabel = label
+        }
+        guard let view = bannerView, let label = bannerLabel else {
+            bannerShowing = false
+            return
+        }
+        let top = window.safeAreaInsets.top + 8
+        view.frame = CGRect(x: 12, y: top,
+                            width: max(120, window.bounds.width - 24),
+                            height: 44)
+        view.autoresizingMask = [.flexibleWidth]
+        label.frame = view.bounds.insetBy(dx: 12, dy: 4)
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        label.text = text
+        view.alpha = 0
+        window.addSubview(view)
+        UIView.animate(withDuration: 0.2) { view.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+            guard let self else { return }
+            UIView.animate(withDuration: 0.2, animations: {
+                view.alpha = 0
+            }) { _ in
+                view.removeFromSuperview()
+                self.bannerShowing = false
+                self.showNextBanner()
+            }
+        }
+    }
+
+    /// 回收站保留七天：启动/回前台检查，过期真删。只动 LC-DebugTrash
+    /// 内普通文件（路径前缀复验），目录跳过；入回收站时间优先取文件名前缀
+    /// 时间戳（删除时写入），否则修改时间。审计逐条保留。
+    private func cleanupExpiredTrash(reason: String) {
+        queue.async { [weak self] in
+            guard let self, !self.trashCleanupRunning else { return }
+            self.trashCleanupRunning = true
+            defer { self.trashCleanupRunning = false }
+            let fm = FileManager.default
+            let trash = LCPath.docPath
+                .appendingPathComponent("LC-DebugTrash", isDirectory: true)
+            guard let names = try? fm.contentsOfDirectory(atPath: trash.path),
+                  !names.isEmpty else { return }
+            let trashPrefix = trash.standardizedFileURL.path + "/"
+            let cutoff = Date().addingTimeInterval(-7 * 24 * 3600)
+            var deleted: [String] = []
+            for name in names {
+                let url = trash.appendingPathComponent(name)
+                guard url.standardizedFileURL.path.hasPrefix(trashPrefix)
+                else { continue }
+                let info = self.entryInfo(url)
+                if info.isDir { continue }
+                var entered = info.modified
+                if let stampText = name.split(separator: "-").first,
+                   let stamp = TimeInterval(stampText),
+                   stamp > 1_000_000_000,
+                   stamp < Date().timeIntervalSince1970 + 86400 {
+                    entered = Date(timeIntervalSince1970: stamp)
+                }
+                guard let entered, entered < cutoff else { continue }
+                do {
+                    try fm.removeItem(at: url)
+                    deleted.append(name)
+                    self.auditLog("TRASH-EXPIRE DELETE file=\(name) "
+                        + "entered=\(self.isoDate(entered)) reason=\(reason)")
+                } catch {
+                    self.auditLog("TRASH-EXPIRE FAILED file=\(name) "
+                        + "\(error.localizedDescription)")
+                }
+            }
+            if !deleted.isEmpty {
+                LCEventLog.shared.record(type: "sandbox",
+                    detail: "trash expire deleted=\(deleted.count) "
+                        + "reason=\(reason) files=\(deleted.joined(separator: ","))")
+                self.log("trash cleanup deleted=\(deleted.count) "
+                    + "expired>7d reason=\(reason)")
+                self.showBanner("回收站清理：已删 \(deleted.count) 个过期文件"
+                    + "（保留七天）\n\(deleted.first ?? "")")
+            }
+        }
+    }
+
+    // MARK: - REV3 D 沙盒改删（开关默认关；开关开=授权自动批准+横幅+审计）
 
     private var writeEnabled: Bool {
         LCUtils.appGroupUserDefault.bool(forKey: Self.writeEnabledKey)
@@ -1967,10 +2112,11 @@ final class LCDebugService: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             self?.presentNextApproval()
         }
-        return (202, "queued for approval id=\(approval.id) "
+        return (202, "queued id=\(approval.id) "
             + "op=\(approval.op) path=\(approval.alias) "
             + "size=\(approval.size) sha256=\(approval.bodySHA256); "
-            + "approve on device, poll /approvals")
+            + "write switch on = authorized, auto-approved with top "
+            + "banner on device, poll /approvals")
     }
 
     private func approvalsText() -> String {
@@ -1986,49 +2132,48 @@ final class LCDebugService: ObservableObject {
         }
     }
 
-    /// 宿主弹窗逐文件批准（串行，一个批完再弹下一个）。
+    /// mac20 批准改顶部小横幅：写开关开即用户授权，自动批准不弹大卡；
+    /// 改删前横幅显示文件，执行后横幅报结果，审计全程保留。开关中途关掉
+    /// 则拒绝执行（未授权绝对不动）。串行处理，一个完再下一个。
     private func presentNextApproval() {
         guard presentingApprovalID == nil,
-              let next = approvals.first(where: { $0.status == "pending" }),
-              let window = mainWindow(),
-              var top = window.rootViewController else { return }
-        while let presented = top.presentedViewController {
-            top = presented
-        }
-        // 顶层正弹着别的 alert 时等它关了再弹，避免批准弹窗被吞卡死队列。
-        if top is UIAlertController {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.presentNextApproval()
+              let next = approvals.first(where: { $0.status == "pending" })
+        else { return }
+        presentingApprovalID = next.id
+        guard writeEnabled else {
+            if let idx = approvals.firstIndex(where: { $0.id == next.id }) {
+                approvals[idx].status = "rejected"
+                approvals[idx].body = nil
+                approvals[idx].detail = "write switch off at approve time"
             }
+            auditLog("\(next.id) \(next.op) REJECTED write-disabled "
+                + "path=\(next.alias)")
+            LCEventLog.shared.record(type: "sandbox",
+                detail: "\(next.op) rejected write-disabled id=\(next.id)",
+                opID: next.id)
+            showBanner("已拒绝（写开关已关）：\(next.alias)")
+            presentingApprovalID = nil
+            presentNextApproval()
             return
         }
-        presentingApprovalID = next.id
-        let title = next.op == "write" ? "远程写文件批准" : "远程删文件批准"
-        let message = "路径：\(next.alias)\n操作：\(next.op)\n"
-            + "大小：\(next.size) 字节\nSHA256：\(next.bodySHA256)\n"
-            + (next.op == "delete" ? "批准后先移回收站，可恢复。" : "批准后原子写覆盖。")
-        let alert = UIAlertController(title: title, message: message,
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "拒绝", style: .cancel) {
-            [weak self] _ in
-            self?.decideApproval(id: next.id, approved: false)
-        })
-        alert.addAction(UIAlertAction(
-            title: "批准",
-            style: next.op == "delete" ? .destructive : .default) {
-            [weak self] _ in
-            self?.decideApproval(id: next.id, approved: true)
-        })
-        top.present(alert, animated: true)
+        auditLog("\(next.id) \(next.op) AUTO-APPROVED "
+            + "(write switch on = user authorization, banner shown) "
+            + "path=\(next.alias) size=\(next.size) "
+            + "sha256=\(next.bodySHA256)")
+        showBanner("\(next.op == "delete" ? "清理" : "写入")：\(next.alias)")
+        decideApproval(id: next.id, approved: true)
     }
 
     private func decideApproval(id: String, approved: Bool) {
-        presentingApprovalID = nil
+        // presentingApprovalID 持有到执行完成，批量改删严格串行，
+        // 横幅逐文件显示不交错。
         guard let idx = approvals.firstIndex(where: { $0.id == id }) else {
+            presentingApprovalID = nil
             presentNextApproval()
             return
         }
         if !approved {
+            presentingApprovalID = nil
             approvals[idx].status = "rejected"
             approvals[idx].body = nil
             auditLog("\(id) \(approvals[idx].op) REJECTED path=\(approvals[idx].alias)")
@@ -2051,6 +2196,10 @@ final class LCDebugService: ObservableObject {
                     self.approvals[i].detail = detail
                     self.approvals[i].body = nil
                 }
+                self.showBanner(ok
+                    ? "完成：\(approval.alias)"
+                    : "失败：\(approval.alias) \(detail)")
+                self.presentingApprovalID = nil
                 self.presentNextApproval()
             }
         }

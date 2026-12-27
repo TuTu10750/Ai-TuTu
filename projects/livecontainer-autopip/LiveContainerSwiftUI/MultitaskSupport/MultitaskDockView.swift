@@ -429,7 +429,10 @@ class AppInfoProvider {
     }
 
     func showRail(fromRight: Bool) {
-        guard !fanLocked, !apps.isEmpty else { return }
+        // 设置/源页侧滑是返回，不呼出轮盘侧栏；三图标只跟轮盘一起出。
+        let tab = DataManager.shared.model.selectedTab
+        guard !fanLocked, !apps.isEmpty, tab != .settings, tab != .sources,
+              LCDockState.shared.subpageDepth == 0 else { return }
         noteTouchSide(right: fromRight)
         // 轮盘对准当前前台 App。
         if let uuid = lastBroughtUUID,
@@ -926,8 +929,11 @@ public struct MultitaskDockSwiftView: View {
         .frame(width: MultitaskDockManager.Constants.railWidth,
                height: MultitaskDockManager.Constants.railHeight)
         // 往外滑回收（轮盘上下滑是旋转，横向占优才回收）。
+        // 侧栏本体禁纵向拖动/滚动：任何拖动都不给栏加 offset，
+        // 纵向只转轮盘，栏位置恒定居中，不上下滑动。
         .simultaneousGesture(
             DragGesture(minimumDistance: 30)
+                .onChanged { _ in }
                 .onEnded { value in
                     let dx = value.translation.width
                     let dy = value.translation.height
@@ -999,6 +1005,8 @@ public struct MultitaskDockSwiftView: View {
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
         .padding(right ? .trailing : .leading, 2)
         .frame(maxWidth: .infinity, alignment: edgeAlignment)
+        // 固定区纵向拖动只吞不移：侧栏不上下滑，轮盘转就够。
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in })
     }
 
     private func fixedButton<Icon: View>(_ tab: LCTabIdentifier,
@@ -1072,6 +1080,10 @@ public struct MultitaskDockSwiftView: View {
                         dockManager.wheelDragged = false
                     }
                     let dy = value.translation.height
+                    let dx = value.translation.width
+                    // 方向锁：横向占优不转盘（留给往外滑回收），
+                    // 纵向占优才转，侧栏本体永不跟手上下移。
+                    guard abs(dy) > abs(dx) * 1.2 else { return }
                     wheelDragMoved = max(wheelDragMoved, abs(dy))
                     if wheelDragMoved > 6 {
                         dockManager.wheelDragged = true

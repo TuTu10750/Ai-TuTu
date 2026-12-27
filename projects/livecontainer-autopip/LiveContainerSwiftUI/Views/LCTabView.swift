@@ -26,6 +26,10 @@ struct LCTabView: View {
     // 「源」不再是 Dock 入口，只从设置卡片进（selectedTab == .sources
     // 时按副页处理：无 Dock、双边滑回设置）。
     @ObservedObject private var dockState = LCDockState.shared
+    // 三图标平时不露：侧边滑入才呼出侧栏，点选/超时/退后台自动收回。
+    @State private var sideRailRevealed = false
+    @State private var sideRailOnRight = false
+    @State private var sideRailHideGeneration = 0
 
     private var dockVisible: Bool {
         dockState.subpageDepth == 0 && !dockState.overlayOpen
@@ -48,15 +52,50 @@ struct LCTabView: View {
             }
             rootPage(.settings) { LCSettingsView() }
         }
-        // mac19 底栏彻底不要、右侧返回键去掉：三个固定图标+PiP 进侧栏，
-        // 设置从侧栏进。客体开着时侧栏轮盘（MultitaskDock）同款固定区接管。
-        .overlay(alignment: .leading) {
-            if dockState.subpageDepth == 0 && !dockState.overlayOpen {
-                LCSideRail(selectedTab: $sharedModel.selectedTab,
-                           showTweaks: DataManager.shared.model.multiLCStatus != 2)
-                    .padding(.leading, 6)
+        // 三图标平时隐藏不露（无底 Dock、无常驻侧栏）：应用/模块页从
+        // 左右边缘内滑呼出侧栏，点选后立刻收回，4 秒不操作自动收回。
+        // 设置/源页边缘滑是返回手势，不呼出；客体开着时由轮盘侧栏
+        // （MultitaskDock）接管，三图标跟在轮盘上方，同样平时不露。
+        .overlay {
+            if dockState.subpageDepth == 0 && !dockState.overlayOpen
+                && sharedModel.selectedTab != .settings
+                && sharedModel.selectedTab != .sources {
+                HStack(spacing: 0) {
+                    sideRailEdgeStrip(fromRight: false)
+                    Spacer()
+                    sideRailEdgeStrip(fromRight: true)
+                }
             }
         }
+        .overlay(alignment: sideRailOnRight ? .trailing : .leading) {
+            if sideRailRevealed, dockState.subpageDepth == 0,
+               !dockState.overlayOpen,
+               sharedModel.selectedTab != .settings,
+               sharedModel.selectedTab != .sources {
+                LCSideRail(selectedTab: $sharedModel.selectedTab,
+                           showTweaks: DataManager.shared.model.multiLCStatus != 2,
+                           onSelect: { hideSideRail() })
+                    .padding(sideRailOnRight ? .trailing : .leading, 6)
+                    .transition(.move(edge: sideRailOnRight ? .trailing : .leading)
+                        .combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.38, dampingFraction: 0.86),
+                   value: sideRailRevealed)
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.willResignActiveNotification)) { _ in
+            hideSideRail()
+        }
+        // 三指上下只应用页生效：页签/副页变化即广播门控给 PiPManager
+        // （另一路消费 LCPiPThreeFingerEnabled），设置页出现时禁用。
+        .onChange(of: sharedModel.selectedTab) { _ in
+            hideSideRail()
+            postThreeFingerGate()
+        }
+        .onChange(of: dockState.subpageDepth) { _ in
+            postThreeFingerGate()
+        }
+        .onAppear { postThreeFingerGate() }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
         .alert("lc.common.error".loc, isPresented: $errorShow){
@@ -125,6 +164,49 @@ struct LCTabView: View {
         }
     }
     
+    private func postThreeFingerGate() {
+        let enabled = sharedModel.selectedTab == .apps
+            && dockState.subpageDepth == 0
+        NotificationCenter.default.post(
+            name: Notification.Name("LCPiPThreeFingerEnabled"),
+            object: nil, userInfo: ["enabled": enabled])
+    }
+
+    private func revealSideRail(fromRight: Bool) {
+        sideRailOnRight = fromRight
+        sideRailRevealed = true
+        sideRailHideGeneration += 1
+        let generation = sideRailHideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
+            if generation == sideRailHideGeneration { hideSideRail() }
+        }
+    }
+
+    private func hideSideRail() {
+        sideRailHideGeneration += 1
+        if sideRailRevealed { sideRailRevealed = false }
+    }
+
+    // 边缘呼出条带：只认横向内滑，纵向滑动不呼出、不拖动侧栏；
+    // simultaneous 不抢桌面左右分页。
+    private func sideRailEdgeStrip(fromRight: Bool) -> some View {
+        Color.clear
+            .frame(width: 20)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        guard abs(dx) > 48, abs(dx) > abs(dy) * 1.4 else { return }
+                        if (fromRight && dx < 0) || (!fromRight && dx > 0) {
+                            revealSideRail(fromRight: fromRight)
+                        }
+                    }
+            )
+    }
+
     @ViewBuilder
     private func rootPage<Content: View>(_ tab: LCTabIdentifier,
                                          @ViewBuilder content: () -> Content) -> some View {
@@ -327,6 +409,7 @@ final class LCDockState: ObservableObject {
 /// REV3 A3: 副页双边滑返回只挂左右 24pt 边缘条带，内容区拖动
 /// （列表滚动/滑杆/开关）不再被全屏 DragGesture 抢。
 struct LCEdgeSwipeBackStrips: View {
+    var width: CGFloat = 24
     var action: () -> Void
     var body: some View {
         HStack(spacing: 0) {
@@ -337,7 +420,7 @@ struct LCEdgeSwipeBackStrips: View {
     }
     private func strip(isLeft: Bool) -> some View {
         Color.clear
-            .frame(width: 24)
+            .frame(width: width)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(
@@ -558,6 +641,7 @@ private struct LCGearMarkIcon: View {
 struct LCSideRail: View {
     @Binding var selectedTab: LCTabIdentifier
     var showTweaks: Bool
+    var onSelect: () -> Void = {}
     var body: some View {
         VStack(spacing: 4) {
             railButton(.apps, system: "square.grid.2x2.fill")
@@ -572,6 +656,7 @@ struct LCSideRail: View {
                         PiPManager.shared.startAutoPiP()
                     }
                 }
+                onSelect()
             } label: {
                 Image(systemName: "pip.enter")
                     .font(.system(size: 18, weight: .medium))
@@ -592,6 +677,7 @@ struct LCSideRail: View {
     private func railButton(_ tab: LCTabIdentifier, system: String) -> some View {
         Button {
             withAnimation(.easeInOut(duration: 0.22)) { selectedTab = tab }
+            onSelect()
         } label: {
             Image(systemName: system)
                 .font(.system(size: 18, weight: .medium))

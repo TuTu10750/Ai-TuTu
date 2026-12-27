@@ -22,21 +22,22 @@
 @property(nonatomic) CGSize lastVirtualScreenSize;
 @property(nonatomic) CGRect resizeStartFrame;
 @property(nonatomic) CGFloat resizeStartScale;
-// 窗口工具栏隐藏式（mac15 爸爸定版）：默认隐藏不占空间，只留贴边小把手，
-// 点把手/向内滑出显示，几秒自动隐藏。windowBarRevealed=当前是否已滑出。
+// 窗口只留内容（2026-12-27 定版）：工具栏默认隐藏不占空间，贴边白条
+// 把手彻底去掉（不显示、不占位、不截命中，对象保留只为兼容旧引用）；
+// 逃生口只剩扇形键（关闭/最大/最小）。windowBarRevealed=工具栏是否滑出。
 @property(nonatomic, strong) UIView *windowBarHandleView;
 @property(nonatomic) BOOL windowBarRevealed;
 @property(nonatomic) NSInteger windowBarAutoHideGeneration;
 // mac16 定版扇形键（lc-full-ui-preview.html）：窗口只剩 App 内容，工具栏/把手
-// 全隐藏；四角斜向内滑呼出扇形三小液态键（关闭/最大/最小，32pt），3 秒无操作
-// 自收，点别处/反向斜滑回收；「」边角标志只随按键出现，长按拖动整页等比调大小
-// （拖时按键收起、放开展开），全屏无标志；顶部隐形条拖动移位。
+// 全隐藏；四角斜向内滑呼出扇形三液态键（关闭/最大/最小，44pt 带图标，
+// 无画中画球——PiP 走三指上滑/菜单），3 秒无操作自收，点别处/反向斜滑
+// 回收；「」边角标志只随按键出现，长按拖动整页等比调大小（拖时按键
+// 收起、放开展开），全屏无标志；顶部隐形条直接拖动移位（免长按武装）。
 // 按键显示期间发 LCFanLockChanged 通知，侧栏 Dock 据此禁用防误触。
 @property(nonatomic, strong) UIView *fanContainerView;
 @property(nonatomic, strong) UIButton *fanCloseButton;
 @property(nonatomic, strong) UIButton *fanMaxButton;
 @property(nonatomic, strong) UIButton *fanMinButton;
-@property(nonatomic, strong) UIButton *fanPiPButton;
 @property(nonatomic, strong) UIView *topDragStripView;
 @property(nonatomic, strong) NSMutableArray<UIView *> *cornerZoneViews;
 @property(nonatomic) BOOL fanOpen;
@@ -47,14 +48,15 @@
 @property(nonatomic) NSInteger fanAutoHideGeneration;
 @property(nonatomic, strong) UIPanGestureRecognizer *resizePanGesture;
 @property(nonatomic) CGPoint moveStripStartCenter;
-// REV3: 角区手势一次触发闩（累计位移判阈，不再每帧清零凑分量）；
-// 顶部拖条长按武装（扇形键开时也可直接拖），平时不抢客体顶部点击。
+// REV3: 角区手势一次触发闩（累计位移判阈，不再每帧清零凑分量）。
+// 顶部拖条免武装直接拖（2026-12-27：长按武装版真机拖不动，已废）；
+// pan 挂窗口根视图、shouldReceiveTouch 按落点过滤，点按透传客体。
 @property(nonatomic) BOOL cornerGestureFired;
-@property(nonatomic) BOOL topStripArmed;
 @property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
 - (void)saveWindowStateWithFrame:(CGRect)frame maximized:(BOOL)maximized;
 - (void)saveWindowState;
-- (void)topStripLongPressed:(UILongPressGestureRecognizer *)sender;
+- (NSArray<UIButton *> *)fanButtons;
+- (void)resetFanButtonsHidden;
 @end
 
 // 窗口根视图：子视图（「」标志半露在窗外、扇形键）允许溢出 bounds 并可点。
@@ -63,6 +65,8 @@
 @end
 @implementation LCDecoratedWindowView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    // 隐藏窗口（最小化/PiP 藏窗）整窗不截命中，溢出子视图也不例外。
+    if (self.hidden || !self.userInteractionEnabled || self.alpha < 0.01) return nil;
     UIView *hit = [super hitTest:point withEvent:event];
     if (hit) return hit;
     for (UIView *subview in self.subviews.reverseObjectEnumerator) {
@@ -251,9 +255,10 @@
     [self.view addSubview:self.resizeHandle];
 
     [self setupWindowBarHandle];
-    // REV3 A1: 把手常显作逃生口（点按滑出工具栏），不再写死 hidden；
-    // 工具栏滑出时把手才藏（updateVerticalConstraints 统一管显隐）。
-    self.windowBarHandleView.hidden = NO;
+    // 2026-12-27 定版：白条把手去掉，永不显示（setupWindowBarHandle
+    // 已不挂进视图层级），窗口只留内容，逃生口走扇形键。
+    self.windowBarHandleView.hidden = YES;
+    self.windowBarHandleView.userInteractionEnabled = NO;
     [self setupFanChrome];
     
     self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
@@ -271,6 +276,8 @@
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fanSummonedByOtherWindow:) name:@"LCFanSummoned" object:nil];
     // REV3 A7: 回前台对账（后台半截动画/扇形键/工具栏状态复位）。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reconcileAfterBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    // 进后台先收扇形键/复位手势并关隐藏面板，返回时不留半截状态压屏。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(lcDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fanDismissRequested:) name:@"LCFanDismissRequested" object:nil];
     
     [self updateVerticalConstraints];
@@ -386,7 +393,7 @@
 
 #pragma mark - Window bar auto-hide (mac15)
 // 工具栏（关闭/全屏/最小化+App名条）默认隐藏：高度 0、客体铺满不占空间，
-// 只留贴边小把手浮在客体之上。点把手或向内滑动滑出工具栏，3.5 秒自动隐藏。
+// 白条把手已去掉（2026-12-27），窗口只留内容，逃生口走扇形键。
 // 逃生开关 LCAutoHideWindowBar（lcSharedDefaults，缺省开）：明确关掉恢复旧行为
 // （工具栏常显，仅 dock 折叠+最大化时隐藏）。麦克风/美颜不在此文件，不受影响。
 - (BOOL)windowBarAutoHideEnabled {
@@ -398,51 +405,25 @@
     return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
 }
 
+// 2026-12-27 定版：白条把手去掉——对象保留兼容旧引用，但不挂进视图
+// 层级、不显示、不占位、不截命中。窗口只留内容；移位走顶部隐形拖动区，
+// 关闭/最大/最小走扇形键。旧把手 tap/pan 入口一并删除。
 - (void)setupWindowBarHandle {
-    UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 72, 22)];
-    handle.backgroundColor = [UIColor.systemBackgroundColor colorWithAlphaComponent:0.25];
-    handle.layer.cornerRadius = 11;
-    handle.layer.masksToBounds = YES;
-    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(16, 8.5, 40, 5)];
-    pill.backgroundColor = [UIColor.secondaryLabelColor colorWithAlphaComponent:0.55];
-    pill.layer.cornerRadius = 2.5;
-    pill.userInteractionEnabled = NO;
-    [handle addSubview:pill];
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(windowBarHandleTapped:)];
-    [handle addGestureRecognizer:tap];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(windowBarHandlePanned:)];
-    pan.minimumNumberOfTouches = 1;
-    pan.maximumNumberOfTouches = 1;
-    [handle addGestureRecognizer:pan];
+    UIView *handle = [[UIView alloc] initWithFrame:CGRectZero];
+    handle.hidden = YES;
+    handle.userInteractionEnabled = NO;
+    handle.backgroundColor = UIColor.clearColor;
     self.windowBarHandleView = handle;
-    [self.view addSubview:handle];
-    [self layoutWindowBarHandle];
+    LCPiPLog(@"window bar handle removed: %@ (content only)", self.title);
 }
 
-// 把手贴工具栏所在边居中（底栏贴底、顶栏贴顶），浮层不进 stack 不占空间。
 - (void)layoutWindowBarHandle {
+    // 把手已去掉：只确保它永远藏着且不在层级里，不做任何布局占位。
     UIView *handle = self.windowBarHandleView;
-    if (!handle || handle.superview != self.view) return;
-    CGSize bounds = self.view.bounds.size;
-    if (bounds.width < 80 || bounds.height < 60) return;
-    CGFloat x = (bounds.width - 72) * 0.5;
-    CGFloat y = [self windowBarIsBottom] ? bounds.height - 22 : 0;
-    handle.frame = CGRectMake(x, y, 72, 22);
-    [self.view bringSubviewToFront:handle];
-    // 缩放把手在角落，窄窗时与居中把手可能重叠，角落优先。
-    if (self.resizeHandle.superview == self.view) {
-        [self.view bringSubviewToFront:self.resizeHandle];
-    }
-}
-
-- (void)windowBarHandleTapped:(UITapGestureRecognizer *)sender {
-    [self revealWindowBar];
-}
-
-- (void)windowBarHandlePanned:(UIPanGestureRecognizer *)sender {
-    CGPoint translation = [sender translationInView:self.view];
-    BOOL inward = [self windowBarIsBottom] ? translation.y < -10 : translation.y > 10;
-    if (inward) [self revealWindowBar];
+    if (!handle) return;
+    handle.hidden = YES;
+    handle.userInteractionEnabled = NO;
+    if (handle.superview) [handle removeFromSuperview];
 }
 
 - (void)revealWindowBar {
@@ -477,9 +458,10 @@
 }
 
 #pragma mark - 扇形键定版 (mac16)
-// 窗口只剩 App 内容：四角斜向内滑呼出扇形三小液态键（关闭/最大/最小，32pt），
-// 3 秒无操作自收，点别处/反向斜滑回收；「」标志只随按键出现，长按拖动整页
-// 等比调大小（拖时按键收起、放开展开），全屏无标志；顶部隐形条拖动移位。
+// 窗口只剩 App 内容：四角斜向内滑呼出扇形三液态键（关闭/最大/最小，44pt
+// 带图标，无画中画球），3 秒无操作自收，点别处/反向斜滑回收；「」标志
+// 只随按键出现，长按拖动整页等比调大小（拖时按键收起、放开展开），
+// 全屏无标志；顶部隐形区直接拖动移位。
 // 按键显示期间发 LCFanLockChanged，侧栏 Dock 禁用防误触，回收才恢复。
 // 持机手：设置 LCHoldingHand（left/right）优先，否则按触摸侧推断并记
 // LCHoldingHandInferred；从非持机侧呼出时按键 260ms 后自动跑到持机侧（预览定版）。
@@ -502,11 +484,34 @@
                                         forKey:@"LCHoldingHandInferred"];
 }
 
+// 扇形键三球统一 44x44（2026-12-27 远程实锤旧版关闭态 transform 缩到
+// 16x16、32 子视图被裁成空圆）。关闭态只靠 hidden+alpha+关交互，
+// transform 永远 identity，frame/bounds 恒 44，图标完整显示不裁。
+- (NSArray<UIButton *> *)fanButtons {
+    NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
+    if (self.fanCloseButton) [buttons addObject:self.fanCloseButton];
+    if (self.fanMaxButton) [buttons addObject:self.fanMaxButton];
+    if (self.fanMinButton) [buttons addObject:self.fanMinButton];
+    return buttons;
+}
+
+- (void)resetFanButtonsHidden {
+    for (UIButton *button in [self fanButtons]) {
+        [button.layer removeAllAnimations];
+        button.transform = CGAffineTransformIdentity;
+        button.bounds = CGRectMake(0, 0, 44, 44);
+        button.alpha = 0;
+        button.hidden = YES;
+        button.userInteractionEnabled = NO;
+    }
+}
+
 - (UIButton *)makeFanButtonWithSymbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.frame = CGRectMake(0, 0, 32, 32);
-    button.layer.cornerRadius = 16;
+    button.frame = CGRectMake(0, 0, 44, 44);
+    button.layer.cornerRadius = 22;
     button.layer.masksToBounds = NO;
+    button.clipsToBounds = NO;
     button.layer.borderWidth = 1;
     button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
@@ -514,29 +519,37 @@
     button.layer.shadowRadius = 10;
     button.layer.shadowOffset = CGSizeMake(0, 6);
     // 液态玻璃：毛玻璃垫底 + 彩色半透明罩 + 顶部高光，图标白色压在最上。
+    // 垫底子视图跟随 bounds 拉伸，按钮尺寸变化时不裁不露边。
     UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
         [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
     blur.frame = button.bounds;
-    blur.layer.cornerRadius = 16;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    blur.layer.cornerRadius = 22;
     blur.layer.masksToBounds = YES;
     blur.userInteractionEnabled = NO;
     [button addSubview:blur];
     UIView *tintView = [[UIView alloc] initWithFrame:button.bounds];
+    tintView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     tintView.backgroundColor = tint;
-    tintView.layer.cornerRadius = 16;
+    tintView.layer.cornerRadius = 22;
     tintView.layer.masksToBounds = YES;
     tintView.userInteractionEnabled = NO;
     [button addSubview:tintView];
-    UIView *highlight = [[UIView alloc] initWithFrame:CGRectMake(4, 2, 24, 12)];
+    UIView *highlight = [[UIView alloc] initWithFrame:CGRectMake(6, 3, 32, 16)];
     highlight.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35];
-    highlight.layer.cornerRadius = 6;
+    highlight.layer.cornerRadius = 8;
     highlight.userInteractionEnabled = NO;
     [button addSubview:highlight];
     UIImage *image = [UIImage systemImageNamed:symbol];
-    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
+    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
     [button setImage:[image imageWithConfiguration:config] forState:UIControlStateNormal];
     button.tintColor = UIColor.whiteColor;
+    button.imageView.contentMode = UIViewContentModeCenter;
+    button.imageView.clipsToBounds = NO;
+    button.contentEdgeInsets = UIEdgeInsetsZero;
+    button.imageEdgeInsets = UIEdgeInsetsZero;
     button.alpha = 0;
+    button.hidden = YES;
     button.userInteractionEnabled = NO;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [button addTarget:self action:@selector(fanButtonTouchedDown:) forControlEvents:UIControlEventTouchDown];
@@ -569,40 +582,37 @@
         [self.cornerZoneViews addObject:zone];
     }
 
-    // 顶部隐形条：左右各留 18%，高 26，拖动移位（全屏时不移）。
+    // 顶部全隐形拖动区（2026-12-27 真能拖版）：strip 只作落点范围标记，
+    // 自身不吃触摸（点按透传客体）；pan 挂窗口根视图，shouldReceiveTouch
+    // 只收落在顶部条范围内的触摸，免长按武装、免扇形键先开，直接拖移位。
+    // 旧版 pan 挂 strip 本体 + 长按武装门控，真机顶部拖无效。
     UIView *strip = [[UIView alloc] initWithFrame:CGRectZero];
     strip.backgroundColor = UIColor.clearColor;
+    strip.userInteractionEnabled = NO;
+    self.topDragStripView = strip;
+    [self.view addSubview:strip];
     UIPanGestureRecognizer *stripPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(topStripPanned:)];
     stripPan.minimumNumberOfTouches = 1;
     stripPan.maximumNumberOfTouches = 1;
-    stripPan.cancelsTouchesInView = NO;
+    // 拖动识别后取消客体触摸，防窗口移位与客体滚动同时发生。
+    stripPan.cancelsTouchesInView = YES;
     stripPan.delegate = self;
     self.topStripPanGesture = stripPan;
-    [strip addGestureRecognizer:stripPan];
-    // REV3 A5: 顶部拖条长按武装后才拖移位（扇形键开时免长按），
-    // 平时顶部 26pt 点击/滑动全归客体。
-    UILongPressGestureRecognizer *stripLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(topStripLongPressed:)];
-    stripLongPress.minimumPressDuration = 0.28;
-    stripLongPress.delegate = self;
-    [strip addGestureRecognizer:stripLongPress];
-    self.topDragStripView = strip;
-    [self.view addSubview:strip];
+    [self.view addGestureRecognizer:stripPan];
 
     LCFanContainerView *fan = [[LCFanContainerView alloc] initWithFrame:CGRectZero];
     fan.backgroundColor = UIColor.clearColor;
+    // 扇形只留三球：关闭 / 最大化 / 最小化（画中画球已去掉，
+    // PiP 入口走三指上滑与标题菜单，不占扇形位）。
     self.fanCloseButton = [self makeFanButtonWithSymbol:@"xmark"
         tint:[UIColor colorWithRed:1.0 green:0.23 blue:0.19 alpha:0.45] action:@selector(fanCloseTapped:)];
     self.fanMaxButton = [self makeFanButtonWithSymbol:@"arrow.up.left.and.arrow.down.right"
         tint:[UIColor colorWithRed:0.20 green:0.78 blue:0.35 alpha:0.45] action:@selector(fanMaxTapped:)];
     self.fanMinButton = [self makeFanButtonWithSymbol:@"minus"
         tint:[UIColor colorWithRed:1.0 green:0.80 blue:0.0 alpha:0.48] action:@selector(fanMinTapped:)];
-    // mac19 扇形第 4 键：整容器画中画显式入口（手势坏了按钮兜底）。
-    self.fanPiPButton = [self makeFanButtonWithSymbol:@"pip.enter"
-        tint:[UIColor colorWithRed:0.35 green:0.45 blue:1.0 alpha:0.48] action:@selector(fanPiPTapped:)];
     [fan addSubview:self.fanCloseButton];
     [fan addSubview:self.fanMaxButton];
     [fan addSubview:self.fanMinButton];
-    [fan addSubview:self.fanPiPButton];
     self.fanContainerView = fan;
     [self.view addSubview:fan];
     [self layoutFanChrome];
@@ -631,21 +641,31 @@
         zone.frame = CGRectMake(right ? size.width - 44 : -20,
                                 bottom ? size.height - 44 : -20, 64, 64);
     }
-    CGFloat stripInset = size.width * 0.18;
-    self.topDragStripView.frame = CGRectMake(stripInset, 0, size.width - stripInset * 2, 26);
+    // 顶部隐形拖动区：左右各留至少 52（避开角区），高 30，全透明不吃触摸，
+    // 只作 topStripPanGesture 的落点范围（见 shouldReceiveTouch）。
+    CGFloat stripInset = MAX(52, size.width * 0.15);
+    self.topDragStripView.frame = CGRectMake(stripInset, 0,
+        MAX(0, size.width - stripInset * 2), 30);
+    self.topDragStripView.hidden = NO;
+    self.topDragStripView.userInteractionEnabled = NO;
 
     CGPoint anchor = [self fanAnchorPoint];
-    // 容器覆盖扇形展开范围（锚点向内 110），空白透传只按键吃触摸。
+    // 容器覆盖扇形展开范围（锚点向内 134），空白透传只按键吃触摸。
     CGFloat fx = self.fanSideIsRight ? -1 : 1;
     CGFloat fy = self.fanVertIsBottom ? -1 : 1;
     CGRect fanFrame = CGRectMake(MIN(anchor.x, anchor.x + fx * 134),
                                  MIN(anchor.y, anchor.y + fy * 134), 134, 134);
     self.fanContainerView.frame = fanFrame;
     CGPoint localAnchor = CGPointMake(anchor.x - fanFrame.origin.x, anchor.y - fanFrame.origin.y);
-    NSArray<UIButton *> *buttons = @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton];
-    CGPoint offsets[4] = {CGPointMake(4, 86), CGPointMake(34, 62), CGPointMake(62, 34), CGPointMake(86, 4)};
-    for (NSInteger i = 0; i < 4; i++) {
+    // 三球 44pt 沿扇形弧展开，球心距约 48 不重叠、图标不裁。
+    NSArray<UIButton *> *buttons = [self fanButtons];
+    CGPoint offsets[3] = {CGPointMake(6, 70), CGPointMake(50, 50), CGPointMake(70, 6)};
+    for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
         UIButton *button = buttons[i];
+        button.transform = CGAffineTransformIdentity;
+        if (!CGSizeEqualToSize(button.bounds.size, CGSizeMake(44, 44))) {
+            button.bounds = CGRectMake(0, 0, 44, 44);
+        }
         CGPoint center = self.fanOpen && !self.fanResizing
             ? CGPointMake(localAnchor.x + fx * offsets[i].x, localAnchor.y + fy * offsets[i].y)
             : localAnchor;
@@ -673,7 +693,20 @@
 - (void)setFanOpen:(BOOL)open animated:(BOOL)animated {
     if (!self.fanCloseButton) return;
     if (self.fanOpen == open) {
-        if (open) [self scheduleFanAutoHide];
+        // 状态已对但球面可能被半截动画弄脏（后台冻结），顺手自愈。
+        if (open) {
+            for (UIButton *button in [self fanButtons]) {
+                button.hidden = NO;
+                button.alpha = 1;
+                button.transform = CGAffineTransformIdentity;
+                button.bounds = CGRectMake(0, 0, 44, 44);
+                button.userInteractionEnabled = !self.fanResizing;
+            }
+            [self layoutFanChrome];
+            [self scheduleFanAutoHide];
+        } else {
+            [self resetFanButtonsHidden];
+        }
         return;
     }
     self.fanOpen = open;
@@ -685,23 +718,39 @@
     // 按键显示期间禁用侧栏 Dock 防误触，回收才恢复（管理器监听此通知）。
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LCFanLockChanged"
         object:self userInfo:@{@"open": @(open)}];
+    if (open) {
+        // 打开前先露面：hidden=NO、尺寸复位 44，动画只动 alpha/位置，
+        // 不再用 transform 缩放（旧版缩到 16x16 裁图标）。
+        for (UIButton *button in [self fanButtons]) {
+            button.hidden = NO;
+            button.transform = CGAffineTransformIdentity;
+            button.bounds = CGRectMake(0, 0, 44, 44);
+        }
+    }
     void (^apply)(void) = ^{
-        for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
+        for (UIButton *button in [self fanButtons]) {
             button.alpha = open ? 1 : 0;
             button.userInteractionEnabled = open && !self.fanResizing;
-            button.transform = open ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.5, 0.5);
+            button.transform = CGAffineTransformIdentity;
         }
         [self layoutFanChrome];
+    };
+    void (^finish)(BOOL) = ^(BOOL finished) {
+        // 关闭动画结束才真藏：hidden+alpha0+关交互三重，绝不截命中；
+        // 期间被重新打开（fanOpen=YES）则不藏。
+        if (!open && !self.fanOpen) [self resetFanButtonsHidden];
     };
     if (animated) {
         [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.4
                             options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
-                         animations:apply completion:nil];
+                         animations:apply completion:finish];
     } else {
         apply();
+        finish(YES);
     }
     if (open) [self scheduleFanAutoHide];
-    LCPiPLog(@"fan %@ %@", open ? @"open" : @"closed", self.title);
+    LCPiPLog(@"fan %@ %@ buttons=%lu size=44x44", open ? @"open" : @"closed",
+             self.title, (unsigned long)[self fanButtons].count);
 }
 
 - (void)scheduleFanAutoHide {
@@ -768,20 +817,6 @@
     }
 }
 
-- (void)topStripLongPressed:(UILongPressGestureRecognizer *)sender {
-    if (sender.state == UIGestureRecognizerStateBegan) {
-        self.topStripArmed = YES;
-    } else if (sender.state == UIGestureRecognizerStateEnded ||
-               sender.state == UIGestureRecognizerStateCancelled ||
-               sender.state == UIGestureRecognizerStateFailed) {
-        // 拖移位 pan 还在进行时不提前解除，pan 结束分支负责复位。
-        if (self.topStripPanGesture.state != UIGestureRecognizerStateChanged &&
-            self.topStripPanGesture.state != UIGestureRecognizerStateBegan) {
-            self.topStripArmed = NO;
-        }
-    }
-}
-
 - (void)fanSummonedByOtherWindow:(NSNotification *)note {
     if (note.object != self && self.fanOpen) {
         [self setFanOpen:NO animated:YES];
@@ -809,39 +844,47 @@
 }
 
 - (void)fanCloseTapped:(UIButton *)sender {
+    LCPiPLog(@"fan tap close %@", self.title);
     [self setFanOpen:NO animated:NO];
     [self closeWindow];
 }
 
 - (void)fanMaxTapped:(UIButton *)sender {
+    LCPiPLog(@"fan tap maximize %@ wasMaximized=%d", self.title, self.isMaximized);
     [self.view.superview bringSubviewToFront:self.view];
     [self setFanOpen:NO animated:YES];
     [self maximizeWindow];
 }
 
 - (void)fanMinTapped:(UIButton *)sender {
+    LCPiPLog(@"fan tap minimize %@", self.title);
     [self setFanOpen:NO animated:NO];
     [self minimizeWindow];
 }
 
-- (void)fanPiPTapped:(UIButton *)sender {
-    [self setFanOpen:NO animated:NO];
-    LCPiPLog(@"fan pip button: startAutoPiP %@", self.title);
-    [PiPManager.shared startAutoPiP];
-}
-
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // 「」标志长按+拖动、顶部拖条长按+拖动允许同时识别，其余互斥。
+    // 「」标志长按+拖动允许同时识别，其余互斥（顶部拖动与客体滚动互斥）。
     if (gestureRecognizer.view == self.resizeHandle &&
         otherGestureRecognizer.view == self.resizeHandle) return YES;
-    if (gestureRecognizer.view == self.topDragStripView &&
-        otherGestureRecognizer.view == self.topDragStripView) return YES;
     return NO;
 }
 
-// REV3 A2/A5 方向门控：角区只认斜向（内滑呼出/外滑回收），非斜向放行
-// 客体；顶部拖条只在扇形键开或长按武装后识别；缩放 pan 只在长按武装后。
+// 顶部拖动 pan 挂窗口根视图：只收落在顶部隐形条范围内的触摸，
+// 其余触摸（点按、客体滚动、扇形键、角区）一律不收、透传原目标。
+// 最大化时不收（全屏无移位，顶部全归客体）。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer != self.topStripPanGesture) return YES;
+    if (self.isMaximized || self.view.hidden || self.view.alpha < 0.01) return NO;
+    if ([touch.view isKindOfClass:UIButton.class]) return NO;
+    CGPoint local = [touch locationInView:self.view];
+    return CGRectContainsPoint(self.topDragStripView.frame, local);
+}
+
+// 方向门控：角区只认斜向（内滑呼出/外滑回收），非斜向放行客体；
+// 顶部拖动免武装直接识别（落点已由 shouldReceiveTouch 过滤）；
+// 缩放 pan 只在长按武装后。
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if ([self.cornerZoneViews containsObject:gestureRecognizer.view] &&
         [gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) {
@@ -850,7 +893,7 @@
         return YES;
     }
     if (gestureRecognizer == self.topStripPanGesture) {
-        return self.fanOpen || self.topStripArmed;
+        return !self.isMaximized && !self.view.hidden;
     }
     if (gestureRecognizer == self.resizePanGesture) {
         return self.markArmed;
@@ -877,28 +920,38 @@
     }
 }
 
+// 顶部隐形区直接拖窗口：Began 记起点，Changed/Ended 按累计位移落位，
+// Ended/Cancelled/Failed 一律收尾存档（旧版 Cancelled 被早退吞掉）。
 - (void)topStripPanned:(UIPanGestureRecognizer *)sender {
-    if (self.isMaximized) return;
+    if (self.isMaximized || !self.view.superview) return;
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.moveStripStartCenter = self.view.center;
         [self.view.superview bringSubviewToFront:self.view];
+        LCPiPLog(@"window top-drag began %@ frame=%@", self.title,
+                 NSStringFromCGRect(self.view.frame));
+        return;
     }
-    if (sender.state != UIGestureRecognizerStateChanged &&
-        sender.state != UIGestureRecognizerStateEnded) return;
-    CGPoint translation = [sender translationInView:self.view.superview];
-    CGSize hostSize = self.view.superview.bounds.size;
-    CGSize winSize = self.view.bounds.size;
-    // 预览钳制：横向至少留 90 可抓回，纵向不钻进状态栏、不沉到底部抓不到。
-    CGFloat minX = -winSize.width + 90;
-    CGFloat maxX = hostSize.width - 90;
-    CGFloat newX = MIN(maxX, MAX(minX, self.moveStripStartCenter.x - winSize.width / 2 + translation.x));
-    CGFloat newY = MIN(hostSize.height - 110, MAX(44, self.moveStripStartCenter.y - winSize.height / 2 + translation.y));
-    self.view.frame = CGRectMake(newX, newY, winSize.width, winSize.height);
+    if (sender.state == UIGestureRecognizerStateChanged ||
+        sender.state == UIGestureRecognizerStateEnded) {
+        CGPoint translation = [sender translationInView:self.view.superview];
+        CGSize hostSize = self.view.superview.bounds.size;
+        CGSize winSize = self.view.bounds.size;
+        // 预览钳制：横向至少留 90 可抓回，纵向不钻进状态栏、不沉到底部抓不到。
+        CGFloat minX = -winSize.width + 90;
+        CGFloat maxX = MAX(minX, hostSize.width - 90);
+        CGFloat minY = 44;
+        CGFloat maxY = MAX(minY, hostSize.height - 110);
+        CGFloat newX = MIN(maxX, MAX(minX, self.moveStripStartCenter.x - winSize.width / 2 + translation.x));
+        CGFloat newY = MIN(maxY, MAX(minY, self.moveStripStartCenter.y - winSize.height / 2 + translation.y));
+        self.view.frame = CGRectMake(newX, newY, winSize.width, winSize.height);
+    }
     if (sender.state == UIGestureRecognizerStateEnded ||
-        sender.state == UIGestureRecognizerStateCancelled) {
-        self.topStripArmed = NO;
+        sender.state == UIGestureRecognizerStateCancelled ||
+        sender.state == UIGestureRecognizerStateFailed) {
         [self updateOriginalFrame];
         [self saveWindowState];
+        LCPiPLog(@"window top-drag ended %@ state=%ld frame=%@", self.title,
+                 (long)sender.state, NSStringFromCGRect(self.view.frame));
     }
 }
 
@@ -1234,9 +1287,10 @@
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.fanResizing = YES;
         [UIView animateWithDuration:0.25 animations:^{
-            for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
+            for (UIButton *button in [self fanButtons]) {
                 button.alpha = 0;
                 button.userInteractionEnabled = NO;
+                button.transform = CGAffineTransformIdentity;
             }
             [self layoutFanChrome];
         }];
@@ -1251,9 +1305,10 @@
         self.resizeStartScale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
         [sender setTranslation:CGPointZero inView:self.view.superview];
         [UIView animateWithDuration:0.25 animations:^{
-            for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
+            for (UIButton *button in [self fanButtons]) {
                 button.alpha = 0;
                 button.userInteractionEnabled = NO;
+                button.transform = CGAffineTransformIdentity;
             }
             [self layoutFanChrome];
         }];
@@ -1308,9 +1363,12 @@
             [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.4
                                 options:UIViewAnimationOptionCurveEaseOut
                              animations:^{
-                for (UIButton *button in @[self.fanCloseButton, self.fanMaxButton, self.fanMinButton, self.fanPiPButton]) {
+                for (UIButton *button in [self fanButtons]) {
+                    button.hidden = NO;
                     button.alpha = 1;
                     button.userInteractionEnabled = YES;
+                    button.transform = CGAffineTransformIdentity;
+                    button.bounds = CGRectMake(0, 0, 44, 44);
                 }
                 [self layoutFanChrome];
             } completion:nil];
@@ -1342,20 +1400,16 @@
         // 隐藏式工具栏：默认隐藏（高度 0 不占空间），滑出后才占 44；
         // 关掉 LCAutoHideWindowBar 时恢复旧口径（dock 折叠+最大化才隐藏）。
         BOOL autoHideBar = [self windowBarAutoHideEnabled];
-        // REV3 A1: hideWindowBar = autoHideBar && !windowBarRevealed。
-        // 旧版 autoHide 时写死隐藏、把手写死 hidden，工具栏滑出也看不见、
-        // 没地方关/开。现滑出（revealed）即显示占 44，自动隐藏计时回收；
-        // 关掉 LCAutoHideWindowBar 逃生开关时恢复旧口径（dock 折叠+最大化隐藏）。
+        // hideWindowBar = autoHideBar && !windowBarRevealed；工具栏滑出
+        // （revealed）才显示占 44，自动隐藏计时回收；关掉
+        // LCAutoHideWindowBar 逃生开关时恢复旧口径（dock 折叠+最大化隐藏）。
         BOOL hideWindowBar = autoHideBar ? !self.windowBarRevealed
                                          : (MultitaskDockManager.shared.isCollapsed && self.isMaximized);
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;
-        // 常显小把手逃生口：工具栏藏着时把手露面点按滑出，滑出后把手藏。
-        self.windowBarHandleView.hidden = !hideWindowBar;
-        if (!self.windowBarHandleView.hidden) {
-            [self layoutWindowBarHandle];
-        }
+        // 白条把手已去掉（2026-12-27）：任何状态都不显示、不占位。
+        [self layoutWindowBarHandle];
         
         // Update safe area insets
         if(self.isMaximized) {
@@ -1692,31 +1746,78 @@
     [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];
 }
 
+// 关隐藏应用面板：面板本体在 SwiftUI（SharedModel.isHiddenAppUnlocked，
+// 非 @objc，ObjC 够不着），只能发通知等 Swift 侧监听置 false。
+// 多窗口去重：1 秒内只发一次（宿主层另有兜底发，通知幂等）。
+- (void)lcDismissHiddenAppsPanelWithReason:(NSString *)reason {
+    static NSTimeInterval lastPost = 0;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - lastPost < 1.0) return;
+    lastPost = now;
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:@"LCHiddenAppsDismissRequest" object:self
+        userInfo:@{@"reason": reason ?: @""}];
+    LCPiPLog(@"window dismiss hidden panel request reason=%@ %@", reason, self.title);
+}
+
+// 复位全部手势/扇形/把手状态：取消在飞手势（enabled 拨动）、清武装闩、
+// 扇形三球真藏、把手永藏。进后台与回前台对账共用。
+- (void)lcResetGestureAndChromeState {
+    NSMutableArray<UIGestureRecognizer *> *recognizers = [NSMutableArray array];
+    if (self.topStripPanGesture) [recognizers addObject:self.topStripPanGesture];
+    if (self.resizePanGesture) [recognizers addObject:self.resizePanGesture];
+    for (UIView *zone in self.cornerZoneViews) {
+        [recognizers addObjectsFromArray:zone.gestureRecognizers ?: @[]];
+    }
+    [recognizers addObjectsFromArray:self.resizeHandle.gestureRecognizers ?: @[]];
+    for (UIGestureRecognizer *recognizer in recognizers) {
+        if (recognizer.state == UIGestureRecognizerStateBegan ||
+            recognizer.state == UIGestureRecognizerStateChanged) {
+            recognizer.enabled = NO;
+            recognizer.enabled = YES;
+        }
+    }
+    self.fanResizing = NO;
+    self.markArmed = NO;
+    self.cornerGestureFired = NO;
+    [(ResizeHandleView *)self.resizeHandle setArmed:NO];
+    self.resizeHandle.hidden = YES;
+    self.resizeHandle.alpha = 0;
+    self.resizeHandle.userInteractionEnabled = NO;
+    if (self.fanOpen) {
+        [self setFanOpen:NO animated:NO];
+    }
+    [self resetFanButtonsHidden];
+    [self layoutWindowBarHandle];
+}
+
+- (void)lcDidEnterBackground {
+    BOOL fanWasOpen = self.fanOpen;
+    [self.view.layer removeAllAnimations];
+    [self lcResetGestureAndChromeState];
+    self.windowBarRevealed = NO;
+    self.windowBarAutoHideGeneration++;
+    self.fanAutoHideGeneration++;
+    [self lcDismissHiddenAppsPanelWithReason:@"enterBackground"];
+    LCPiPLog(@"window lifecycle enterBackground: %@ hidden=%d fanWasOpen=%d",
+             self.title, self.view.hidden, fanWasOpen);
+}
+
 // REV3 A7 回前台对账：后台期间动画被冻结在半截（alpha/transform/hidden
-// 对不上）是返回卡死/白屏根源。取消动画、按终值复位、回收扇形键与
-// 工具栏、作废自动隐藏计时，再统一刷新约束与扇形布局。
+// 对不上）+ 隐藏面板未关 + 全屏宿主层截命中，是返回卡死根源
+// （2026-12-27 远程实锤）。取消动画、按终值复位、关隐藏面板、回收
+// 扇形键与工具栏、复位手势、作废自动隐藏计时，再刷新约束与布局。
 - (void)reconcileAfterBecomeActive {
+    BOOL fanWasOpen = self.fanOpen;
     [self.view.layer removeAllAnimations];
     [self.navigationBar.layer removeAllAnimations];
     [self.fanContainerView.layer removeAllAnimations];
-    for (UIButton *button in @[self.fanCloseButton ?: [UIButton new],
-                               self.fanMaxButton ?: [UIButton new],
-                               self.fanMinButton ?: [UIButton new],
-                               self.fanPiPButton ?: [UIButton new]]) {
-        [button.layer removeAllAnimations];
-    }
     self.view.transform = CGAffineTransformIdentity;
     if (!self.view.hidden) {
         self.view.alpha = 1;
     }
-    self.fanResizing = NO;
-    self.markArmed = NO;
-    self.topStripArmed = NO;
-    self.cornerGestureFired = NO;
-    [(ResizeHandleView *)self.resizeHandle setArmed:NO];
-    if (self.fanOpen) {
-        [self setFanOpen:NO animated:NO];
-    }
+    [self lcDismissHiddenAppsPanelWithReason:@"becomeActive"];
+    [self lcResetGestureAndChromeState];
     self.windowBarRevealed = NO;
     self.windowBarAutoHideGeneration++;
     self.fanAutoHideGeneration++;
@@ -1736,8 +1837,12 @@
     }
     [self layoutFanChrome];
     [self layoutWindowBarHandle];
-    LCPiPLog(@"window reconcile after becomeActive: %@ hidden=%d maximized=%d",
-             self.title, self.view.hidden, self.isMaximized);
+    // layoutFanChrome 会按 fanOpen 决定「」标志显隐，扇形已关则标志藏；
+    // 再兜底一次三球真藏，防布局把 alpha/frame 弄脏。
+    [self resetFanButtonsHidden];
+    LCPiPLog(@"window reconcile after becomeActive: %@ hidden=%d maximized=%d fanWasOpen=%d frame=%@",
+             self.title, self.view.hidden, self.isMaximized, fanWasOpen,
+             NSStringFromCGRect(self.view.frame));
 }
 
 - (void)dealloc {

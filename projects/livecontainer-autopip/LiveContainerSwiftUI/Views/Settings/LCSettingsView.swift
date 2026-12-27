@@ -81,10 +81,20 @@ struct LCSettingsView: View {
     
     var body: some View {
         NavigationView {
-            VStack(spacing: 0) {
-                // REV3 A9: 卡片组移出 Form，ScrollView + LazyVGrid 固定列宽
-                // 承载（终端/源卡不再被 Form 行压小左移点不了）。
-                ScrollView {
+            // 单滚动容器治滑不动/重影：旧版 ScrollView(定高360) 套在
+            // Form 上面双滚动互相抢，卡片区与列表区各滑各的。
+            // 现在只有 Form 一个滚动面，功能卡是 Form 第一行，
+            // 原版四组是液态玻璃分类卡（DisclosureGroup），
+            // 组内不再嵌 Section（嵌套 header/footer 是叠字来源），
+            // 小标题/说明改普通行。
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.05, green: 0.07, blue: 0.16),
+                                        Color(red: 0.10, green: 0.08, blue: 0.22),
+                                        Color(red: 0.03, green: 0.10, blue: 0.18)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+            Form {
+                Section {
                     Group {
                         if #available(iOS 16.1, *) {
                             LCFeatureSettingsView()
@@ -101,16 +111,18 @@ struct LCSettingsView: View {
                                 Color.clear.frame(width: 104, height: 104)
                                 Color.clear.frame(width: 104, height: 104)
                             }
+                            .frame(maxWidth: .infinity)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
                 }
-                .frame(height: 360)
-            Form {
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 DisclosureGroup("证书与 JIT") {
                 if sharedModel.multiLCStatus != 2 {
-                    Section{
+                    Group {
                         if !certificateDataFound {
                             Button {
                                 Task{ await importCertificate() }
@@ -142,14 +154,12 @@ struct LCSettingsView: View {
                             Text("lc.settings.jitlessDiagnose".loc)
                         }
 
-                    } header: {
-                        Text("lc.settings.jitLess".loc)
-                    } footer: {
-                        Text("lc.settings.jitLessDesc".loc)
                     }
+                    Text("lc.settings.jitLess".loc).font(.footnote).foregroundColor(.secondary)
+                    Text("lc.settings.jitLessDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
                 if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
-                    Section{
+                    Group {
                         NavigationLink {
                             LCMultiLCManagementView().lcSubpage()
                         } label: {
@@ -169,13 +179,12 @@ struct LCSettingsView: View {
                                 Text("lc.settings.jitlessDiagnose".loc)
                             }
                         }
-                    } footer: {
-                        Text("lc.settings.multiLCDesc".loc)
                     }
+                    Text("lc.settings.multiLCDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
                 
 
-                Section {
+                Group {
                     if JITEnabler == .SideJITServer || JITEnabler == .JITStreamerEBLegacy {
                         HStack {
                             Text("lc.settings.JitAddress".loc)
@@ -200,13 +209,11 @@ struct LCSettingsView: View {
                         Text("lc.settings.jitEnabler".loc)
                     }
 
-                } header: {
-                    Text("JIT")
-                } footer: {
-                    Text("lc.settings.JitDesc".loc)
                 }
+                Text("JIT").font(.footnote).foregroundColor(.secondary)
+                Text("lc.settings.JitDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
-                Section {
+                Group {
                     Picker(selection: $selected32BitEmulator) {
                         ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
                             Text("lc.common.none".loc).tag("")
@@ -218,8 +225,9 @@ struct LCSettingsView: View {
                 }
                 
                 }
+                .lcGlassGroupCard()
                 DisclosureGroup("界面与杂项") {
-                Section{
+                Group {
                     Toggle(isOn: $dynamicColors) {
                         Text("lc.settings.dynamicColors".loc)
                     }
@@ -229,56 +237,48 @@ struct LCSettingsView: View {
                         }
                     }
                     
-                } header: {
-                    Text("lc.settings.interface".loc)
-                } footer: {
-                    Text("lc.settings.dynamicColors.desc".loc)
                 }
-                Section{
+                Text("lc.settings.interface".loc).font(.footnote).foregroundColor(.secondary)
+                Text("lc.settings.dynamicColors.desc".loc).font(.footnote).foregroundColor(.secondary)
+                Group {
                     Toggle(isOn: $frameShortIcon) {
                         Text("lc.settings.FrameIcon".loc)
                     }
-                } header: {
-                    Text("lc.common.miscellaneous".loc)
-                } footer: {
-                    Text("lc.settings.FrameIconDesc".loc)
                 }
+                Text("lc.common.miscellaneous".loc).font(.footnote).foregroundColor(.secondary)
+                Text("lc.settings.FrameIconDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
-                Section {
+                Group {
                     Toggle(isOn: $silentSwitchApp) {
                         Text("lc.settings.silentSwitchApp".loc)
                     }
-                } footer: {
-                    Text("lc.settings.silentSwitchAppDesc".loc)
                 }
+                Text("lc.settings.silentSwitchAppDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
-                Section {
+                Group {
                     Toggle(isOn: $silentOpenWebPage) {
                         Text("lc.settings.silentOpenWebPage".loc)
                     }
-                } footer: {
-                    Text("lc.settings.silentOpenWebPageDesc".loc)
                 }
+                Text("lc.settings.silentOpenWebPageDesc".loc).font(.footnote).foregroundColor(.secondary)
                 
                 if sharedModel.isHiddenAppUnlocked {
-                    Section {
+                    Group {
                         Toggle(isOn: $strictHiding) {
                             Text("lc.settings.strictHiding".loc)
                         }
-                    } footer: {
-                        Text("lc.settings.strictHidingDesc".loc)
                     }
+                    Text("lc.settings.strictHidingDesc".loc).font(.footnote).foregroundColor(.secondary)
                 }
                 
-                Section {
+                Group {
                     Toggle(isOn: $dontSignApp) {
                         Text("lc.settings.dontSign".loc)
                     }
-                } footer: {
-                    Text("lc.settings.dontSignDesc".loc)
                 }
+                Text("lc.settings.dontSignDesc".loc).font(.footnote).foregroundColor(.secondary)
 
-                Section {
+                Group {
                     Button {
                         clearNotifications()
                     } label: {
@@ -287,8 +287,9 @@ struct LCSettingsView: View {
                 }
 
                 }
+                .lcGlassGroupCard()
                 DisclosureGroup("存储与数据") {
-                Section {
+                Group {
                     if sharedModel.multiLCStatus != 2 {
                         NavigationLink {
                             LCStorageManagementView().lcSubpage()
@@ -304,8 +305,9 @@ struct LCSettingsView: View {
                 }
                 
                 }
+                .lcGlassGroupCard()
                 DisclosureGroup("关于") {
-                Section {
+                Group {
                     HStack {
                         Image("GitHub")
                         Button("LiveContainer/LiveContainer") {
@@ -324,11 +326,9 @@ struct LCSettingsView: View {
                             openGitHub2()
                         }
                     }
-                } header: {
-                    Text("lc.settings.about".loc)
-                } footer: {
-                    Text("lc.settings.warning".loc)
                 }
+                Text("lc.settings.about".loc).font(.footnote).foregroundColor(.secondary)
+                Text("lc.settings.warning".loc).font(.footnote).foregroundColor(.secondary)
                 
                 VStack{
                     Text(LCUtils.getVersionInfo())
@@ -338,12 +338,13 @@ struct LCSettingsView: View {
                         }
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .background(Color(UIColor.systemGroupedBackground))
+                    .background(Color.clear)
                     .listRowInsets(EdgeInsets())
                 
                 }
+                .lcGlassGroupCard()
                 if sharedModel.developerMode {
-                    Section {
+                    Group {
                         Toggle(isOn: $injectToLCItelf) {
                             Text("lc.settings.injectLCItself".loc)
                         }
@@ -393,18 +394,35 @@ struct LCSettingsView: View {
                             Text("Show FLEX Overlay")
                         }
                         .disabled(NSClassFromString("FLEXManager") == nil)
-                    } header: {
-                        Text("Developer Settings")
-                    } footer: {
-                        Text("lc.settings.injectLCItselfDesc".loc)
+                    }
+                    Text("Developer Settings").font(.footnote).foregroundColor(.secondary)
+                    Text("lc.settings.injectLCItselfDesc".loc).font(.footnote).foregroundColor(.secondary)
+                }
+            }
+            .lcHideScrollBackground()
+            }
+            .navigationBarTitle("lc.tabView.settings".loc)
+            // 设置页可靠返回：左上返回钮 + 左右边缘滑回应用页
+            // （条带 18pt 不挡开关；三图标平时隐藏，靠这里出去）。
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        sharedModel.selectedTab = .apps
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "chevron.left")
+                            Text("应用")
+                        }
                     }
                 }
             }
-            }
-            .navigationBarTitle("lc.tabView.settings".loc)
+            .overlay(LCEdgeSwipeBackStrips(width: 18) {
+                sharedModel.selectedTab = .apps
+            })
+            .environment(\.colorScheme, .dark)
             .safeAreaInset(edge: .bottom) {
-                // 给悬浮 Dock 让位，最后一行不被盖住。
-                Color.clear.frame(height: 84)
+                // 三图标平时隐藏无底 Dock，只留一点呼吸边距。
+                Color.clear.frame(height: 16)
             }
             .alert("lc.common.error".loc, isPresented: $errorShow){
             } message: {
@@ -739,6 +757,35 @@ struct LCSettingsView: View {
                 onSideStoreCertificateCallback(certificateData: certData, password: password)
                 
             }
+        }
+    }
+}
+
+// 液态玻璃分类卡：四组 DisclosureGroup 共用，半透明白渐变+高光描边，
+// 去掉原版白列表/灰底。listRowBackground 作用于组内行，展开时整组同材质。
+private extension View {
+    @ViewBuilder func lcGlassGroupCard() -> some View {
+        self
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.16),
+                                                  Color.white.opacity(0.06),
+                                                  Color.white.opacity(0.11)],
+                                         startPoint: .topLeading,
+                                         endPoint: .bottomTrailing))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color.white.opacity(0.28), lineWidth: 0.8))
+                    .padding(.vertical, 2)
+            )
+            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+            .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder func lcHideScrollBackground() -> some View {
+        if #available(iOS 16.0, *) {
+            self.scrollContentBackground(.hidden)
+        } else {
+            self
         }
     }
 }

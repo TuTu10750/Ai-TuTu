@@ -45,11 +45,13 @@ struct LCSettingsSquareCard: View {
             .ultraThinMaterial,
             in: RoundedRectangle(cornerRadius: 26, style: .continuous)
         )
+        // 去灰底裤：不再压灰紫实底，只留液态玻璃白渐变+材质，
+        // 颜色只在图标砖上，卡面透出设置页深色渐变。
         .background(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.16, green: 0.20, blue: 0.55).opacity(0.72),
-                                              Color(red: 0.35, green: 0.16, blue: 0.62).opacity(0.58),
-                                              Color(red: 0.05, green: 0.35, blue: 0.50).opacity(0.66)],
+                .fill(LinearGradient(colors: [Color.white.opacity(0.26),
+                                              Color.white.opacity(0.08),
+                                              Color.white.opacity(0.17)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
         )
         .overlay(
@@ -422,6 +424,7 @@ struct LCPiPSettingsView: View {
         } message: {
             Text(pipDiagnostics)
         }
+        .lcGlassDetailList()
         .navigationTitle("画中画 PiP")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -502,6 +505,7 @@ struct LCBeautySettingsView: View {
                 Text("美颜")
             }
         }
+        .lcGlassDetailList()
         .navigationTitle("美颜")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -522,6 +526,7 @@ struct LCAudioSettingsView: View {
                 Text("音频")
             }
         }
+        .lcGlassDetailList()
         .navigationTitle("音频")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -644,6 +649,7 @@ struct LCVCamSettingsView: View {
                       allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]) { result in
             if case .success(let url) = result { vcamImport(url) }
         }
+        .lcGlassDetailList()
         .navigationTitle("虚拟视频")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -676,6 +682,7 @@ struct LCKeepAliveSettingsView: View {
                 Text("保活")
             }
         }
+        .lcGlassDetailList()
         .navigationTitle("保活")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -737,6 +744,7 @@ struct LCDebugSettingsView: View {
         .onAppear {
             debugAddress = LCDebugService.shared.displayAddress
         }
+        .lcGlassDetailList()
         .navigationTitle("调试")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -760,6 +768,24 @@ private struct VCamPhotosPickerButton: View {
                 let data = try? await newItem.loadTransferable(type: Data.self)
                 await MainActor.run { onImport(data) }
             }
+        }
+    }
+}
+
+// 分类详情页与设置根页同材质：深色渐变底 + 隐藏系统列表底，
+// 不再是白列表跳出去。终端/源卡在根页网格里，点按链未动。
+private extension View {
+    @ViewBuilder func lcGlassDetailList() -> some View {
+        if #available(iOS 16.0, *) {
+            self.scrollContentBackground(.hidden)
+                .background(LinearGradient(colors: [Color(red: 0.05, green: 0.07, blue: 0.16),
+                                                    Color(red: 0.10, green: 0.08, blue: 0.22),
+                                                    Color(red: 0.03, green: 0.10, blue: 0.18)],
+                                           startPoint: .topLeading,
+                                           endPoint: .bottomTrailing)
+                    .ignoresSafeArea())
+        } else {
+            self
         }
     }
 }

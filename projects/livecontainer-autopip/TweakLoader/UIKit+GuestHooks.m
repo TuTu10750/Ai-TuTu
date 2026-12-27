@@ -1,4 +1,5 @@
 @import UIKit;
+#import <ctype.h>
 #import "LCSharedUtils.h"
 #import "UIKitPrivate.h"
 #import "../LiveContainer/utils.h"
@@ -895,62 +896,109 @@ static double LCBeautyParam(NSString *k) {
     return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 // 统一探针日志（2026-12-24）：客体直写 AppGroup 共享文件 guest-probe.log，
-// 宿主 PiPManager 按偏移合并进 LC-AutoPiP.log；defaults 转打保留作兜底。
-// 开关值/安装无条件留痕，不再被探针开关门控吞掉。
-// mac19 日志限流：客体 mic/beauty 默认只记关键/错误，刷屏合并计数；
-// LCVerboseLog 开才详细。采集链不动，只掐日志。
-static BOOL LCGuestLogShouldWrite(NSString *line) {
-    if ([NSUserDefaults.lcSharedDefaults boolForKey:@"LCVerboseLog"]) return YES;
-    if ([line containsString:@"err"] || [line containsString:@"fail"] ||
-        [line containsString:@"denied"]) return YES;
-    static NSUInteger written = 0;
-    static NSTimeInterval lastAt = 0;
-    static NSUInteger suppressed = 0;
-    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-    @synchronized ([NSUserDefaults class]) {
-        if (written < 20) { written++; lastAt = now; return YES; }
-        if (now - lastAt >= 5.0) {
-            lastAt = now;
-            // 借这一行报被压计数，调用方照常写出。
-            suppressed = 0;
-            return YES;
-        }
-        suppressed++;
-        return NO;
-    }
+// 宿主 PiPManager 按偏移合并进 LC-AutoPiP.log。
+// mac20 日志精简真落地（采集链冻结，只掐日志）：
+// 旧版三处漏：1) 见 "err" 放行，err=0/verr=- 全绕过；2) LCBeautyLog
+// 绕过门控直写 NSLog+defaults 环，宿主每 100ms 排水逐行重打；
+// 3) mic 同时写文件+defaults 双通道，宿主两路都收重复刷。
+// 现单入口 LCGuestLogWrite：mic/beauty 默认只计数、30 秒汇一行
+// log-summary，详细开关 LCVerboseLog（默认关、诊断才开）开才逐行；
+// 真错误（err=非零/fail/denied/exception）与关键行（hooks installed/
+// ball/vcam 启停）永记；单通道写文件，文件不可用才 defaults 环兜底。
+static BOOL LCGuestLogVerbose(void) {
+    return [NSUserDefaults.lcSharedDefaults boolForKey:@"LCVerboseLog"];
 }
-static void LCGuestProbeAppend(NSString *line) {
-    if (!LCGuestLogShouldWrite(line)) return;
+static BOOL LCGuestLogHasRealError(NSString *line) {
+    NSString *lower = line.lowercaseString;
+    if ([lower containsString:@"fail"] || [lower containsString:@"denied"] ||
+        [lower containsString:@"exception"] || [lower containsString:@"crash"])
+        return YES;
+    NSRange search = NSMakeRange(0, lower.length);
+    while (search.length > 0) {
+        NSRange r = [lower rangeOfString:@"err=" options:0 range:search];
+        if (r.location == NSNotFound) break;
+        NSUInteger i = NSMaxRange(r);
+        if (i < lower.length) {
+            unichar c = [lower characterAtIndex:i];
+            if (c == '-' && i + 1 < lower.length &&
+                isdigit([lower characterAtIndex:i + 1])) return YES;
+            if (isdigit(c) && c != '0') return YES;
+        }
+        search = NSMakeRange(NSMaxRange(r), lower.length - NSMaxRange(r));
+    }
+    return NO;
+}
+static BOOL LCGuestLogIsKey(NSString *line) {
+    if (LCGuestLogHasRealError(line)) return YES;
+    return [line containsString:@"hooks installed"] ||
+           [line containsString:@"log-summary"] ||
+           [line hasPrefix:@"beauty ball"] ||
+           [line containsString:@"vcam preview overlay"] ||
+           [line containsString:@"mic demand stop"];
+}
+// 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。
+static BOOL LCGuestProbeAppendRaw(NSString *line) {
     @synchronized ([NSUserDefaults class]) {
         NSString *group = [NSUserDefaults lcAppGroupPath];
-        if (!group.length) return;
+        if (!group.length) return NO;
         NSString *path = [group stringByAppendingPathComponent:@"guest-probe.log"];
         NSFileManager *fm = [NSFileManager defaultManager];
         NSDictionary *attr = [fm attributesOfItemAtPath:path error:nil];
         if ([attr fileSize] > 512 * 1024) [fm removeItemAtPath:path error:nil];
         if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
         NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-        if (!fh) return;
+        if (!fh) return NO;
+        BOOL ok = YES;
         @try {
             [fh seekToEndOfFile];
             NSString *full = [NSString stringWithFormat:@"[guest pid=%d %@] %@\n",
                 getpid(), NSUserDefaults.lcGuestAppId ?: @"-", line];
             [fh writeData:[full dataUsingEncoding:NSUTF8StringEncoding]];
-        } @catch (__unused NSException *e) {}
+        } @catch (__unused NSException *e) { ok = NO; }
         [fh closeFile];
+        return ok;
     }
+}
+static void LCGuestLogEmitNow(NSString *probeLine, NSString *nsLogLine) {
+    NSLog(@"%@", nsLogLine);
+    if (LCGuestProbeAppendRaw(probeLine)) return;
+    // 文件不可用才 defaults 环兜底（单通道，不双写重复）。
+    @synchronized ([NSUserDefaults class]) {
+        NSUserDefaults *d = LCBeautyDefaults();
+        NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy]
+            ?: [NSMutableArray array];
+        [log addObject:probeLine];
+        while (log.count > 200) [log removeObjectAtIndex:0];
+        [d setObject:log forKey:@"LCMicProbeGuestLog"];
+    }
+}
+static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine) {
+    static NSUInteger suppressed = 0;
+    static NSTimeInterval lastSummaryAt = 0;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    BOOL pass = LCGuestLogVerbose() || LCGuestLogIsKey(probeLine);
+    NSString *summary = nil;
+    @synchronized ([NSUserDefaults class]) {
+        if (lastSummaryAt == 0) lastSummaryAt = now;
+        if (!pass) suppressed++;
+        if (suppressed > 0 && now - lastSummaryAt >= 30.0) {
+            summary = [NSString stringWithFormat:
+                @"log-summary guest suppressed %lu mic/beauty lines in last 30s (LCVerboseLog=1 for detail)",
+                (unsigned long)suppressed];
+            suppressed = 0;
+            lastSummaryAt = now;
+        }
+    }
+    if (summary) LCGuestLogEmitNow(summary, summary);
+    if (!pass) return;
+    LCGuestLogEmitNow(probeLine, nsLogLine);
 }
 static void LCBeautyLog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
-    NSLog(@"[LCBeauty] %@", msg);
-    LCGuestProbeAppend([NSString stringWithFormat:@"beauty %@", msg]);
-    NSUserDefaults *d = LCBeautyDefaults();
-    NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
-    [log addObject:[NSString stringWithFormat:@"beauty %@", msg]];
-    while (log.count > 200) [log removeObjectAtIndex:0];
-    [d setObject:log forKey:@"LCMicProbeGuestLog"];
+    LCGuestLogWrite([NSString stringWithFormat:@"beauty %@", msg],
+                    [NSString stringWithFormat:@"[LCBeauty] %@", msg]);
 }
 
 static void LCVCamPreviewEnqueue(CMSampleBufferRef sb);
@@ -2052,36 +2100,10 @@ static void LCMicProbeLog(NSString *format, ...) {
     va_list args; va_start(args, format);
     NSString *msg = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
-    if (!LCGuestLogShouldWrite(msg)) return;
-    NSLog(@"[LCMicProbe] %@", msg);
-    {   // 统一探针日志：直写 AppGroup guest-probe.log，宿主合并
-        NSString *gp = [NSUserDefaults lcAppGroupPath];
-        if (gp.length) {
-            NSString *path = [gp stringByAppendingPathComponent:@"guest-probe.log"];
-            NSFileManager *fm = [NSFileManager defaultManager];
-            if ([[fm attributesOfItemAtPath:path error:nil] fileSize] > 512 * 1024)
-                [fm removeItemAtPath:path error:nil];
-            if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
-            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-            if (fh) {
-                @try {
-                    [fh seekToEndOfFile];
-                    [fh writeData:[[NSString stringWithFormat:@"[guest pid=%d mic] %@\n", getpid(), msg]
-                        dataUsingEncoding:NSUTF8StringEncoding]];
-                } @catch (__unused NSException *e) {}
-                [fh closeFile];
-            }
-        }
-    }
-    @synchronized ([NSUserDefaults class]) {
-        NSUserDefaults *d = LCSharedDefaultsCached();
-        NSMutableArray *log = [[d arrayForKey:@"LCMicProbeGuestLog"] mutableCopy] ?: [NSMutableArray array];
-        [log addObject:[NSString stringWithFormat:@"pid=%d bundle=%@ %@",
-                        getpid(), [NSBundle mainBundle].bundleIdentifier ?: @"-", msg]];
-        while (log.count > 200) [log removeObjectAtIndex:0];
-        [d setObject:log forKey:@"LCMicProbeGuestLog"];
-        [d synchronize];
-    }
+    // mac20 单入口合并计数（见 LCGuestLogWrite），采集链不动只掐日志；
+    // 不再文件+defaults 双写，宿主不再两路重复收。
+    LCGuestLogWrite([NSString stringWithFormat:@"mic %@", msg],
+                    [NSString stringWithFormat:@"[LCMicProbe] %@", msg]);
 }
 static NSString *LCMicFourCC(OSType t) {
     char c[5] = {(char)(t >> 24), (char)(t >> 16), (char)(t >> 8), (char)t, 0};
