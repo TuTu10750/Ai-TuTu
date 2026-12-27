@@ -2058,6 +2058,7 @@ static PiPManager* sharedInstance = nil;
                 if (entry[@"position"]) content.layer.position = [entry[@"position"] CGPointValue];
             }
             [entry[@"slotView"] removeFromSuperview];
+            ((UIView *)entry[@"windowView"]).hidden = [entry[@"windowWasHidden"] boolValue];
             LCPiPLog(@"live view rotated out (4+ apps, 3 slots)");
         }
         self.autoAttachedViews = keep;
@@ -2098,9 +2099,13 @@ static PiPManager* sharedInstance = nil;
                                             @"anchor": [NSValue valueWithCGPoint:content.layer.anchorPoint],
                                             @"transform": [NSValue valueWithCGAffineTransform:content.transform],
                                             @"canvasOffsetX": @(self.hostMirrorCanvasOffsetX),
+                                            @"windowView": view,
+                                            @"windowWasHidden": @(view.hidden),
                                             @"index": @([originalSuper.subviews indexOfObject:content])}];
         svc.shouldIgnoreSceneUpdates = YES;
         [svc setBackgroundNotificationEnabled:NO];
+        // mac37 客体画面已搬进PiP,容器内空窗壳隐藏,别留两个白块突兀。
+        view.hidden = YES;
         // mac31 不隐藏客窗: 隐藏后截帧只剩桌布, 三app同屏靠客体可见截帧
         // mac26 三屏槽位：前3个客体左中右占满，槽容器裁边，内容等比填高
         NSInteger slotIdx = moved + already;
@@ -2114,8 +2119,9 @@ static PiPManager* sharedInstance = nil;
         // mac28 填满槽宽高（等比放大裁边），不再只填高留左右黑条。
         CGFloat fillScale = 1.0;
         if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
-            // mac35 完整页fit不裁切(旧MAX填满裁底栏)
-            fillScale = MIN(slotW / content.bounds.size.width,
+            // mac37 占满槽(用户:中间PaJiPaJi没占满上下黑边):MAX填满裁边,
+            // 小窗客体256x420 fit只占806高,MAX占满956。
+            fillScale = MAX(slotW / content.bounds.size.width,
                             canvas.height / content.bounds.size.height);
         }
         content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
@@ -2153,13 +2159,19 @@ static PiPManager* sharedInstance = nil;
             UIView *slotView = entry[@"slotView"];
             UIView *content = entry[@"view"];
             if (!slotView || !content) continue;
-            slotView.frame = CGRectMake(slotW * idx, 0, slotW + 2, canvas.height); // mac36 槽重叠2pt去白线分割
+            CGRect wantSlot = CGRectMake(slotW * idx, 0, slotW + 2, canvas.height);
+            if (!CGRectEqualToRect(slotView.frame, wantSlot)) slotView.frame = wantSlot; // mac36重叠2pt去白线
             if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
-                CGFloat fillScale = MIN(slotW / content.bounds.size.width,
-                                        canvas.height / content.bounds.size.height); // mac35 fit完整
-                content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
-                content.layer.anchorPoint = CGPointMake(0.5, 0.5);
-                content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
+                CGFloat fillScale = MAX(slotW / content.bounds.size.width,
+                                        canvas.height / content.bounds.size.height); // mac37占满
+                // mac37 只在真变时写transform/frame,4Hz对账反复写=布局抖动不流畅
+                if (fabs(content.transform.a - fillScale) > 0.001 ||
+                    fabs(content.layer.position.x - slotW / 2) > 0.5 ||
+                    fabs(content.layer.position.y - canvas.height / 2) > 0.5) {
+                    content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
+                    content.layer.anchorPoint = CGPointMake(0.5, 0.5);
+                    content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
+                }
             }
             idx++;
         }
@@ -2177,6 +2189,8 @@ static PiPManager* sharedInstance = nil;
     {
         static CFTimeInterval lastBackdropAt = 0;
         NSInteger wantBackdrop = 3 - (moved + already);
+        // mac37 三槽满时别每0.25秒还截桌面快照烧主线程(不流畅根之一)
+        if (wantBackdrop == 0 && self.autoBackdropViews.count == 0) goto backdropDone;
         CFTimeInterval nowB = CACurrentMediaTime();
         // mac36 空槽桌面0.2秒刷图(旧5秒节流=桌面槽假死延迟根),原地换图不重建防闪。
         if ((NSInteger)self.autoBackdropViews.count == wantBackdrop && wantBackdrop > 0) {
@@ -2223,10 +2237,16 @@ static PiPManager* sharedInstance = nil;
     backdropDone:;
     NSInteger hidden = 0;
     for (UIView *v in host.subviews) if (v.hidden) hidden++;
-    LCPiPLog(@"live views attached: %ld (moved=%ld already=%ld host subviews=%lu hidden=%ld autoContainer=%d canvasOffsetX=%.0f)",
-             (long)(moved + already), (long)moved, (long)already,
-             (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil,
-             self.hostMirrorCanvasOffsetX);
+    // mac37 日志只在变化时记(旧版0.27秒一行939行刷屏)
+    static NSInteger lastLogMoved = -1, lastLogAlready = -1;
+    static NSUInteger lastLogHost = 0;
+    if (moved != lastLogMoved || already != lastLogAlready || host.subviews.count != lastLogHost) {
+        lastLogMoved = moved; lastLogAlready = already; lastLogHost = host.subviews.count;
+        LCPiPLog(@"live views attached: %ld (moved=%ld already=%ld host subviews=%lu hidden=%ld autoContainer=%d canvasOffsetX=%.0f)",
+                 (long)(moved + already), (long)moved, (long)already,
+                 (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil,
+                 self.hostMirrorCanvasOffsetX);
+    }
     return moved + already;
 }
 
@@ -2235,10 +2255,32 @@ static PiPManager* sharedInstance = nil;
     // PiP 返回底栏重叠根因（2026-12-25）：旧 detach 只恢复 frame+position，
     // bounds 存了不用、anchor/transform/index 没存，对非 identity transform
     // 设 frame 是未定义行为，客体视觉高 stale 约 44pt 压进底部工具栏区。
+    // mac37 放回容器过渡: 先抓槽位快照,恢复后从画中画位置缩回原窗淡出。
+    NSMutableArray<NSDictionary *> *transitions = [NSMutableArray array];
+    UIWindow *hostWindow = [self lcKeyWindow];
+    NSInteger transIdx = 0;
+    for (NSDictionary *entry in self.autoAttachedViews) {
+        UIView *content = entry[@"view"];
+        UIView *winView = entry[@"windowView"];
+        if (content && hostWindow && winView) {
+            UIView *snap = [content snapshotViewAfterScreenUpdates:NO];
+            if (snap) {
+                CGFloat W = hostWindow.bounds.size.width, H = hostWindow.bounds.size.height;
+                snap.frame = CGRectMake(W / 3.0 * transIdx, H * 0.08, W / 3.0, H * 0.30);
+                snap.alpha = 0.95;
+                snap.layer.cornerRadius = 18;
+                snap.clipsToBounds = YES;
+                snap.userInteractionEnabled = NO;
+                [transitions addObject:@{@"snap": snap, @"target": [NSValue valueWithCGRect:winView.frame]}];
+            }
+        }
+        transIdx++;
+    }
     for (NSDictionary *entry in self.autoAttachedViews) {
         UIView *content = entry[@"view"];
         UIView *originalSuper = entry[@"super"];
         if (!content || !originalSuper) continue;
+        ((UIView *)entry[@"windowView"]).hidden = [entry[@"windowWasHidden"] boolValue]; // mac37白块壳恢复
         NSInteger idx = [entry[@"index"] integerValue];
         if (idx < 0 || idx > (NSInteger)originalSuper.subviews.count) idx = 0;
         [originalSuper insertSubview:content atIndex:idx];
@@ -2272,6 +2314,19 @@ static PiPManager* sharedInstance = nil;
         [decorated restoreAfterPiP];
     }
     LCPiPLog(@"live views detached");
+    // mac37 过渡动画执行(快照缩回原窗位置淡出,真内容已在底下恢复)
+    for (NSDictionary *t in transitions) {
+        UIView *snap = t[@"snap"];
+        [hostWindow addSubview:snap];
+        [UIView animateWithDuration:0.38 delay:0
+                            options:UIViewAnimationOptionCurveEaseInOut
+                         animations:^{
+                             snap.frame = [t[@"target"] CGRectValue];
+                             snap.alpha = 0.0;
+                         } completion:^(__unused BOOL fin) {
+                             [snap removeFromSuperview];
+                         }];
+    }
 }
 
 - (void)startMirroringForItem:(LCPiPWindowItem *)item {

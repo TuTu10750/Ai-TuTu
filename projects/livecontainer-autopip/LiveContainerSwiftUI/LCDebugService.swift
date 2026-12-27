@@ -184,6 +184,10 @@ final class LCDebugService: ObservableObject {
     // 后台/NAT把连接掐了本机却没收到FIN时relay非nil装活,永远不重连(几轮连不上根)。
     private var relayLastPongAt: Date?
     private var relayLastPingAt: Date?
+    // mac37 7秒断循环: 记录是否真ready过+连接时刻,断开原因全记日志。
+    private var relayWasReady = false
+    private var relayConnectedAt: Date?
+    private var relayLoggedFirstPong = false
     private var relayBgTask: UIBackgroundTaskIdentifier = .invalid
 
     private func setRelayStatus(_ state: String) {
@@ -575,22 +579,42 @@ final class LCDebugService: ObservableObject {
             guard let self else { return }
             switch state {
             case .ready:
+                self.relayWasReady = true
+                self.relayConnectedAt = Date()
+                self.relayLoggedFirstPong = false
                 self.relayLastPongAt = Date()
+                self.relayLastPingAt = Date()
                 self.setRelayStatus("已连")
-                self.log("debug relay connected id=\(Self.deviceID)")
-                conn.send(content: Data("HELLO \(Self.deviceID)\n".utf8),
-                          completion: .contentProcessed { _ in })
+                self.log("debug relay connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
+                // mac37 HELLO后立刻PING验PONG,别等看门狗10秒才知道含错门。
+                conn.send(content: Data("HELLO \(Self.deviceID)\nPING\n".utf8),
+                          completion: .contentProcessed { [weak self] err in
+                              if let err { self?.log("debug relay hello send error \(err.localizedDescription)") }
+                          })
                 // mac22: 中继连上只是本机外连通道就绪，没人接入，不弹横幅；
                 // 真有远程请求进来才在 drainRelayRequests 弹。
                 self.relayReceive(conn)
-            case .waiting:
+            case .waiting(let err):
+                self.log("debug relay waiting wasReady=\(self.relayWasReady) err=\(err.localizedDescription)")
                 self.setRelayStatus("重连中")
-                // mac26 waiting 卡住不自愈：6秒后取消重连（PiP/后台也跑 queue）
-                self.queue.asyncAfter(deadline: .now() + 6) { [weak self] in
-                    guard let self, self.relay === conn else { return }
-                    conn.cancel()
+                if self.relayWasReady {
+                    // mac37 已ready后waiting多是切网/VPN路径抖动,NWConnection
+                    // 自己会恢复;旧版无条件6秒cancel=连上约7秒就断循环嫌疑。
+                    // 不取消,靠PING/PONG僵尸判定(25秒)兜底真死连接。
+                    self.relayPing(force: true)
+                } else {
+                    // mac26 waiting 卡住不自愈：6秒后取消重连（PiP/后台也跑 queue）
+                    self.queue.asyncAfter(deadline: .now() + 6) { [weak self] in
+                        guard let self, self.relay === conn, !self.relayWasReady else { return }
+                        self.log("debug relay waiting timeout cancel (never ready)")
+                        conn.cancel()
+                    }
                 }
             case .failed, .cancelled:
+                let alive = self.relayConnectedAt.map { Int(Date().timeIntervalSince($0)) } ?? -1
+                self.log("debug relay disconnected alive=\(alive)s wasReady=\(self.relayWasReady) state=\(state)")
+                self.relayWasReady = false
+                self.relayConnectedAt = nil
                 if self.relay === conn { self.relay = nil }
                 // stop() 主动取消也会走到这里：开关关/监听没了就不报重连中，
                 // 状态保持 stop() 写的「未连」。
@@ -641,7 +665,7 @@ final class LCDebugService: ObservableObject {
     private func relayPing(force: Bool) {
         guard let conn = relay else { return }
         if !force, let last = relayLastPingAt,
-           Date().timeIntervalSince(last) < 10 { return }
+           Date().timeIntervalSince(last) < 5 { return } // mac37 5秒一PING保NAT
         relayLastPingAt = Date()
         conn.send(content: Data("PING\n".utf8),
                   completion: .contentProcessed { _ in })
@@ -666,11 +690,17 @@ final class LCDebugService: ObservableObject {
                 if let pong = "PONG\n".data(using: .utf8) {
                     while let r = self.relayBuffer.range(of: pong) {
                         self.relayBuffer.removeSubrange(r)
+                        if !self.relayLoggedFirstPong {
+                            self.relayLoggedFirstPong = true
+                            self.log("debug relay pong ok (server真通)")
+                        }
                     }
                 }
                 if !self.relayBuffer.isEmpty { self.drainRelayRequests(conn) }
             }
             if isComplete || error != nil {
+                let alive = self.relayConnectedAt.map { Int(Date().timeIntervalSince($0)) } ?? -1
+                self.log("debug relay receive ended alive=\(alive)s complete=\(isComplete) err=\(error?.localizedDescription ?? "nil")")
                 conn.cancel()
                 if self.relay === conn { self.relay = nil }
                 self.scheduleRelayReconnect()
