@@ -1329,13 +1329,12 @@ static NSTimeInterval LCMac56BgAt = 0;
         for (DecoratedAppSceneViewController *d in windows) {
             AppSceneViewController *svc = d.appSceneVC;
             if (svc.pid > 0) {
-                // mac58 保活探针:kill(pid,0) errno 区分进程真没了
-                // (ESRCH)与权限/其他;只观测不发信号。
-                int kr = kill(svc.pid, 0);
-                int kerr = kr == 0 ? 0 : errno;
-                [detail appendFormat:@"%d:%@:run=%d:hid=%d:kill0=%d:errno=%d,",
+                // mac59 保活判据:mac58 实锤 kill(pid,0) 活着也
+                // errno=1(沙盒无权限),字段无效已删;真死看上方
+                // getpgid alive/killed + 这里 run 标记。
+                [detail appendFormat:@"%d:%@:run=%d:hid=%d,",
                  svc.pid, d.title ?: svc.bundleId ?: @"?",
-                 svc.isAppRunning, d.view.hidden, kr, kerr];
+                 svc.isAppRunning, d.view.hidden];
             }
         }
         LCPiPLog(@"keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",

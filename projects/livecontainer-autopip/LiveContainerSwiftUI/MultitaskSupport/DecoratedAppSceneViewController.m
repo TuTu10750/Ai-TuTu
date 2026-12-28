@@ -27,6 +27,8 @@
 @property(nonatomic) BOOL isRestartingForReflow;
 @property(nonatomic) CGFloat lastFitScale;
 @property(nonatomic) CGSize lastVirtualScreenSize;
+@property(nonatomic) BOOL vsTransientWriteAllowed;
+@property(nonatomic) NSInteger vsTransientGeneration;
 @property(nonatomic) CGRect resizeStartFrame;
 @property(nonatomic) CGFloat resizeStartScale;
 // 窗口只留内容（2026-12-27 定版）：工具栏默认隐藏不占空间，贴边白条
@@ -517,7 +519,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac58 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac59 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -1985,10 +1987,29 @@
 // Experimental: hand the guest a display configuration that matches the window, so
 // apps reading UIScreen.main.bounds lay themselves out for this window size.
 - (void)applyVirtualScreenIfEnabled {
-    // mac19 GO Play 横屏排除：不强制虚拟分辨率/方向，原样跟随客体。
+    // mac59 通用修:排除口径按方向不按名字一刀切。mac58 远程实锤
+    // GO Play 竖屏界面被名字排除、vs=none 读真机440排版超出scene260
+    // 右切。只有真横屏(content宽>高)的 GO Play 类才排除不强制;
+    // 竖屏一律给虚拟屏=客体逻辑尺寸,所有 app 同口径。
     NSString *bidLower = [(self.appSceneVC.bundleId ?: @"") lowercaseString];
     NSString *titleLower = [(self.title ?: @"") lowercaseString];
-    if ([bidLower containsString:@"goplay"] || [titleLower containsString:@"go play"]) return;
+    CGSize contentNow = self.appSceneVC.contentView.bounds.size;
+    BOOL isLandscapeContent = contentNow.width > contentNow.height + 2;
+    if (([bidLower containsString:@"goplay"] || [titleLower containsString:@"go play"]) &&
+        isLandscapeContent) {
+        // 真横屏排除:清掉竖屏期写入的旧值,免得横屏还读竖屏虚拟屏。
+        NSUserDefaults *shared0 = NSUserDefaults.lcSharedDefaults;
+        NSString *bid0 = self.appSceneVC.bundleId ?: @"";
+        [shared0 removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:bid0]];
+        [shared0 removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:bid0]];
+        if (self.dataUUID.length) {
+            [shared0 removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]];
+            [shared0 removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
+        }
+        [shared0 synchronize];
+        self.lastVirtualScreenSize = CGSizeZero;
+        return;
+    }
     NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
     NSString *bundleIdKey = self.appSceneVC.bundleId ?: @"";
     // mac53 全局自适应开=所有应用虚拟屏跟随窗口(客体按窗口宽排版不裁切);
@@ -2014,6 +2035,34 @@
     if (viewSize.width < 50 || viewSize.height < 50)
         viewSize = self.appSceneVC.view.bounds.size;
     if (viewSize.width < 50 || viewSize.height < 50) return;
+    // mac59 Dokkan 初值229后值320时序:启动瞬态 content=窗口尺寸
+    // (scale未落),写进虚拟屏客体先按229读27次才切320。瞬态
+    // (content≈窗口且scale<1)先不写,等逻辑尺寸落定再写;若1.2s后
+    // 仍相等说明逻辑尺寸真等于窗口,放行写入不饿死。
+    CGSize winSize = self.appSceneVC.view.bounds.size;
+    BOOL transient = fabs(viewSize.width - winSize.width) < 2 &&
+                     fabs(viewSize.height - winSize.height) < 2 &&
+                     self.scaleRatio > 0.1 && self.scaleRatio < 0.99 &&
+                     self.appSceneVC.isAppRunning;
+    if (transient && !self.vsTransientWriteAllowed) {
+        NSInteger gen = ++self.vsTransientGeneration;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (weakSelf.vsTransientGeneration != gen) return;
+            weakSelf.vsTransientWriteAllowed = YES;
+            [weakSelf applyVirtualScreenIfEnabled];
+            weakSelf.vsTransientWriteAllowed = NO;
+        });
+        return;
+    }
+    // mac59 321漂移:content 321 vs root320,虚拟屏取整且与上次差
+    // <=1.5pt 时保持上次值,免得1pt抖动反复改客体排版/点击口径。
+    viewSize = CGSizeMake(round(viewSize.width), round(viewSize.height));
+    if (self.lastVirtualScreenSize.width > 50 &&
+        fabs(viewSize.width - self.lastVirtualScreenSize.width) <= 1.5 &&
+        fabs(viewSize.height - self.lastVirtualScreenSize.height) <= 1.5)
+        viewSize = self.lastVirtualScreenSize;
     if (CGSizeEqualToSize(viewSize, self.lastVirtualScreenSize)) return;
     self.lastVirtualScreenSize = viewSize;
     // Guest side hook answers UIScreen with this size.
