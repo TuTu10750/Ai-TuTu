@@ -506,8 +506,14 @@
         // user<=1时取min(user,fit)完整进窗;user>1是主动放大裁切,尊重user
         // mac53 自适应关(全局+单app都关)才只按user缩放;开则fit完整进窗,
         // 画面与触摸同走content transform/position,点击坐标同步适配。
+        // mac60 等比同源:fit 与 user 只乘一次。user<=1 已体现在窗口
+        // 尺寸里(客体逻辑=窗口/user),再取 MIN(user,fit) 在瞬态
+        // guest=window 时把 rendered 缩到窗口的 user 倍不占满,点击
+        // 原点跟画面 rect 对不上(Dokkan 点簇偏左上实锤)。自适应开
+        // 且 user<=1 只用 fit,rendered 至少一轴占满窗口居中留白;
+        // user>1 是主动放大,fit*user 同源放大,触摸走同一 transform。
         scale = ![self scaleWithResizeEnabled] ? user
-              : (user > 1.01 ? user : MIN(user, fit));
+              : (user > 1.01 ? fit * user : fit);
         // mac57 三链探针(几何链):旧 fit 日志全局静态节流 10s,多窗时
         // 后来客体(如 Blued)整段无记录,证据断层。改按客体节流且
         // fit>=0.99 也记,带 adaptive/rendered/anchor/clips 定层。
@@ -519,12 +525,14 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac59 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac60 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
                          viewSize.width, viewSize.height, fit, user, scale,
                          appSize.width * scale, appSize.height * scale,
+                         (viewSize.width - appSize.width * scale) * 0.5,
+                         (viewSize.height - appSize.height * scale) * 0.5,
                          content.layer.anchorPoint.x, content.layer.anchorPoint.y,
                          self.appSceneVC.view.clipsToBounds,
                          self.appSceneVC.usesHostingControllerAPI);
@@ -1934,7 +1942,8 @@
     CGFloat fitY = viewSize.height / appSize.height;
     if (fitY < fit) fit = fitY;
     if (fit > 1.0) fit = 1.0;
-    return fit * user;
+    // mac60 与 applyContentScale 同口径:user<=1 不再乘第二遍。
+    return user > 1.01 ? fit * user : fit;
 }
 
 - (void)applyContentScaleCentered {
@@ -1987,7 +1996,7 @@
 // Experimental: hand the guest a display configuration that matches the window, so
 // apps reading UIScreen.main.bounds lay themselves out for this window size.
 - (void)applyVirtualScreenIfEnabled {
-    // mac59 通用修:排除口径按方向不按名字一刀切。mac58 远程实锤
+    // mac60 通用修:排除口径按方向不按名字一刀切。mac58 远程实锤
     // GO Play 竖屏界面被名字排除、vs=none 读真机440排版超出scene260
     // 右切。只有真横屏(content宽>高)的 GO Play 类才排除不强制;
     // 竖屏一律给虚拟屏=客体逻辑尺寸,所有 app 同口径。
@@ -2035,28 +2044,40 @@
     if (viewSize.width < 50 || viewSize.height < 50)
         viewSize = self.appSceneVC.view.bounds.size;
     if (viewSize.width < 50 || viewSize.height < 50) return;
-    // mac59 Dokkan 初值229后值320时序:启动瞬态 content=窗口尺寸
-    // (scale未落),写进虚拟屏客体先按229读27次才切320。瞬态
-    // (content≈窗口且scale<1)先不写,等逻辑尺寸落定再写;若1.2s后
-    // 仍相等说明逻辑尺寸真等于窗口,放行写入不饿死。
+    // mac60 Dokkan 初值229实锤:mac60 瞬态只拦新写,旧值229已在
+    // suite 里被客体先读3次。瞬态(content≈窗口)时落定逻辑尺寸
+    // 本就是 窗口/scaleRatio(229/0.715=320),直接按落定值写,
+    // 客体首次 query 读到的就是最终值,不再先229后320。
     CGSize winSize = self.appSceneVC.view.bounds.size;
     BOOL transient = fabs(viewSize.width - winSize.width) < 2 &&
                      fabs(viewSize.height - winSize.height) < 2 &&
                      self.scaleRatio > 0.1 && self.scaleRatio < 0.99 &&
                      self.appSceneVC.isAppRunning;
-    if (transient && !self.vsTransientWriteAllowed) {
-        NSInteger gen = ++self.vsTransientGeneration;
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if (weakSelf.vsTransientGeneration != gen) return;
-            weakSelf.vsTransientWriteAllowed = YES;
-            [weakSelf applyVirtualScreenIfEnabled];
-            weakSelf.vsTransientWriteAllowed = NO;
-        });
-        return;
+    if (transient) {
+        viewSize = CGSizeMake(winSize.width / self.scaleRatio,
+                              winSize.height / self.scaleRatio);
     }
-    // mac59 321漂移:content 321 vs root320,虚拟屏取整且与上次差
+    // mac60 等比:虚拟屏保真机原宽高比,不许按窗口矮宽比例写
+    // (GO Play vs260x434比例0.599 vs 真机440x956比例0.460,客体
+    // 按矮比例重排=纵向挤压非原画面实锤)。竖屏保逻辑宽、按原
+    // 比例推高(vs260x565),宿主 fit 等比缩进窗居中两侧留白,
+    // 不改比例填满、不内接偏左。横屏保逻辑高推宽。
+    {
+        CGSize dev = UIScreen.mainScreen.bounds.size;
+        CGFloat devAspect = dev.width > 2 && dev.height > 2
+            ? MIN(dev.width, dev.height) / MAX(dev.width, dev.height) : 0.46;
+        BOOL portrait = viewSize.height >= viewSize.width;
+        CGFloat aspect = portrait ? devAspect : 1.0 / devAspect;
+        CGFloat curAspect = viewSize.width / viewSize.height;
+        if (fabs(curAspect - aspect) / aspect > 0.02) {
+            if (portrait) {
+                viewSize.height = viewSize.width / aspect;
+            } else {
+                viewSize.width = viewSize.height * aspect;
+            }
+        }
+    }
+    // mac60 321漂移:content 321 vs root320,虚拟屏取整且与上次差
     // <=1.5pt 时保持上次值,免得1pt抖动反复改客体排版/点击口径。
     viewSize = CGSizeMake(round(viewSize.width), round(viewSize.height));
     if (self.lastVirtualScreenSize.width > 50 &&
