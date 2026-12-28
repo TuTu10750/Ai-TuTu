@@ -18,6 +18,11 @@ static void UIKitGuestHooksInit() {
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
     swizzle(UIApplication.class, @selector(canOpenURL:), @selector(hook_canOpenURL:));
     swizzle(UIApplication.class, @selector(setDelegate:), @selector(hook_setDelegate:));
+    // mac55 Dokkan 点击探针:只 Dokkan 装 sendEvent 探针,记落点/窗口/
+    // 虚拟屏三组数定层坐标乱在哪,只记不改事件。
+    if ([NSUserDefaults.lcGuestAppId isEqualToString:@"jp.co.bandainamcogames.BNGI0221"]) {
+        swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEventDokkanProbe:));
+    }
     swizzle(UIScene.class, @selector(scene:didReceiveActions:fromTransitionContext:), @selector(hook_scene:didReceiveActions:fromTransitionContext:));
     swizzle(UIScene.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
@@ -519,8 +524,39 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     return LCControlAppURLHandlingStop;
 }
 
+static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine);
+static BOOL LCVirtualScreenSize(CGSize *outSize);
+
 // Handler for AppDelegate
 @implementation UIApplication(LiveContainerHook)
+// mac55 Dokkan 点击探针:began/ended 各记一行,落点(window 坐标)对
+// 窗口 bounds、根视图 bounds、UIScreen(虚拟屏)bounds,看坐标系
+// 哪层对不上。只读不改事件,节流防刷屏。
+- (void)hook_sendEventDokkanProbe:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches) {
+        static NSTimeInterval lastLogAt = 0;
+        for (UITouch *touch in event.allTouches) {
+            if (touch.phase != UITouchPhaseBegan && touch.phase != UITouchPhaseEnded) continue;
+            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+            if (now - lastLogAt < 0.3) continue;
+            lastLogAt = now;
+            UIWindow *win = touch.window;
+            CGPoint pt = [touch locationInView:win];
+            CGSize vs = CGSizeZero;
+            BOOL hasVS = LCVirtualScreenSize(&vs);
+            UIView *root = win.rootViewController.view;
+            NSString *line = [NSString stringWithFormat:
+                @"dokkan tap phase=%ld pt=%.1f,%.1f win=%.0fx%.0f root=%.0fx%.0f screen=%.0fx%.0f vs=%@%.0fx%.0f",
+                (long)touch.phase, pt.x, pt.y,
+                win.bounds.size.width, win.bounds.size.height,
+                root.bounds.size.width, root.bounds.size.height,
+                UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height,
+                hasVS ? @"" : @"none ", vs.width, vs.height];
+            LCGuestLogWrite(line, line);
+        }
+    }
+    [self hook_sendEventDokkanProbe:event];
+}
 - (void)hook__applicationOpenURLAction:(id)action payload:(NSDictionary *)payload origin:(id)origin {
     NSURL *url = [NSURL URLWithString:payload[UIApplicationLaunchOptionsURLKey]];
     NSString* replacementURLString = nil;
@@ -955,6 +991,7 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"log-summary"] ||
            [line hasPrefix:@"beauty ball"] ||
            [line containsString:@"vcam preview overlay"] ||
+           [line hasPrefix:@"dokkan tap"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。
