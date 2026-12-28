@@ -2208,9 +2208,19 @@ static PiPManager* sharedInstance = nil;
             UIImage *fresh = [self cachedHostDesktopImageWithWindow:self.autoPiPWindow force:NO];
             if (fresh) {
                 if (self.hostMirrorView) self.hostMirrorView.image = fresh;
-                for (UIView *b in self.autoBackdropViews)
+                // mac50 桌面槽刷新时同步重对精确槽界,画布变尺寸后不留旧框偏移
+                CGSize cv50 = self.autoContainer.bounds.size;
+                NSInteger bi50 = 3 - (NSInteger)self.autoBackdropViews.count;
+                for (UIView *b in self.autoBackdropViews) {
+                    CGFloat bx0 = floor(cv50.width * bi50 / 3.0), bx1 = floor(cv50.width * (bi50 + 1) / 3.0);
+                    b.frame = CGRectMake(bx0, 0, bx1 - bx0, cv50.height);
                     for (UIView *sub in b.subviews)
-                        if ([sub isKindOfClass:UIImageView.class]) ((UIImageView *)sub).image = fresh;
+                        if ([sub isKindOfClass:UIImageView.class]) {
+                            ((UIImageView *)sub).image = fresh;
+                            sub.frame = b.bounds;
+                        }
+                    bi50++;
+                }
             }
             goto backdropDone;
         }
@@ -2227,15 +2237,19 @@ static PiPManager* sharedInstance = nil;
         for (UIView *b in self.autoBackdropViews) [b removeFromSuperview];
         [self.autoBackdropViews removeAllObjects];
         CGSize canvas = self.autoContainer.bounds.size;
-        CGFloat slotW = canvas.width / 3.0;
         for (NSInteger i = moved + already; i < 3; i++) {
-            UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(slotW * i, 0, slotW, canvas.height)];
+            // mac50 桌面槽与客体槽同一精确槽界(floor分界),不再分数槽宽错位
+            CGFloat bx0 = floor(canvas.width * i / 3.0), bx1 = floor(canvas.width * (i + 1) / 3.0);
+            UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(bx0, 0, bx1 - bx0, canvas.height)];
             slot.clipsToBounds = YES;
             slot.userInteractionEnabled = NO;
             if (desktop) {
                 UIImageView *iv = [[UIImageView alloc] initWithFrame:slot.bounds];
                 iv.image = desktop;
-                iv.contentMode = UIViewContentModeScaleAspectFit;
+                // mac50 桌面页铺满槽:旧aspectFit桌面比(440/956)窄于槽比(493/956),
+                // 左右各留缝露容器白底=中间/右边白条根,图标映射也内缩对不齐;
+                // ScaleToFill整页不裁、坐标按槽比例 exact 对齐,只横向微拉。
+                iv.contentMode = UIViewContentModeScaleToFill;
                 iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
                 [slot addSubview:iv];
             }
