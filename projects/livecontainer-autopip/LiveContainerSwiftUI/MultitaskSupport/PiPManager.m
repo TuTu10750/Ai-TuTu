@@ -289,6 +289,8 @@ static BOOL LCLogHasRealError(NSString *m) {
     return NO;
 }
 static BOOL LCLogIsNoisy(NSString *m) {
+    // mac43 mic fake 成功行带 "(orig failed)" 被误判真错误绕过门控同秒刷31行
+    if ([m containsString:@"mic relay fake"] && [m containsString:@"success"]) return YES;
     if (LCLogHasRealError(m)) return NO;
     // mac42 帧诊断永不掐:mac41 poll/push诊断被"guest "前缀门控全含没
     if ([m containsString:@"guest frame"] || [m containsString:@"frame poll"] ||
@@ -2588,21 +2590,47 @@ static PiPManager* sharedInstance = nil;
 - (void)applyFrameImage:(UIImage *)image bundleId:(NSString *)bundleId pid:(int)pid size:(NSUInteger)bytes {
     if (!self.autoPipMode || !image) return;
     LCPiPWindowItem *target = nil;
+    // mac43 帧对账同名:客体文件名=真CFBundleIdentifier,宿主svc.bundleId=
+    // relativeBundlePath(如 Gear.app),旧版直比恒失败,新鲜帧全被静默扔掉
+    // guestSeq冻死2。按svc.bundleId解析真包名缓存后比。
+    static NSMutableDictionary<NSString *, NSString *> *trueIdCache = nil;
+    if (!trueIdCache) trueIdCache = [NSMutableDictionary dictionary];
     for (LCPiPWindowItem *item in self.autoItems) {
         AppSceneViewController *svc = item.decorated.appSceneVC;
-        if (bundleId.length && [svc.bundleId isEqualToString:bundleId]) { target = item; break; }
+        if (!bundleId.length) break;
+        if ([svc.bundleId isEqualToString:bundleId]) { target = item; break; }
+        NSString *trueId = svc.bundleId ? trueIdCache[svc.bundleId] : nil;
+        if (!trueId && svc.bundleId.length) {
+            bool shared = false;
+            NSBundle *b = [LCSharedUtils findBundleWithBundleId:svc.bundleId
+                                                 isSharedAppOut:&shared];
+            trueId = b.bundleIdentifier ?: @"";
+            trueIdCache[svc.bundleId] = trueId;
+        }
+        if (trueId.length && [trueId isEqualToString:bundleId]) { target = item; break; }
     }
-    if (!target) {
+    if (!target && pid > 0) {
         for (LCPiPWindowItem *item in self.autoItems) {
             if (item.decorated.appSceneVC.pid == pid) { target = item; break; }
         }
     }
     if (!target) {
-        for (LCPiPWindowItem *item in self.autoItems) {
-            if (!item.imageView.image) { target = item; break; }
+        // mac43 不在槽里的具名帧不许塞空槽(陈年PaJiPaJi帧占槽根),打诊断不静默扔
+        static CFTimeInterval lastMismatchAt = 0;
+        CFTimeInterval nowM = CACurrentMediaTime();
+        if (nowM - lastMismatchAt > 5.0) {
+            lastMismatchAt = nowM;
+            NSMutableString *slots = [NSMutableString string];
+            for (LCPiPWindowItem *item in self.autoItems) {
+                AppSceneViewController *svc = item.decorated.appSceneVC;
+                [slots appendFormat:@"%@=%@ ", svc.bundleId ?: @"?",
+                 svc.bundleId ? (trueIdCache[svc.bundleId] ?: @"?") : @"?"];
+            }
+            LCPiPLog(@"frame mismatch bundle=%@ pid=%d slots=[%@] dropped",
+                     bundleId, pid, slots);
         }
+        return;
     }
-    if (!target) return;
     target.imageView.image = image;
     // REV3 B 帧序号/PTS 记账（stale 判定与 /pip status 用）。
     target.lastFramePTS = CACurrentMediaTime();
@@ -2661,6 +2689,14 @@ static PiPManager* sharedInstance = nil;
         NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
         NSDate *modified = attributes[NSFileModificationDate];
         if (!modified) continue;
+        // mac43 陈年帧不贴槽:只收2秒内新鲜帧,60秒以上直接清掉
+        double frameAge = -[modified timeIntervalSinceNow];
+        if (frameAge > 60.0) {
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+            [self.autoMirrorStamps removeObjectForKey:name];
+            continue;
+        }
+        if (frameAge > 2.0) continue;
         NSNumber *stamp = @(modified.timeIntervalSince1970);
         if ([self.autoMirrorStamps[name] isEqual:stamp]) continue;
         self.autoMirrorStamps[name] = stamp;
@@ -3020,7 +3056,25 @@ static PiPManager* sharedInstance = nil;
         }
         for (NSInteger i = 0; i < 3; i++) {
             id slotObj = slotImages[i];
-            if (![slotObj isKindOfClass:UIImage.class]) continue; // 空槽露桌面
+            if (![slotObj isKindOfClass:UIImage.class]) {
+                // mac43 空槽显完整桌面页:旧版只靠fill垫底,竖桌面fill横画布
+                // 中段灰白=第三槽空白。空槽内桌面fit高占满居中。
+                if (hostImage) {
+                    CGFloat ex0 = floor(canvasSize.width * i / 3.0);
+                    CGFloat ex1 = floor(canvasSize.width * (i + 1) / 3.0);
+                    CGRect eslot = CGRectMake(ex0, 0, ex1 - ex0, canvasSize.height);
+                    CGContextSaveGState(ctx);
+                    CGContextClipToRect(ctx, eslot);
+                    CGFloat es = MIN((ex1 - ex0) / hostImage.size.width,
+                                     canvasSize.height / hostImage.size.height);
+                    CGSize ed = CGSizeMake(hostImage.size.width * es,
+                                           hostImage.size.height * es);
+                    [hostImage drawInRect:CGRectMake(CGRectGetMidX(eslot) - ed.width / 2,
+                        CGRectGetMidY(eslot) - ed.height / 2, ed.width, ed.height)];
+                    CGContextRestoreGState(ctx);
+                }
+                continue;
+            }
             UIImage *gi = slotObj;
             CGFloat sx0 = floor(canvasSize.width * i / 3.0);
             CGFloat sx1 = floor(canvasSize.width * (i + 1) / 3.0);

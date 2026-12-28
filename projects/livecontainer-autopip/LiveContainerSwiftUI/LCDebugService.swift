@@ -593,7 +593,7 @@ final class LCDebugService: ObservableObject {
                 self.relayLastPongAt = Date()
                 self.relayLastPingAt = Date()
                 self.setRelayStatus("已连")
-                self.log("debug relay mac42 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
+                self.log("debug relay mac43 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
                 // mac37 HELLO后立刻PING验PONG,别等看门狗10秒才知道含错门。
                 conn.send(content: Data("HELLO \(Self.deviceID)\nPING\n".utf8),
                           completion: .contentProcessed { [weak self] err in
