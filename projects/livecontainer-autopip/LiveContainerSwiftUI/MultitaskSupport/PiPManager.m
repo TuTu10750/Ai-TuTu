@@ -1274,6 +1274,9 @@ static NSDictionary<NSNumber *, NSString *> *LCMac56BgGuests = nil;
 static NSTimeInterval LCMac56BgAt = 0;
 
 - (void)logKeepAliveDiag:(NSString *)event {
+    // mac57 三链探针:前后台对照前先合并客体日志,vs-hook/vs-query/
+    // dokkan tap 不再滞留在 guest-probe.log 里与宿主日志对不上段。
+    LCMicHostDrainGuestLog();
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
     // guestPids 枚举 decorated 客窗，不依赖 autoItems（关 PiP 后 autoItems=nil，
     // 旧日志 guestPids=- 是假空，PaJiPaJi 被杀也看不出谁在）。pid:running 标注存活。
@@ -1318,10 +1321,22 @@ static NSTimeInterval LCMac56BgAt = 0;
             BOOL running = getpgid(pid.intValue) > 0;
             [(running ? alive : killed) appendFormat:@"%@:%@,", pid, LCMac56BgGuests[pid]];
         }
-        LCPiPLog(@"keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f",
+        // mac57 三链探针(生命周期链):补 thermal/lowPower 与每客体
+        // running/hidden 明细,区分系统回收与窗口隐藏。只观测。
+        NSMutableString *detail = [NSMutableString string];
+        for (DecoratedAppSceneViewController *d in windows) {
+            AppSceneViewController *svc = d.appSceneVC;
+            if (svc.pid > 0)
+                [detail appendFormat:@"%d:%@:run=%d:hid=%d,", svc.pid,
+                 d.title ?: svc.bundleId ?: @"?", svc.isAppRunning, d.view.hidden];
+        }
+        LCPiPLog(@"keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",
                  CACurrentMediaTime() - LCMac56BgAt,
                  alive.length ? alive : @"-", killed.length ? killed : @"-",
-                 LCHostFootprintMB());
+                 LCHostFootprintMB(),
+                 (long)NSProcessInfo.processInfo.thermalState,
+                 NSProcessInfo.processInfo.isLowPowerModeEnabled,
+                 detail.length ? detail : @"-");
         LCMac56BgGuests = nil;
     }
     // scene/foreground 状态行（mac12）：fg/deact/pin/ignore 一眼定层。

@@ -10,6 +10,8 @@ UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
 
+static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine);
+static BOOL LCVirtualScreenSize(CGSize *outSize);
 // mac56 单一 once 安装虚拟屏 UIScreen 钩子,构造期与 setDelegate 共用,
 // 防重复 swizzle 把钩子换回去。
 static void LCInstallVirtualScreenHook(void) {
@@ -17,6 +19,16 @@ static void LCInstallVirtualScreenHook(void) {
     dispatch_once(&once, ^{
         swizzle(UIScreen.class, @selector(bounds), @selector(hook_screenBounds));
         swizzle(UIScreen.class, @selector(nativeBounds), @selector(hook_screenNativeBounds));
+        // mac57 三链探针(几何链):钩子装没装上、装时虚拟屏写入值
+        // 是多少,以前日志 0 条无法定层。只记不改返回值。
+        CGSize vs = CGSizeZero;
+        BOOL hasVS = LCVirtualScreenSize(&vs);
+        NSString *line = [NSString stringWithFormat:
+            @"mac57 probe vs-hook installed app=%@ vs=%@%.0fx%.0f imp=%p",
+            NSUserDefaults.lcGuestAppId ?: @"-", hasVS ? @"" : @"none ",
+            vs.width, vs.height,
+            (void *)class_getMethodImplementation(UIScreen.class, @selector(bounds))];
+        LCGuestLogWrite(line, line);
     });
 }
 
@@ -558,13 +570,20 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
             CGSize vs = CGSizeZero;
             BOOL hasVS = LCVirtualScreenSize(&vs);
             UIView *root = win.rootViewController.view;
+            // mac57 三链探针(触摸链):补 scene 尺寸、window 原点、
+            // hitTest 命中类,坐标乱在哪层一次看清。只记不改事件。
+            UIView *hit = [win hitTest:pt withEvent:event];
+            CGSize sceneSize = win.windowScene.coordinateSpace.bounds.size;
             NSString *line = [NSString stringWithFormat:
-                @"dokkan tap phase=%ld pt=%.1f,%.1f win=%.0fx%.0f root=%.0fx%.0f screen=%.0fx%.0f vs=%@%.0fx%.0f",
+                @"dokkan tap phase=%ld pt=%.1f,%.1f win=%.0fx%.0f winOrigin=%.0f,%.0f root=%.0fx%.0f scene=%.0fx%.0f screen=%.0fx%.0f vs=%@%.0fx%.0f hit=%@",
                 (long)touch.phase, pt.x, pt.y,
                 win.bounds.size.width, win.bounds.size.height,
+                win.frame.origin.x, win.frame.origin.y,
                 root.bounds.size.width, root.bounds.size.height,
+                sceneSize.width, sceneSize.height,
                 UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height,
-                hasVS ? @"" : @"none ", vs.width, vs.height];
+                hasVS ? @"" : @"none ", vs.width, vs.height,
+                hit ? NSStringFromClass(hit.class) : @"-"];
             LCGuestLogWrite(line, line);
         }
     }
@@ -764,7 +783,23 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 
 - (CGRect)hook_screenBounds {
     CGSize size = CGSizeZero;
-    if (LCVirtualScreenSize(&size)) return CGRectMake(0, 0, size.width, size.height);
+    BOOL hasVS = LCVirtualScreenSize(&size);
+    // mac57 三链探针:客体自然读 UIScreen.bounds 的次数与返回值,
+    // 前 3 次全记、之后 15s 节流,证明钩子被真实查询路径走到。
+    static NSUInteger vsQueryCount = 0;
+    static NSTimeInterval vsQueryLastLogAt = 0;
+    vsQueryCount++;
+    NSTimeInterval nowQ = [NSDate date].timeIntervalSince1970;
+    if (vsQueryCount <= 3 || nowQ - vsQueryLastLogAt > 15.0) {
+        vsQueryLastLogAt = nowQ;
+        NSString *line = [NSString stringWithFormat:
+            @"mac57 probe vs-query count=%lu ret=%@%.0fx%.0f",
+            (unsigned long)vsQueryCount, hasVS ? @"" : @"real ",
+            hasVS ? size.width : [self hook_screenBounds].size.width,
+            hasVS ? size.height : [self hook_screenBounds].size.height];
+        LCGuestLogWrite(line, line);
+    }
+    if (hasVS) return CGRectMake(0, 0, size.width, size.height);
     return [self hook_screenBounds];
 }
 
@@ -1000,7 +1035,7 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"log-summary"] ||
            [line hasPrefix:@"beauty ball"] ||
            [line containsString:@"vcam preview overlay"] ||
-           [line hasPrefix:@"dokkan tap"] ||
+           [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac57 probe"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。

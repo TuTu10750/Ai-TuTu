@@ -506,10 +506,26 @@
         // 画面与触摸同走content transform/position,点击坐标同步适配。
         scale = ![self scaleWithResizeEnabled] ? user
               : (user > 1.01 ? user : MIN(user, fit));
-        if (fit < 0.99) {
-            static CFTimeInterval lastFitLogAt = 0;
-            if (CACurrentMediaTime() - lastFitLogAt > 10.0) {
-                lastFitLogAt = CACurrentMediaTime();
+        // mac57 三链探针(几何链):旧 fit 日志全局静态节流 10s,多窗时
+        // 后来客体(如 Blued)整段无记录,证据断层。改按客体节流且
+        // fit>=0.99 也记,带 adaptive/rendered/anchor/clips 定层。
+        // 只观测,不改 scale/position 计算。
+        {
+            static NSMutableDictionary<NSString *, NSNumber *> *lastFitByGuest = nil;
+            if (!lastFitByGuest) lastFitByGuest = [NSMutableDictionary dictionary];
+            NSString *fitKey = [NSString stringWithFormat:@"%@/%d", self.dataUUID ?: @"?", self.appSceneVC.pid];
+            CFTimeInterval nowFit = CACurrentMediaTime();
+            if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
+                lastFitByGuest[fitKey] = @(nowFit);
+                LCPiPLog(@"mac57 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                         self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
+                         [self scaleWithResizeEnabled],
+                         appSize.width, appSize.height,
+                         viewSize.width, viewSize.height, fit, user, scale,
+                         appSize.width * scale, appSize.height * scale,
+                         content.layer.anchorPoint.x, content.layer.anchorPoint.y,
+                         self.appSceneVC.view.clipsToBounds,
+                         self.appSceneVC.usesHostingControllerAPI);
                 LCPiPLog(@"content fit %@ guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f (tap map centered)",
                          self.title, appSize.width, appSize.height,
                          viewSize.width, viewSize.height, fit, user, scale);
