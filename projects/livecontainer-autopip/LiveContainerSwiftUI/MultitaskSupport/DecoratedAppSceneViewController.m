@@ -178,6 +178,10 @@
 
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
+    // mac61 初值落定:客体进程在 AppSceneVC init 就启动,会先读 suite
+    // 里上一轮的旧虚拟屏(Dokkan 初值229先读3次实锤)。在建客体之前
+    // 按存档窗口/scale 把落定逻辑尺寸播种进 suite,首次 query 即终值。
+    [self lcSeedVirtualScreenForBundleId:bundleId dataUUID:dataUUID];
     // mac24 默认多任务窗口打开：不读启动最大化存值，视频类也不铺满。
     _isMaximized = NO;
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
@@ -506,7 +510,7 @@
         // user<=1时取min(user,fit)完整进窗;user>1是主动放大裁切,尊重user
         // mac53 自适应关(全局+单app都关)才只按user缩放;开则fit完整进窗,
         // 画面与触摸同走content transform/position,点击坐标同步适配。
-        // mac60 等比同源:fit 与 user 只乘一次。user<=1 已体现在窗口
+        // mac61 等比同源:fit 与 user 只乘一次。user<=1 已体现在窗口
         // 尺寸里(客体逻辑=窗口/user),再取 MIN(user,fit) 在瞬态
         // guest=window 时把 rendered 缩到窗口的 user 倍不占满,点击
         // 原点跟画面 rect 对不上(Dokkan 点簇偏左上实锤)。自适应开
@@ -525,7 +529,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac60 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac61 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -560,6 +564,7 @@
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
     self.scaleRatio = slider.value;
     self.appSceneVC.scaleRatio = _scaleRatio;
+    [self applyVirtualScreenIfEnabled]; // mac61 scale 变逻辑尺寸同源跟
     [self applyContentScale];
     [self saveWindowState];
     __weak typeof(self) weakSelf = self;
@@ -1538,6 +1543,7 @@
 }
 
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
+    [self applyVirtualScreenIfEnabled]; // mac61 激活前逻辑尺寸先落定
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
 }
@@ -1942,7 +1948,7 @@
     CGFloat fitY = viewSize.height / appSize.height;
     if (fitY < fit) fit = fitY;
     if (fit > 1.0) fit = 1.0;
-    // mac60 与 applyContentScale 同口径:user<=1 不再乘第二遍。
+    // mac61 与 applyContentScale 同口径:user<=1 不再乘第二遍。
     return user > 1.01 ? fit * user : fit;
 }
 
@@ -1993,10 +1999,59 @@
                                          (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
 }
 
+// mac61 客体逻辑尺寸唯一推导:只从窗口尺寸/scaleRatio 推,保真机原
+// 宽高比,封顶真机逻辑尺寸。绝不从 content bounds 推(content=scene
+// 旧值,推出来就是窗口口径旧值,229->320->230 三跳根源)。拖窗时
+// 窗口与 scaleRatio 同比例变,逻辑尺寸恒定不漂移,画面整页缩放。
+- (CGSize)lcGuestLogicalSizeForWindowSize:(CGSize)winSize scale:(CGFloat)scale {
+    if (winSize.width < 50 || winSize.height < 50) return CGSizeZero;
+    if (scale < 0.1 || scale > 4.0) scale = 1.0;
+    CGSize dev = UIScreen.mainScreen.bounds.size;
+    CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
+    if (devW < 50) { devW = 440; devH = 956; }
+    CGFloat aspect = devW / devH;
+    CGSize logical;
+    if (winSize.width > winSize.height) { // 横窗:保逻辑高推宽
+        logical.height = MIN(winSize.height / scale, devW);
+        logical.width = logical.height / aspect;
+    } else { // 竖窗:保逻辑宽推高
+        logical.width = MIN(winSize.width / scale, devW);
+        logical.height = logical.width / aspect;
+    }
+    return CGSizeMake(round(logical.width), round(logical.height));
+}
+
+- (void)lcSeedVirtualScreenForBundleId:(NSString *)bundleId dataUUID:(NSString *)dataUUID {
+    if (![self globalAdaptiveEnabled]) return;
+    NSString *ident = dataUUID.length > 0 ? dataUUID : (bundleId ?: @"unknown");
+    NSDictionary *st = [NSUserDefaults.lcSharedDefaults
+        dictionaryForKey:[NSString stringWithFormat:@"LCWindowState.%@", ident]];
+    CGFloat w = [st[@"w"] doubleValue], h = [st[@"h"] doubleValue];
+    CGFloat scale = [st[@"scale"] doubleValue];
+    if (w < 50 || h < 50) { // 无存档:默认窗320x480 scale1
+        w = 320; h = 480; scale = 1.0;
+    }
+    CGSize logical = [self lcGuestLogicalSizeForWindowSize:CGSizeMake(w, h) scale:scale];
+    if (logical.width < 50) return;
+    NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+    if (bundleId.length) {
+        [shared setDouble:logical.width forKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
+        [shared setDouble:logical.height forKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+    }
+    if (dataUUID.length) {
+        [shared setDouble:logical.width forKey:[@"LCVirtualScreenW." stringByAppendingString:dataUUID]];
+        [shared setDouble:logical.height forKey:[@"LCVirtualScreenH." stringByAppendingString:dataUUID]];
+    }
+    [shared synchronize];
+    self.lastVirtualScreenSize = logical;
+    LCPiPLog(@"mac61 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
+             bundleId ?: @"-", logical.width, logical.height, w, h, scale);
+}
+
 // Experimental: hand the guest a display configuration that matches the window, so
 // apps reading UIScreen.main.bounds lay themselves out for this window size.
 - (void)applyVirtualScreenIfEnabled {
-    // mac60 通用修:排除口径按方向不按名字一刀切。mac58 远程实锤
+    // mac61 通用修:排除口径按方向不按名字一刀切。mac58 远程实锤
     // GO Play 竖屏界面被名字排除、vs=none 读真机440排版超出scene260
     // 右切。只有真横屏(content宽>高)的 GO Play 类才排除不强制;
     // 竖屏一律给虚拟屏=客体逻辑尺寸,所有 app 同口径。
@@ -2017,6 +2072,7 @@
         }
         [shared0 synchronize];
         self.lastVirtualScreenSize = CGSizeZero;
+        self.appSceneVC.lcGuestLogicalSize = CGSizeZero;
         return;
     }
     NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
@@ -2035,55 +2091,37 @@
             [shared removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
         }
         self.lastVirtualScreenSize = CGSizeZero;
+        self.appSceneVC.lcGuestLogicalSize = CGSizeZero;
         return;
     }
-    // mac56 虚拟屏写客体逻辑尺寸(content bounds,如320x524)不写窗口
-    // 尺寸(216x354):客体内部按 UIScreen 宽排版,要跟客体窗口同宽,
-    // 宿主 fit 再整页缩进窗。写窗口宽口径对不上、右缘照样裁。
-    CGSize viewSize = self.appSceneVC.contentView.bounds.size;
-    if (viewSize.width < 50 || viewSize.height < 50)
-        viewSize = self.appSceneVC.view.bounds.size;
-    if (viewSize.width < 50 || viewSize.height < 50) return;
-    // mac60 Dokkan 初值229实锤:mac60 瞬态只拦新写,旧值229已在
-    // suite 里被客体先读3次。瞬态(content≈窗口)时落定逻辑尺寸
-    // 本就是 窗口/scaleRatio(229/0.715=320),直接按落定值写,
-    // 客体首次 query 读到的就是最终值,不再先229后320。
+    // mac61 同口径:逻辑尺寸只从窗口/scaleRatio 推(见 helper),
+    // scene 帧与虚拟屏写同一尺寸。旧版从 content bounds 推、
+    // scene 又落窗口尺寸,vs/scene 双口径(GO 右切71、Dokkan
+    // 点击压0.716、初值三跳全是这条)。
     CGSize winSize = self.appSceneVC.view.bounds.size;
-    BOOL transient = fabs(viewSize.width - winSize.width) < 2 &&
-                     fabs(viewSize.height - winSize.height) < 2 &&
-                     self.scaleRatio > 0.1 && self.scaleRatio < 0.99 &&
-                     self.appSceneVC.isAppRunning;
-    if (transient) {
-        viewSize = CGSizeMake(winSize.width / self.scaleRatio,
-                              winSize.height / self.scaleRatio);
-    }
-    // mac60 等比:虚拟屏保真机原宽高比,不许按窗口矮宽比例写
-    // (GO Play vs260x434比例0.599 vs 真机440x956比例0.460,客体
-    // 按矮比例重排=纵向挤压非原画面实锤)。竖屏保逻辑宽、按原
-    // 比例推高(vs260x565),宿主 fit 等比缩进窗居中两侧留白,
-    // 不改比例填满、不内接偏左。横屏保逻辑高推宽。
-    {
-        CGSize dev = UIScreen.mainScreen.bounds.size;
-        CGFloat devAspect = dev.width > 2 && dev.height > 2
-            ? MIN(dev.width, dev.height) / MAX(dev.width, dev.height) : 0.46;
-        BOOL portrait = viewSize.height >= viewSize.width;
-        CGFloat aspect = portrait ? devAspect : 1.0 / devAspect;
-        CGFloat curAspect = viewSize.width / viewSize.height;
-        if (fabs(curAspect - aspect) / aspect > 0.02) {
-            if (portrait) {
-                viewSize.height = viewSize.width / aspect;
-            } else {
-                viewSize.width = viewSize.height * aspect;
-            }
-        }
-    }
-    // mac60 321漂移:content 321 vs root320,虚拟屏取整且与上次差
-    // <=1.5pt 时保持上次值,免得1pt抖动反复改客体排版/点击口径。
-    viewSize = CGSizeMake(round(viewSize.width), round(viewSize.height));
+    if (winSize.width < 50 || winSize.height < 50)
+        winSize = self.view.bounds.size;
+    CGSize viewSize = [self lcGuestLogicalSizeForWindowSize:winSize
+                                                       scale:self.scaleRatio];
+    if (viewSize.width < 50 || viewSize.height < 50) return;
+    // 1.5pt 迟滞:窗口1pt抖动不改逻辑尺寸/排版/点击口径。
     if (self.lastVirtualScreenSize.width > 50 &&
         fabs(viewSize.width - self.lastVirtualScreenSize.width) <= 1.5 &&
         fabs(viewSize.height - self.lastVirtualScreenSize.height) <= 1.5)
         viewSize = self.lastVirtualScreenSize;
+    // scene 同口径先行:即使 vs 值没变也要保证逻辑尺寸已下发
+    // (启动播种后首帧、PiP 返回后重推都走这里)。
+    BOOL logicalChanged = !CGSizeEqualToSize(viewSize, self.appSceneVC.lcGuestLogicalSize);
+    self.appSceneVC.lcGuestLogicalSize = viewSize;
+    if (logicalChanged && self.appSceneVC.isAppRunning) {
+        __weak typeof(self) weakSelf = self;
+        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+            (void)weakSelf;
+        }];
+        [self applyContentScale];
+    }
     if (CGSizeEqualToSize(viewSize, self.lastVirtualScreenSize)) return;
     self.lastVirtualScreenSize = viewSize;
     // Guest side hook answers UIScreen with this size.

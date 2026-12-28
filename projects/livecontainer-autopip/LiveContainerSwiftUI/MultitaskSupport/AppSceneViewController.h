@@ -36,6 +36,10 @@ API_AVAILABLE(ios(16.0))
 - (void)lcAssertForegroundPinned:(NSString *)reason;
 - (NSString *)lcSceneDiag;
 @property(nonatomic) CGFloat scaleRatio;
+// mac61 同口径:客体逻辑尺寸(=虚拟屏尺寸)。非零时 scene frame 恒为
+// 此尺寸,所有调用方写的窗口尺寸在 updateSettings 中央被覆盖,
+// scene/vs/tap 同一口径;零=旧行为(scene=窗口)。PiP 冻结期不推。
+@property(nonatomic) CGSize lcGuestLogicalSize;
 @property(nonatomic) UIView* contentView;
 @property(nonatomic) _UIScenePresenter *presenter;
 @property(nonatomic) _UISceneHostingController *hostingController API_AVAILABLE(ios(17.0));

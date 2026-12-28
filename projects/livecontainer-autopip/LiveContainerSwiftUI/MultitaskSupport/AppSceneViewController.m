@@ -399,7 +399,19 @@ static BOOL LCKeepAliveEnabledScene(void) {
     
     if(!_hostingController && self.contentView) {
         // Legacy path
-        [self.presenter.scene updateSettingsWithBlock:updateSettingsBlock];
+        CGSize logical = self.lcGuestLogicalSize;
+        [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            updateSettingsBlock(settings);
+            // mac61 同口径:scene 帧=客体逻辑尺寸,不许退回窗口尺寸
+            // (GO vs260/scene189 右切71、Dokkan vs320/scene229 点击
+            // 压0.716 实锤)。方向与逻辑尺寸不一致时交换宽高。
+            if (logical.width > 50 && logical.height > 50) {
+                CGSize sz = logical;
+                BOOL landscape = UIInterfaceOrientationIsLandscape(settings.interfaceOrientation);
+                if (landscape == (sz.height > sz.width)) sz = CGSizeMake(sz.height, sz.width);
+                settings.frame = CGRectMake(0, 0, sz.width, sz.height);
+            }
+        }];
         return;
     }
     
@@ -410,6 +422,15 @@ static BOOL LCKeepAliveEnabledScene(void) {
         tempSettings = [UIMutableApplicationSceneSettings new];
     }
     updateSettingsBlock(tempSettings);
+    // mac61 同口径(hosting 路径只落 contentView.frame,旧版落窗口尺寸
+    // 致 scene=窗口、vs=逻辑双口径):中央覆盖为客体逻辑尺寸,
+    // content bounds=scene=vs,宿主 fit 一次缩放居中,tap 同源。
+    if (self.lcGuestLogicalSize.width > 50 && self.lcGuestLogicalSize.height > 50) {
+        CGSize sz = self.lcGuestLogicalSize;
+        BOOL landscape = UIInterfaceOrientationIsLandscape(tempSettings.interfaceOrientation);
+        if (landscape == (sz.height > sz.width)) sz = CGSizeMake(sz.height, sz.width);
+        tempSettings.frame = CGRectMake(0, 0, sz.width, sz.height);
+    }
     // hosting 路径下面只落 frame，调用方写的 foreground/deactivationReasons
     // 以前全被丢弃（Decorated didUpdate 写 fg=YES 从没生效过）。pin 开时
     // 把前台态直写 presenter.scene，让它真的落到客体。

@@ -1329,7 +1329,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         for (DecoratedAppSceneViewController *d in windows) {
             AppSceneViewController *svc = d.appSceneVC;
             if (svc.pid > 0) {
-                // mac60 保活判据:mac58 实锤 kill(pid,0) 活着也
+                // mac61 保活判据:mac58 实锤 kill(pid,0) 活着也
                 // errno=1(沙盒无权限),字段无效已删;真死看上方
                 // getpgid alive/killed + 这里 run 标记。
                 [detail appendFormat:@"%d:%@:run=%d:hid=%d,",
