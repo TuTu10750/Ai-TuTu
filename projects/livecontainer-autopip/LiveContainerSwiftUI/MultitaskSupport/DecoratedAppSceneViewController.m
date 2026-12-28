@@ -206,7 +206,7 @@
             }
         }],
         [UICustomViewMenuElement elementWithViewProvider:^UIView *(UICustomViewMenuElement *element) {
-            return [self scaleSliderViewWithTitle:@"lc.multitask.scale".loc min:0.5 max:2.0 value:self.scaleRatio stepInterval:0.01];
+            return [self scaleSliderViewWithTitle:@"lc.multitask.scale".loc min:0.2 max:3.5 value:self.scaleRatio stepInterval:0.01];
         }]
     ];
     
@@ -461,7 +461,15 @@
 // LiveContainer pins the scene view with anchorPoint (0,0), so every transform grew
 // towards the bottom-right and pushed taps off target. Move the anchor to the middle
 // and re-apply the same frame so the picture scales around the window centre.
+// mac53 全局自适应(容器多任务设置,所有应用生效):未设=开(换签名重置后
+// 默认恢复,不再裁切),明确关才关;单app旧开关仍可单独开。
+- (BOOL)globalAdaptiveEnabled {
+    id v = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCGlobalAdaptiveScale"];
+    return v == nil ? YES : [v boolValue];
+}
+
 - (BOOL)scaleWithResizeEnabled {
+    if ([self globalAdaptiveEnabled]) return YES;
     NSString *key = [NSString stringWithFormat:@"LCFitOnResize.%@", self.dataUUID];
     return [NSUserDefaults.lcSharedDefaults boolForKey:key];
 }
@@ -494,7 +502,10 @@
         CGFloat fit = MIN(viewSize.width / appSize.width, viewSize.height / appSize.height);
         if (fit > 1.0) fit = 1.0;
         // user<=1时取min(user,fit)完整进窗;user>1是主动放大裁切,尊重user
-        scale = user > 1.01 ? user : MIN(user, fit);
+        // mac53 自适应关(全局+单app都关)才只按user缩放;开则fit完整进窗,
+        // 画面与触摸同走content transform/position,点击坐标同步适配。
+        scale = ![self scaleWithResizeEnabled] ? user
+              : (user > 1.01 ? user : MIN(user, fit));
         if (fit < 0.99) {
             static CFTimeInterval lastFitLogAt = 0;
             if (CACurrentMediaTime() - lastFitLogAt > 10.0) {
@@ -1648,7 +1659,7 @@
     CGSize hostSize = self.view.superview.bounds.size;
     CGFloat maxFactor = MIN((hostSize.width - 8) / start.size.width,
                             (hostSize.height - 90) / start.size.height);
-    CGFloat minFactor = 150 / start.size.width;
+    CGFloat minFactor = 84 / start.size.width; // mac53 缩更小:最小窗宽150->84
     factor = MIN(MAX(factor, MIN(minFactor, 1.0)), MAX(maxFactor, 0.2));
 
     CGRect frame;
@@ -1659,7 +1670,7 @@
     self.view.frame = frame;
 
     // 内容整页 scale：缩放比随窗口因子同比例变化，居中锚点不跑偏、不裁切。
-    CGFloat scale = MIN(2.5, MAX(0.3, self.resizeStartScale * factor));
+    CGFloat scale = MIN(4.0, MAX(0.15, self.resizeStartScale * factor)); // mac53 缩更小放更大,scale与窗口因子同钳不脱节(点击不乱)
     if (fabs(scale - self.scaleRatio) > 0.001) {
         self.scaleRatio = scale;
         self.appSceneVC.scaleRatio = scale;
@@ -1964,7 +1975,10 @@
     if ([bidLower containsString:@"goplay"] || [titleLower containsString:@"go play"]) return;
     NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
     NSString *bundleIdKey = self.appSceneVC.bundleId ?: @"";
-    if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) {
+    // mac53 全局自适应开=所有应用虚拟屏跟随窗口(客体按窗口宽排版不裁切);
+    // GO Play横屏排除口径保留。关且单app没开才清值。
+    if (![self globalAdaptiveEnabled] &&
+        ![NSUserDefaults.lcSharedDefaults boolForKey:key]) {
         // Leaving stale values behind would keep the guest's UIScreen overridden even
         // after the toggle is turned off.
         NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
@@ -2053,7 +2067,7 @@
         restoreMaxFrame = UIScreen.mainScreen.bounds;
     }
     CGFloat scale = [st[@"scale"] doubleValue];
-    if (scale >= 0.3 && scale <= 2.5) {
+    if (scale >= 0.15 && scale <= 4.0) { // mac53 记忆scale范围随新限位
         self.scaleRatio = scale;
         self.appSceneVC.scaleRatio = scale;
         [self applyContentScale];

@@ -1882,7 +1882,7 @@ static PiPManager* sharedInstance = nil;
         while (n51 < 3) ratios51[n51++] = deskR;
         CGFloat sumR = MIN(MAX(ratios51[0] + ratios51[1] + ratios51[2], 1.20), 2.10);
         canvasSize = CGSizeMake(size.height * sumR, size.height);
-        LCPiPLog(@"mac52 canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
+        LCPiPLog(@"mac53 canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
                  ratios51[0], ratios51[1], ratios51[2], sumR, canvasSize.width, canvasSize.height);
     }
     CGFloat canvasOffsetX = LCWideCanvasOffsetX(size, canvasSize);
@@ -2229,7 +2229,7 @@ static PiPManager* sharedInstance = nil;
         if (fabs(xs51[1]-lastXs51[1]) > 0.5 || fabs(xs51[2]-lastXs51[2]) > 0.5 ||
             fabs(xs51[3]-lastXs51[3]) > 0.5) {
             lastXs51[1]=xs51[1]; lastXs51[2]=xs51[2]; lastXs51[3]=xs51[3];
-            LCPiPLog(@"mac52 slots ratios=%.3f/%.3f/%.3f bounds=%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
+            LCPiPLog(@"mac53 slots ratios=%.3f/%.3f/%.3f bounds=%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
                      ratios51[0], ratios51[1], ratios51[2], xs51[0], xs51[1], xs51[2], xs51[3],
                      canvas.width, canvas.height);
         }
@@ -2285,7 +2285,7 @@ static PiPManager* sharedInstance = nil;
                 if (nowB - LCMac52DiagLastLogAt > 5.0) {
                     LCMac52DiagLastLogAt = nowB;
                     UIView *b0 = self.autoBackdropViews.firstObject;
-                    LCPiPLog(@"mac52 diag backdrop=%lu refresh=%lu swap=%lu capture=%lu cacheHit=%lu captureMsAvg=%.1f captureMsMax=%.1f slotView=%@:%p iv=%@ hostMirror=%@:%p container=%p window=%p attached=%lu",
+                    LCPiPLog(@"mac53 diag backdrop=%lu refresh=%lu swap=%lu capture=%lu cacheHit=%lu captureMsAvg=%.1f captureMsMax=%.1f slotView=%@:%p iv=%@ hostMirror=%@:%p container=%p window=%p attached=%lu",
                              (unsigned long)self.autoBackdropViews.count,
                              (unsigned long)LCMac52BackdropRefresh,
                              (unsigned long)LCMac52BackdropSwap,

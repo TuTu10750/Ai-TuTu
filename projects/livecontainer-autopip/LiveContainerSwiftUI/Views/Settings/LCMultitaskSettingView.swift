@@ -17,6 +17,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCWindowStateMemory", store: LCUtils.appGroupUserDefault) var windowStateMemory = true
+    // mac53 全局自适应:默认开,所有应用画面跟窗口缩放完整显示,点击坐标同步适配
+    @AppStorage("LCGlobalAdaptiveScale", store: LCUtils.appGroupUserDefault) var globalAdaptiveScale = true
     // mac28 拖动重启设置去掉，拖窗不重启；记忆窗口位置保留。
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
@@ -49,6 +51,9 @@ struct LCMultitaskSettingView: View {
                         Text("lc.settings.redirectURLToHost".loc)
                     }
 
+                    Toggle(isOn: $globalAdaptiveScale) {
+                        Text("自适应缩放（所有应用，画面跟窗口完整显示，点击同步适配）")
+                    }
                     Toggle(isOn: $windowStateMemory) {
                         Text("记忆窗口位置（上次关闭位置打开）")
                     }
