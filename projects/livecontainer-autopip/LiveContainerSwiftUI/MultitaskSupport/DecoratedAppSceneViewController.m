@@ -537,7 +537,7 @@
              fabs(bounds62.height - logical62.height) > 2) &&
             !(fabs(bounds62.width - logical62.height) <= 2 &&
               fabs(bounds62.height - logical62.width) <= 2)) {
-            LCPiPLog(@"mac63 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
+            LCPiPLog(@"mac64 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
                      self.title, bounds62.width, bounds62.height,
                      logical62.width, logical62.height);
             content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
@@ -574,7 +574,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac63 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac64 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -1413,7 +1413,7 @@
         UIView *content62 = self.appSceneVC.contentView;
         CGSize logical62 = self.appSceneVC.lcGuestLogicalSize;
         if (content62 && logical62.width > 50 && logical62.height > 50) {
-            LCPiPLog(@"mac63 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
+            LCPiPLog(@"mac64 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
                      self.title, content62.bounds.size.width,
                      content62.bounds.size.height, content62.transform.a,
                      logical62.width, logical62.height);
@@ -1810,7 +1810,7 @@
         }
         // mac63 Restart 恢复读键:默认关(mac28 定),明确开才松手重启重排。
         BOOL relaunch = [self restartOnResizeEnabled];
-        LCPiPLog(@"mac63 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
+        LCPiPLog(@"mac64 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
                  self.title, [self scaleWithResizeEnabled], [self aspectLockEnabled],
                  [self globalAdaptiveEnabled], relaunch,
                  NSStringFromCGRect(self.view.frame), self.scaleRatio);
@@ -2070,18 +2070,65 @@
                                          (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
 }
 
-// mac63 客体逻辑尺寸唯一推导:窗口/scaleRatio 两轴同推绑锁。
-// 绝不从 content bounds 推(旧值自循环三跳根源)。
+// mac64 旧定版(2026-12-10窗口化裁剪§十一):Fit整页等比跟随+
+// AspectLock窗口按画面比例两轴同缩,Virtual/Restart按需辅助。
+// 客体逻辑保原生比例(真机竖屏比),不随窗口比例压高重排
+// (mac63逻辑260x434堆挤实锤);窗口改形到原生比例后rendered
+// 填满无白边,整页transform随窗口等比变小,点击同源。
+- (CGFloat)lcNativeAspect {
+    CGSize dev = UIScreen.mainScreen.bounds.size;
+    CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
+    if (devW < 50) { devW = 440; devH = 956; }
+    return devW / devH;
+}
+
 - (CGSize)lcGuestLogicalSizeForWindowSize:(CGSize)winSize scale:(CGFloat)scale {
-    // mac63 四开关绑锁恢复:客体逻辑尺寸=窗口尺寸/scaleRatio,两轴同推,
-    // 逻辑比例恒等于窗口比例,rendered 填满窗口无白边(旧形态 GO
-    // 窗307x513/content260x434 同比0.599填满)。mac60/61 保真机
-    // 0.460 比例推高,0.600 窗装 0.460 内容两侧留白小画面,用户判
-    // 挤压不原生。拖窗窗口与 scaleRatio 同因子变,逻辑尺寸恒定,
-    // 内容整页等比跟随;改窗形(最大化/恢复)逻辑跟窗重排。
     if (winSize.width < 50 || winSize.height < 50) return CGSizeZero;
     if (scale < 0.1 || scale > 4.0) scale = 1.0;
-    return CGSizeMake(round(winSize.width / scale), round(winSize.height / scale));
+    CGSize dev = UIScreen.mainScreen.bounds.size;
+    CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
+    if (devW < 50) { devW = 440; devH = 956; }
+    CGFloat aspect = devW / devH;
+    CGSize logical;
+    if (winSize.width > winSize.height) {
+        logical.height = MIN(winSize.height / scale, devW);
+        logical.width = logical.height / aspect;
+    } else {
+        logical.width = MIN(winSize.width / scale, devW);
+        logical.height = logical.width / aspect;
+    }
+    return CGSizeMake(round(logical.width), round(logical.height));
+}
+
+// mac64 AspectLock窗口改形:窗口比例!=原生比例时保宽改高(超宿主
+// 高则保高改宽),原点钳进宿主。只在前台窗口化时动,最大化/PiP
+// 隐藏/拖窗中不动。改形后fit=scale,rendered填满整页跟随。
+- (void)lcReshapeWindowToNativeAspectIfNeeded {
+    if (![self aspectLockEnabled] || ![self scaleWithResizeEnabled]) return;
+    if (self.isMaximized || self.fanResizing) return;
+    if (!self.view.window || self.view.hidden || self.view.alpha < 0.01) return;
+    CGRect frame = self.view.frame;
+    if (frame.size.width < 50 || frame.size.height < 50) return;
+    CGFloat aspect = [self lcNativeAspect];
+    CGFloat target = frame.size.width > frame.size.height ? 1.0 / aspect : aspect;
+    CGFloat cur = frame.size.width / frame.size.height;
+    if (fabs(cur - target) < 0.02) return;
+    CGSize host = self.view.superview ? self.view.superview.bounds.size
+                                      : UIScreen.mainScreen.bounds.size;
+    CGFloat w = frame.size.width, h = w / target;
+    CGFloat maxH = MAX(120, host.height - 90), maxW = MAX(84, host.width - 8);
+    if (h > maxH) { h = maxH; w = h * target; }
+    if (w > maxW) { w = maxW; h = w / target; }
+    CGRect nf = CGRectMake(frame.origin.x, frame.origin.y, round(w), round(h));
+    nf.origin.x = MIN(MAX(nf.origin.x, 0), MAX(0, host.width - nf.size.width));
+    nf.origin.y = MIN(MAX(nf.origin.y, 44), MAX(44, host.height - nf.size.height - 40));
+    LCPiPLog(@"mac64 probe reshape %@ frame=%@ -> %@ aspect=%.3f",
+             self.title, NSStringFromCGRect(frame),
+             NSStringFromCGRect(nf), target);
+    self.view.frame = nf;
+    [self updateOriginalFrame];
+    [self saveWindowState];
+    [self.view layoutIfNeeded];
 }
 
 - (void)lcSeedVirtualScreenForBundleId:(NSString *)bundleId dataUUID:(NSString *)dataUUID {
@@ -2107,7 +2154,7 @@
     }
     [shared synchronize];
     self.lastVirtualScreenSize = logical;
-    LCPiPLog(@"mac63 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
+    LCPiPLog(@"mac64 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
              bundleId ?: @"-", logical.width, logical.height, w, h, scale);
 }
 
@@ -2161,6 +2208,7 @@
     // scene 帧与虚拟屏写同一尺寸。旧版从 content bounds 推、
     // scene 又落窗口尺寸,vs/scene 双口径(GO 右切71、Dokkan
     // 点击压0.716、初值三跳全是这条)。
+    [self lcReshapeWindowToNativeAspectIfNeeded]; // mac64 窗口改形原生比例
     CGSize winSize = self.appSceneVC.view.bounds.size;
     if (winSize.width < 50 || winSize.height < 50)
         winSize = self.view.bounds.size;
