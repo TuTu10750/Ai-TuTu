@@ -2672,6 +2672,11 @@ static PiPManager* sharedInstance = nil;
 - (void)pollMirrorFiles {
     if (!self.autoPipMode) return;
     if ([self lcLiveDirectActive]) return; // mac33 live 直显不读 JPEG 文件路
+    // mac47 poll限20Hz:旧30Hz每tick主线程列目录+逐文件attributes抢compose预算
+    static CFTimeInterval lastPollAt = 0;
+    CFTimeInterval pollNow = CACurrentMediaTime();
+    if (pollNow - lastPollAt < (1.0 / 20.0)) return;
+    lastPollAt = pollNow;
     NSString *dir = [self mirrorDirectory];
     if (!dir) return;
     NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
@@ -2860,7 +2865,9 @@ static PiPManager* sharedInstance = nil;
 // 渲染 + 喂帧拷贝四趟主线程活, 实测只有 9.4fps。
 - (UIImage *)cachedHostDesktopImageWithWindow:(UIWindow *)window force:(BOOL)force {
     CFTimeInterval now = CACurrentMediaTime();
-    double snapInterval = ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) ? 0.1 : 0.5; // mac44 后台桌面静态,快照10Hz->2Hz省主线程
+    // mac47 PiP开着桌面只是垫底,快照2秒一次;旧后台0.5s整窗drawHierarchy是compose尖峰203ms嫌疑
+    double snapInterval = self.pipController.isPictureInPictureActive ? 2.0
+        : ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) ? 0.1 : 0.5;
     if (!force && self.cachedHostImage &&
         now - self.cachedHostImageAt < snapInterval) {
         return self.cachedHostImage;
@@ -3035,11 +3042,6 @@ static PiPManager* sharedInstance = nil;
     NSUInteger guestCount = MAX(guestViews.count, guestImageCount);
 
     CGFloat outScale = 1152.0 / MAX(canvasSize.width, canvasSize.height); // mac45 分辨率回升:836每槽279宽糊实锤,流畅靠节拍不靠砍像素
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = outScale;
-    format.opaque = YES;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
-        initWithSize:canvasSize format:format];
     CGFloat slotW = canvasSize.width / 3.0;
     CGSize slotPixelSize = CGSizeMake(slotW * outScale, canvasSize.height * outScale);
 
@@ -3072,11 +3074,55 @@ static PiPManager* sharedInstance = nil;
         [slotImages addObject:slotImage ?: [NSNull null]];
     }
 
+    // mac47 直接按联合矩形合成,不再全画布渲染后裁切拷贝;比例先算供preferred同步。
+    CGFloat aspectsPre[3]; CGFloat aspectSumPre = 0;
+    for (NSInteger i = 0; i < 3; i++) {
+        id o = slotImages[i];
+        aspectsPre[i] = [o isKindOfClass:UIImage.class] && ((UIImage *)o).size.height > 2
+            ? ((UIImage *)o).size.width / ((UIImage *)o).size.height : 0.55;
+        aspectsPre[i] = MIN(MAX(aspectsPre[i], 0.35), 1.2);
+        aspectSumPre += aspectsPre[i];
+    }
+    CGFloat commonHPre = MIN(canvasSize.height, canvasSize.width / MAX(aspectSumPre, 0.1));
+    CGFloat unionWPre = aspectSumPre * commonHPre;
+    CGSize renderSize = guestCount > 0 ? CGSizeMake(unionWPre, commonHPre) : canvasSize;
+    if (guestCount > 0) [self syncPreferredToUnionAspect:aspectSumPre];
+    // mac47 桌面垫底缓存:hostImage/联合尺寸不变就不每帧fill重画全图
+    static UIImage *padCache = nil; static UIImage *padSrc = nil; static CGSize padSize = {0, 0};
+    UIImage *padImage = nil;
+    if (hostImage && guestCount > 0) {
+        if (padCache && padSrc == hostImage &&
+            fabs(padSize.width - renderSize.width) < 1 && fabs(padSize.height - renderSize.height) < 1) {
+            padImage = padCache;
+        } else {
+            UIGraphicsImageRendererFormat *pf = [UIGraphicsImageRendererFormat defaultFormat];
+            pf.scale = outScale; pf.opaque = YES;
+            UIGraphicsImageRenderer *pr = [[UIGraphicsImageRenderer alloc] initWithSize:renderSize format:pf];
+            CGFloat ox = (canvasSize.width - unionWPre) / 2;
+            CGFloat oy = (canvasSize.height - commonHPre) / 2;
+            padImage = [pr imageWithActions:^(UIGraphicsImageRendererContext *pc) {
+                CGFloat fs = MAX(canvasSize.width / hostImage.size.width,
+                                 canvasSize.height / hostImage.size.height);
+                CGSize fd = CGSizeMake(hostImage.size.width * fs, hostImage.size.height * fs);
+                [hostImage drawInRect:CGRectMake((canvasSize.width - fd.width) / 2 - ox,
+                    (canvasSize.height - fd.height) / 2 - oy, fd.width, fd.height)];
+            }];
+            padCache = padImage; padSrc = hostImage; padSize = renderSize;
+        }
+    }
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = outScale;
+    format.opaque = YES;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
+        initWithSize:renderSize format:format];
     __block BOOL drew = hostImage != nil || guestCount > 0;
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextRef ctx = context.CGContext;
-        // 垫底: 桌面 aspect-fill 铺满（无桌面图才中性灰, 永不蓝/黑）。
-        if (hostImage) {
+        if (padImage) {
+            [padImage drawInRect:CGRectMake(0, 0, renderSize.width, renderSize.height)];
+            CGContextTranslateCTM(ctx, -(canvasSize.width - unionWPre) / 2,
+                                  -(canvasSize.height - commonHPre) / 2);
+        } else if (hostImage) {
             CGFloat fs = MAX(canvasSize.width / hostImage.size.width,
                              canvasSize.height / hostImage.size.height);
             CGSize fd = CGSizeMake(hostImage.size.width * fs,
@@ -3115,7 +3161,7 @@ static PiPManager* sharedInstance = nil;
         for (NSInteger i = 0; i < 3; i++) {
             id slotObj = slotImages[i];
             if (![slotObj isKindOfClass:UIImage.class]) {
-                if (hostImage) {
+                if (hostImage && !padImage) { // mac47 pad缓存已含桌面fill,空槽不重复draw
                     CGFloat ex0 = floor(slotX[i]);
                     CGFloat ex1 = floor(slotX[i + 1]);
                     CGRect eslot = CGRectMake(ex0, 0, ex1 - ex0, canvasSize.height);
@@ -3148,17 +3194,7 @@ static PiPManager* sharedInstance = nil;
         }
     }];
     if (drewOut) *drewOut = drew;
-    // mac46 crop composed canvas to union rect (aspect=sum) so PiP resizeAspect fits whole union, slots top/bottom full
-    if (guestCount > 0 && image.CGImage) {
-        CGFloat aspects2[3]; CGFloat sum2 = 0;
-        for (NSInteger i = 0; i < 3; i++) { id o = slotImages[i]; aspects2[i] = [o isKindOfClass:UIImage.class] && ((UIImage *)o).size.height > 2 ? ((UIImage *)o).size.width / ((UIImage *)o).size.height : 0.55; aspects2[i] = MIN(MAX(aspects2[i], 0.35), 1.2); sum2 += aspects2[i]; }
-        CGFloat commonH2 = MIN(canvasSize.height, canvasSize.width / MAX(sum2, 0.1));
-        CGFloat unionW = sum2 * commonH2;
-        CGRect crop = CGRectMake((canvasSize.width - unionW) / 2 * outScale, (canvasSize.height - commonH2) / 2 * outScale, unionW * outScale, commonH2 * outScale);
-        CGImageRef cropped = CGImageCreateWithImageInRect(image.CGImage, crop);
-        if (cropped) { UIImage *out = [UIImage imageWithCGImage:cropped scale:outScale orientation:UIImageOrientationUp]; CGImageRelease(cropped); return out; }
-    }
-    return image;
+    return image; // mac47 已直接联合矩形合成,样本比例=联合比例
 }
 
 // 整容器实时镜像：tick 里截宿主 keyWindow 整窗合成宽画布喂镜像层（约 5fps，
@@ -3366,6 +3402,31 @@ static PiPManager* sharedInstance = nil;
     return YES;
 }
 
+
+// mac47 GPT: preferred跟联合比例走。mac46样本1.660塞进冻结窗1.548=上下黑边9pt实锤。
+// 开播前比例差>3%就改报;PiP已开只在差>3%且距上次>5s改报一次(app数变化),
+// 不重走mac28 preferredSet=230闪小路。桌面槽保留计入联合,样本同比例无黑边不裁。
+- (void)syncPreferredToUnionAspect:(CGFloat)unionAspect {
+    if (!self.pipVideoCallViewController || unionAspect < 0.5 || unionAspect > 3.0) return;
+    CGSize cur = self.pipVideoCallViewController.preferredContentSize;
+    if (cur.height < 2) return;
+    CGFloat curAspect = cur.width / cur.height;
+    if (fabs(unionAspect - curAspect) / curAspect <= 0.03) return;
+    static CFTimeInterval lastUnionPreferredAt = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL active = self.pipController.isPictureInPictureActive;
+    if (active && now - lastUnionPreferredAt < 5.0) return;
+    lastUnionPreferredAt = now;
+    CGSize want = CGSizeMake(1099.0, 1099.0 / unionAspect);
+    self.pipVideoCallViewController.preferredContentSize = want;
+    self.autoPreferredSetCount++;
+    LCPiPLog(@"preferred union ratio=%.3f want=%.0fx%.0f got=%.0fx%.0f active=%d preferredSet=%ld",
+             unionAspect, want.width, want.height,
+             self.pipVideoCallViewController.view.bounds.size.width,
+             self.pipVideoCallViewController.view.bounds.size.height,
+             active, (long)self.autoPreferredSetCount);
+}
+
 - (void)captureHostMirrorFrameForce:(BOOL)force {
     if (!self.autoPipMode || !self.autoContainer || !self.hostMirrorView) return;
     // mac33 live 直显砍合成截帧一路: 客体 live view 本身就是画面,
@@ -3454,12 +3515,13 @@ static PiPManager* sharedInstance = nil;
                                                 holes:holes useLayerRender:NO
                                                 state:state pts:now seq:seq drew:&drew];
     {   // mac44 阶段耗时诊断:合成avg/max每75帧一行,不刷屏
-        static double composeSumMs = 0, composeMaxMs = 0; static NSUInteger composeN = 0;
+        static double composeSumMs = 0, composeMaxMs = 0; static NSUInteger composeN = 0, composeSpikes = 0;
         double ms = (CACurrentMediaTime() - composeStart) * 1000.0;
         composeSumMs += ms; composeMaxMs = MAX(composeMaxMs, ms); composeN++;
+        if (ms > 40.0) composeSpikes++; // mac47 长尾计数:avg够尖峰卡才是观感掉帧
         if (composeN >= 75) {
-            LCPiPLog(@"perf compose avgMs=%.1f maxMs=%.1f guestSeq=%lu enqueue=%lu", composeSumMs / composeN, composeMaxMs, (unsigned long)self.guestFrameSeq, (unsigned long)self.autoPiPEnqueueCount);
-            composeSumMs = 0; composeMaxMs = 0; composeN = 0;
+            LCPiPLog(@"perf compose avgMs=%.1f maxMs=%.1f spikes40=%lu guestSeq=%lu enqueue=%lu", composeSumMs / composeN, composeMaxMs, (unsigned long)composeSpikes, (unsigned long)self.guestFrameSeq, (unsigned long)self.autoPiPEnqueueCount);
+            composeSumMs = 0; composeMaxMs = 0; composeN = 0; composeSpikes = 0;
         }
     }
     double whiteFrac = 0, mean = 0, std = 0, opaqueFrac = 1;

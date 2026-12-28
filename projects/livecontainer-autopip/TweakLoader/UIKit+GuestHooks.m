@@ -3684,8 +3684,8 @@ static void LCGuestFramePushStart(void) {
     if (timer) return;
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.framepush", DISPATCH_QUEUE_SERIAL);
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    uint64_t interval = NSEC_PER_SEC / 15; // mac44 客体推帧12->15Hz,截帧降尺寸后试兑现
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
+    uint64_t interval = NSEC_PER_SEC / 20; // mac47 20Hz尝试+Busy串行,真新帧目标15;旧15Hz+leeway半周期被系统合并只兑现12.7
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 10);
     dispatch_source_set_event_handler(timer, ^{
         LCGuestFrameTick++;
         NSUserDefaults *d = NSUserDefaults.lcSharedDefaults;
