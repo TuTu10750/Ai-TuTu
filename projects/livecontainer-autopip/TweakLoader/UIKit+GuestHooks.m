@@ -3668,6 +3668,16 @@ static NSUInteger LCGuestFrameTick = 0;
 static NSUInteger LCGuestFrameWritten = 0;
 static NSUInteger LCGuestFrameFail = 0;
 static NSUInteger LCGuestFrameStaticSkip = 0; // mac45 去重跳过单独计数不算fail
+// mac48 GPT定层:冻结mac47几何/宿主,只动客体截帧。PaJiPaJi written衰减到0.97/s,
+// 三嫌疑=视频层截不到/静态指纹误判/主线程拖住。探针:静止>2s轮换截法,截出新帧粘住。
+static int LCGuestFrameCaptureMode = 0; // 0 drawNO 1 drawYES 2 layerRender 3 snapshotView
+static BOOL LCGuestFrameProbeActive = NO;
+static CFTimeInterval LCGuestFrameLastChangeAt = 0;
+static CFTimeInterval LCGuestFrameLastProbeSwitchAt = 0;
+static CFTimeInterval LCGuestFrameLastProbeRoundAt = 0;
+static NSUInteger LCGuestFrameFingerprintChanges = 0;
+static double LCGuestFrameCaptureMs = 0;
+static BOOL LCGuestFrameWinHidden = NO;
 // mac42: 宿主 tick 每秒写 pip/host-alive,客体看文件新鲜度判全速。
 // defaults suite 两边对不上时 LCMirrorActive 读不到=降1fps假死,
 // 文件通道已实锤通(Gear jpg/guest-probe 都到宿主),不单靠 suite。
@@ -3700,10 +3710,14 @@ static void LCGuestFramePushStart(void) {
         if (now - lastDiagAt > 30.0 && (on || hostAlive)) { // mac44 diag限流30s一行,旧5s占日志近半
             lastDiagAt = now;
             LCGuestLogWrite([NSString stringWithFormat:
-                @"guest frame diag tick=%lu written=%lu fail=%lu staticSkip=%lu on=%d active=%d hostAlive=%d busy=%d state=%ld",
+                @"guest frame diag tick=%lu written=%lu fail=%lu staticSkip=%lu on=%d active=%d hostAlive=%d busy=%d state=%ld mode=%d probe=%d fpChanges=%lu captureMs=%.1f winHidden=%d staticFor=%.1f",
                 (unsigned long)LCGuestFrameTick, (unsigned long)LCGuestFrameWritten,
                 (unsigned long)LCGuestFrameFail, (unsigned long)LCGuestFrameStaticSkip, on, active, hostAlive,
-                LCGuestFrameBusy, (long)UIApplication.sharedApplication.applicationState],
+                LCGuestFrameBusy, (long)UIApplication.sharedApplication.applicationState,
+                LCGuestFrameCaptureMode, LCGuestFrameProbeActive,
+                (unsigned long)LCGuestFrameFingerprintChanges, LCGuestFrameCaptureMs,
+                LCGuestFrameWinHidden,
+                LCGuestFrameLastChangeAt > 0 ? now - LCGuestFrameLastChangeAt : 0],
                 @"[LCFrame] diag");
         }
         if (!on && !hostAlive) return;
@@ -3758,24 +3772,72 @@ static void LCGuestFramePushStart(void) {
                 return;
             }
             CGSize size = window.bounds.size;
+            LCGuestFrameWinHidden = window.hidden;
+            // mac48 探针轮换:全速且指纹静止>2s,依次试drawYES/layer/snapshot,每0.7s换一种,
+            // 一轮试完回mode0歇5s再探,防真静止画面(暂停)无限轮换刷日志。
+            // 哪种截出新指纹就在queue侧粘住该mode(见fp变化处)。
+            if (full && LCGuestFrameLastChangeAt > 0 && nowM - LCGuestFrameLastChangeAt > 2.0) {
+                if (!LCGuestFrameProbeActive && nowM - LCGuestFrameLastProbeRoundAt > 5.0) {
+                    LCGuestFrameProbeActive = YES;
+                    LCGuestFrameCaptureMode = 1;
+                    LCGuestFrameLastProbeSwitchAt = nowM;
+                    LCGuestLogWrite([NSString stringWithFormat:
+                        @"guest frame probe start mode=1 staticFor=%.1f hidden=%d state=%ld",
+                        nowM - LCGuestFrameLastChangeAt, window.hidden,
+                        (long)app.applicationState], @"[LCFrame] probe");
+                } else if (LCGuestFrameProbeActive && nowM - LCGuestFrameLastProbeSwitchAt > 0.7) {
+                    LCGuestFrameLastProbeSwitchAt = nowM;
+                    if (LCGuestFrameCaptureMode >= 3) {
+                        LCGuestFrameCaptureMode = 0;
+                        LCGuestFrameProbeActive = NO;
+                        LCGuestFrameLastProbeRoundAt = nowM;
+                        LCGuestLogWrite(@"guest frame probe round done no new frame (video layer paused or truly static)",
+                            @"[LCFrame] probe");
+                    } else {
+                        LCGuestFrameCaptureMode++;
+                        LCGuestLogWrite([NSString stringWithFormat:
+                            @"guest frame probe switch mode=%d staticFor=%.1f",
+                            LCGuestFrameCaptureMode, nowM - LCGuestFrameLastChangeAt],
+                            @"[LCFrame] probe");
+                    }
+                }
+            }
+            int captureMode = LCGuestFrameCaptureMode;
             CGFloat ratio = MIN(MAX(448.0 / MAX(size.width, 1.0), 0.5), 2.0); // mac45 截帧宽回448:320糊实锤
             UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
             format.scale = ratio;
             format.opaque = YES;
             UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
             UIImage *image = nil;
+            CFTimeInterval captureStart = CACurrentMediaTime();
             @try {
-                image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-                    [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
-                }];
-            } @catch (__unused NSException *e) { image = nil; }
-            if (!image) { // mac42 drawHierarchy失败兜底layer渲染
-                @try {
+                if (captureMode == 2) {
                     image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
                         [window.layer renderInContext:ctx.CGContext];
                     }];
+                } else if (captureMode == 3) {
+                    UIView *snap = [window snapshotViewAfterScreenUpdates:YES];
+                    if (snap) {
+                        snap.frame = window.bounds;
+                        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                            [snap drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+                        }];
+                    }
+                } else {
+                    image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                        [window drawViewHierarchyInRect:window.bounds
+                                   afterScreenUpdates:(captureMode == 1)];
+                    }];
+                }
+            } @catch (__unused NSException *e) { image = nil; }
+            if (!image && captureMode != 0) { // 探针截法失败兜底回原截法,不停产
+                @try {
+                    image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+                    }];
                 } @catch (__unused NSException *e) { image = nil; }
             }
+            LCGuestFrameCaptureMs = (CACurrentMediaTime() - captureStart) * 1000.0;
             NSString *bundleId = NSUserDefaults.lcGuestAppId ?: [NSBundle mainBundle].bundleIdentifier;
             BOOL winHidden = window.hidden;
             dispatch_async(queue, ^{
@@ -3783,8 +3845,26 @@ static void LCGuestFramePushStart(void) {
                 BOOL ok = NO;
                 // mac44 静态帧不反复写文件:指纹不变且1秒内写过就跳过(1秒心跳重写防宿主陈年门控误杀)
                 static uint64_t lastFingerprint = 0; static CFTimeInterval lastWriteAt = 0;
-                uint64_t fp = jpeg.length;
-                if (jpeg.length) { const uint8_t *jb = jpeg.bytes; for (NSUInteger k = 0; k < 64; k++) fp = fp * 131 + jb[(jpeg.length / 64) * k % jpeg.length]; }
+                // mac48 全量FNV-1a哈希:旧64点采样视频小变化(弹幕/局部)可能漏检误判静态;
+                // jpeg约41KBx20Hz全量哈希成本可忽略,排除指纹误判这一层。
+                uint64_t fp = 1469598103934665603ULL ^ (uint64_t)jpeg.length;
+                if (jpeg.length) { const uint8_t *jb = jpeg.bytes; for (NSUInteger k = 0; k < jpeg.length; k++) { fp ^= jb[k]; fp *= 1099511628211ULL; } }
+                if (jpeg.length && fp != lastFingerprint) {
+                    LCGuestFrameFingerprintChanges++;
+                    CFTimeInterval changeNow = CACurrentMediaTime();
+                    if (LCGuestFrameProbeActive) { // 探针截法截出新帧:粘住该mode停轮换
+                        LCGuestFrameProbeActive = NO;
+                        LCGuestFrameLastProbeRoundAt = changeNow;
+                        LCGuestLogWrite([NSString stringWithFormat:
+                            @"guest frame probe hit mode=%d sticky fpChanges=%lu",
+                            LCGuestFrameCaptureMode,
+                            (unsigned long)LCGuestFrameFingerprintChanges],
+                            @"[LCFrame] probe");
+                    }
+                    LCGuestFrameLastChangeAt = changeNow;
+                } else if (jpeg.length && LCGuestFrameLastChangeAt == 0) {
+                    LCGuestFrameLastChangeAt = CACurrentMediaTime();
+                }
                 BOOL staticSkip = jpeg.length && fp == lastFingerprint && CACurrentMediaTime() - lastWriteAt < 1.0;
                 if (!staticSkip && jpeg.length && gp.length && bundleId.length) {
                     NSString *dir = [gp stringByAppendingPathComponent:@"pip"];
