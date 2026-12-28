@@ -496,6 +496,16 @@
     return [NSUserDefaults.lcSharedDefaults boolForKey:key];
 }
 
+// mac65 Virtual 默认关(旧档案原文:实验、默认关、黑屏就关)。
+// 全局自适应只开 Fit+AspectLock,不再连带开 Virtual;只有明确
+// 开 LCGlobalVirtualScreen 或单app键才伪造屏幕。mac64 virtual=1
+// 把客体塞进260宽逻辑重排叠字实锤,Fit原文"不改App"。
+- (BOOL)virtualScreenEnabled {
+    if ([NSUserDefaults.lcSharedDefaults boolForKey:@"LCGlobalVirtualScreen"]) return YES;
+    NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
+    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
+}
+
 - (void)normalizeContentAnchor {
     UIView *content = self.appSceneVC.contentView;
     if (!content) return;
@@ -537,7 +547,7 @@
              fabs(bounds62.height - logical62.height) > 2) &&
             !(fabs(bounds62.width - logical62.height) <= 2 &&
               fabs(bounds62.height - logical62.width) <= 2)) {
-            LCPiPLog(@"mac64 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
+            LCPiPLog(@"mac65 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
                      self.title, bounds62.width, bounds62.height,
                      logical62.width, logical62.height);
             content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
@@ -574,7 +584,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac64 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac65 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -1413,7 +1423,7 @@
         UIView *content62 = self.appSceneVC.contentView;
         CGSize logical62 = self.appSceneVC.lcGuestLogicalSize;
         if (content62 && logical62.width > 50 && logical62.height > 50) {
-            LCPiPLog(@"mac64 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
+            LCPiPLog(@"mac65 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
                      self.title, content62.bounds.size.width,
                      content62.bounds.size.height, content62.transform.a,
                      logical62.width, logical62.height);
@@ -1810,9 +1820,9 @@
         }
         // mac63 Restart 恢复读键:默认关(mac28 定),明确开才松手重启重排。
         BOOL relaunch = [self restartOnResizeEnabled];
-        LCPiPLog(@"mac64 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
+        LCPiPLog(@"mac65 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
                  self.title, [self scaleWithResizeEnabled], [self aspectLockEnabled],
-                 [self globalAdaptiveEnabled], relaunch,
+                 [self virtualScreenEnabled], relaunch,
                  NSStringFromCGRect(self.view.frame), self.scaleRatio);
         if (relaunch && sender.state == UIGestureRecognizerStateEnded && !self.isRestartingForReflow) {
             // Many apps ignore scene resize, so the only way to make them reflow is to
@@ -2070,7 +2080,7 @@
                                          (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
 }
 
-// mac64 旧定版(2026-12-10窗口化裁剪§十一):Fit整页等比跟随+
+// mac65 原生整页缩放(纠正mac64误读旧档案)(2026-12-10窗口化裁剪§十一):Fit整页等比跟随+
 // AspectLock窗口按画面比例两轴同缩,Virtual/Restart按需辅助。
 // 客体逻辑保原生比例(真机竖屏比),不随窗口比例压高重排
 // (mac63逻辑260x434堆挤实锤);窗口改形到原生比例后rendered
@@ -2083,24 +2093,21 @@
 }
 
 - (CGSize)lcGuestLogicalSizeForWindowSize:(CGSize)winSize scale:(CGFloat)scale {
-    if (winSize.width < 50 || winSize.height < 50) return CGSizeZero;
-    if (scale < 0.1 || scale > 4.0) scale = 1.0;
+    // mac65 原生整页缩放:客体逻辑恒为真机原生尺寸(竖440x956
+    // 口径),不随窗口/scale 推导。mac61-64 用窗口/scale 推260宽
+    // 逻辑,客体按260重排、字号行高不缩小,列表叠字堆挤实锤。
+    // 窗口大小只改宿主 fit transform 倍数,整页等比变小,客体
+    // 内部布局/字号/行距原样。横窗给横原生尺寸。
+    (void)scale;
     CGSize dev = UIScreen.mainScreen.bounds.size;
     CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
     if (devW < 50) { devW = 440; devH = 956; }
-    CGFloat aspect = devW / devH;
-    CGSize logical;
-    if (winSize.width > winSize.height) {
-        logical.height = MIN(winSize.height / scale, devW);
-        logical.width = logical.height / aspect;
-    } else {
-        logical.width = MIN(winSize.width / scale, devW);
-        logical.height = logical.width / aspect;
-    }
-    return CGSizeMake(round(logical.width), round(logical.height));
+    if (winSize.width > winSize.height && winSize.width > 50)
+        return CGSizeMake(devH, devW);
+    return CGSizeMake(devW, devH);
 }
 
-// mac64 AspectLock窗口改形:窗口比例!=原生比例时保宽改高(超宿主
+// mac65 AspectLock窗口改形:窗口比例!=原生比例时保宽改高(超宿主
 // 高则保高改宽),原点钳进宿主。只在前台窗口化时动,最大化/PiP
 // 隐藏/拖窗中不动。改形后fit=scale,rendered填满整页跟随。
 - (void)lcReshapeWindowToNativeAspectIfNeeded {
@@ -2122,7 +2129,7 @@
     CGRect nf = CGRectMake(frame.origin.x, frame.origin.y, round(w), round(h));
     nf.origin.x = MIN(MAX(nf.origin.x, 0), MAX(0, host.width - nf.size.width));
     nf.origin.y = MIN(MAX(nf.origin.y, 44), MAX(44, host.height - nf.size.height - 40));
-    LCPiPLog(@"mac64 probe reshape %@ frame=%@ -> %@ aspect=%.3f",
+    LCPiPLog(@"mac65 probe reshape %@ frame=%@ -> %@ aspect=%.3f",
              self.title, NSStringFromCGRect(frame),
              NSStringFromCGRect(nf), target);
     self.view.frame = nf;
@@ -2132,7 +2139,27 @@
 }
 
 - (void)lcSeedVirtualScreenForBundleId:(NSString *)bundleId dataUUID:(NSString *)dataUUID {
-    if (![self globalAdaptiveEnabled]) return;
+    // mac65 Virtual默认关:启动前清掉上一轮残留虚拟屏键,客体
+    // 首次读 UIScreen 即真机原生440,不读旧260重排。明确开
+    // Virtual 才播种(且播种值也是原生尺寸)。
+    BOOL vsOn = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCGlobalVirtualScreen"] ||
+        (dataUUID.length && [NSUserDefaults.lcSharedDefaults
+            boolForKey:[NSString stringWithFormat:@"LCVirtualScreen.%@", dataUUID]]);
+    if (!vsOn) {
+        NSUserDefaults *shared0 = NSUserDefaults.lcSharedDefaults;
+        if (bundleId.length) {
+            [shared0 removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
+            [shared0 removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+        }
+        if (dataUUID.length) {
+            [shared0 removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:dataUUID]];
+            [shared0 removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:dataUUID]];
+        }
+        [shared0 synchronize];
+        LCPiPLog(@"mac65 probe vs-off %@ native guest, stale virtual keys cleared",
+                 bundleId ?: @"-");
+        return;
+    }
     NSString *ident = dataUUID.length > 0 ? dataUUID : (bundleId ?: @"unknown");
     NSDictionary *st = [NSUserDefaults.lcSharedDefaults
         dictionaryForKey:[NSString stringWithFormat:@"LCWindowState.%@", ident]];
@@ -2154,7 +2181,7 @@
     }
     [shared synchronize];
     self.lastVirtualScreenSize = logical;
-    LCPiPLog(@"mac64 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
+    LCPiPLog(@"mac65 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
              bundleId ?: @"-", logical.width, logical.height, w, h, scale);
 }
 
@@ -2187,10 +2214,40 @@
     }
     NSString *key = [NSString stringWithFormat:@"LCVirtualScreen.%@", self.dataUUID];
     NSString *bundleIdKey = self.appSceneVC.bundleId ?: @"";
-    // mac53 全局自适应开=所有应用虚拟屏跟随窗口(客体按窗口宽排版不裁切);
-    // GO Play横屏排除口径保留。关且单app没开才清值。
-    if (![self globalAdaptiveEnabled] &&
-        ![NSUserDefaults.lcSharedDefaults boolForKey:key]) {
+    // mac65 Virtual默认关:全局自适应只开Fit+AspectLock。Virtual
+    // 关时清残留键、逻辑锁真机原生、scene帧推原生、宿主fit整页
+    // 缩放进窗,不写虚拟屏不改displayConfiguration。
+    if (![self virtualScreenEnabled]) {
+        [self lcReshapeWindowToNativeAspectIfNeeded];
+        CGSize winSize0 = self.appSceneVC.view.bounds.size;
+        if (winSize0.width < 50 || winSize0.height < 50)
+            winSize0 = self.view.bounds.size;
+        CGSize native = [self lcGuestLogicalSizeForWindowSize:winSize0
+                                                         scale:self.scaleRatio];
+        BOOL changed0 = !CGSizeEqualToSize(native, self.appSceneVC.lcGuestLogicalSize);
+        self.appSceneVC.lcGuestLogicalSize = native;
+        NSUserDefaults *shared0 = NSUserDefaults.lcSharedDefaults;
+        [shared0 removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleIdKey]];
+        [shared0 removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleIdKey]];
+        if (self.dataUUID.length) {
+            [shared0 removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]];
+            [shared0 removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
+        }
+        [shared0 synchronize];
+        self.lastVirtualScreenSize = CGSizeZero;
+        if (changed0 && self.appSceneVC.isAppRunning) {
+            [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+                settings.peripheryInsets = UIEdgeInsetsZero;
+                settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+            }];
+            [self applyContentScale];
+            LCPiPLog(@"mac65 probe native-scale %@ logical=%.0fx%.0f win=%.0fx%.0f virtual=0",
+                     self.title, native.width, native.height,
+                     winSize0.width, winSize0.height);
+        }
+        return;
+    }
+    if (NO) {
         // Leaving stale values behind would keep the guest's UIScreen overridden even
         // after the toggle is turned off.
         NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
@@ -2208,7 +2265,7 @@
     // scene 帧与虚拟屏写同一尺寸。旧版从 content bounds 推、
     // scene 又落窗口尺寸,vs/scene 双口径(GO 右切71、Dokkan
     // 点击压0.716、初值三跳全是这条)。
-    [self lcReshapeWindowToNativeAspectIfNeeded]; // mac64 窗口改形原生比例
+    [self lcReshapeWindowToNativeAspectIfNeeded]; // mac65 窗口改形原生比例
     CGSize winSize = self.appSceneVC.view.bounds.size;
     if (winSize.width < 50 || winSize.height < 50)
         winSize = self.view.bounds.size;

@@ -58,6 +58,13 @@ static BOOL LCKeepAliveEnabledScene(void) {
     self.dataUUID = dataUUID;
     self.bundleId = bundleId;
     self.scaleRatio = 1.0;
+    // mac65 客体逻辑启动即真机原生尺寸,scene首帧不按小窗排版。
+    {
+        CGSize dev = UIScreen.mainScreen.bounds.size;
+        CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
+        if (devW < 50) { devW = 440; devH = 956; }
+        self.lcGuestLogicalSize = CGSizeMake(devW, devH);
+    }
     self.lcPinForeground = LCKeepAliveEnabledScene();
     self.isAppTerminationCleanUpCalled = false;
     self.isNativeWindow = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode" ] == 1;
@@ -152,9 +159,11 @@ static BOOL LCKeepAliveEnabledScene(void) {
         settings.cornerRadiusConfiguration = [[PrivClass(BSCornerRadiusConfiguration) alloc] initWithTopLeft:self.view.layer.cornerRadius bottomLeft:self.view.layer.cornerRadius bottomRight:self.view.layer.cornerRadius topRight:self.view.layer.cornerRadius];
         settings.displayConfiguration = UIScreen.mainScreen.displayConfiguration;
         settings.foreground = YES;
-        // mac34 初始帧就按窗口尺寸,客体别以整屏metrics启动选错布局(侧边栏骨架)
-        if (self.view.bounds.size.width > 50 && self.view.bounds.size.height > 50)
-            settings.frame = self.view.bounds;
+        // mac65 初始帧=真机原生逻辑尺寸,客体按原生整页排版,
+        // 宿主 fit transform 缩进小窗;不按小窗尺寸逼客体重排。
+        if (self.lcGuestLogicalSize.width > 50)
+            settings.frame = CGRectMake(0, 0, self.lcGuestLogicalSize.width,
+                                        self.lcGuestLogicalSize.height);
         //settings.interruptionPolicy = 2; // reconnect
         settings.level = 1;
         settings.persistenceIdentifier = self.dataUUID;

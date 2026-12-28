@@ -62,7 +62,7 @@ static void LCInstallVirtualScreenHook(void) {
         CGSize vs = CGSizeZero;
         BOOL hasVS = LCVirtualScreenSize(&vs);
         NSString *line = [NSString stringWithFormat:
-            @"mac61 probe vs-hook installed app=%@ vs=%@%.0fx%.0f imp=%p",
+            @"mac65 probe vs-hook installed app=%@ vs=%@%.0fx%.0f imp=%p",
             NSUserDefaults.lcGuestAppId ?: @"-", hasVS ? @"" : @"none ",
             vs.width, vs.height,
             (void *)class_getMethodImplementation(UIScreen.class, @selector(bounds))];
@@ -845,7 +845,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
         (fabs(retNow.width - vsLastRet.width) > 0.5 ||
          fabs(retNow.height - vsLastRet.height) > 0.5)) {
         NSString *chg = [NSString stringWithFormat:
-            @"mac61 probe vs-change count=%lu %.0fx%.0f->%.0fx%.0f",
+            @"mac65 probe vs-change count=%lu %.0fx%.0f->%.0fx%.0f",
             (unsigned long)vsQueryCount,
             vsLastRet.width, vsLastRet.height, retNow.width, retNow.height];
         LCGuestLogWrite(chg, chg);
@@ -857,7 +857,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     if (vsQueryCount <= 3 || nowQ - vsQueryLastLogAt > 15.0) {
         vsQueryLastLogAt = nowQ;
         NSString *line = [NSString stringWithFormat:
-            @"mac61 probe vs-query count=%lu ret=%@%.0fx%.0f",
+            @"mac65 probe vs-query count=%lu ret=%@%.0fx%.0f",
             (unsigned long)vsQueryCount, hasVS ? @"" : @"real ",
             hasVS ? size.width : [self hook_screenBounds].size.width,
             hasVS ? size.height : [self hook_screenBounds].size.height];
