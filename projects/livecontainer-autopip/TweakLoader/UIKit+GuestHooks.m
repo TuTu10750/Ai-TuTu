@@ -637,15 +637,25 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 }
 
 - (void)hook_setDelegate:(id<UIApplicationDelegate>)delegate {
-    if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
-        // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
-        swizzle(UIWindow.class, @selector(makeKeyAndVisible), @selector(hook_makeKeyAndVisible));
+    // mac54 通用自适应:虚拟屏 UIScreen 钩子对所有客体装。旧版只给
+    // 不支持 scene 的老 app 装,现代 scene app(交友类)永远读真机
+    // 440 宽排版,全局自适应开了也不生效、右缘裁切。once 防重复
+    // swizzle 把钩子换回去。
+    static dispatch_once_t screenOnce;
+    dispatch_once(&screenOnce, ^{
         swizzle(UIScreen.class, @selector(bounds), @selector(hook_screenBounds));
         swizzle(UIScreen.class, @selector(nativeBounds), @selector(hook_screenNativeBounds));
-        swizzle(UIWindow.class, @selector(makeKeyWindow), @selector(hook_makeKeyWindow));
-        swizzle(UIWindow.class, @selector(setHidden:), @selector(hook_setHidden:));
-        // Fix apps that do not support UISceneDelegate getting 0 status bar frame
-        swizzle(UIApplication.class, @selector(statusBarFrame), @selector(hook_statusBarFrame));
+    });
+    if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
+        // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
+        static dispatch_once_t oldAppOnce;
+        dispatch_once(&oldAppOnce, ^{
+            swizzle(UIWindow.class, @selector(makeKeyAndVisible), @selector(hook_makeKeyAndVisible));
+            swizzle(UIWindow.class, @selector(makeKeyWindow), @selector(hook_makeKeyWindow));
+            swizzle(UIWindow.class, @selector(setHidden:), @selector(hook_setHidden:));
+            // Fix apps that do not support UISceneDelegate getting 0 status bar frame
+            swizzle(UIApplication.class, @selector(statusBarFrame), @selector(hook_statusBarFrame));
+        });
     }
     [self hook_setDelegate:delegate];
 }
@@ -670,8 +680,19 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     if (!group.length) return NO;
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
     NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:group];
-    double width = [defaults doubleForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
-    double height = [defaults doubleForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+    // mac54 同 app 多容器/多窗各读各的:优先容器 UUID 键(HOME 末段
+    // 即容器文件夹名),没有再退 bundle 键兼容旧宿主写入。
+    const char *home = getenv("HOME");
+    NSString *containerId = home ? [NSString stringWithUTF8String:home].lastPathComponent : @"";
+    double width = 0, height = 0;
+    if (containerId.length) {
+        width = [defaults doubleForKey:[@"LCVirtualScreenW." stringByAppendingString:containerId]];
+        height = [defaults doubleForKey:[@"LCVirtualScreenH." stringByAppendingString:containerId]];
+    }
+    if (width < 50 || height < 50) {
+        width = [defaults doubleForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
+        height = [defaults doubleForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+    }
     if (width < 50 || height < 50) return NO;
     if (outSize) *outSize = CGSizeMake(width, height);
     return YES;

@@ -1984,6 +1984,10 @@
         NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
         [shared removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:bundleIdKey]];
         [shared removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:bundleIdKey]];
+        if (self.dataUUID.length) {
+            [shared removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]];
+            [shared removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
+        }
         self.lastVirtualScreenSize = CGSizeZero;
         return;
     }
@@ -1996,6 +2000,11 @@
     NSString *bundleId = self.appSceneVC.bundleId ?: @"";
     [shared setDouble:viewSize.width forKey:[@"LCVirtualScreenW." stringByAppendingString:bundleId]];
     [shared setDouble:viewSize.height forKey:[@"LCVirtualScreenH." stringByAppendingString:bundleId]];
+    // mac54 容器键:同 app 双窗不同尺寸互不覆盖,客体优先读容器键。
+    if (self.dataUUID.length) {
+        [shared setDouble:viewSize.width forKey:[@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]];
+        [shared setDouble:viewSize.height forKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
+    }
     [shared synchronize];
     UIScreen *screen = [UIScreen mainScreen];
     id base = nil;
