@@ -2463,7 +2463,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                    fabs(b.height - logical.width) <= 2;
     if (!swapped && (fabs(b.width - logical.width) > 2 ||
                      fabs(b.height - logical.height) > 2)) {
-        LCPiPLog(@"mac62 probe pip-canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
+        LCPiPLog(@"mac63 probe pip-canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
                  d.title, b.width, b.height, logical.width, logical.height);
         content.bounds = CGRectMake(0, 0, logical.width, logical.height);
     }

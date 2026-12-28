@@ -480,6 +480,22 @@
     return [NSUserDefaults.lcSharedDefaults boolForKey:key];
 }
 
+// mac63 四开关绑锁:Fit(scaleWithResizeEnabled)+AspectLock+Virtual
+// (applyVirtualScreenIfEnabled)由全局自适应默认全开,单app旧键可
+// 单独开;Restart 恢复读键但默认关(mac28 定拖窗不重启,不随全局
+// 自适应自动开,明确开 LCGlobalRestartOnResize 或单app键才松手重排)。
+- (BOOL)aspectLockEnabled {
+    if ([self globalAdaptiveEnabled]) return YES;
+    NSString *key = [NSString stringWithFormat:@"LCAspectLockOnResize.%@", self.dataUUID];
+    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
+}
+
+- (BOOL)restartOnResizeEnabled {
+    if ([NSUserDefaults.lcSharedDefaults boolForKey:@"LCGlobalRestartOnResize"]) return YES;
+    NSString *key = [NSString stringWithFormat:@"LCRestartOnResize.%@", self.dataUUID];
+    return [NSUserDefaults.lcSharedDefaults boolForKey:key];
+}
+
 - (void)normalizeContentAnchor {
     UIView *content = self.appSceneVC.contentView;
     if (!content) return;
@@ -510,7 +526,7 @@
     // 现恒按fit=min(窗/客体)封顶缩放并居中定位,画面完整进窗,
     // transform与position同口径,触摸反变换落点与画面一致。
     [self normalizeContentAnchor];
-    // mac62 canonical重置:逻辑尺寸是唯一真值,bounds被旧轮次
+    // mac63 canonical重置:逻辑尺寸是唯一真值,bounds被旧轮次
     // 复合放大污染时先原子拉回逻辑尺寸再算fit,GO挤压/白窗
     // 不靠下一轮自愈。横竖交换口径不误伤。
     {
@@ -521,7 +537,7 @@
              fabs(bounds62.height - logical62.height) > 2) &&
             !(fabs(bounds62.width - logical62.height) <= 2 &&
               fabs(bounds62.height - logical62.width) <= 2)) {
-            LCPiPLog(@"mac62 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
+            LCPiPLog(@"mac63 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
                      self.title, bounds62.width, bounds62.height,
                      logical62.width, logical62.height);
             content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
@@ -558,7 +574,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac62 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac63 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -1397,7 +1413,7 @@
         UIView *content62 = self.appSceneVC.contentView;
         CGSize logical62 = self.appSceneVC.lcGuestLogicalSize;
         if (content62 && logical62.width > 50 && logical62.height > 50) {
-            LCPiPLog(@"mac62 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
+            LCPiPLog(@"mac63 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
                      self.title, content62.bounds.size.width,
                      content62.bounds.size.height, content62.transform.a,
                      logical62.width, logical62.height);
@@ -1741,7 +1757,14 @@
     factor = MIN(MAX(factor, MIN(minFactor, 1.0)), MAX(maxFactor, 0.2));
 
     CGRect frame;
-    frame.size = CGSizeMake(start.size.width * factor, start.size.height * factor);
+    if ([self aspectLockEnabled]) {
+        // AspectLock:窗口锁起始比例两轴同缩,内容绑锁整页跟随不留边。
+        frame.size = CGSizeMake(start.size.width * factor, start.size.height * factor);
+    } else {
+        frame.size = CGSizeMake(MAX(84, start.size.width + dirX * translation.x),
+                                MAX(84, start.size.height + dirY * translation.y));
+        factor = frame.size.width / start.size.width;
+    }
     // 对角锚定：「」所在角跟着手指走，相对的角不动。
     frame.origin.x = self.fanSideIsRight ? start.origin.x : CGRectGetMaxX(start) - frame.size.width;
     frame.origin.y = self.fanVertIsBottom ? start.origin.y : CGRectGetMaxY(start) - frame.size.height;
@@ -1785,9 +1808,12 @@
             } completion:nil];
             [self scheduleFanAutoHide];
         }
-        // mac28 拖动重启设置去掉、默认关：拖窗绝不重启，旧存值一律忽略并清掉。
-        [NSUserDefaults.lcSharedDefaults setBool:NO forKey:@"LCGlobalRestartOnResize"];
-        BOOL relaunch = NO;
+        // mac63 Restart 恢复读键:默认关(mac28 定),明确开才松手重启重排。
+        BOOL relaunch = [self restartOnResizeEnabled];
+        LCPiPLog(@"mac63 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
+                 self.title, [self scaleWithResizeEnabled], [self aspectLockEnabled],
+                 [self globalAdaptiveEnabled], relaunch,
+                 NSStringFromCGRect(self.view.frame), self.scaleRatio);
         if (relaunch && sender.state == UIGestureRecognizerStateEnded && !self.isRestartingForReflow) {
             // Many apps ignore scene resize, so the only way to make them reflow is to
             // start them again at the new size. Window frame is already saved above.
@@ -2021,8 +2047,7 @@
 // In-place adaptation (no restart): if the app still laid itself out for a larger
 // screen than the window, scale the whole picture down to fit instead of cropping it.
 - (void)applyContentFitIfEnabled {
-    NSString *key = [NSString stringWithFormat:@"LCFitOnResize.%@", self.dataUUID];
-    if (![NSUserDefaults.lcSharedDefaults boolForKey:key]) return;
+    if (![self scaleWithResizeEnabled]) return; // mac63 Fit 全局/单app同口径
     CGSize appSize = self.appSceneVC.contentView.bounds.size;
     CGSize viewSize = self.appSceneVC.view.bounds.size;
     if (appSize.width < 2 || appSize.height < 2 || viewSize.width < 2 || viewSize.height < 2) return;
@@ -2045,26 +2070,18 @@
                                          (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
 }
 
-// mac61 客体逻辑尺寸唯一推导:只从窗口尺寸/scaleRatio 推,保真机原
-// 宽高比,封顶真机逻辑尺寸。绝不从 content bounds 推(content=scene
-// 旧值,推出来就是窗口口径旧值,229->320->230 三跳根源)。拖窗时
-// 窗口与 scaleRatio 同比例变,逻辑尺寸恒定不漂移,画面整页缩放。
+// mac63 客体逻辑尺寸唯一推导:窗口/scaleRatio 两轴同推绑锁。
+// 绝不从 content bounds 推(旧值自循环三跳根源)。
 - (CGSize)lcGuestLogicalSizeForWindowSize:(CGSize)winSize scale:(CGFloat)scale {
+    // mac63 四开关绑锁恢复:客体逻辑尺寸=窗口尺寸/scaleRatio,两轴同推,
+    // 逻辑比例恒等于窗口比例,rendered 填满窗口无白边(旧形态 GO
+    // 窗307x513/content260x434 同比0.599填满)。mac60/61 保真机
+    // 0.460 比例推高,0.600 窗装 0.460 内容两侧留白小画面,用户判
+    // 挤压不原生。拖窗窗口与 scaleRatio 同因子变,逻辑尺寸恒定,
+    // 内容整页等比跟随;改窗形(最大化/恢复)逻辑跟窗重排。
     if (winSize.width < 50 || winSize.height < 50) return CGSizeZero;
     if (scale < 0.1 || scale > 4.0) scale = 1.0;
-    CGSize dev = UIScreen.mainScreen.bounds.size;
-    CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
-    if (devW < 50) { devW = 440; devH = 956; }
-    CGFloat aspect = devW / devH;
-    CGSize logical;
-    if (winSize.width > winSize.height) { // 横窗:保逻辑高推宽
-        logical.height = MIN(winSize.height / scale, devW);
-        logical.width = logical.height / aspect;
-    } else { // 竖窗:保逻辑宽推高
-        logical.width = MIN(winSize.width / scale, devW);
-        logical.height = logical.width / aspect;
-    }
-    return CGSizeMake(round(logical.width), round(logical.height));
+    return CGSizeMake(round(winSize.width / scale), round(winSize.height / scale));
 }
 
 - (void)lcSeedVirtualScreenForBundleId:(NSString *)bundleId dataUUID:(NSString *)dataUUID {
@@ -2090,7 +2107,7 @@
     }
     [shared synchronize];
     self.lastVirtualScreenSize = logical;
-    LCPiPLog(@"mac62 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
+    LCPiPLog(@"mac63 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
              bundleId ?: @"-", logical.width, logical.height, w, h, scale);
 }
 
