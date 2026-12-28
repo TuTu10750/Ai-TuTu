@@ -237,6 +237,22 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
     return MAX(0, (canvasSize.width - hostSize.width) / 2);
 }
+// mac51 三app完整无缝: 槽宽按各内容真实比例分(不再等宽+MAX裁边),
+// 内容fit完整显示四边不切,槽界共用同一共享边界floor取整无缝无重叠。
+// 画布比例=sum(各槽比例),preferred同口径,三槽同高铺满不留带。
+static CGFloat LCPiPContentRatio(CGSize sz) {
+    if (sz.width < 2 || sz.height < 2) return 0.516;
+    CGFloat r = sz.width / sz.height;
+    return MIN(MAX(r, 0.30), 1.20);
+}
+static void LCPiPSlotBoundaries(CGFloat ratios[3], CGFloat canvasW, CGFloat xs[4]) {
+    CGFloat sum = ratios[0] + ratios[1] + ratios[2];
+    if (sum < 0.01) sum = 1.548;
+    xs[0] = 0;
+    xs[1] = floor(canvasW * ratios[0] / sum);
+    xs[2] = floor(canvasW * (ratios[0] + ratios[1]) / sum);
+    xs[3] = canvasW;
+}
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     CGSize base = LCWideCanvasSize(hostSize);
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
@@ -1382,7 +1398,12 @@ static PiPManager* sharedInstance = nil;
     BOOL changed = self.autoReportedAspect < 0.01 ||
         fabs(aspect - self.autoReportedAspect) / self.autoReportedAspect > 0.08;
     self.autoContentRect = rect;
-    CGSize want = LCPiPHostPreferredSize([self lcKeyWindow].bounds.size);
+    CGSize want;
+    { CGSize cb51 = self.autoContainer ? self.autoContainer.bounds.size : CGSizeZero;
+      if (cb51.width >= 2 && cb51.height >= 2) {
+          CGFloat f51 = 1099.0 / MAX(cb51.width, cb51.height);
+          want = CGSizeMake(cb51.width * f51, cb51.height * f51); // mac51 不回退固定1.548
+      } else want = LCPiPHostPreferredSize([self lcKeyWindow].bounds.size); }
     // 锁定捏大保持：锁定 want 生效期间 tick/方向刷新不许把它改回滑杆值。
     if (LCPiPLockPinchEnabled() && self.lockWantSize.width >= 2 && self.lockWantSize.height >= 2) {
         want = self.lockWantSize;
@@ -1832,6 +1853,28 @@ static PiPManager* sharedInstance = nil;
     // mac16 宽画布：容器扩成 16:9.5，宿主画面原样居中、两侧填信息面板，
     // 内容矩形 = 整画布，fit 进 PiP 窗即铺满（mac15 两侧空白的根治）。
     CGSize canvasSize = LCWideCanvasSize(size);
+    // mac51 开窗前按三槽内容比例定画布比例: 可见客窗取最后3个,
+    // 空槽按桌面比例(宿主比)补齐; sum钳1.20-2.10防系统拒窗。
+    if (LCWideLayoutEnabled() && size.height > size.width) {
+        CGFloat ratios51[3] = {0, 0, 0};
+        NSInteger n51 = 0;
+        NSMutableArray<NSNumber *> *guestRatios = [NSMutableArray array];
+        for (UIView *v in host.subviews) {
+            if (v.hidden) continue;
+            DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
+            if (d && d.appSceneVC.contentView)
+                [guestRatios addObject:@(LCPiPContentRatio(d.appSceneVC.contentView.bounds.size))];
+        }
+        if (guestRatios.count > 3)
+            guestRatios = [[guestRatios subarrayWithRange:NSMakeRange(guestRatios.count - 3, 3)] mutableCopy];
+        for (NSNumber *r in guestRatios) ratios51[n51++] = r.doubleValue;
+        CGFloat deskR = LCPiPContentRatio(size);
+        while (n51 < 3) ratios51[n51++] = deskR;
+        CGFloat sumR = MIN(MAX(ratios51[0] + ratios51[1] + ratios51[2], 1.20), 2.10);
+        canvasSize = CGSizeMake(size.height * sumR, size.height);
+        LCPiPLog(@"mac51 canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
+                 ratios51[0], ratios51[1], ratios51[2], sumR, canvasSize.width, canvasSize.height);
+    }
     CGFloat canvasOffsetX = LCWideCanvasOffsetX(size, canvasSize);
     self.hostMirrorHostSize = size;
     self.hostMirrorCanvasOffsetX = canvasOffsetX;
@@ -1922,7 +1965,8 @@ static PiPManager* sharedInstance = nil;
     if (canvasSize.height >= 2) {
         self.autoReportedAspect = canvasSize.width / canvasSize.height;
     }
-    videoCallVC.preferredContentSize = LCPiPHostPreferredSize(window.bounds.size);
+    { CGFloat f51 = 1099.0 / MAX(canvasSize.width, canvasSize.height);
+      videoCallVC.preferredContentSize = CGSizeMake(canvasSize.width * f51, canvasSize.height * f51); } // mac51 preferred跟画布总比例
     videoCallVC.view.backgroundColor = UIColor.systemBackgroundColor;
     videoCallVC.view.frame = CGRectMake(0, 0, canvasSize.width, canvasSize.height);
     [videoCallVC.view addSubview:container];
@@ -2128,8 +2172,8 @@ static PiPManager* sharedInstance = nil;
         if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
             // mac37 占满槽(用户:中间PaJiPaJi没占满上下黑边):MAX填满裁边,
             // 小窗客体256x420 fit只占806高,MAX占满956。
-            fillScale = MAX(slotW / content.bounds.size.width,
-                            canvas.height / content.bounds.size.height);
+            fillScale = MIN(slotW / content.bounds.size.width,
+                            canvas.height / content.bounds.size.height); // mac51 fit完整不裁
         }
         content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
         content.layer.anchorPoint = CGPointMake(0.5, 0.5);
@@ -2159,20 +2203,39 @@ static PiPManager* sharedInstance = nil;
     // 合成顺序一致, content 等比填满槽（transform+居中+槽裁边）。
     {
         CGSize canvas = self.autoContainer.bounds.size;
-        CGFloat slotW = canvas.width / 3.0;
+        // mac51 比例分槽: 客体按内容比,空槽按桌面比,共享边界无缝
+        CGFloat ratios51[3];
+        CGFloat deskR51 = LCPiPContentRatio(self.hostMirrorHostSize);
+        for (NSInteger i = 0; i < 3; i++) {
+            ratios51[i] = deskR51;
+            if (i < (NSInteger)self.autoAttachedViews.count) {
+                UIView *c51 = self.autoAttachedViews[i][@"view"];
+                if (c51) ratios51[i] = LCPiPContentRatio(c51.bounds.size);
+            }
+        }
+        CGFloat xs51[4];
+        LCPiPSlotBoundaries(ratios51, canvas.width, xs51);
+        static CGFloat lastXs51[4] = {-1,-1,-1,-1};
+        if (fabs(xs51[1]-lastXs51[1]) > 0.5 || fabs(xs51[2]-lastXs51[2]) > 0.5 ||
+            fabs(xs51[3]-lastXs51[3]) > 0.5) {
+            lastXs51[1]=xs51[1]; lastXs51[2]=xs51[2]; lastXs51[3]=xs51[3];
+            LCPiPLog(@"mac51 slots ratios=%.3f/%.3f/%.3f bounds=%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
+                     ratios51[0], ratios51[1], ratios51[2], xs51[0], xs51[1], xs51[2], xs51[3],
+                     canvas.width, canvas.height);
+        }
         NSInteger idx = 0;
         for (NSDictionary *entry in self.autoAttachedViews) {
             if (idx >= 3) break;
             UIView *slotView = entry[@"slotView"];
             UIView *content = entry[@"view"];
-            if (!slotView || !content) continue;
-            CGFloat rx0 = floor(canvas.width * idx / 3.0), rx1 = floor(canvas.width * (idx + 1) / 3.0);
+            if (!slotView || !content) { idx++; continue; }
+            CGFloat rx0 = xs51[idx], rx1 = xs51[idx + 1];
             CGRect wantSlot = CGRectMake(rx0, 0, rx1 - rx0, canvas.height);
             if (!CGRectEqualToRect(slotView.frame, wantSlot)) slotView.frame = wantSlot; // mac49精确槽界
             CGFloat slotW = rx1 - rx0;
             if (content.bounds.size.width > 2 && content.bounds.size.height > 2) {
-                CGFloat fillScale = MAX(slotW / content.bounds.size.width,
-                                        canvas.height / content.bounds.size.height); // mac37占满
+                CGFloat fillScale = MIN(slotW / content.bounds.size.width,
+                                        canvas.height / content.bounds.size.height); // mac51 fit完整不裁
                 // mac37 只在真变时写transform/frame,4Hz对账反复写=布局抖动不流畅
                 if (fabs(content.transform.a - fillScale) > 0.001 ||
                     fabs(content.layer.position.x - slotW / 2) > 0.5 ||
@@ -2211,8 +2274,17 @@ static PiPManager* sharedInstance = nil;
                 // mac50 桌面槽刷新时同步重对精确槽界,画布变尺寸后不留旧框偏移
                 CGSize cv50 = self.autoContainer.bounds.size;
                 NSInteger bi50 = 3 - (NSInteger)self.autoBackdropViews.count;
+                CGFloat ratios51[3]; CGFloat deskR51 = LCPiPContentRatio(self.hostMirrorHostSize);
+                for (NSInteger i = 0; i < 3; i++) {
+                    ratios51[i] = deskR51;
+                    if (i < (NSInteger)self.autoAttachedViews.count) {
+                        UIView *c51 = self.autoAttachedViews[i][@"view"];
+                        if (c51) ratios51[i] = LCPiPContentRatio(c51.bounds.size);
+                    }
+                }
+                CGFloat xs51[4]; LCPiPSlotBoundaries(ratios51, cv50.width, xs51);
                 for (UIView *b in self.autoBackdropViews) {
-                    CGFloat bx0 = floor(cv50.width * bi50 / 3.0), bx1 = floor(cv50.width * (bi50 + 1) / 3.0);
+                    CGFloat bx0 = xs51[bi50], bx1 = xs51[bi50 + 1];
                     b.frame = CGRectMake(bx0, 0, bx1 - bx0, cv50.height);
                     for (UIView *sub in b.subviews)
                         if ([sub isKindOfClass:UIImageView.class]) {
@@ -2237,9 +2309,18 @@ static PiPManager* sharedInstance = nil;
         for (UIView *b in self.autoBackdropViews) [b removeFromSuperview];
         [self.autoBackdropViews removeAllObjects];
         CGSize canvas = self.autoContainer.bounds.size;
+        CGFloat ratios51[3]; CGFloat deskR51 = LCPiPContentRatio(self.hostMirrorHostSize);
+        for (NSInteger i = 0; i < 3; i++) {
+            ratios51[i] = deskR51;
+            if (i < (NSInteger)self.autoAttachedViews.count) {
+                UIView *c51 = self.autoAttachedViews[i][@"view"];
+                if (c51) ratios51[i] = LCPiPContentRatio(c51.bounds.size);
+            }
+        }
+        CGFloat xs51[4]; LCPiPSlotBoundaries(ratios51, canvas.width, xs51);
         for (NSInteger i = moved + already; i < 3; i++) {
-            // mac50 桌面槽与客体槽同一精确槽界(floor分界),不再分数槽宽错位
-            CGFloat bx0 = floor(canvas.width * i / 3.0), bx1 = floor(canvas.width * (i + 1) / 3.0);
+            // mac51 桌面槽与客体槽同一比例共享边界,无缝
+            CGFloat bx0 = xs51[i], bx1 = xs51[i + 1];
             UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(bx0, 0, bx1 - bx0, canvas.height)];
             slot.clipsToBounds = YES;
             slot.userInteractionEnabled = NO;
@@ -3036,6 +3117,8 @@ static PiPManager* sharedInstance = nil;
     CGSize canvas = self.autoContainer.bounds.size;
     if (win.width < 2 || win.height < 2) return;
     CGSize wantCanvas = LCWideCanvasSize(win);
+    if (canvas.width >= 2 && canvas.height >= 2 && win.height > win.width)
+        wantCanvas = CGSizeMake(win.height * canvas.width / canvas.height, win.height); // mac51 保总比例
     if (fabs(wantCanvas.width - canvas.width) < 2 &&
         fabs(wantCanvas.height - canvas.height) < 2 &&
         fabs(win.width - self.hostMirrorHostSize.width) < 2) return;
