@@ -212,7 +212,7 @@
             }
         }],
         [UICustomViewMenuElement elementWithViewProvider:^UIView *(UICustomViewMenuElement *element) {
-            return [self scaleSliderViewWithTitle:@"lc.multitask.scale".loc min:0.2 max:3.5 value:self.scaleRatio stepInterval:0.01];
+            return [self scaleSliderViewWithTitle:@"lc.multitask.scale".loc min:0.2 max:1.0 value:MIN(self.scaleRatio, 1.0) stepInterval:0.01];
         }]
     ];
     
@@ -571,8 +571,11 @@
         // 原点跟画面 rect 对不上(Dokkan 点簇偏左上实锤)。自适应开
         // 且 user<=1 只用 fit,rendered 至少一轴占满窗口居中留白;
         // user>1 是主动放大,fit*user 同源放大,触摸走同一 transform。
-        scale = ![self scaleWithResizeEnabled] ? user
-              : (user > 1.01 ? fit * user : fit);
+        // mac66 唯一scale所有权:resize只改窗口(available rect),fit从
+        // canonical guest+当前窗口整代重算;user完整模式钳<=1,只作
+        // 窗内缩小系数。旧fit*user(user>1.01)双乘拖大四边切实锤
+        // (rendered354x768>window303x661),整段去掉不留放大裁切路。
+        scale = fit * MIN(user, 1.0);
         // mac57 三链探针(几何链):旧 fit 日志全局静态节流 10s,多窗时
         // 后来客体(如 Blued)整段无记录,证据断层。改按客体节流且
         // fit>=0.99 也记,带 adaptive/rendered/anchor/clips 定层。
@@ -584,7 +587,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac65 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac66 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -617,7 +620,7 @@
 }
 
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
-    self.scaleRatio = slider.value;
+    self.scaleRatio = MIN(MAX(slider.value, 0.15), 1.0); // mac66 user<=1完整模式
     self.appSceneVC.scaleRatio = _scaleRatio;
     [self applyVirtualScreenIfEnabled]; // mac61 scale 变逻辑尺寸同源跟
     [self applyContentScale];
@@ -1780,14 +1783,12 @@
     frame.origin.y = self.fanVertIsBottom ? start.origin.y : CGRectGetMaxY(start) - frame.size.height;
     self.view.frame = frame;
 
-    // 内容整页 scale：缩放比随窗口因子同比例变化，居中锚点不跑偏、不裁切。
-    CGFloat scale = MIN(4.0, MAX(0.15, self.resizeStartScale * factor)); // mac53 缩更小放更大,scale与窗口因子同钳不脱节(点击不乱)
-    if (fabs(scale - self.scaleRatio) > 0.001) {
-        self.scaleRatio = scale;
-        self.appSceneVC.scaleRatio = scale;
-        [self normalizeContentAnchor];
-        [self applyContentScale];
-    }
+    // mac66 resize只改窗口frame(available rect),绝不写scaleRatio:
+    // 旧版frame放大一份+scaleRatio再乘factor,applyContentScale里
+    // fit(含新窗口)*user(>1)双乘,rendered成窗口user倍四边切。
+    // 现拖窗只触发fit整代重算,内容完整自适应不裁切。
+    [self normalizeContentAnchor];
+    [self applyContentScale];
     [self.view layoutIfNeeded];
 
     if (sender.state == UIGestureRecognizerStateEnded ||
@@ -1820,7 +1821,7 @@
         }
         // mac63 Restart 恢复读键:默认关(mac28 定),明确开才松手重启重排。
         BOOL relaunch = [self restartOnResizeEnabled];
-        LCPiPLog(@"mac65 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
+        LCPiPLog(@"mac66 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
                  self.title, [self scaleWithResizeEnabled], [self aspectLockEnabled],
                  [self virtualScreenEnabled], relaunch,
                  NSStringFromCGRect(self.view.frame), self.scaleRatio);
@@ -2030,8 +2031,8 @@
     CGFloat fitY = viewSize.height / appSize.height;
     if (fitY < fit) fit = fitY;
     if (fit > 1.0) fit = 1.0;
-    // mac61 与 applyContentScale 同口径:user<=1 不再乘第二遍。
-    return user > 1.01 ? fit * user : fit;
+    // mac66 与 applyContentScale 同口径:fit*MIN(user,1),无双乘。
+    return fit * MIN(user, 1.0);
 }
 
 - (void)applyContentScaleCentered {
@@ -2373,7 +2374,11 @@
         restoreMaxFrame = UIScreen.mainScreen.bounds;
     }
     CGFloat scale = [st[@"scale"] doubleValue];
-    if (scale >= 0.15 && scale <= 4.0) { // mac53 记忆scale范围随新限位
+    if (scale > 1.0) { // mac66 清旧存档scale:>1是双乘残留,整代失效钳1重算fit
+        LCPiPLog(@"mac66 probe old-scale-cleared %@ scale=%.3f -> 1.000", self.title, scale);
+        scale = 1.0;
+    }
+    if (scale >= 0.15 && scale <= 1.0) {
         self.scaleRatio = scale;
         self.appSceneVC.scaleRatio = scale;
         [self applyContentScale];
@@ -2470,7 +2475,7 @@
         @"y": @((storeFrame.origin.y - maxFrame.origin.y) / maxFrame.size.height),
         @"w": @(storeFrame.size.width),
         @"h": @(storeFrame.size.height),
-        @"scale": @(self.scaleRatio),
+        @"scale": @(MIN(MAX(self.scaleRatio, 0.15), 1.0)), // mac66 存档scale钳<=1
         @"maximized": @(maximized)
     };
     [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];

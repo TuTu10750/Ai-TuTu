@@ -211,7 +211,7 @@ static BOOL LCWideLayoutEnabled(void) {
 // PiP 吃宽画布铺满横窗；宽了桌面列数随 LCWideLayout 放更多窗口/图标。
 static CGFloat LCCanvasAspect(void) {
     double v = [NSUserDefaults.lcSharedDefaults doubleForKey:@"LCCanvasAspect"];
-    if (!(v >= 1.2 && v <= 2.6)) return 1099.0 / 710.0; // mac34 高度再高:比例1.686->1.548,窗更高更大
+    if (!(v >= 1.2 && v <= 2.6)) return 1099.0 / 652.0; // mac66 比例拉宽1.686,系统给大档(1.38只给308x223)
     return (CGFloat)v;
 }
 // mac30: PiP 合成倍率不再乘此存值（0.75 把长边1152打成864实锤）, 保留函数兼容设置页存值。
@@ -233,7 +233,7 @@ static CGSize LCWideCanvasSize(CGSize hostSize) {
     // 小窗，用户手动放大那么大才是默认）。画布内左中右三槽分放客体。
     // mac28 单一事实源：整容器画布比例冻结 16:9.5，旧存值 21:9(2.333)
     // 与 1.686 打架是画布翻跳/窗变矮/闪乱跳根，设置存值不再决定整容器比例。
-    CGFloat aspect = 1099.0 / 710.0; // mac34 与preferred同口径
+    CGFloat aspect = 1099.0 / 652.0; // mac66 与preferred同口径1.686
     return CGSizeMake(hostSize.height * aspect, hostSize.height);
 }
 static CGFloat LCWideCanvasOffsetX(CGSize hostSize, CGSize canvasSize) {
@@ -249,7 +249,7 @@ static CGFloat LCPiPContentRatio(CGSize sz) {
 }
 static void LCPiPSlotBoundaries(CGFloat ratios[3], CGFloat canvasW, CGFloat xs[4]) {
     CGFloat sum = ratios[0] + ratios[1] + ratios[2];
-    if (sum < 0.01) sum = 1.548;
+    if (sum < 0.01) sum = 1.686; // mac66
     xs[0] = 0;
     xs[1] = floor(canvasW * ratios[0] / sum);
     xs[2] = floor(canvasW * (ratios[0] + ratios[1]) / sum);
@@ -268,7 +268,7 @@ static CFTimeInterval LCMac52DiagLastLogAt = 0;
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     CGSize base = LCWideCanvasSize(hostSize);
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
-    if (base.width < 2 || base.height < 2) base = CGSizeMake(1099, 710);
+    if (base.width < 2 || base.height < 2) base = CGSizeMake(1099, 652); // mac66
     CGFloat factor = 1099.0 / MAX(base.width, base.height);
     return CGSizeMake(base.width * factor, base.height * factor);
 }
@@ -1930,9 +1930,9 @@ static NSTimeInterval LCMac56BgAt = 0;
         for (NSNumber *r in guestRatios) ratios51[n51++] = r.doubleValue;
         CGFloat deskR = LCPiPContentRatio(size);
         while (n51 < 3) ratios51[n51++] = deskR;
-        CGFloat sumR = MIN(MAX(ratios51[0] + ratios51[1] + ratios51[2], 1.20), 2.10);
+        CGFloat sumR = MIN(MAX(ratios51[0] + ratios51[1] + ratios51[2], 1099.0/652.0), 2.10); // mac66 画布比例下限1.686拉宽:三槽完整fit居中,槽界共享无缝,缝隙露桌面垫底不Fill裁切
         canvasSize = CGSizeMake(size.height * sumR, size.height);
-        LCPiPLog(@"mac53 canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
+        LCPiPLog(@"mac66 probe canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
                  ratios51[0], ratios51[1], ratios51[2], sumR, canvasSize.width, canvasSize.height);
     }
     CGFloat canvasOffsetX = LCWideCanvasOffsetX(size, canvasSize);
