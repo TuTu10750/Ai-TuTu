@@ -3683,7 +3683,7 @@ static void LCGuestFramePushStart(void) {
     if (timer) return;
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.guest.framepush", DISPATCH_QUEUE_SERIAL);
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    uint64_t interval = NSEC_PER_SEC / 12;
+    uint64_t interval = NSEC_PER_SEC / 15; // mac44 客体推帧12->15Hz,截帧降尺寸后试兑现
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 2);
     dispatch_source_set_event_handler(timer, ^{
         LCGuestFrameTick++;
@@ -3696,7 +3696,7 @@ static void LCGuestFramePushStart(void) {
         CFTimeInterval now = CACurrentMediaTime();
         // mac42 诊断每5秒一行:tick/written/on/active/hostAlive/busy一眼定层
         static CFTimeInterval lastDiagAt = 0;
-        if (now - lastDiagAt > 5.0 && (on || hostAlive)) {
+        if (now - lastDiagAt > 30.0 && (on || hostAlive)) { // mac44 diag限流30s一行,旧5s占日志近半
             lastDiagAt = now;
             LCGuestLogWrite([NSString stringWithFormat:
                 @"guest frame diag tick=%lu written=%lu fail=%lu on=%d active=%d hostAlive=%d busy=%d state=%ld",
@@ -3757,7 +3757,7 @@ static void LCGuestFramePushStart(void) {
                 return;
             }
             CGSize size = window.bounds.size;
-            CGFloat ratio = MIN(MAX(448.0 / MAX(size.width, 1.0), 0.5), 2.0);
+            CGFloat ratio = MIN(MAX(320.0 / MAX(size.width, 1.0), 0.5), 2.0); // mac44 截帧宽448->320(PiP槽显示约140px),客体主线程截帧降本
             UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
             format.scale = ratio;
             format.opaque = YES;
@@ -3778,18 +3778,25 @@ static void LCGuestFramePushStart(void) {
             NSString *bundleId = NSUserDefaults.lcGuestAppId ?: [NSBundle mainBundle].bundleIdentifier;
             BOOL winHidden = window.hidden;
             dispatch_async(queue, ^{
-                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.55) : nil;
+                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.5) : nil;
                 BOOL ok = NO;
-                if (jpeg.length && gp.length && bundleId.length) {
+                // mac44 静态帧不反复写文件:指纹不变且1秒内写过就跳过(1秒心跳重写防宿主陈年门控误杀)
+                static uint64_t lastFingerprint = 0; static CFTimeInterval lastWriteAt = 0;
+                uint64_t fp = jpeg.length;
+                if (jpeg.length) { const uint8_t *jb = jpeg.bytes; for (NSUInteger k = 0; k < 64; k++) fp = fp * 131 + jb[(jpeg.length / 64) * k % jpeg.length]; }
+                BOOL staticSkip = jpeg.length && fp == lastFingerprint && CACurrentMediaTime() - lastWriteAt < 1.0;
+                if (!staticSkip && jpeg.length && gp.length && bundleId.length) {
                     NSString *dir = [gp stringByAppendingPathComponent:@"pip"];
                     [NSFileManager.defaultManager createDirectoryAtPath:dir
                         withIntermediateDirectories:YES attributes:nil error:nil];
                     NSString *path = [dir stringByAppendingPathComponent:
                         [bundleId stringByAppendingPathExtension:@"jpg"]];
                     ok = [jpeg writeToFile:path atomically:YES];
+                    if (ok) { lastFingerprint = fp; lastWriteAt = CACurrentMediaTime(); }
                 }
+                if (staticSkip) ok = YES;
                 LCGuestFrameBusy = NO;
-                if (ok) {
+                if (ok && !staticSkip) {
                     LCGuestFrameWritten++;
                     if (LCGuestFrameWritten == 1 || (LCGuestFrameWritten % 120) == 0)
                         LCGuestLogWrite([NSString stringWithFormat:

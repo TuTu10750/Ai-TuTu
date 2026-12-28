@@ -1589,6 +1589,9 @@ static PiPManager* sharedInstance = nil;
     if (!self.threeFingerEnabled) return;
     CFTimeInterval now = CACurrentMediaTime();
     if (recognizer.state == UIGestureRecognizerStateBegan) {
+        static CFTimeInterval lastTFDiagAt = 0; // mac44 三指命中诊断:全屏归谁一眼看
+        if (now - lastTFDiagAt > 5.0) { lastTFDiagAt = now;
+            LCPiPLog(@"three-finger began view=%@ touches=%lu", NSStringFromClass(recognizer.view.class), (unsigned long)recognizer.numberOfTouches); }
         // 多层识别器同触摸会先后 Began, 刚触发过的不许重置 fired 去重。
         if (now - self.threeFingerLastFireAt > 0.8) {
             self.threeFingerFired = NO;
@@ -2705,6 +2708,17 @@ static PiPManager* sharedInstance = nil;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
             PiPManager *strongSelf = weakSelf;
             NSData *data = [NSData dataWithContentsOfFile:path];
+            // mac44 静态帧指纹去重:同长+首中尾采样哈希不变=同一张图,不解码不贴槽不涨guestSeq
+            if (data.length) {
+                const uint8_t *b = data.bytes; NSUInteger n = data.length;
+                uint64_t h = n; for (NSUInteger k = 0; k < 64; k++) { h = h * 131 + b[(n / 64) * k % n]; }
+                static NSMutableDictionary<NSString *, NSNumber *> *fingerprints = nil;
+                @synchronized (PiPManager.class) {
+                    if (!fingerprints) fingerprints = [NSMutableDictionary dictionary];
+                    if ([fingerprints[name] unsignedLongLongValue] == h) return;
+                    fingerprints[name] = @(h);
+                }
+            }
             UIImage *image = data.length ? [strongSelf decodedImageFromData:data] : nil;
             if (!image) return;
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -2822,8 +2836,9 @@ static PiPManager* sharedInstance = nil;
 // 渲染 + 喂帧拷贝四趟主线程活, 实测只有 9.4fps。
 - (UIImage *)cachedHostDesktopImageWithWindow:(UIWindow *)window force:(BOOL)force {
     CFTimeInterval now = CACurrentMediaTime();
+    double snapInterval = ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) ? 0.1 : 0.5; // mac44 后台桌面静态,快照10Hz->2Hz省主线程
     if (!force && self.cachedHostImage &&
-        now - self.cachedHostImageAt < 0.1) { // mac36 桌面快照2Hz->10Hz,图标飞同步不慢半拍
+        now - self.cachedHostImageAt < snapInterval) {
         return self.cachedHostImage;
     }
     if (!window || window.bounds.size.width < 2) return self.cachedHostImage;
@@ -2995,7 +3010,7 @@ static PiPManager* sharedInstance = nil;
     for (id gi in guestImages) if ([gi isKindOfClass:UIImage.class]) guestImageCount++;
     NSUInteger guestCount = MAX(guestViews.count, guestImageCount);
 
-    CGFloat outScale = 1152.0 / MAX(canvasSize.width, canvasSize.height);
+    CGFloat outScale = 836.0 / MAX(canvasSize.width, canvasSize.height); // mac44 GPT A降本:got418宽,836=2倍,旧1152过采样7.6倍像素纯烧
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = outScale;
     format.opaque = YES;
@@ -3008,7 +3023,11 @@ static PiPManager* sharedInstance = nil;
     NSMutableArray *slotImages = [NSMutableArray arrayWithCapacity:3];
     for (NSInteger i = 0; i < 3; i++) {
         UIImage *slotImage = nil;
-        if (!useLayerRender && i < (NSInteger)guestViews.count) {
+        // mac44 GPT A:有新鲜客体JPEG(<0.35s)跳过宿主重复drawHierarchy截帧
+        LCPiPWindowItem *freshItem = i < (NSInteger)self.autoItems.count ? self.autoItems[i] : nil;
+        BOOL freshJPEG = freshItem && freshItem.imageView.image && !freshItem.imageView.hidden &&
+            CACurrentMediaTime() - freshItem.lastFramePTS < 0.35;
+        if (!useLayerRender && !freshJPEG && i < (NSInteger)guestViews.count) {
             double alphaFrac = 0;
             NSString *method = nil;
             slotImage = [self captureGuestContentImage:guestViews[i]
@@ -3065,8 +3084,8 @@ static PiPManager* sharedInstance = nil;
                     CGRect eslot = CGRectMake(ex0, 0, ex1 - ex0, canvasSize.height);
                     CGContextSaveGState(ctx);
                     CGContextClipToRect(ctx, eslot);
-                    CGFloat es = MIN((ex1 - ex0) / hostImage.size.width,
-                                     canvasSize.height / hostImage.size.height);
+                    CGFloat es = MAX((ex1 - ex0) / hostImage.size.width,
+                                     canvasSize.height / hostImage.size.height); // mac44 空槽桌面fill填满槽(裁桌面不裁app),两app右槽不灰白空白
                     CGSize ed = CGSizeMake(hostImage.size.width * es,
                                            hostImage.size.height * es);
                     [hostImage drawInRect:CGRectMake(CGRectGetMidX(eslot) - ed.width / 2,
@@ -3081,13 +3100,8 @@ static PiPManager* sharedInstance = nil;
             CGRect slot = CGRectMake(sx0, 0, sx1 - sx0, canvasSize.height);
             CGContextSaveGState(ctx);
             CGContextClipToRect(ctx, slot);
-            // mac40 贴边去白:先同图fill铺满槽(只作垫底),再fit完整页居中,
-            // 缝隙露同内容不露白条,主体不裁。
-            CGFloat fs2 = MAX((sx1 - sx0) / gi.size.width,
-                              canvasSize.height / gi.size.height);
-            CGSize fd2 = CGSizeMake(gi.size.width * fs2, gi.size.height * fs2);
-            [gi drawInRect:CGRectMake(CGRectGetMidX(slot) - fd2.width / 2,
-                CGRectGetMidY(slot) - fd2.height / 2, fd2.width, fd2.height)];
+            // mac44 去同图fill双画:fill垫底裁切图露在fit上下=用户看成中间裁切强拼,
+            // 且每槽draw两遍烧主线程。空余露桌面垫底(已fill全画布,不白不裁主体)。
             CGFloat gs = MIN((sx1 - sx0) / gi.size.width,
                              canvasSize.height / gi.size.height); // mac35 合成完整不裁
             CGSize gd = CGSizeMake(gi.size.width * gs, gi.size.height * gs);
@@ -3261,8 +3275,14 @@ static PiPManager* sharedInstance = nil;
     // PTS 严格单调: 同毫秒/回退的 pts 会让视频层丢帧抽搐。
     if (pts <= self.lastEnqueuedPTS) pts = self.lastEnqueuedPTS + (1.0 / 15.0);
     self.lastEnqueuedPTS = pts;
+    // mac44 GPT C真实节拍:duration用真实产帧间隔,旧写死1/15与实际10.5/6fps脱节更卡
+    static CFTimeInterval lastEnqueueWall = 0;
+    CFTimeInterval wallNow = CACurrentMediaTime();
+    double durSec = lastEnqueueWall > 0 ? wallNow - lastEnqueueWall : (1.0 / 15.0);
+    lastEnqueueWall = wallNow;
+    durSec = MIN(MAX(durSec, 1.0 / 30.0), 1.0 / 5.0);
     CMSampleTimingInfo timing = {
-        .duration = CMTimeMake(1, 15),
+        .duration = CMTimeMakeWithSeconds(durSec, 600),
         .presentationTimeStamp = CMTimeMakeWithSeconds(pts, 600),
         .decodeTimeStamp = kCMTimeInvalid,
     };
@@ -3328,6 +3348,20 @@ static PiPManager* sharedInstance = nil;
         [self updateClockOverlay]; // 跳帧时时钟照走，不冻
         return;
     }
+    // mac44 GPT A静态保持:后台PiP客体无新帧(guestSeq未涨)不重合成不重喂同一张图,
+    // 视频层保留末帧;有新帧立刻恢复。静态槽反复合成是掉6fps主因之一。
+    if (!force && pipActive && state != UIApplicationStateActive &&
+        self.hostMirrorLastGoodImage && self.hostMirrorFrameCount > 0 &&
+        self.guestFrameSeq == self.guestSeqAtLastGood) {
+        static NSUInteger staticSkips = 0; static CFTimeInterval lastStaticLogAt = 0;
+        staticSkips++;
+        if (now - lastStaticLogAt > 10.0) {
+            lastStaticLogAt = now;
+            LCPiPLog(@"perf static-hold skips=%lu guestSeq=%lu (no recompose)", (unsigned long)staticSkips, (unsigned long)self.guestFrameSeq);
+        }
+        [self updateClockOverlay];
+        return;
+    }
     [self resizeCanvasIfWindowChanged:window];
     CGSize canvasSize = self.autoContainer.bounds.size;
     if (canvasSize.width < 2 || canvasSize.height < 2) return;
@@ -3366,9 +3400,19 @@ static PiPManager* sharedInstance = nil;
     }
     (void)framedPids;
     BOOL drew = NO;
+    CFTimeInterval composeStart = CACurrentMediaTime();
     UIImage *image = [self renderHostMirrorWithWindow:window hostInWindow:hostInWindow
                                                 holes:holes useLayerRender:NO
                                                 state:state pts:now seq:seq drew:&drew];
+    {   // mac44 阶段耗时诊断:合成avg/max每75帧一行,不刷屏
+        static double composeSumMs = 0, composeMaxMs = 0; static NSUInteger composeN = 0;
+        double ms = (CACurrentMediaTime() - composeStart) * 1000.0;
+        composeSumMs += ms; composeMaxMs = MAX(composeMaxMs, ms); composeN++;
+        if (composeN >= 75) {
+            LCPiPLog(@"perf compose avgMs=%.1f maxMs=%.1f guestSeq=%lu enqueue=%lu", composeSumMs / composeN, composeMaxMs, (unsigned long)self.guestFrameSeq, (unsigned long)self.autoPiPEnqueueCount);
+            composeSumMs = 0; composeMaxMs = 0; composeN = 0;
+        }
+    }
     double whiteFrac = 0, mean = 0, std = 0, opaqueFrac = 1;
     // mac28 空白全图采样降为每5帧一次（PiP 已开且有好帧时），省主线程。
     BOOL skipBlankScan = pipActive && self.hostMirrorLastGoodImage &&

@@ -271,6 +271,11 @@
         self.view.frame.size.width > 50 && self.view.frame.size.height > 50;
     if (useSavedFirstFrame) {
         frame = self.view.frame;
+        // mac44 存档frame clamp进safe区:Dokkan存档右边缘456溢出屏440,点中间偏右下
+        frame.size.width = MIN(frame.size.width, safe.size.width);
+        frame.size.height = MIN(frame.size.height, safe.size.height);
+        frame.origin.x = MIN(MAX(frame.origin.x, CGRectGetMinX(safe)), CGRectGetMaxX(safe) - frame.size.width);
+        frame.origin.y = MIN(MAX(frame.origin.y, CGRectGetMinY(safe)), CGRectGetMaxY(safe) - frame.size.height);
     }
     // mac28 两窗口小：已有窗口时新窗默认小窗错位叠放，不整屏盖住前窗；
     // 有记忆位置/大小的走上面的存档首帧，记忆优先。
