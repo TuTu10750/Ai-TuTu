@@ -253,6 +253,16 @@ static void LCPiPSlotBoundaries(CGFloat ratios[3], CGFloat canvasW, CGFloat xs[4
     xs[2] = floor(canvasW * (ratios[0] + ratios[1]) / sum);
     xs[3] = canvasW;
 }
+// mac52 只读诊断(GPT Stage1): 桌面槽链路身份+刷新计数,不改来源/频率/几何。
+// 桌面槽=整窗快照 UIImageView 换图(非 live view),客体槽=live view 直显,
+// 两槽机制不同;本轮只量 attach节拍/快照耗时/换图次数定层,不治流畅。
+static NSUInteger LCMac52BackdropRefresh = 0;
+static NSUInteger LCMac52BackdropSwap = 0;
+static NSUInteger LCMac52CaptureCount = 0;
+static NSUInteger LCMac52CaptureCacheHit = 0;
+static double LCMac52CaptureMsTotal = 0;
+static double LCMac52CaptureMsMax = 0;
+static CFTimeInterval LCMac52DiagLastLogAt = 0;
 static CGSize LCPiPHostPreferredSize(CGSize hostSize) {
     CGSize base = LCWideCanvasSize(hostSize);
     if (base.width < 2 || base.height < 2) base = UIScreen.mainScreen.bounds.size;
@@ -1872,7 +1882,7 @@ static PiPManager* sharedInstance = nil;
         while (n51 < 3) ratios51[n51++] = deskR;
         CGFloat sumR = MIN(MAX(ratios51[0] + ratios51[1] + ratios51[2], 1.20), 2.10);
         canvasSize = CGSizeMake(size.height * sumR, size.height);
-        LCPiPLog(@"mac51 canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
+        LCPiPLog(@"mac52 canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
                  ratios51[0], ratios51[1], ratios51[2], sumR, canvasSize.width, canvasSize.height);
     }
     CGFloat canvasOffsetX = LCWideCanvasOffsetX(size, canvasSize);
@@ -2219,7 +2229,7 @@ static PiPManager* sharedInstance = nil;
         if (fabs(xs51[1]-lastXs51[1]) > 0.5 || fabs(xs51[2]-lastXs51[2]) > 0.5 ||
             fabs(xs51[3]-lastXs51[3]) > 0.5) {
             lastXs51[1]=xs51[1]; lastXs51[2]=xs51[2]; lastXs51[3]=xs51[3];
-            LCPiPLog(@"mac51 slots ratios=%.3f/%.3f/%.3f bounds=%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
+            LCPiPLog(@"mac52 slots ratios=%.3f/%.3f/%.3f bounds=%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
                      ratios51[0], ratios51[1], ratios51[2], xs51[0], xs51[1], xs51[2], xs51[3],
                      canvas.width, canvas.height);
         }
@@ -2268,8 +2278,27 @@ static PiPManager* sharedInstance = nil;
         if ((NSInteger)self.autoBackdropViews.count == wantBackdrop && wantBackdrop > 0) {
             if (nowB - lastBackdropAt < 0.2) goto backdropDone;
             lastBackdropAt = nowB;
+            LCMac52BackdropRefresh++;
             UIImage *fresh = [self cachedHostDesktopImageWithWindow:self.autoPiPWindow force:NO];
             if (fresh) {
+                LCMac52BackdropSwap++;
+                if (nowB - LCMac52DiagLastLogAt > 5.0) {
+                    LCMac52DiagLastLogAt = nowB;
+                    UIView *b0 = self.autoBackdropViews.firstObject;
+                    LCPiPLog(@"mac52 diag backdrop=%lu refresh=%lu swap=%lu capture=%lu cacheHit=%lu captureMsAvg=%.1f captureMsMax=%.1f slotView=%@:%p iv=%@ hostMirror=%@:%p container=%p window=%p attached=%lu",
+                             (unsigned long)self.autoBackdropViews.count,
+                             (unsigned long)LCMac52BackdropRefresh,
+                             (unsigned long)LCMac52BackdropSwap,
+                             (unsigned long)LCMac52CaptureCount,
+                             (unsigned long)LCMac52CaptureCacheHit,
+                             LCMac52CaptureCount ? LCMac52CaptureMsTotal / LCMac52CaptureCount : 0,
+                             LCMac52CaptureMsMax,
+                             NSStringFromClass(b0.class), b0,
+                             NSStringFromClass(b0.subviews.firstObject.class),
+                             NSStringFromClass(self.hostMirrorView.class), self.hostMirrorView,
+                             self.autoContainer, self.autoPiPWindow,
+                             (unsigned long)self.autoAttachedViews.count);
+                }
                 if (self.hostMirrorView) self.hostMirrorView.image = fresh;
                 // mac50 桌面槽刷新时同步重对精确槽界,画布变尺寸后不留旧框偏移
                 CGSize cv50 = self.autoContainer.bounds.size;
@@ -2813,6 +2842,7 @@ static PiPManager* sharedInstance = nil;
     CFTimeInterval now = CACurrentMediaTime();
     if (!force && self.cachedHostImage &&
         now - self.cachedHostImageAt < 0.1) { // mac36 桌面快照2Hz->10Hz,图标飞同步不慢半拍
+        LCMac52CaptureCacheHit++;
         return self.cachedHostImage;
     }
     if (!window || window.bounds.size.width < 2) return self.cachedHostImage;
@@ -2854,6 +2884,10 @@ static PiPManager* sharedInstance = nil;
     if (hostImage) {
         self.cachedHostImage = hostImage;
         self.cachedHostImageAt = now;
+        double ms52 = (CACurrentMediaTime() - now) * 1000.0;
+        LCMac52CaptureCount++;
+        LCMac52CaptureMsTotal += ms52;
+        if (ms52 > LCMac52CaptureMsMax) LCMac52CaptureMsMax = ms52;
     }
     return self.cachedHostImage;
 }

@@ -11,6 +11,16 @@ xcodebuild -version
 echo "==== 依赖 ===="
 sh .github/prepare_dependencies.sh
 
+echo "==== AppIcon (mac52 星际浣熊) ===="
+# 图标 PNG 以 base64 文本进仓(推送通道只走文本),构建时解码覆盖三张图标位
+ICONSET="Resources/Assets.xcassets/AppIcon.appiconset"
+if [ -f Resources/AppIconRaccoon1024.png.b64 ]; then
+  base64 -D -i Resources/AppIconRaccoon1024.png.b64 -o "$ICONSET/AppIcon1024.png" 2>/dev/null || base64 -d Resources/AppIconRaccoon1024.png.b64 > "$ICONSET/AppIcon1024.png"
+  cp "$ICONSET/AppIcon1024.png" "$ICONSET/AppIconDark1024.png"
+  cp "$ICONSET/AppIcon1024.png" "$ICONSET/AppIconDark1024 1.png"
+  echo "icon replaced: $(wc -c < "$ICONSET/AppIcon1024.png") bytes"
+fi
+
 echo "==== Archive ===="
 set +e
 xcodebuild archive \
