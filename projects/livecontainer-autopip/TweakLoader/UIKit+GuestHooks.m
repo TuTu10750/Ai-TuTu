@@ -12,6 +12,44 @@ BOOL launchURLProcessed = NO;
 
 static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine);
 static BOOL LCVirtualScreenSize(CGSize *outSize);
+// mac58 探针补证据:客体几何快照。Blued 读到 vs=320 仍右切,断点在
+// vs->scene->window->root->内部布局哪层没证据;Dokkan vs 初值/后值
+// 不一致也缺时序。只读快照,不改任何 frame/bounds/transform。
+static NSTimeInterval LCMac58StartAt = 0;
+static void LCMac58GeomSnapshot(NSString *reason) {
+    if (LCMac58StartAt == 0) LCMac58StartAt = [NSDate date].timeIntervalSince1970;
+    CGSize vs = CGSizeZero;
+    BOOL hasVS = LCVirtualScreenSize(&vs);
+    NSMutableString *wins = [NSMutableString string];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        for (UIWindow *win in ws.windows) {
+            UIView *root = win.rootViewController.view;
+            CGFloat widest = 0;
+            NSString *widestCls = @"-";
+            for (UIView *sub in root.subviews) {
+                if (sub.frame.size.width > widest) {
+                    widest = sub.frame.size.width;
+                    widestCls = NSStringFromClass(sub.class);
+                }
+            }
+            [wins appendFormat:@"[scene=%.0fx%.0f win=%.0fx%.0f@%.0f,%.0f root=%.0fx%.0f widest=%.0f:%@ subs=%lu]",
+             ws.coordinateSpace.bounds.size.width, ws.coordinateSpace.bounds.size.height,
+             win.bounds.size.width, win.bounds.size.height,
+             win.frame.origin.x, win.frame.origin.y,
+             root.bounds.size.width, root.bounds.size.height,
+             widest, widestCls, (unsigned long)root.subviews.count];
+        }
+    }
+    NSString *line = [NSString stringWithFormat:
+        @"mac58 probe geom app=%@ t=%.2f reason=%@ vs=%@%.0fx%.0f wins=%@",
+        NSUserDefaults.lcGuestAppId ?: @"-",
+        [NSDate date].timeIntervalSince1970 - LCMac58StartAt, reason,
+        hasVS ? @"" : @"none ", vs.width, vs.height,
+        wins.length ? wins : @"-"];
+    LCGuestLogWrite(line, line);
+}
 // mac56 单一 once 安装虚拟屏 UIScreen 钩子,构造期与 setDelegate 共用,
 // 防重复 swizzle 把钩子换回去。
 static void LCInstallVirtualScreenHook(void) {
@@ -24,7 +62,7 @@ static void LCInstallVirtualScreenHook(void) {
         CGSize vs = CGSizeZero;
         BOOL hasVS = LCVirtualScreenSize(&vs);
         NSString *line = [NSString stringWithFormat:
-            @"mac57 probe vs-hook installed app=%@ vs=%@%.0fx%.0f imp=%p",
+            @"mac58 probe vs-hook installed app=%@ vs=%@%.0fx%.0f imp=%p",
             NSUserDefaults.lcGuestAppId ?: @"-", hasVS ? @"" : @"none ",
             vs.width, vs.height,
             (void *)class_getMethodImplementation(UIScreen.class, @selector(bounds))];
@@ -43,6 +81,15 @@ static void UIKitGuestHooksInit() {
     // mac56 虚拟屏钩子构造期就装:等 setDelegate 时客体可能已按真机
     // 440 宽排完版并缓存,自适应开了也不生效。once 与 setDelegate 共用。
     LCInstallVirtualScreenHook();
+    // mac58 探针:启动后 1/3/8 秒各一张几何快照,看 scene/window/root
+    // 尺寸何时跟上 vs、内部最宽子视图停在哪。只读。
+    for (NSNumber *delay in @[@1.0, @3.0, @8.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+            dispatch_get_main_queue(), ^{
+                LCMac58GeomSnapshot([NSString stringWithFormat:@"t+%.0fs", delay.doubleValue]);
+            });
+    }
     // mac55 Dokkan 点击探针:只 Dokkan 装 sendEvent 探针,记落点/窗口/
     // 虚拟屏三组数定层坐标乱在哪,只记不改事件。
     if ([NSUserDefaults.lcGuestAppId isEqualToString:@"jp.co.bandainamcogames.BNGI0221"]) {
@@ -788,12 +835,29 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     // 前 3 次全记、之后 15s 节流,证明钩子被真实查询路径走到。
     static NSUInteger vsQueryCount = 0;
     static NSTimeInterval vsQueryLastLogAt = 0;
+    static CGSize vsLastRet = {0, 0};
     vsQueryCount++;
     NSTimeInterval nowQ = [NSDate date].timeIntervalSince1970;
+    // mac58 探针:vs 返回值一变就记(Dokkan 初值 229 后值 321 的时序),
+    // 并跟一张几何快照看 scene/window 跟没跟上。
+    CGSize retNow = hasVS ? size : [self hook_screenBounds].size;
+    if (vsLastRet.width > 0 &&
+        (fabs(retNow.width - vsLastRet.width) > 0.5 ||
+         fabs(retNow.height - vsLastRet.height) > 0.5)) {
+        NSString *chg = [NSString stringWithFormat:
+            @"mac58 probe vs-change count=%lu %.0fx%.0f->%.0fx%.0f",
+            (unsigned long)vsQueryCount,
+            vsLastRet.width, vsLastRet.height, retNow.width, retNow.height];
+        LCGuestLogWrite(chg, chg);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCMac58GeomSnapshot(@"vs-change");
+        });
+    }
+    vsLastRet = retNow;
     if (vsQueryCount <= 3 || nowQ - vsQueryLastLogAt > 15.0) {
         vsQueryLastLogAt = nowQ;
         NSString *line = [NSString stringWithFormat:
-            @"mac57 probe vs-query count=%lu ret=%@%.0fx%.0f",
+            @"mac58 probe vs-query count=%lu ret=%@%.0fx%.0f",
             (unsigned long)vsQueryCount, hasVS ? @"" : @"real ",
             hasVS ? size.width : [self hook_screenBounds].size.width,
             hasVS ? size.height : [self hook_screenBounds].size.height];
@@ -1035,7 +1099,8 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"log-summary"] ||
            [line hasPrefix:@"beauty ball"] ||
            [line containsString:@"vcam preview overlay"] ||
-           [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac57 probe"] ||
+           [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac58 probe"] ||
+           [line hasPrefix:@"mac57 probe"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。

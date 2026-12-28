@@ -20,6 +20,8 @@
 #import <math.h>
 #import <ctype.h>
 #import <dlfcn.h>
+#import <errno.h>
+#import <signal.h>
 void LCPiPLog(NSString *format, ...);
 
 #pragma mark - Diagnostics
@@ -1326,9 +1328,15 @@ static NSTimeInterval LCMac56BgAt = 0;
         NSMutableString *detail = [NSMutableString string];
         for (DecoratedAppSceneViewController *d in windows) {
             AppSceneViewController *svc = d.appSceneVC;
-            if (svc.pid > 0)
-                [detail appendFormat:@"%d:%@:run=%d:hid=%d,", svc.pid,
-                 d.title ?: svc.bundleId ?: @"?", svc.isAppRunning, d.view.hidden];
+            if (svc.pid > 0) {
+                // mac58 保活探针:kill(pid,0) errno 区分进程真没了
+                // (ESRCH)与权限/其他;只观测不发信号。
+                int kr = kill(svc.pid, 0);
+                int kerr = kr == 0 ? 0 : errno;
+                [detail appendFormat:@"%d:%@:run=%d:hid=%d:kill0=%d:errno=%d,",
+                 svc.pid, d.title ?: svc.bundleId ?: @"?",
+                 svc.isAppRunning, d.view.hidden, kr, kerr];
+            }
         }
         LCPiPLog(@"keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",
                  CACurrentMediaTime() - LCMac56BgAt,

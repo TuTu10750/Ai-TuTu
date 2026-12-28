@@ -517,7 +517,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac57 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac58 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
