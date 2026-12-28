@@ -295,8 +295,11 @@ static BOOL LCKeepAliveEnabledScene(void) {
     // 本窗内 = 不在 PiP 里, 放它后台自释放; content 被搬去 PiP 容器
     // (superview 不是本 view)时照钉。pin 标志保留, 恢复可见后
     // foreground/tick 断言自动续钉。
+    // mac45 宿主后台/PiP时hidden客体照钉(启动加载不掐断);仅宿主前台
+    // 最小化才放后台自释放。旧门控把PiP槽客体全挡在钉外。
     if ((self.view.hidden || self.view.alpha < 0.05) &&
-        self.contentView.superview == self.view) return;
+        self.contentView.superview == self.view &&
+        [UIApplication sharedApplication].applicationState == UIApplicationStateActive) return;
     FBScene *scene = self.presenter.scene;
     if (!scene) return;
     id settings = scene.settings;

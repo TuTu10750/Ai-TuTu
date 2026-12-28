@@ -479,17 +479,45 @@
 - (void)applyContentScale {
     UIView *content = self.appSceneVC.contentView;
     if (!content) return;
-    if ([self scaleWithResizeEnabled]) {
-        [self normalizeContentAnchor];
+    // mac45 Dokkan坐标根治:客体bounds(312x526)比窗口(268x451)大16-36%,
+    // 旧版只按scaleRatio缩放+anchor(0,0)贴左上,画面溢出裁切、点中间落右下。
+    // 现恒按fit=min(窗/客体)封顶缩放并居中定位,画面完整进窗,
+    // transform与position同口径,触摸反变换落点与画面一致。
+    [self normalizeContentAnchor];
+    CGFloat user = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
+    // mac35 PaJiPaJi(Flutter)逻辑宽被scale放大选侧边栏骨架卡启动页:钳user=1按窗重排
+    if ([[(self.appSceneVC.bundleId ?: @"") lowercaseString] containsString:@"pajipaji"]) user = 1.0;
+    CGSize appSize = content.bounds.size;
+    CGSize viewSize = self.appSceneVC.view.bounds.size;
+    CGFloat scale = user;
+    if (appSize.width > 2 && appSize.height > 2 && viewSize.width > 2 && viewSize.height > 2) {
+        CGFloat fit = MIN(viewSize.width / appSize.width, viewSize.height / appSize.height);
+        if (fit > 1.0) fit = 1.0;
+        // user<=1时取min(user,fit)完整进窗;user>1是主动放大裁切,尊重user
+        scale = user > 1.01 ? user : MIN(user, fit);
+        if (fit < 0.99) {
+            static CFTimeInterval lastFitLogAt = 0;
+            if (CACurrentMediaTime() - lastFitLogAt > 10.0) {
+                lastFitLogAt = CACurrentMediaTime();
+                LCPiPLog(@"content fit %@ guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f (tap map centered)",
+                         self.title, appSize.width, appSize.height,
+                         viewSize.width, viewSize.height, fit, user, scale);
+            }
+        }
     }
-    CGFloat scale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
-    // mac35 PaJiPaJi(Flutter)逻辑宽被scale放大选侧边栏骨架卡启动页:钳scale=1按窗重排
-    if ([[(self.appSceneVC.bundleId ?: @"") lowercaseString] containsString:@"pajipaji"]) scale = 1.0;
     if (self.appSceneVC.usesHostingControllerAPI) {
         content.transform = CGAffineTransformMakeScale(scale, scale);
     } else {
         content.layer.sublayerTransform = CATransform3DMakeScale(scale, scale, 1.0);
     }
+    if (appSize.width > 2 && viewSize.width > 2) {
+        CGPoint anchor = content.layer.anchorPoint;
+        CGFloat scaledWidth = appSize.width * scale;
+        CGFloat scaledHeight = appSize.height * scale;
+        content.layer.position = CGPointMake((viewSize.width - scaledWidth) * 0.5 + scaledWidth * anchor.x,
+                                             (viewSize.height - scaledHeight) * 0.5 + scaledHeight * anchor.y);
+    }
+    self.lastFitScale = scale;
 }
 
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
@@ -499,11 +527,7 @@
     [self saveWindowState];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.appSceneVC.usesHostingControllerAPI) {
-            self.appSceneVC.contentView.transform = CGAffineTransformMakeScale(self.scaleRatio, self.scaleRatio);
-        } else {
-            self.appSceneVC.contentView.layer.sublayerTransform = CATransform3DMakeScale(self.scaleRatio, self.scaleRatio, 1.0);
-        }
+        [self applyContentScale]; // mac45 滑杆延迟重钉走fit口径不绕过
     });
     [self.appSceneVC updateFrameWithSettingsBlock:^(UIMutableApplicationSceneSettings *settings) {
         if(weakSelf.isMaximized) {
@@ -1848,9 +1872,7 @@
                      NSStringFromCGRect(frame));
         }
     }
-    if ([self scaleWithResizeEnabled]) {
-        [self applyContentScale];
-    }
+    [self applyContentScale]; // mac45 fit恒生效跟随窗口尺寸,坐标不跑偏
     [self applyVirtualScreenIfEnabled];
     [self layoutWindowBarHandle];
     [self layoutFanChrome];

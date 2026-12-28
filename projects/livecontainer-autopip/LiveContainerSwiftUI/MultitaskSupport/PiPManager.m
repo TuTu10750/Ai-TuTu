@@ -546,6 +546,9 @@ static void LCMicHostDrainGuestFile(void) {
     NSString *path = [group.path stringByAppendingPathComponent:@"guest-probe.log"];
     NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
     unsigned long long size = [attr fileSize];
+    // mac45 首读跳过积压:offset从0起=新版启动倒灌500行旧客体日志
+    static BOOL guestProbePrimed = NO;
+    if (!guestProbePrimed) { guestProbePrimed = YES; LCGuestProbeOffset = size; return; }
     if (size < LCGuestProbeOffset) LCGuestProbeOffset = 0; // 客体截断重写
     if (size == LCGuestProbeOffset) return;
     NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:path];
@@ -1306,6 +1309,13 @@ static PiPManager* sharedInstance = nil;
         BOOL attached = NO;
         for (NSDictionary *entry in self.autoAttachedViews) {
             if (entry[@"view"] == decorated.appSceneVC.contentView) { attached = YES; break; }
+        }
+        // mac45 PiP槽内客体(JPEG模式content未搬)也算attached照钉,
+        // 旧版hidden+未搬=不钉,PaJiPaJi启动加载被后台掐断卡绿P
+        if (!attached && self.pipController.isPictureInPictureActive) {
+            for (LCPiPWindowItem *item in self.autoItems) {
+                if (item.decorated == decorated) { attached = YES; break; }
+            }
         }
         if (!attached && (decorated.view.hidden || decorated.view.alpha < 0.05)) continue;
         [decorated.appSceneVC lcAssertForegroundPinned:reason];
@@ -2713,10 +2723,24 @@ static PiPManager* sharedInstance = nil;
                 const uint8_t *b = data.bytes; NSUInteger n = data.length;
                 uint64_t h = n; for (NSUInteger k = 0; k < 64; k++) { h = h * 131 + b[(n / 64) * k % n]; }
                 static NSMutableDictionary<NSString *, NSNumber *> *fingerprints = nil;
+                static NSMutableDictionary<NSString *, NSNumber *> *fpSince = nil;
+                static NSMutableDictionary<NSString *, NSNumber *> *fpLogged = nil;
+                BOOL staleLog = NO; double staleSec = 0;
                 @synchronized (PiPManager.class) {
-                    if (!fingerprints) fingerprints = [NSMutableDictionary dictionary];
-                    if ([fingerprints[name] unsignedLongLongValue] == h) return;
-                    fingerprints[name] = @(h);
+                    if (!fingerprints) { fingerprints = [NSMutableDictionary dictionary]; fpSince = [NSMutableDictionary dictionary]; fpLogged = [NSMutableDictionary dictionary]; }
+                    if ([fingerprints[name] unsignedLongLongValue] == h) {
+                        double since = [fpSince[name] doubleValue];
+                        if (since > 0 && CACurrentMediaTime() - since > 10.0 && ![fpLogged[name] boolValue]) {
+                            fpLogged[name] = @YES; staleLog = YES; staleSec = CACurrentMediaTime() - since;
+                        }
+                        if (!staleLog) return;
+                    } else {
+                        fingerprints[name] = @(h); fpSince[name] = @(CACurrentMediaTime()); fpLogged[name] = @NO;
+                    }
+                }
+                if (staleLog) { // mac45 启动页恒定帧超时诊断:卡加载一眼定层
+                    LCPiPLog(@"stale frame bundle=%@ bytes=%lu unchanged=%.0fs (guest loading stuck?)", bundleId, (unsigned long)n, staleSec);
+                    return;
                 }
             }
             UIImage *image = data.length ? [strongSelf decodedImageFromData:data] : nil;
@@ -3010,7 +3034,7 @@ static PiPManager* sharedInstance = nil;
     for (id gi in guestImages) if ([gi isKindOfClass:UIImage.class]) guestImageCount++;
     NSUInteger guestCount = MAX(guestViews.count, guestImageCount);
 
-    CGFloat outScale = 836.0 / MAX(canvasSize.width, canvasSize.height); // mac44 GPT A降本:got418宽,836=2倍,旧1152过采样7.6倍像素纯烧
+    CGFloat outScale = 1152.0 / MAX(canvasSize.width, canvasSize.height); // mac45 分辨率回升:836每槽279宽糊实锤,流畅靠节拍不靠砍像素
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = outScale;
     format.opaque = YES;
@@ -3073,14 +3097,25 @@ static PiPManager* sharedInstance = nil;
             }
             return;
         }
+        // mac45 槽宽按各app比例不等宽:等宽493时宽比例app fit上下空149粉边。
+        // 共同高=min(画布高,画布宽/比例和),每槽宽=比例*共同高,上下带最小化不裁主体。
+        CGFloat aspects[3]; CGFloat aspectSum = 0;
+        for (NSInteger i = 0; i < 3; i++) {
+            id o = slotImages[i];
+            aspects[i] = [o isKindOfClass:UIImage.class] && ((UIImage *)o).size.height > 2
+                ? ((UIImage *)o).size.width / ((UIImage *)o).size.height : 0.55;
+            aspects[i] = MIN(MAX(aspects[i], 0.35), 1.2);
+            aspectSum += aspects[i];
+        }
+        CGFloat commonH = MIN(canvasSize.height, canvasSize.width / MAX(aspectSum, 0.1));
+        CGFloat slotX[4]; slotX[0] = (canvasSize.width - aspectSum * commonH) / 2;
+        for (NSInteger i = 0; i < 3; i++) slotX[i + 1] = slotX[i] + aspects[i] * commonH;
         for (NSInteger i = 0; i < 3; i++) {
             id slotObj = slotImages[i];
             if (![slotObj isKindOfClass:UIImage.class]) {
-                // mac43 空槽显完整桌面页:旧版只靠fill垫底,竖桌面fill横画布
-                // 中段灰白=第三槽空白。空槽内桌面fit高占满居中。
                 if (hostImage) {
-                    CGFloat ex0 = floor(canvasSize.width * i / 3.0);
-                    CGFloat ex1 = floor(canvasSize.width * (i + 1) / 3.0);
+                    CGFloat ex0 = floor(slotX[i]);
+                    CGFloat ex1 = floor(slotX[i + 1]);
                     CGRect eslot = CGRectMake(ex0, 0, ex1 - ex0, canvasSize.height);
                     CGContextSaveGState(ctx);
                     CGContextClipToRect(ctx, eslot);
@@ -3095,15 +3130,15 @@ static PiPManager* sharedInstance = nil;
                 continue;
             }
             UIImage *gi = slotObj;
-            CGFloat sx0 = floor(canvasSize.width * i / 3.0);
-            CGFloat sx1 = floor(canvasSize.width * (i + 1) / 3.0);
-            CGRect slot = CGRectMake(sx0, 0, sx1 - sx0, canvasSize.height);
+            CGFloat sx0 = floor(slotX[i]);
+            CGFloat sx1 = floor(slotX[i + 1]);
+            CGRect slot = CGRectMake(sx0, (canvasSize.height - commonH) / 2, sx1 - sx0, commonH);
             CGContextSaveGState(ctx);
             CGContextClipToRect(ctx, slot);
             // mac44 去同图fill双画:fill垫底裁切图露在fit上下=用户看成中间裁切强拼,
             // 且每槽draw两遍烧主线程。空余露桌面垫底(已fill全画布,不白不裁主体)。
             CGFloat gs = MIN((sx1 - sx0) / gi.size.width,
-                             canvasSize.height / gi.size.height); // mac35 合成完整不裁
+                             commonH / gi.size.height); // mac45 不等宽槽完整不裁上下贴共同高
             CGSize gd = CGSizeMake(gi.size.width * gs, gi.size.height * gs);
             [gi drawInRect:CGRectMake(CGRectGetMidX(slot) - gd.width / 2,
                 CGRectGetMidY(slot) - gd.height / 2, gd.width, gd.height)];
@@ -3350,9 +3385,11 @@ static PiPManager* sharedInstance = nil;
     }
     // mac44 GPT A静态保持:后台PiP客体无新帧(guestSeq未涨)不重合成不重喂同一张图,
     // 视频层保留末帧;有新帧立刻恢复。静态槽反复合成是掉6fps主因之一。
+    // mac45 去重不停喂:静态时5fps心跳重合成喂帧保节拍,旧版44秒0帧=冻死观感
     if (!force && pipActive && state != UIApplicationStateActive &&
         self.hostMirrorLastGoodImage && self.hostMirrorFrameCount > 0 &&
-        self.guestFrameSeq == self.guestSeqAtLastGood) {
+        self.guestFrameSeq == self.guestSeqAtLastGood &&
+        now - self.hostMirrorLastGoodPTS < 0.2) {
         static NSUInteger staticSkips = 0; static CFTimeInterval lastStaticLogAt = 0;
         staticSkips++;
         if (now - lastStaticLogAt > 10.0) {

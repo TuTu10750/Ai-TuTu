@@ -3667,6 +3667,7 @@ static CFTimeInterval LCGuestFrameBusySince = 0;
 static NSUInteger LCGuestFrameTick = 0;
 static NSUInteger LCGuestFrameWritten = 0;
 static NSUInteger LCGuestFrameFail = 0;
+static NSUInteger LCGuestFrameStaticSkip = 0; // mac45 去重跳过单独计数不算fail
 // mac42: 宿主 tick 每秒写 pip/host-alive,客体看文件新鲜度判全速。
 // defaults suite 两边对不上时 LCMirrorActive 读不到=降1fps假死,
 // 文件通道已实锤通(Gear jpg/guest-probe 都到宿主),不单靠 suite。
@@ -3699,9 +3700,9 @@ static void LCGuestFramePushStart(void) {
         if (now - lastDiagAt > 30.0 && (on || hostAlive)) { // mac44 diag限流30s一行,旧5s占日志近半
             lastDiagAt = now;
             LCGuestLogWrite([NSString stringWithFormat:
-                @"guest frame diag tick=%lu written=%lu fail=%lu on=%d active=%d hostAlive=%d busy=%d state=%ld",
+                @"guest frame diag tick=%lu written=%lu fail=%lu staticSkip=%lu on=%d active=%d hostAlive=%d busy=%d state=%ld",
                 (unsigned long)LCGuestFrameTick, (unsigned long)LCGuestFrameWritten,
-                (unsigned long)LCGuestFrameFail, on, active, hostAlive,
+                (unsigned long)LCGuestFrameFail, (unsigned long)LCGuestFrameStaticSkip, on, active, hostAlive,
                 LCGuestFrameBusy, (long)UIApplication.sharedApplication.applicationState],
                 @"[LCFrame] diag");
         }
@@ -3757,7 +3758,7 @@ static void LCGuestFramePushStart(void) {
                 return;
             }
             CGSize size = window.bounds.size;
-            CGFloat ratio = MIN(MAX(320.0 / MAX(size.width, 1.0), 0.5), 2.0); // mac44 截帧宽448->320(PiP槽显示约140px),客体主线程截帧降本
+            CGFloat ratio = MIN(MAX(448.0 / MAX(size.width, 1.0), 0.5), 2.0); // mac45 截帧宽回448:320糊实锤
             UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
             format.scale = ratio;
             format.opaque = YES;
@@ -3778,7 +3779,7 @@ static void LCGuestFramePushStart(void) {
             NSString *bundleId = NSUserDefaults.lcGuestAppId ?: [NSBundle mainBundle].bundleIdentifier;
             BOOL winHidden = window.hidden;
             dispatch_async(queue, ^{
-                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.5) : nil;
+                NSData *jpeg = image ? UIImageJPEGRepresentation(image, 0.55) : nil; // mac45 JPEG回0.55
                 BOOL ok = NO;
                 // mac44 静态帧不反复写文件:指纹不变且1秒内写过就跳过(1秒心跳重写防宿主陈年门控误杀)
                 static uint64_t lastFingerprint = 0; static CFTimeInterval lastWriteAt = 0;
@@ -3794,9 +3795,11 @@ static void LCGuestFramePushStart(void) {
                     ok = [jpeg writeToFile:path atomically:YES];
                     if (ok) { lastFingerprint = fp; lastWriteAt = CACurrentMediaTime(); }
                 }
-                if (staticSkip) ok = YES;
+                if (staticSkip) { ok = YES; LCGuestFrameStaticSkip++; }
                 LCGuestFrameBusy = NO;
-                if (ok && !staticSkip) {
+                if (staticSkip) {
+                    // mac45 静态去重不是失败,不涨fail不打fail日志
+                } else if (ok) {
                     LCGuestFrameWritten++;
                     if (LCGuestFrameWritten == 1 || (LCGuestFrameWritten % 120) == 0)
                         LCGuestLogWrite([NSString stringWithFormat:
