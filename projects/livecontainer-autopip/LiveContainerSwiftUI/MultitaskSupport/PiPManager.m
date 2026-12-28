@@ -2530,7 +2530,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoFrameTimer) return;
     dispatch_queue_t queue = dispatch_queue_create("com.kdt.livecontainer.autopip.frames", DISPATCH_QUEUE_SERIAL);
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-    uint64_t interval = NSEC_PER_SEC / 15;
+    uint64_t interval = NSEC_PER_SEC / 30; // mac46 ticker30 gate20:15ticker+compose17ms main=9.6fps
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), interval, interval / 10); // mac30 leeway收紧防tick合并掉帧
     __weak typeof(self) weakSelf = self;
     dispatch_source_set_event_handler(timer, ^{
@@ -2552,7 +2552,7 @@ static PiPManager* sharedInstance = nil;
     });
     dispatch_resume(timer);
     self.autoFrameTimer = timer;
-    LCPiPLog(@"layout ticker started (15 fps)");
+    LCPiPLog(@"layout ticker started (30Hz gate20)");
 }
 
 - (void)stopAutoFramePipeline {
@@ -3108,6 +3108,8 @@ static PiPManager* sharedInstance = nil;
             aspectSum += aspects[i];
         }
         CGFloat commonH = MIN(canvasSize.height, canvasSize.width / MAX(aspectSum, 0.1));
+        // mac46 GPT adaptive canvas: union height=commonH, slots fill output height, no top/bottom crop band
+        if ((seq % 150) == 0) LCPiPLog(@"slot geom canvas=%.0fx%.0f aspects=%.3f/%.3f/%.3f sum=%.3f commonH=%.0f crop=0", canvasSize.width, canvasSize.height, aspects[0], aspects[1], aspects[2], aspectSum, commonH);
         CGFloat slotX[4]; slotX[0] = (canvasSize.width - aspectSum * commonH) / 2;
         for (NSInteger i = 0; i < 3; i++) slotX[i + 1] = slotX[i] + aspects[i] * commonH;
         for (NSInteger i = 0; i < 3; i++) {
@@ -3146,6 +3148,16 @@ static PiPManager* sharedInstance = nil;
         }
     }];
     if (drewOut) *drewOut = drew;
+    // mac46 crop composed canvas to union rect (aspect=sum) so PiP resizeAspect fits whole union, slots top/bottom full
+    if (guestCount > 0 && image.CGImage) {
+        CGFloat aspects2[3]; CGFloat sum2 = 0;
+        for (NSInteger i = 0; i < 3; i++) { id o = slotImages[i]; aspects2[i] = [o isKindOfClass:UIImage.class] && ((UIImage *)o).size.height > 2 ? ((UIImage *)o).size.width / ((UIImage *)o).size.height : 0.55; aspects2[i] = MIN(MAX(aspects2[i], 0.35), 1.2); sum2 += aspects2[i]; }
+        CGFloat commonH2 = MIN(canvasSize.height, canvasSize.width / MAX(sum2, 0.1));
+        CGFloat unionW = sum2 * commonH2;
+        CGRect crop = CGRectMake((canvasSize.width - unionW) / 2 * outScale, (canvasSize.height - commonH2) / 2 * outScale, unionW * outScale, commonH2 * outScale);
+        CGImageRef cropped = CGImageCreateWithImageInRect(image.CGImage, crop);
+        if (cropped) { UIImage *out = [UIImage imageWithCGImage:cropped scale:outScale orientation:UIImageOrientationUp]; CGImageRelease(cropped); return out; }
+    }
     return image;
 }
 
@@ -3365,7 +3377,7 @@ static PiPManager* sharedInstance = nil;
         return;
     }
     CFTimeInterval now = CACurrentMediaTime();
-    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 15.0)) return; // mac36 恢复15fps实时
+    if (!force && now - self.hostMirrorLastCaptureAt < (1.0 / 20.0)) return; // mac46 gate20 guest15 true frames headroom
     UIApplicationState state = [UIApplication sharedApplication].applicationState;
     BOOL pipActive = self.pipController.isPictureInPictureActive;
     UIWindow *window = [self lcKeyWindow];
