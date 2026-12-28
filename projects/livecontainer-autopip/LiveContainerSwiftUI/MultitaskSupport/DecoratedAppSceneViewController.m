@@ -1991,7 +1991,12 @@
         self.lastVirtualScreenSize = CGSizeZero;
         return;
     }
-    CGSize viewSize = self.appSceneVC.view.bounds.size;
+    // mac56 虚拟屏写客体逻辑尺寸(content bounds,如320x524)不写窗口
+    // 尺寸(216x354):客体内部按 UIScreen 宽排版,要跟客体窗口同宽,
+    // 宿主 fit 再整页缩进窗。写窗口宽口径对不上、右缘照样裁。
+    CGSize viewSize = self.appSceneVC.contentView.bounds.size;
+    if (viewSize.width < 50 || viewSize.height < 50)
+        viewSize = self.appSceneVC.view.bounds.size;
     if (viewSize.width < 50 || viewSize.height < 50) return;
     if (CGSizeEqualToSize(viewSize, self.lastVirtualScreenSize)) return;
     self.lastVirtualScreenSize = viewSize;

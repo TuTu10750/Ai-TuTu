@@ -1268,6 +1268,11 @@ static PiPManager* sharedInstance = nil;
     LCPiPLog(@"mirror broadcast=%d keepAlive=%d", enabled, keepAlive);
 }
 
+// mac56 保活探针:切后台记客体名单(pid=标题),回前台对照谁还活着、
+// 谁被杀、后台多久。只观测不保活,不加心跳/假音频。
+static NSDictionary<NSNumber *, NSString *> *LCMac56BgGuests = nil;
+static NSTimeInterval LCMac56BgAt = 0;
+
 - (void)logKeepAliveDiag:(NSString *)event {
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
     // guestPids 枚举 decorated 客窗，不依赖 autoItems（关 PiP 后 autoItems=nil，
@@ -1296,6 +1301,29 @@ static PiPManager* sharedInstance = nil;
              [defaults objectForKey:@"LCKeepAliveGuestTimerStarted"] ?: @"-",
              [defaults boolForKey:@"LCMirrorLowPower"],
              [defaults boolForKey:@"LCMirrorOn"], [defaults boolForKey:@"LCMirrorActive"]);
+    // mac56 保活探针前后对照。
+    if ([event isEqualToString:@"background"]) {
+        NSMutableDictionary *snap = [NSMutableDictionary dictionary];
+        for (DecoratedAppSceneViewController *d in windows) {
+            AppSceneViewController *svc = d.appSceneVC;
+            if (svc.pid > 0) snap[@(svc.pid)] = d.title ?: svc.bundleId ?: @"?";
+        }
+        LCMac56BgGuests = [snap copy];
+        LCMac56BgAt = CACurrentMediaTime();
+        LCPiPLog(@"keepalive probe bg snapshot guests=%@", snap);
+    } else if ([event isEqualToString:@"foreground"] && LCMac56BgGuests) {
+        NSMutableString *alive = [NSMutableString string];
+        NSMutableString *killed = [NSMutableString string];
+        for (NSNumber *pid in LCMac56BgGuests) {
+            BOOL running = getpgid(pid.intValue) > 0;
+            [(running ? alive : killed) appendFormat:@"%@:%@,", pid, LCMac56BgGuests[pid]];
+        }
+        LCPiPLog(@"keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f",
+                 CACurrentMediaTime() - LCMac56BgAt,
+                 alive.length ? alive : @"-", killed.length ? killed : @"-",
+                 LCHostFootprintMB());
+        LCMac56BgGuests = nil;
+    }
     // scene/foreground 状态行（mac12）：fg/deact/pin/ignore 一眼定层。
     NSMutableSet<NSNumber *> *seenScene = [NSMutableSet set];
     for (DecoratedAppSceneViewController *decorated in windows) {

@@ -10,6 +10,16 @@ UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
 
+// mac56 单一 once 安装虚拟屏 UIScreen 钩子,构造期与 setDelegate 共用,
+// 防重复 swizzle 把钩子换回去。
+static void LCInstallVirtualScreenHook(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        swizzle(UIScreen.class, @selector(bounds), @selector(hook_screenBounds));
+        swizzle(UIScreen.class, @selector(nativeBounds), @selector(hook_screenNativeBounds));
+    });
+}
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -18,6 +28,9 @@ static void UIKitGuestHooksInit() {
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
     swizzle(UIApplication.class, @selector(canOpenURL:), @selector(hook_canOpenURL:));
     swizzle(UIApplication.class, @selector(setDelegate:), @selector(hook_setDelegate:));
+    // mac56 虚拟屏钩子构造期就装:等 setDelegate 时客体可能已按真机
+    // 440 宽排完版并缓存,自适应开了也不生效。once 与 setDelegate 共用。
+    LCInstallVirtualScreenHook();
     // mac55 Dokkan 点击探针:只 Dokkan 装 sendEvent 探针,记落点/窗口/
     // 虚拟屏三组数定层坐标乱在哪,只记不改事件。
     if ([NSUserDefaults.lcGuestAppId isEqualToString:@"jp.co.bandainamcogames.BNGI0221"]) {
@@ -677,11 +690,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
     // 不支持 scene 的老 app 装,现代 scene app(交友类)永远读真机
     // 440 宽排版,全局自适应开了也不生效、右缘裁切。once 防重复
     // swizzle 把钩子换回去。
-    static dispatch_once_t screenOnce;
-    dispatch_once(&screenOnce, ^{
-        swizzle(UIScreen.class, @selector(bounds), @selector(hook_screenBounds));
-        swizzle(UIScreen.class, @selector(nativeBounds), @selector(hook_screenNativeBounds));
-    });
+    LCInstallVirtualScreenHook();
     if(![delegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         // Fix old apps black screen when UIApplicationSupportsMultipleScenes is YES
         static dispatch_once_t oldAppOnce;
