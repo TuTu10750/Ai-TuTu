@@ -485,9 +485,21 @@
     if (!content) return;
     if (fabs(content.layer.anchorPoint.x - 0.5) < 0.01 &&
         fabs(content.layer.anchorPoint.y - 0.5) < 0.01) return;
-    CGRect frame = content.frame;
+    // mac62:带transform写frame会反推放大bounds(白窗根),改锚点
+    // 只按视觉矩形重算position,bounds/transform一律不动。
+    CGFloat sx = fabs(content.transform.a), sy = fabs(content.transform.d);
+    if (sx < 0.01) sx = fabs(content.layer.sublayerTransform.m11);
+    if (sy < 0.01) sy = fabs(content.layer.sublayerTransform.m22);
+    if (sx < 0.01) sx = 1.0;
+    if (sy < 0.01) sy = sx;
+    CGSize visual = CGSizeMake(content.bounds.size.width * sx,
+                               content.bounds.size.height * sy);
+    CGPoint oldAnchor = content.layer.anchorPoint;
+    CGPoint origin = CGPointMake(content.layer.position.x - visual.width * oldAnchor.x,
+                                 content.layer.position.y - visual.height * oldAnchor.y);
     content.layer.anchorPoint = CGPointMake(0.5, 0.5);
-    content.frame = frame;
+    content.layer.position = CGPointMake(origin.x + visual.width * 0.5,
+                                         origin.y + visual.height * 0.5);
 }
 
 - (void)applyContentScale {
@@ -498,6 +510,23 @@
     // 现恒按fit=min(窗/客体)封顶缩放并居中定位,画面完整进窗,
     // transform与position同口径,触摸反变换落点与画面一致。
     [self normalizeContentAnchor];
+    // mac62 canonical重置:逻辑尺寸是唯一真值,bounds被旧轮次
+    // 复合放大污染时先原子拉回逻辑尺寸再算fit,GO挤压/白窗
+    // 不靠下一轮自愈。横竖交换口径不误伤。
+    {
+        CGSize logical62 = self.appSceneVC.lcGuestLogicalSize;
+        CGSize bounds62 = content.bounds.size;
+        if (logical62.width > 50 && logical62.height > 50 &&
+            (fabs(bounds62.width - logical62.width) > 2 ||
+             fabs(bounds62.height - logical62.height) > 2) &&
+            !(fabs(bounds62.width - logical62.height) <= 2 &&
+              fabs(bounds62.height - logical62.width) <= 2)) {
+            LCPiPLog(@"mac62 probe canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
+                     self.title, bounds62.width, bounds62.height,
+                     logical62.width, logical62.height);
+            content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
+        }
+    }
     CGFloat user = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
     // mac35 PaJiPaJi(Flutter)逻辑宽被scale放大选侧边栏骨架卡启动页:钳user=1按窗重排
     if ([[(self.appSceneVC.bundleId ?: @"") lowercaseString] containsString:@"pajipaji"]) user = 1.0;
@@ -529,7 +558,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac61 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac62 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -1361,6 +1390,23 @@
     self.view.hidden = NO;
     self.view.alpha = 1;
     [self setFanOpen:NO animated:NO];
+    // mac62 restore原子重置:先bounds=逻辑尺寸+transform清零+
+    // anchor归一,再推scene+fit一次。旧版带着PiP槽scale推
+    // frame,bounds逐轮复合放大(GO1500/Dokkan2051白窗)。
+    {
+        UIView *content62 = self.appSceneVC.contentView;
+        CGSize logical62 = self.appSceneVC.lcGuestLogicalSize;
+        if (content62 && logical62.width > 50 && logical62.height > 50) {
+            LCPiPLog(@"mac62 probe restore-reset %@ bounds=%.0fx%.0f transform=%.3f -> logical=%.0fx%.0f",
+                     self.title, content62.bounds.size.width,
+                     content62.bounds.size.height, content62.transform.a,
+                     logical62.width, logical62.height);
+            content62.transform = CGAffineTransformIdentity;
+            content62.layer.sublayerTransform = CATransform3DIdentity;
+            content62.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
+            content62.layer.anchorPoint = CGPointMake(0.5, 0.5);
+        }
+    }
     // 回容器工具栏恢复默认隐藏；作废 PiP 期间的自动隐藏计时。
     self.windowBarRevealed = NO;
     self.windowBarAutoHideGeneration++;
@@ -2044,7 +2090,7 @@
     }
     [shared synchronize];
     self.lastVirtualScreenSize = logical;
-    LCPiPLog(@"mac61 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
+    LCPiPLog(@"mac62 probe vs-seed %@ logical=%.0fx%.0f win=%.0fx%.0f scale=%.3f",
              bundleId ?: @"-", logical.width, logical.height, w, h, scale);
 }
 

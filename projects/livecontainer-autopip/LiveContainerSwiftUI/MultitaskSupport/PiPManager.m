@@ -1923,7 +1923,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             if (v.hidden) continue;
             DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
             if (d && d.appSceneVC.contentView)
-                [guestRatios addObject:@(LCPiPContentRatio(d.appSceneVC.contentView.bounds.size))];
+                [guestRatios addObject:@(LCPiPContentRatio([self lcCanonicalGuestSizeForDecorated:d]))];
         }
         if (guestRatios.count > 3)
             guestRatios = [[guestRatios subarrayWithRange:NSMakeRange(guestRatios.count - 3, 3)] mutableCopy];
@@ -2161,10 +2161,23 @@ static NSTimeInterval LCMac56BgAt = 0;
                 NSInteger idx = [entry[@"index"] integerValue];
                 if (idx < 0 || idx > (NSInteger)originalSuper.subviews.count) idx = 0;
                 [originalSuper insertSubview:content atIndex:idx];
-                if (entry[@"bounds"]) content.bounds = [entry[@"bounds"] CGRectValue];
-                if (entry[@"anchor"]) content.layer.anchorPoint = [entry[@"anchor"] CGPointValue];
-                if (entry[@"transform"]) content.transform = [entry[@"transform"] CGAffineTransformValue];
-                if (entry[@"position"]) content.layer.position = [entry[@"position"] CGPointValue];
+                DecoratedAppSceneViewController *dec62 =
+                    [self decoratedForWindowView:entry[@"windowView"]];
+                CGSize logical62 = dec62.appSceneVC.lcGuestLogicalSize;
+                if (logical62.width > 50 && logical62.height > 50) {
+                    content.transform = CGAffineTransformIdentity;
+                    content.layer.sublayerTransform = CATransform3DIdentity;
+                    content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
+                    content.layer.anchorPoint = CGPointMake(0.5, 0.5);
+                    content.layer.position = CGPointMake(originalSuper.bounds.size.width / 2,
+                                                         originalSuper.bounds.size.height / 2);
+                    [dec62 restoreAfterPiP]; // mac62 轮换出槽同样fit一次
+                } else {
+                    if (entry[@"bounds"]) content.bounds = [entry[@"bounds"] CGRectValue];
+                    if (entry[@"anchor"]) content.layer.anchorPoint = [entry[@"anchor"] CGPointValue];
+                    if (entry[@"transform"]) content.transform = [entry[@"transform"] CGAffineTransformValue];
+                    if (entry[@"position"]) content.layer.position = [entry[@"position"] CGPointValue];
+                }
             }
             [entry[@"slotView"] removeFromSuperview];
             ((UIView *)entry[@"windowView"]).hidden = [entry[@"windowWasHidden"] boolValue];
@@ -2191,6 +2204,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         if (view.hidden) continue;
         UIView *originalSuper = content.superview;
         if (!originalSuper) continue;
+        [self lcResetContentToCanonicalForDecorated:decorated]; // mac62 存档前拉回canonical
         // LC renders the guest scene through the content view's own transform /
         // sublayerTransform. Leave both untouched and only re-parent the view, so the
         // picture keeps the exact scaling it has inside LiveContainer.
@@ -2433,6 +2447,28 @@ static NSTimeInterval LCMac56BgAt = 0;
     return moved + already;
 }
 
+// mac62 canonical客体尺寸:逻辑尺寸唯一真值,槽比/fill/存档
+// 只读它不读可能被复合放大的content.bounds(PiP变小/左白根)。
+- (CGSize)lcCanonicalGuestSizeForDecorated:(DecoratedAppSceneViewController *)d {
+    CGSize logical = d.appSceneVC.lcGuestLogicalSize;
+    if (logical.width > 50 && logical.height > 50) return logical;
+    return d.appSceneVC.contentView.bounds.size;
+}
+- (void)lcResetContentToCanonicalForDecorated:(DecoratedAppSceneViewController *)d {
+    UIView *content = d.appSceneVC.contentView;
+    CGSize logical = d.appSceneVC.lcGuestLogicalSize;
+    if (!content || logical.width <= 50 || logical.height <= 50) return;
+    CGSize b = content.bounds.size;
+    BOOL swapped = fabs(b.width - logical.height) <= 2 &&
+                   fabs(b.height - logical.width) <= 2;
+    if (!swapped && (fabs(b.width - logical.width) > 2 ||
+                     fabs(b.height - logical.height) > 2)) {
+        LCPiPLog(@"mac62 probe pip-canonical-reset %@ bounds=%.0fx%.0f -> logical=%.0fx%.0f",
+                 d.title, b.width, b.height, logical.width, logical.height);
+        content.bounds = CGRectMake(0, 0, logical.width, logical.height);
+    }
+}
+
 - (void)detachLiveViews {
     [self lcSetLiveDirectFlag:NO]; // mac33 恢复 JPEG/合成路
     // PiP 返回底栏重叠根因（2026-12-25）：旧 detach 只恢复 frame+position，
@@ -2467,14 +2503,29 @@ static NSTimeInterval LCMac56BgAt = 0;
         NSInteger idx = [entry[@"index"] integerValue];
         if (idx < 0 || idx > (NSInteger)originalSuper.subviews.count) idx = 0;
         [originalSuper insertSubview:content atIndex:idx];
-        NSValue *bounds = entry[@"bounds"];
-        if (bounds) content.bounds = bounds.CGRectValue;
-        NSValue *anchor = entry[@"anchor"];
-        if (anchor) content.layer.anchorPoint = anchor.CGPointValue;
-        NSValue *transform = entry[@"transform"];
-        if (transform) content.transform = transform.CGAffineTransformValue;
-        NSValue *position = entry[@"position"];
-        if (position) content.layer.position = position.CGPointValue;
+        // mac62 detach原子重置:存档bounds/transform可能已被旧轮次
+        // 污染,一律bounds=逻辑尺寸+transform清零+anchor归一,
+        // 随后restoreAfterPiP只fit一次。无逻辑尺寸才退回存档。
+        DecoratedAppSceneViewController *dec62 =
+            [self decoratedForWindowView:entry[@"windowView"]];
+        CGSize logical62 = dec62.appSceneVC.lcGuestLogicalSize;
+        if (logical62.width > 50 && logical62.height > 50) {
+            content.transform = CGAffineTransformIdentity;
+            content.layer.sublayerTransform = CATransform3DIdentity;
+            content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
+            content.layer.anchorPoint = CGPointMake(0.5, 0.5);
+            content.layer.position = CGPointMake(originalSuper.bounds.size.width / 2,
+                                                 originalSuper.bounds.size.height / 2);
+        } else {
+            NSValue *bounds = entry[@"bounds"];
+            if (bounds) content.bounds = bounds.CGRectValue;
+            NSValue *anchor = entry[@"anchor"];
+            if (anchor) content.layer.anchorPoint = anchor.CGPointValue;
+            NSValue *transform = entry[@"transform"];
+            if (transform) content.transform = transform.CGAffineTransformValue;
+            NSValue *position = entry[@"position"];
+            if (position) content.layer.position = position.CGPointValue;
+        }
         UIView *slotView = entry[@"slotView"];
         if (slotView) [slotView removeFromSuperview]; // mac26 三屏槽清理
         LCPiPLog(@"detach content frame=%@ bounds=%@ super=%@",

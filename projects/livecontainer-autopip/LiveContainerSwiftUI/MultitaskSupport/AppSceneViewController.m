@@ -446,7 +446,14 @@ static BOOL LCKeepAliveEnabledScene(void) {
         if(@available(iOS 19.0, *)) { if(@available(iOS 27.0, *)) {} else isiOS26 = YES; }
         // Discard position
         frame.origin = CGPointZero;
-        self.contentView.frame = frame;
+        // mac62 restore重置根治:contentView带fit transform时写
+        // frame=逻辑尺寸,UIKit按frame/transform反推bounds,每推一次
+        // bounds复合放大一轮(GO260->1500->8657白窗实锤)。
+        // 只写bounds=逻辑尺寸,transform/anchor/position不动,
+        // 视觉矩形=bounds x fit恒定,往返N次不漂。
+        if (!CGRectEqualToRect(self.contentView.bounds, frame)) {
+            self.contentView.bounds = frame;
+        }
     } else {
         // This method can be called while contentView is nil to set up initial frame
         self.view.frame = frame;
