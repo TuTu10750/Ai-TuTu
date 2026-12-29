@@ -584,7 +584,7 @@ final class LCDebugService: ObservableObject {
 
     // MARK: - 远程中继（助手不在局域网：本机主动外连东京机，助手经服务器转发命令）
 
-    // mac97 WS主路(retrigger3:runner排队取消x3):域名固定、证书自动、路径切换不断长连接。
+    // mac97 WS主路(retrigger4:runner排队取消x4):域名固定、证书自动、路径切换不断长连接。
     private func startRelayWS() {
         guard relayWS == nil, relay == nil,
               let url = URL(string: Self.relayWSURL) else {
