@@ -63,6 +63,7 @@
 @property(nonatomic) BOOL cornerGestureFired;
 @property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
 @property(nonatomic, strong) UILongPressGestureRecognizer *topHandleLongPress;
+@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac83 窗身触摸置顶旁听
 @property(nonatomic, strong) UIView *topHandleVisualView;
 @property(nonatomic) BOOL topDragArmed;
 @property(nonatomic) BOOL topHandleEverWorked;
@@ -374,6 +375,24 @@
     self.windowBarHandleView.hidden = YES;
     self.windowBarHandleView.userInteractionEnabled = NO;
     [self setupFanChrome];
+    // mac83 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
+    // 不进本 VC touchesBegan(旧 FIXME),只滑边角/把手才置顶实锤。
+    // 根视图挂零时长长按旁听:祖先识别器收得到后代(客体视图)落点,
+    // cancels/delays 全关+同时识别,客体点按/滚动/拖窗/缩放一概不拦,
+    // Began 即提层+探针+证据。扇形键/角区落点同样提层无害。
+    if (!self.lcBodyFrontGesture83) {
+        UILongPressGestureRecognizer *bodyFront83 =
+            [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                action:@selector(lcBodyTouchBringToFront83:)];
+        bodyFront83.minimumPressDuration = 0;
+        bodyFront83.cancelsTouchesInView = NO;
+        bodyFront83.delaysTouchesBegan = NO;
+        bodyFront83.delaysTouchesEnded = NO;
+        bodyFront83.delegate = self;
+        bodyFront83.name = @"LCBodyBringToFront83";
+        [self.view addGestureRecognizer:bodyFront83];
+        self.lcBodyFrontGesture83 = bodyFront83;
+    }
     
     self.view.layer.borderWidth = _isMaximized ? 0.0 : 1.0;
     self.view.layer.borderColor = UIColor.secondarySystemBackgroundColor.CGColor;
@@ -1070,7 +1089,7 @@
 
 - (void)scheduleFanAutoHide {
     if (!self.fanOpen || self.fanResizing) return;
-    // mac82 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
+    // mac83 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
     // 下两角斜滑再呼出。旧大窗常驻三键一直露着盖客体右上角。
     NSInteger generation = ++self.fanAutoHideGeneration;
     __weak typeof(self) weakSelf = self;
@@ -1192,6 +1211,8 @@
     if (gestureRecognizer == self.topStripPanGesture) return YES;
     if (gestureRecognizer == self.topHandleLongPress) return YES; // mac27 与客体/三指同时识别
     if (otherGestureRecognizer == self.topHandleLongPress) return YES;
+    if (gestureRecognizer == self.lcBodyFrontGesture83 ||
+        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac83 窗身旁听与客体/拖窗同时识别
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
@@ -1213,6 +1234,8 @@
 // 最大化时不收（全屏无移位，顶部全归客体）。
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == self.lcBodyFrontGesture83)
+        return !self.view.hidden && self.view.alpha >= 0.01; // mac83 窗身任何落点都旁听
     if (gestureRecognizer != self.topStripPanGesture &&
         gestureRecognizer != self.topHandleLongPress) return YES;
     if (self.isMaximized || self.view.hidden || self.view.alpha < 0.01) return NO;
@@ -1242,6 +1265,7 @@
     if (gestureRecognizer == self.resizePanGesture) {
         return self.markArmed;
     }
+    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac83 不设方向/时长门控
     return YES;
 }
 
@@ -1829,8 +1853,34 @@
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
-    // FIXME: how to bring view to front when touching the passthrough view?
-    [self.view.superview bringSubviewToFront:self.view];
+    [self lcRaiseWindow83:@"touchesBegan" point:[touches.anyObject locationInView:self.view.superview]];
+}
+
+// mac83 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
+- (void)lcRaiseWindow83:(NSString *)via point:(CGPoint)point {
+    UIView *host83 = self.view.superview;
+    if (!host83 || self.view.hidden || self.view.alpha < 0.01) return;
+    UIView *top83 = nil;
+    for (UIView *cand83 in host83.subviews.reverseObjectEnumerator) {
+        if (!cand83.hidden && cand83.alpha > 0.01 &&
+            cand83.userInteractionEnabled &&
+            cand83.bounds.size.width > 0 && cand83.bounds.size.height > 0) {
+            top83 = cand83; break;
+        }
+    }
+    if (top83 == self.view) return;
+    [host83 bringSubviewToFront:self.view];
+    LCPiPLog(@"mac83 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
+             via, self.title, self.dataUUID, point.x, point.y);
+    LCFerrisEvidence(@"bring-to-front",
+        [NSString stringWithFormat:@"via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
+         via, self.title ?: @"-", self.dataUUID ?: @"-", point.x, point.y]);
+}
+
+- (void)lcBodyTouchBringToFront83:(UILongPressGestureRecognizer *)sender {
+    if (sender.state != UIGestureRecognizerStateBegan) return;
+    [self lcRaiseWindow83:@"body-touch"
+                    point:[sender locationInView:self.view.superview]];
 }
 
 - (void)updateVerticalConstraints {
@@ -2186,7 +2236,7 @@
     CGFloat devH = MAX(dev.width, dev.height);
     if (devH < 50) devH = 956;
     CGSize vp = CGSizeMake(round(devH * ratio), devH);
-    // mac82 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
+    // mac83 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
     if (self.lcPiPViewportSize.width > 50 &&
         fabs(vp.width - self.lcPiPViewportSize.width) <= 2 &&
         fabs(vp.height - self.lcPiPViewportSize.height) <= 2) return;
@@ -2214,7 +2264,7 @@
         [self.appSceneVC lcPushSceneFrameSize:vp];
     }
     [self applyContentScale];
-    LCPiPLog(@"mac82 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
+    LCPiPLog(@"mac83 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
 }
 - (void)lcClearPiPViewport {
     // mac80 切回前台强制还原:不许早退。轮换出/重进路径可能已清
@@ -2222,10 +2272,22 @@
     // 无条件清VS键+直推原生帧+探针,幂等。
     BOOL hadVP80 = self.lcPiPViewportSize.width > 50;
     CGSize native = [self lcGuestLogicalSizeForWindowSize:self.view.bounds.size scale:self.scaleRatio];
-    // mac82 无拉宽残留且逻辑已原生:直接停手,不清键不推scene帧,
-    // 旧无条件清+推是抖音宽度推拉/反复失活搅播放的源头之一。
-    if (!hadVP80 && self.lastVirtualScreenSize.width < 50 &&
-        CGSizeEqualToSize(self.appSceneVC.lcGuestLogicalSize, native)) return;
+    // mac83 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
+    // 两者已清但 content.bounds/VS键仍停489 时直接返回,单屏内容
+    // 缩左上、抖音宽度回不到440 全是这笔。三处全原生才停手。
+    CGSize content83 = self.appSceneVC.contentView.bounds.size;
+    NSUserDefaults *shared83 = NSUserDefaults.lcSharedDefaults;
+    CGFloat vsKey83 = 0;
+    if (self.appSceneVC.bundleId.length)
+        vsKey83 = MAX(vsKey83, [shared83 doubleForKey:
+            [@"LCVirtualScreenW." stringByAppendingString:self.appSceneVC.bundleId]]);
+    if (self.dataUUID.length)
+        vsKey83 = MAX(vsKey83, [shared83 doubleForKey:
+            [@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]]);
+    BOOL residue83 = hadVP80 || self.lastVirtualScreenSize.width > 50 ||
+        !CGSizeEqualToSize(self.appSceneVC.lcGuestLogicalSize, native) ||
+        content83.width > native.width + 2 || vsKey83 > native.width + 2;
+    if (!residue83) return; // 真无残留停手,不推拉宽度搅播放
     self.lcPiPViewportSize = CGSizeZero;
     self.appSceneVC.lcGuestLogicalSize = native;
     NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
@@ -2242,7 +2304,23 @@
     self.lastVirtualScreenSize = CGSizeZero;
     // mac72 退出同代直推原生帧,分页页宽跟回原生不残留宽页。
     if (self.appSceneVC.isAppRunning) [self.appSceneVC lcPushSceneFrameSize:native];
-    LCPiPLog(@"mac82 probe restore-native %@ native=%.0fx%.0f hadVP=%d", self.title, native.width, native.height, hadVP80 ? 1 : 0);
+    // mac83 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
+    // 内容就是440原生完整,不带着489进 PiP 缩一圈。PiP 槽内 content
+    // 由 attach 布局管,这里只动窗内 content(superview 是本窗层级)。
+    UIView *contentView83 = self.appSceneVC.contentView;
+    if (contentView83 && contentView83.bounds.size.width > native.width + 2 &&
+        contentView83.superview != nil &&
+        [contentView83 isDescendantOfView:self.view]) {
+        contentView83.bounds = CGRectMake(0, 0, native.width, native.height);
+        [self applyContentScale];
+    }
+    LCPiPLog(@"mac83 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
+             self.title, native.width, native.height, hadVP80 ? 1 : 0,
+             content83.width, content83.height, vsKey83);
+    LCFerrisEvidence(@"restore-native-440",
+        [NSString stringWithFormat:@"app=%@ native=%.0fx%.0f contentWas=%.0fx%.0f vsKey=%.0f",
+         self.title ?: @"-", native.width, native.height,
+         content83.width, content83.height, vsKey83]);
 }
 
 - (void)applyVirtualScreenIfEnabled {

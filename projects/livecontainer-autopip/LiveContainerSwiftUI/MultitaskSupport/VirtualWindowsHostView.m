@@ -98,7 +98,7 @@
     UIView *hitView = nil;
     UIView *hitWindow = nil;
     if (!self.hidden && self.alpha > 0.01 && self.userInteractionEnabled) {
-        // mac82 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
+        // mac83 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
         // 顶部把手/扇形键溢出区不许抢被盖app露出部分的点击(点Altare
         // 不上层根之一);第二遍才查溢出子视图。宿主层永不作命中结果。
         for (NSInteger pass = 0; pass < 2 && !hitView; pass++) {
@@ -112,20 +112,29 @@
                 if (subHit) { hitView = subHit; hitWindow = subview; break; }
             }
         }
-        // mac82 点击置顶主路:真实触摸落到哪个窗哪个立刻上层,
-        // 异步提层不搅本次hitTest,客体触摸照常送达不取消。
+        // mac83 点击置顶:真实触摸落窗身即上层。旧门控拿 subviews.lastObject
+        // 比,末位是隐藏窗/扇形层时判错且无证据账;改比最上可见窗。
+        // 窗身主路在 Decorated 根视图零时长长按旁听(客体远程视图触摸
+        // 不走 touchesBegan),这里 hitTest 命中时同步兜底。异步提层
+        // 不搅本次 hitTest,客体触摸照常送达不取消。
+        UIView *topVisible83 = nil;
+        for (UIView *cand83 in self.subviews.reverseObjectEnumerator)
+            if ([self lcIsVisibleWindow:cand83]) { topVisible83 = cand83; break; }
         if (hitWindow && event && event.type == UIEventTypeTouches &&
-            self.subviews.lastObject != hitWindow) {
-            UIView *win82 = hitWindow;
-            DecoratedAppSceneViewController *dec82 =
-                (id)win82._viewDelegate;
+            topVisible83 != hitWindow) {
+            UIView *win83 = hitWindow;
+            DecoratedAppSceneViewController *dec83 =
+                (id)win83._viewDelegate;
+            BOOL isDec83 = [dec83 isKindOfClass:DecoratedAppSceneViewController.class];
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self bringSubviewToFront:win82];
-                LCPiPLog(@"mac82 probe click-front host uuid=%@ title=%@ point=%.0f,%.0f",
-                         [dec82 isKindOfClass:DecoratedAppSceneViewController.class]
-                             ? dec82.dataUUID : @"-",
-                         [dec82 isKindOfClass:DecoratedAppSceneViewController.class]
-                             ? dec82.title : @"-", point.x, point.y);
+                [self bringSubviewToFront:win83];
+                LCPiPLog(@"mac83 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
+                         isDec83 ? dec83.dataUUID : @"-",
+                         isDec83 ? dec83.title : @"-", point.x, point.y);
+                LCFerrisEvidence(@"bring-to-front",
+                    [NSString stringWithFormat:@"via=host-hitTest app=%@ uuid=%@ point=%.0f,%.0f",
+                     isDec83 ? (dec83.title ?: @"-") : @"-",
+                     isDec83 ? (dec83.dataUUID ?: @"-") : @"-", point.x, point.y]);
             });
         }
     }

@@ -34,11 +34,11 @@ static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
     }
     NSInteger count = [counts[key] integerValue];
     NSString *line = [NSString stringWithFormat:
-        @"mac82 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
+        @"mac83 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
         now, app, kind, (long)count, detail ?: @""];
     dispatch_async(q, ^{
         @synchronized ([NSUserDefaults class]) {
-          // mac82 双写:appGroup+客体Documents,任一路径通账就不丢
+          // mac83 双写:appGroup+客体Documents,任一路径通账就不丢
           NSMutableArray<NSString *> *paths82 = [NSMutableArray array];
           NSString *group = [NSUserDefaults lcAppGroupPath];
           if (group.length)
@@ -154,7 +154,7 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
         if (dumped < ([role isEqualToString:@"fullwidth"] ? 0 : 24)) { // mac79 全宽枚举量大不逐条刷约束日志
             dumped++;
             NSString *line = [NSString stringWithFormat:
-                @"mac82 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
+                @"mac83 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
                 NSUserDefaults.lcGuestAppId ?: @"-", role,
                 NSStringFromClass(view.class),
                 view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
@@ -200,7 +200,7 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
         }
     }
     NSString *sum = [NSString stringWithFormat:
-        @"mac82 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
+        @"mac83 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
         NSUserDefaults.lcGuestAppId ?: @"-", role,
         NSStringFromClass(view.class),
         view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
@@ -214,9 +214,23 @@ static NSUInteger LCWidthGen81 = 0;
 static BOOL LCRestoreArmed81 = NO;
 static BOOL LCPrevHasVS81 = NO;
 static NSInteger LCNoVSBeats81 = 0;
+// mac83 candidates=0 彻底停手账:同宽对 noop 过就记死,30秒内同对
+// 再进直接返回不走树不 layoutIfNeeded 全窗——抖音搜索页停住声音
+// 还在,33行 paging 空转全窗重排搅主线程是嫌疑之一。宽对变了才解。
+static CGFloat LCNoopOldW83 = 0, LCNoopNewW83 = 0;
+static CFTimeInterval LCNoopAt83 = 0;
 static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
     if (oldSize.width < 50 || newSize.width < 50) return 0;
     if (fabs(oldSize.width - newSize.width) < 2) return 0;
+    // 双向锁:440->489 noop 后 489->440 再 noop 会互相解锁横跳,
+    // 同一对宽任一方向30秒内都不再走树。真还原走看门狗清锁路。
+    if (((fabs(oldSize.width - LCNoopOldW83) <= 2 &&
+          fabs(newSize.width - LCNoopNewW83) <= 2) ||
+         (fabs(oldSize.width - LCNoopNewW83) <= 2 &&
+          fabs(newSize.width - LCNoopOldW83) <= 2)) &&
+        CACurrentMediaTime() - LCNoopAt83 < 30.0) {
+        return 0; // mac83 同对已证 noop,彻底停手不空转
+    }
     // mac74 定层:mac72 paging-fix 全日志0条根因是 LCGuestLogIsKey
     // 放行名单只有 mac57/mac61 probe,mac72 行被门控掐掉,异步跑没跑
     // 都看不见。本轮:放行名单补 mac72/mac74/mac65;重排改同步执行
@@ -224,7 +238,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
     // 跟宽——GO 内容停440黑条97,是分页页子视图 frame/约束停旧宽,
     // 只改 contentSize/offset 不够,页容器须按新页宽重排内部才重布局。
     NSString *enter = [NSString stringWithFormat:
-        @"mac82 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
+        @"mac83 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
         NSUserDefaults.lcGuestAppId ?: @"-",
         oldSize.width, oldSize.height, newSize.width, newSize.height];
     LCGuestLogWrite(enter, enter);
@@ -260,7 +274,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         }
         if (pages < 2) {
             NSString *skip = [NSString stringWithFormat:
-                @"mac82 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
+                @"mac83 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
                 NSUserDefaults.lcGuestAppId ?: @"-",
                 NSStringFromClass(sv.class), sv.bounds.size.width,
                 sv.bounds.size.height, cw, sv.contentSize.height,
@@ -285,7 +299,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
              sub.frame.size.height, sub.hidden ? 1 : 0];
         }
         NSString *dumpLine = [NSString stringWithFormat:
-            @"mac82 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
+            @"mac83 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             NSStringFromClass(sv.class), sv.bounds.size.width,
             sv.bounds.size.height, cw, sv.contentSize.height,
@@ -329,7 +343,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                     [nested addObject:page];
                 }
                 NSString *nline = [NSString stringWithFormat:
-                    @"mac82 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
+                    @"mac83 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
                     NSUserDefaults.lcGuestAppId ?: @"-",
                     NSStringFromClass(whole.class), whole.frame.size.width,
                     whole.frame.size.height, ndump];
@@ -435,7 +449,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             fwFixed++;
         }
         NSString *fwLine = [NSString stringWithFormat:
-            @"mac82 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
+            @"mac83 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             oldSize.width, newSize.width,
             (unsigned long)fw.count, (long)fwFixed, fwDump];
@@ -463,7 +477,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             }
         }
         NSString *rLine = [NSString stringWithFormat:
-            @"mac82 probe render app=%@ screenScale=%.1f %@",
+            @"mac83 probe render app=%@ screenScale=%.1f %@",
             NSUserDefaults.lcGuestAppId ?: @"-", scrScale, winDump];
         LCGuestLogWrite(rLine, rLine);
     }
@@ -487,13 +501,13 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
              fabs(v76.frame.size.width - [e[1] doubleValue]) <= 2 ? 1 : 0];
         }
         NSString *svLine = [NSString stringWithFormat:
-            @"mac82 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
+            @"mac83 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             (long)constraintsAdjusted, sv76];
         LCGuestLogWrite(svLine, svLine);
     }
     NSString *line = [NSString stringWithFormat:
-        @"mac82 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
+        @"mac83 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
         NSUserDefaults.lcGuestAppId ?: @"-",
         oldSize.width, oldSize.height, newSize.width, newSize.height,
         (long)fixed, (long)pagesMoved, (long)candidates];
@@ -502,11 +516,16 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         LCRecognizeEvidence(newSize.width > oldSize.width ? @"container-not-follow-widen" : @"widen-residue-restore",
             [NSString stringWithFormat:@"%.0f->%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
              oldSize.width, newSize.width, (long)fixed, (long)pagesMoved, (long)candidates]);
-    // mac82 candidates=0且fixed=0记noop账,上层据此停手不空转
-    if (fixed == 0 && pagesMoved == 0)
+    // mac83 candidates=0且fixed=0记noop账并锁同宽对30秒彻底停手
+    if (fixed == 0 && pagesMoved == 0) {
+        LCNoopOldW83 = oldSize.width; LCNoopNewW83 = newSize.width;
+        LCNoopAt83 = CACurrentMediaTime();
         LCRecognizeEvidence(@"paging-noop-stop",
-            [NSString stringWithFormat:@"%.0f->%.0f candidates=%ld",
+            [NSString stringWithFormat:@"%.0f->%.0f candidates=%ld stopPair=30s",
              oldSize.width, newSize.width, (long)candidates]);
+    } else {
+        LCNoopOldW83 = 0; LCNoopNewW83 = 0; LCNoopAt83 = 0;
+    }
     return fixed + pagesMoved;
 }
 static void LCVirtualScreenPoll72(void) {
@@ -559,20 +578,27 @@ static void LCVirtualScreenPoll72(void) {
         if (residue80 > LCRealScreenSize72.width + 2 &&
             fabs(residue80 - restoredResidue81) <= 2 &&
             CACurrentMediaTime() - restoredAt81 < 30.0) {
+            // mac83 抑制期只记账不重排,但有效宽钉死原生,轮询不许
+            // 再把489当目标宽推回去(440->489反复横跳源头之一)。
+            LCEffectiveScreenSize72 = LCRealScreenSize72;
             LCRecognizeEvidence(@"restore-watchdog-suppressed",
                 [NSString stringWithFormat:@"residue=%.0f native=%.0f", residue80, LCRealScreenSize72.width]);
         } else if (residue80 > LCRealScreenSize72.width + 2) {
             restoredResidue81 = residue80;
             restoredAt81 = CACurrentMediaTime();
             NSString *r80 = [NSString stringWithFormat:
-                @"mac82 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
+                @"mac83 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
                 NSUserDefaults.lcGuestAppId ?: @"-", residue80,
                 LCRealScreenSize72.width, winW80];
             LCGuestLogWrite(r80, r80);
+            // mac83 还原绕过 noop 锁:489->440 是真还原不是空转,
+            // 清锁确保这轮真走;走完有效宽钉原生,残留未清30秒后
+            // 看门狗可再试一轮(旧一次性永久放弃,489残留回不去)。
+            LCNoopOldW83 = 0; LCNoopNewW83 = 0; LCNoopAt83 = 0;
             LCPagingRelayout72(CGSizeMake(residue80, LCRealScreenSize72.height),
                                LCRealScreenSize72);
             LCEffectiveScreenSize72 = LCRealScreenSize72;
-            LCRestoreArmed81 = NO; // mac81 一次性,残留只记证据不再循环搅
+            LCRestoreArmed81 = YES; // mac83 保持武装,30秒节流防循环搅
         }
     }
     if (eff.width < 50) return;
@@ -582,7 +608,7 @@ static void LCVirtualScreenPoll72(void) {
         CGSize old = LCEffectiveScreenSize72;
         LCEffectiveScreenSize72 = eff;
         NSInteger fixed82 = LCPagingRelayout72(old, eff);
-        // mac82 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
+        // mac83 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
         // 延迟补轮搅播放;真修过(fixed>0,GO类)才补轮等客体重建。
         if (fixed82 == 0) { LCMac59GeomSnapshot(@"vs-poll-noop"); return; }
         NSUInteger gen81 = ++LCWidthGen81;
@@ -1658,7 +1684,7 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"vcam preview overlay"] ||
            [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac61 probe"] ||
            [line hasPrefix:@"mac57 probe"] || [line hasPrefix:@"mac72 probe"] ||
-           [line hasPrefix:@"mac82 probe"] || [line hasPrefix:@"mac65 probe"] ||
+           [line hasPrefix:@"mac83 probe"] || [line hasPrefix:@"mac65 probe"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。
