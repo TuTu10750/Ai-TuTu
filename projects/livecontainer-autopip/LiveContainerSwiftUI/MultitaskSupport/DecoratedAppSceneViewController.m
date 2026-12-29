@@ -63,7 +63,7 @@
 @property(nonatomic) BOOL cornerGestureFired;
 @property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
 @property(nonatomic, strong) UILongPressGestureRecognizer *topHandleLongPress;
-@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac83 窗身触摸置顶旁听
+@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac84 窗身触摸置顶旁听
 @property(nonatomic, strong) UIView *topHandleVisualView;
 @property(nonatomic) BOOL topDragArmed;
 @property(nonatomic) BOOL topHandleEverWorked;
@@ -375,7 +375,7 @@
     self.windowBarHandleView.hidden = YES;
     self.windowBarHandleView.userInteractionEnabled = NO;
     [self setupFanChrome];
-    // mac83 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
+    // mac84 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
     // 不进本 VC touchesBegan(旧 FIXME),只滑边角/把手才置顶实锤。
     // 根视图挂零时长长按旁听:祖先识别器收得到后代(客体视图)落点,
     // cancels/delays 全关+同时识别,客体点按/滚动/拖窗/缩放一概不拦,
@@ -1089,7 +1089,7 @@
 
 - (void)scheduleFanAutoHide {
     if (!self.fanOpen || self.fanResizing) return;
-    // mac83 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
+    // mac84 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
     // 下两角斜滑再呼出。旧大窗常驻三键一直露着盖客体右上角。
     NSInteger generation = ++self.fanAutoHideGeneration;
     __weak typeof(self) weakSelf = self;
@@ -1212,7 +1212,7 @@
     if (gestureRecognizer == self.topHandleLongPress) return YES; // mac27 与客体/三指同时识别
     if (otherGestureRecognizer == self.topHandleLongPress) return YES;
     if (gestureRecognizer == self.lcBodyFrontGesture83 ||
-        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac83 窗身旁听与客体/拖窗同时识别
+        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac84 窗身旁听与客体/拖窗同时识别
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
@@ -1235,7 +1235,7 @@
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer == self.lcBodyFrontGesture83)
-        return !self.view.hidden && self.view.alpha >= 0.01; // mac83 窗身任何落点都旁听
+        return !self.view.hidden && self.view.alpha >= 0.01; // mac84 窗身任何落点都旁听
     if (gestureRecognizer != self.topStripPanGesture &&
         gestureRecognizer != self.topHandleLongPress) return YES;
     if (self.isMaximized || self.view.hidden || self.view.alpha < 0.01) return NO;
@@ -1265,7 +1265,7 @@
     if (gestureRecognizer == self.resizePanGesture) {
         return self.markArmed;
     }
-    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac83 不设方向/时长门控
+    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac84 不设方向/时长门控
     return YES;
 }
 
@@ -1856,7 +1856,7 @@
     [self lcRaiseWindow83:@"touchesBegan" point:[touches.anyObject locationInView:self.view.superview]];
 }
 
-// mac83 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
+// mac84 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
 - (void)lcRaiseWindow83:(NSString *)via point:(CGPoint)point {
     UIView *host83 = self.view.superview;
     if (!host83 || self.view.hidden || self.view.alpha < 0.01) return;
@@ -1870,7 +1870,7 @@
     }
     if (top83 == self.view) return;
     [host83 bringSubviewToFront:self.view];
-    LCPiPLog(@"mac83 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
+    LCPiPLog(@"mac84 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
              via, self.title, self.dataUUID, point.x, point.y);
     LCFerrisEvidence(@"bring-to-front",
         [NSString stringWithFormat:@"via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
@@ -2236,7 +2236,7 @@
     CGFloat devH = MAX(dev.width, dev.height);
     if (devH < 50) devH = 956;
     CGSize vp = CGSizeMake(round(devH * ratio), devH);
-    // mac83 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
+    // mac84 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
     if (self.lcPiPViewportSize.width > 50 &&
         fabs(vp.width - self.lcPiPViewportSize.width) <= 2 &&
         fabs(vp.height - self.lcPiPViewportSize.height) <= 2) return;
@@ -2264,7 +2264,7 @@
         [self.appSceneVC lcPushSceneFrameSize:vp];
     }
     [self applyContentScale];
-    LCPiPLog(@"mac83 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
+    LCPiPLog(@"mac84 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
 }
 - (void)lcClearPiPViewport {
     // mac80 切回前台强制还原:不许早退。轮换出/重进路径可能已清
@@ -2272,7 +2272,7 @@
     // 无条件清VS键+直推原生帧+探针,幂等。
     BOOL hadVP80 = self.lcPiPViewportSize.width > 50;
     CGSize native = [self lcGuestLogicalSizeForWindowSize:self.view.bounds.size scale:self.scaleRatio];
-    // mac83 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
+    // mac84 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
     // 两者已清但 content.bounds/VS键仍停489 时直接返回,单屏内容
     // 缩左上、抖音宽度回不到440 全是这笔。三处全原生才停手。
     CGSize content83 = self.appSceneVC.contentView.bounds.size;
@@ -2304,7 +2304,7 @@
     self.lastVirtualScreenSize = CGSizeZero;
     // mac72 退出同代直推原生帧,分页页宽跟回原生不残留宽页。
     if (self.appSceneVC.isAppRunning) [self.appSceneVC lcPushSceneFrameSize:native];
-    // mac83 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
+    // mac84 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
     // 内容就是440原生完整,不带着489进 PiP 缩一圈。PiP 槽内 content
     // 由 attach 布局管,这里只动窗内 content(superview 是本窗层级)。
     UIView *contentView83 = self.appSceneVC.contentView;
@@ -2314,7 +2314,7 @@
         contentView83.bounds = CGRectMake(0, 0, native.width, native.height);
         [self applyContentScale];
     }
-    LCPiPLog(@"mac83 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
+    LCPiPLog(@"mac84 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
              self.title, native.width, native.height, hadVP80 ? 1 : 0,
              content83.width, content83.height, vsKey83);
     LCFerrisEvidence(@"restore-native-440",

@@ -98,7 +98,7 @@
     UIView *hitView = nil;
     UIView *hitWindow = nil;
     if (!self.hidden && self.alpha > 0.01 && self.userInteractionEnabled) {
-        // mac83 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
+        // mac84 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
         // 顶部把手/扇形键溢出区不许抢被盖app露出部分的点击(点Altare
         // 不上层根之一);第二遍才查溢出子视图。宿主层永不作命中结果。
         for (NSInteger pass = 0; pass < 2 && !hitView; pass++) {
@@ -112,7 +112,7 @@
                 if (subHit) { hitView = subHit; hitWindow = subview; break; }
             }
         }
-        // mac83 点击置顶:真实触摸落窗身即上层。旧门控拿 subviews.lastObject
+        // mac84 点击置顶:真实触摸落窗身即上层。旧门控拿 subviews.lastObject
         // 比,末位是隐藏窗/扇形层时判错且无证据账;改比最上可见窗。
         // 窗身主路在 Decorated 根视图零时长长按旁听(客体远程视图触摸
         // 不走 touchesBegan),这里 hitTest 命中时同步兜底。异步提层
@@ -128,7 +128,7 @@
             BOOL isDec83 = [dec83 isKindOfClass:DecoratedAppSceneViewController.class];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self bringSubviewToFront:win83];
-                LCPiPLog(@"mac83 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
+                LCPiPLog(@"mac84 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
                          isDec83 ? dec83.dataUUID : @"-",
                          isDec83 ? dec83.title : @"-", point.x, point.y);
                 LCFerrisEvidence(@"bring-to-front",
