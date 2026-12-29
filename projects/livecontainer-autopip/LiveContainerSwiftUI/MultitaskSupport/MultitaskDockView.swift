@@ -674,7 +674,7 @@ class AppInfoProvider {
                   v.superview != nil else { continue }
             let frameInWindow = v.convert(v.bounds, to: view)
             if frameInWindow.contains(point) {
-                candidates++
+                candidates += 1
                 let z = windowHostingView.subviews.firstIndex(of: v) ?? 0
                 if z >= hitZ { hitZ = z; hitApp = app }
             }
