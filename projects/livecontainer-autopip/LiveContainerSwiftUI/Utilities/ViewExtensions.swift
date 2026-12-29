@@ -101,8 +101,25 @@ public struct DocModifier: ViewModifier {
                 let controller = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
                 controller.allowsMultipleSelection = multiple
                 controller.delegate = delegate
+                // mac95 导入整页点滑全死:全屏呈现避开 pageSheet 手势层,
+                // 宿主层模态让触摸在 VirtualWindowsHostView 同步生效。
+                controller.modalPresentationStyle = .fullScreen
                 self.docController = controller
-                sceneDelegate.window?.rootViewController?.present(controller, animated: true)
+                // mac95 导入没反应:rootVC已被客窗/弹窗占时present静默
+                // 失败,改从最顶层VC弹出并记日志定层。
+                var top = sceneDelegate.window?.rootViewController
+                while let presented = top?.presentedViewController { top = presented }
+                // mac95 专项探针:导入全链定层。NSLog进不了LC-AutoPiP账
+                // (mac90/91 import全段0条),改走evidence双写通道:
+                // present尝试/顶层VC/key窗/scene态/完成回调全记。
+                let win92 = sceneDelegate.window
+                NSLog("[LCImport] mac95 probe import-present top=%@", top.map { String(describing: type(of: $0)) } ?? "nil")
+                LCFerrisEvidence("import-probe",
+                    "present top=\(top.map { String(describing: type(of: $0)) } ?? "nil") key=\(win92?.isKeyWindow == true ? 1 : 0) sceneState=\(win92?.windowScene?.activationState.rawValue ?? -1) types=\(types.count) multiple=\(multiple ? 1 : 0)")
+                top?.present(controller, animated: true) {
+                    LCFerrisEvidence("import-probe",
+                        "present-completed pickerWindow=\(controller.view.window != nil ? 1 : 0) pickerKey=\(controller.view.window?.isKeyWindow == true ? 1 : 0)")
+                }
             } else if !isPresented, let docController = docController {
                 docController.dismiss(animated: true)
                 self.docController = nil
@@ -125,10 +142,17 @@ public struct DocModifier: ViewModifier {
         }
         
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            callback(urls)
-            onDismiss()
+            NSLog("[LCImport] mac95 probe import-didpick count=%d", urls.count)
+            LCFerrisEvidence("import-probe", "didpick count=\(urls.count)")
+            let cb = callback
+            let dismiss = onDismiss
+            controller.dismiss(animated: true) {
+                cb(urls)
+                dismiss()
+            }
         }
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            LCFerrisEvidence("import-probe", "cancelled")
             onDismiss()
         }
     }

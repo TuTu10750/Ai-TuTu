@@ -12,6 +12,161 @@ BOOL launchURLProcessed = NO;
 
 static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine);
 static BOOL LCVirtualScreenSize(CGSize *outSize);
+
+// mac95 抖音搜索命中入口不跳转兜底:真手指命中入口视图,断点在
+// handler/导航。触摸结束0.45秒后若顶层VC签名没变(没跳转),对命中
+// 视图及祖先的点按识别器目标/控件补发一次,识别器被宿主手势取消
+// 时也能进搜索;已跳转则不补发防双跳。只认入口/搜索类名不误伤。
+static NSString *LCTopSignature90(UIWindow *win) {
+    UIViewController *vc = win.rootViewController;
+    NSMutableString *sig = [NSMutableString stringWithString:
+        vc ? NSStringFromClass(vc.class) : @"-"];
+    if ([vc isKindOfClass:UINavigationController.class])
+        [sig appendFormat:@"/nav%lu",
+         (unsigned long)((UINavigationController *)vc).viewControllers.count];
+    UIViewController *presented = vc.presentedViewController;
+    if (presented) [sig appendFormat:@"/p:%@", NSStringFromClass(presented.class)];
+    if (vc.childViewControllers.count)
+        [sig appendFormat:@"/child%lu", (unsigned long)vc.childViewControllers.count];
+    return sig;
+}
+// mac95 返回真执行数:旧版进分支就置fired,targets取不到也算补发,
+// 假阳性空转还堵死a11y/replay后路(23下实锤)。0执行必须走后路记no-fire。
+static NSInteger LCFireTapTargets90(UIGestureRecognizer *gr) {
+    NSInteger executed95 = 0;
+    NSArray *targets = nil;
+    @try { targets = [gr valueForKey:@"_targets"]; } @catch (NSException *e) { targets = nil; }
+    for (id t in targets) {
+        id target = nil;
+        SEL action = NULL;
+        @try {
+            target = [t valueForKey:@"_target"];
+            id actionVal = [t valueForKey:@"_action"];
+            if ([actionVal isKindOfClass:NSString.class])
+                action = NSSelectorFromString(actionVal);
+            else if ([actionVal isKindOfClass:NSValue.class])
+                action = (SEL)[actionVal pointerValue];
+        } @catch (NSException *e) { target = nil; action = NULL; }
+        if (target && action && [target respondsToSelector:action]) {
+            NSString *line = [NSString stringWithFormat:
+                @"mac95 probe search-fallback fire target=%@ action=%@",
+                NSStringFromClass([target class]), NSStringFromSelector(action)];
+            LCGuestLogWrite(line, line);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [target performSelector:action withObject:gr];
+#pragma clang diagnostic pop
+            executed95++;
+        }
+    }
+    return executed95;
+}
+static void LCScheduleSearchFallback90(UIView *hit, UIWindow *win, UIEvent *evt93, NSSet<UITouch *> *touches93) {
+    if (!hit || !win) return;
+    NSString *cls = NSStringFromClass(hit.class);
+    if (![cls containsString:@"Entrance"] && ![cls containsString:@"Search"] &&
+        ![cls containsString:@"search"]) return;
+    NSString *before = LCTopSignature90(win);
+    __weak UIView *weakHit = hit;
+    __weak UIWindow *weakWin = win;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIView *h = weakHit;
+        UIWindow *w = weakWin;
+        if (!h || !w || !h.window) return;
+        NSString *after = LCTopSignature90(w);
+        NSString *line = [NSString stringWithFormat:
+            @"mac95 probe search-fallback check hit=%@ before=%@ after=%@",
+            NSStringFromClass(h.class), before, after];
+        LCGuestLogWrite(line, line);
+        if (![before isEqualToString:after]) return;
+        UIView *v = h;
+        BOOL fired91 = NO;
+        for (int depth = 0; v && depth < 12; v = v.superview, depth++) {
+            if ([v isKindOfClass:UIControl.class]) {
+                [(UIControl *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
+                return;
+            }
+            for (UIGestureRecognizer *gr in v.gestureRecognizers) {
+                // mac95 探针:入口gr=1但非UITap类,旧补发只认tap空转
+                // no-fire。记识别器类定层;除滑动/长按/捏合/旋转外
+                // 全识别器目标都补发(自定义点按类也在内)。
+                // mac95 探针记全:AWEAlphaTapGesture的targets数/类、
+                // delegate、cancels/delays、失败依赖数,分清没挂target、
+                // delegate拒、被别的识别器依赖挡住。
+                NSArray *tg95 = nil;
+                @try { tg95 = [gr valueForKey:@"_targets"]; } @catch (NSException *e) {}
+                NSMutableString *tgCls95 = [NSMutableString string];
+                for (id t95 in tg95) {
+                    id tgt95 = nil; id act95 = nil;
+                    @try {
+                        tgt95 = [t95 valueForKey:@"_target"];
+                        act95 = [t95 valueForKey:@"_action"];
+                    } @catch (NSException *e) {}
+                    [tgCls95 appendFormat:@"%@:%@,",
+                     tgt95 ? NSStringFromClass([tgt95 class]) : @"-",
+                     act95 ? [act95 description] : @"-"];
+                }
+                id failReq95 = nil;
+                @try { failReq95 = [gr valueForKey:@"_failureRequirements"]; }
+                @catch (NSException *e) {}
+                NSString *gline93 = [NSString stringWithFormat:
+                    @"mac95 probe search-gr view=%@ gr=%@ enabled=%d state=%ld targets=%lu[%@] delegate=%@ cancels=%d delaysB=%d delaysE=%d failReq=%@",
+                    NSStringFromClass(v.class), NSStringFromClass(gr.class),
+                    gr.enabled ? 1 : 0, (long)gr.state,
+                    (unsigned long)tg95.count, tgCls95,
+                    gr.delegate ? NSStringFromClass([gr.delegate class]) : @"-",
+                    gr.cancelsTouchesInView ? 1 : 0,
+                    gr.delaysTouchesBegan ? 1 : 0,
+                    gr.delaysTouchesEnded ? 1 : 0,
+                    failReq95 ? [NSString stringWithFormat:@"%lu",
+                                 (unsigned long)[failReq95 count]] : @"?"];
+                LCGuestLogWrite(gline93, gline93);
+                if (!gr.enabled) continue;
+                if ([gr isKindOfClass:UIPanGestureRecognizer.class] ||
+                    [gr isKindOfClass:UILongPressGestureRecognizer.class] ||
+                    [gr isKindOfClass:UIPinchGestureRecognizer.class] ||
+                    [gr isKindOfClass:UIRotationGestureRecognizer.class] ||
+                    [gr isKindOfClass:UISwipeGestureRecognizer.class]) continue;
+                if (LCFireTapTargets90(gr) > 0) fired91 = YES;
+            }
+        }
+        // mac95 补发空转实锤(fire=0):入口处理不在识别器/控件上,
+        // 最后试无障碍激活(入口视图/祖先),并记响应链定层不空转。
+        if (!fired91) {
+            NSMutableString *chain91 = [NSMutableString string];
+            UIView *av91 = h;
+            for (int d91 = 0; av91 && d91 < 8; av91 = av91.superview, d91++) {
+                [chain91 appendFormat:@"%@>", NSStringFromClass(av91.class)];
+                if ([av91 accessibilityActivate]) {
+                    NSString *aline91 = [NSString stringWithFormat:
+                        @"mac95 probe search-fallback a11y-fire view=%@ chain=%@",
+                        NSStringFromClass(av91.class), chain91];
+                    LCGuestLogWrite(aline91, aline91);
+                    fired91 = YES;
+                    break;
+                }
+            }
+            if (!fired91 && evt93 && touches93.count) {
+                // mac95 handler可能挂touchesEnded覆写:用真事件重放
+                // began/ended给命中视图一次,已跳转上面已拦不双跳。
+                NSString *tline93 = [NSString stringWithFormat:
+                    @"mac95 probe search-touch-replay hit=%@ chain=%@",
+                    NSStringFromClass(h.class), chain91];
+                LCGuestLogWrite(tline93, tline93);
+                @try {
+                    [h touchesBegan:touches93 withEvent:evt93];
+                    [h touchesEnded:touches93 withEvent:evt93];
+                } @catch (NSException *e) {}
+            }
+            if (!fired91) {
+                NSString *nline91 = [NSString stringWithFormat:
+                    @"mac95 probe search-fallback no-fire chain=%@", chain91];
+                LCGuestLogWrite(nline91, nline91);
+            }
+        }
+    });
+}
 // mac81 辨认器病历本:同类毛病自动认+留账,单独证据文件不跟流水日志挤,
 // 只记变化去重计数,异步批量写不挡使用,上限轮转不丢关键账。
 static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
@@ -34,11 +189,11 @@ static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
     }
     NSInteger count = [counts[key] integerValue];
     NSString *line = [NSString stringWithFormat:
-        @"mac84 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
+        @"mac95 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
         now, app, kind, (long)count, detail ?: @""];
     dispatch_async(q, ^{
         @synchronized ([NSUserDefaults class]) {
-          // mac84 双写:appGroup+客体Documents,任一路径通账就不丢
+          // mac95 双写:appGroup+客体Documents,任一路径通账就不丢
           NSMutableArray<NSString *> *paths82 = [NSMutableArray array];
           NSString *group = [NSUserDefaults lcAppGroupPath];
           if (group.length)
@@ -144,7 +299,7 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
     NSMutableArray<NSLayoutConstraint *> *all = [NSMutableArray array];
     [all addObjectsFromArray:view.constraints];
     NSInteger depth = 0;
-    for (UIView *anc = view.superview; anc && depth < 3; anc = anc.superview, depth++)
+    for (UIView *anc = view.superview; anc && depth < 3; anc = anc.superview, depth++) // mac95 回退祖先搜索6->3
         [all addObjectsFromArray:anc.constraints];
     NSInteger adjusted = 0, dumped = 0;
     for (NSLayoutConstraint *c in all) {
@@ -154,7 +309,7 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
         if (dumped < ([role isEqualToString:@"fullwidth"] ? 0 : 24)) { // mac79 全宽枚举量大不逐条刷约束日志
             dumped++;
             NSString *line = [NSString stringWithFormat:
-                @"mac84 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
+                @"mac95 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
                 NSUserDefaults.lcGuestAppId ?: @"-", role,
                 NSStringFromClass(view.class),
                 view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
@@ -199,8 +354,10 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
             continue;
         }
     }
+    // mac95 回退mac90-93约束改写:改centerX/trailing常数不存不还+宽钉
+    // 把抖音顶栏揉乱搜索图标裁出窗外。只保留原有宽constant/leading调整。
     NSString *sum = [NSString stringWithFormat:
-        @"mac84 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
+        @"mac95 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
         NSUserDefaults.lcGuestAppId ?: @"-", role,
         NSStringFromClass(view.class),
         view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
@@ -214,7 +371,7 @@ static NSUInteger LCWidthGen81 = 0;
 static BOOL LCRestoreArmed81 = NO;
 static BOOL LCPrevHasVS81 = NO;
 static NSInteger LCNoVSBeats81 = 0;
-// mac84 candidates=0 彻底停手账:同宽对 noop 过就记死,30秒内同对
+// mac95 candidates=0 彻底停手账:同宽对 noop 过就记死,30秒内同对
 // 再进直接返回不走树不 layoutIfNeeded 全窗——抖音搜索页停住声音
 // 还在,33行 paging 空转全窗重排搅主线程是嫌疑之一。宽对变了才解。
 static CGFloat LCNoopOldW83 = 0, LCNoopNewW83 = 0;
@@ -228,8 +385,8 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
           fabs(newSize.width - LCNoopNewW83) <= 2) ||
          (fabs(oldSize.width - LCNoopNewW83) <= 2 &&
           fabs(newSize.width - LCNoopOldW83) <= 2)) &&
-        CACurrentMediaTime() - LCNoopAt83 < 30.0) {
-        return 0; // mac84 同对已证 noop,彻底停手不空转
+        CACurrentMediaTime() - LCNoopAt83 < 30.0) { // mac95 noop锁回30s:8s空转又回来搅搜索/播放,真还原走清锁路不受影响
+        return 0; // mac95 同对已证 noop,彻底停手不空转
     }
     // mac74 定层:mac72 paging-fix 全日志0条根因是 LCGuestLogIsKey
     // 放行名单只有 mac57/mac61 probe,mac72 行被门控掐掉,异步跑没跑
@@ -238,7 +395,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
     // 跟宽——GO 内容停440黑条97,是分页页子视图 frame/约束停旧宽,
     // 只改 contentSize/offset 不够,页容器须按新页宽重排内部才重布局。
     NSString *enter = [NSString stringWithFormat:
-        @"mac84 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
+        @"mac95 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
         NSUserDefaults.lcGuestAppId ?: @"-",
         oldSize.width, oldSize.height, newSize.width, newSize.height];
     LCGuestLogWrite(enter, enter);
@@ -274,7 +431,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         }
         if (pages < 2) {
             NSString *skip = [NSString stringWithFormat:
-                @"mac84 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
+                @"mac95 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
                 NSUserDefaults.lcGuestAppId ?: @"-",
                 NSStringFromClass(sv.class), sv.bounds.size.width,
                 sv.bounds.size.height, cw, sv.contentSize.height,
@@ -299,7 +456,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
              sub.frame.size.height, sub.hidden ? 1 : 0];
         }
         NSString *dumpLine = [NSString stringWithFormat:
-            @"mac84 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
+            @"mac95 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             NSStringFromClass(sv.class), sv.bounds.size.width,
             sv.bounds.size.height, cw, sv.contentSize.height,
@@ -343,7 +500,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                     [nested addObject:page];
                 }
                 NSString *nline = [NSString stringWithFormat:
-                    @"mac84 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
+                    @"mac95 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
                     NSUserDefaults.lcGuestAppId ?: @"-",
                     NSStringFromClass(whole.class), whole.frame.size.width,
                     whole.frame.size.height, ndump];
@@ -391,6 +548,9 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                 pi++;
             }
         }
+        sv.clipsToBounds = YES; // mac95 相邻页两侧露出=重复裁切填边,分页容器裁剪
+        for (UIView *pv91 in pageViews) pv91.clipsToBounds = YES;
+        for (UIView *wv91 in wholeContainers) wv91.clipsToBounds = YES;
         sv.contentSize = CGSizeMake(pages * newSize.width, sv.contentSize.height);
         sv.contentOffset = CGPointMake(idx * newSize.width, sv.contentOffset.y);
         if ([sv isKindOfClass:UICollectionView.class])
@@ -418,11 +578,25 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                 [walk addObject:@[sub, @(depth + 1)]];
             if (!v.superview) continue;
             if (LCIsRenderLayerView(v)) continue; // mac81 渲染层天然宽不改
-            if (fabs(v.frame.size.width - oldSize.width) > 2) continue;
-            // mac81 1:2:1全应用吃满:居中停旧宽(两边黑条)也认,不只左对齐
-            CGFloat centeredX = (v.superview.bounds.size.width - oldSize.width) / 2;
-            if (fabs(v.frame.origin.x) > 2 && fabs(v.frame.origin.x - centeredX) > 4) continue;
-            if (v.frame.size.height < 20) continue;
+            // mac95 中间左右没拉满:槽位488->634时抖音内容列停原生440,
+            // 旧判据只认宽≈oldSize(488)全 miss,黑边留着。放宽认
+            // 宽在[0.62*父宽, oldSize+2]、左对齐或居中、父宽已到新宽
+            // 的全宽列,逐个撑到父宽。居中固定宽卡(<0.62父宽)不误伤。
+            // mac95 中间440黑边根:内容列父容器也停440,旧父宽门槛
+            // (parentW>=new-4)把整列挡在门外没撑。改按窗口坐标判:
+            // 宽在[0.55*目标,目标-4]、窗口内左对齐或居中、高>=44
+            // 的列撑到目标宽,父宽不再当门槛。
+            CGFloat targetW88 = newSize.width;
+            if (v.frame.size.width > targetW88 - 4) continue;
+            if (v.frame.size.width < targetW88 * 0.55) continue;
+            if (v.frame.size.height < 36) continue; // mac95 顶栏层高36也撑,弹回层不再漏
+            CGRect winRect88 = [v convertRect:v.bounds toView:nil];
+            CGFloat centeredX88 = (targetW88 - v.frame.size.width) / 2;
+            BOOL wide89 = v.frame.size.width >= targetW88 * 0.70;
+            if (!wide89 && fabs(winRect88.origin.x) > 4 &&
+                fabs(winRect88.origin.x - centeredX88) > 6) continue; // mac95 590宽顶层x不对齐也撑
+            if (wide89 && (winRect88.origin.x < -8 ||
+                winRect88.origin.x > targetW88 - v.frame.size.width + 8)) continue;
             [fw addObject:@[v, @(depth)]];
         }
         [fw sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
@@ -433,14 +607,16 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         for (NSArray *e in fw) {
             if (fwFixed >= 200) break;
             UIView *v = e[0];
-            // 父宽须已到新宽(浅层先处理,父刚被撑宽也算)
-            if (fabs(v.superview.bounds.size.width - newSize.width) > 4) continue; // mac81 父宽须已到新宽
-            if (fabs(v.frame.size.width - oldSize.width) > 2) continue;
+            // mac95 撑到目标宽:frame.x按父窗口偏移反算,窗口内落0
+            CGFloat targetW87 = newSize.width;
+            if (v.frame.size.width > targetW87 - 4) continue;
+            CGRect parentWin88 = [v.superview convertRect:v.superview.bounds toView:nil];
+            CGFloat wantX88 = -parentWin88.origin.x;
             constraintsAdjusted += LCAdjustConstraints77(v,
-                oldSize.width, newSize.width, 0, 0, @"fullwidth");
-            CGRect f = v.frame; f.origin.x = 0; f.size.width = newSize.width; v.frame = f;
+                v.frame.size.width, targetW87, v.frame.origin.x, wantX88, @"fullwidth");
+            CGRect f = v.frame; f.origin.x = wantX88; f.size.width = targetW87; v.frame = f;
             [v setNeedsLayout];
-            [survive76 addObject:@[v, @(newSize.width), @"fullwidth"]];
+            [survive76 addObject:@[v, @(targetW87), @"fullwidth"]];
             if (fwDump.length < 600)
                 [fwDump appendFormat:@"[%@ %.0fx%.0f h=%d d=%ld]",
                  NSStringFromClass(v.class), v.frame.size.width,
@@ -449,7 +625,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             fwFixed++;
         }
         NSString *fwLine = [NSString stringWithFormat:
-            @"mac84 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
+            @"mac95 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             oldSize.width, newSize.width,
             (unsigned long)fw.count, (long)fwFixed, fwDump];
@@ -477,9 +653,34 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             }
         }
         NSString *rLine = [NSString stringWithFormat:
-            @"mac84 probe render app=%@ screenScale=%.1f %@",
+            @"mac95 probe render app=%@ screenScale=%.1f %@",
             NSUserDefaults.lcGuestAppId ?: @"-", scrScale, winDump];
         LCGuestLogWrite(rLine, rLine);
+    }
+    // mac95 真填满靠客体重排不靠拉帧:集合视图失效布局,cell按新宽
+    // 重算(player真变宽),不是把440内容裁切重复填边。
+    {
+        NSMutableArray<UIView *> *cstack91 = [NSMutableArray array];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows) [cstack91 addObject:win];
+        }
+        NSInteger coll91 = 0;
+        while (cstack91.count && coll91 < 40) {
+            UIView *cv91 = cstack91.lastObject; [cstack91 removeLastObject];
+            [cstack91 addObjectsFromArray:cv91.subviews];
+            if ([cv91 isKindOfClass:UICollectionView.class]) {
+                [((UICollectionView *)cv91).collectionViewLayout invalidateLayout];
+                [cv91 setNeedsLayout];
+                coll91++;
+            }
+        }
+        if (coll91) {
+            NSString *cline91 = [NSString stringWithFormat:
+                @"mac95 probe collection-invalidate app=%@ count=%ld target=%.0f",
+                NSUserDefaults.lcGuestAppId ?: @"-", (long)coll91, newSize.width];
+            LCGuestLogWrite(cline91, cline91);
+        }
     }
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -501,13 +702,83 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
              fabs(v76.frame.size.width - [e[1] doubleValue]) <= 2 ? 1 : 0];
         }
         NSString *svLine = [NSString stringWithFormat:
-            @"mac84 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
+            @"mac95 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             (long)constraintsAdjusted, sv76];
         LCGuestLogWrite(svLine, svLine);
     }
+    // mac95 顶部9层撑后弹回实锤:layout后二遍重撑弹回层+改约束再布局
+    {
+        NSInteger bounced89 = 0;
+        for (NSArray *e in survive76) {
+            UIView *v89 = e[0]; CGFloat tw89 = [e[1] doubleValue];
+            if (fabs(v89.frame.size.width - tw89) <= 2) continue;
+            bounced89++;
+            CGRect pw89 = [v89.superview convertRect:v89.superview.bounds toView:nil];
+            CGFloat wx89 = -pw89.origin.x;
+            if ([e[2] isEqualToString:@"whole"] || [e[2] isEqualToString:@"page"]) wx89 = v89.frame.origin.x;
+            constraintsAdjusted += LCAdjustConstraints77(v89, v89.frame.size.width, tw89,
+                v89.frame.origin.x, wx89, @"fullwidth2");
+            CGRect f89 = v89.frame; f89.origin.x = wx89; f89.size.width = tw89; v89.frame = f89;
+            [v89 setNeedsLayout];
+        }
+        if (bounced89) {
+            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                if (![scene isKindOfClass:UIWindowScene.class]) continue;
+                for (UIWindow *win in ((UIWindowScene *)scene).windows) [win layoutIfNeeded];
+            }
+            NSString *b89 = [NSString stringWithFormat:
+                @"mac95 probe fullwidth-bounce-retry app=%@ bounced=%ld target=%.0f",
+                NSUserDefaults.lcGuestAppId ?: @"-", (long)bounced89, newSize.width];
+            LCGuestLogWrite(b89, b89);
+        }
+    }
+    // mac95 专项探针:画中画客体侧二遍存活定层。二遍重撑+布局后
+    // 逐层还活没活、顶栏层(h<120)弹回几层、collection可见cell
+    // 最大宽多少——分清顶栏弹回、cell没真变宽、内容列没撑住。
+    if (survive76.count) {
+        NSInteger alive92 = 0, topAlive92 = 0, topTotal92 = 0;
+        NSMutableString *dead92 = [NSMutableString string];
+        for (NSArray *e92 in survive76) {
+            UIView *v92 = e92[0]; CGFloat tw92 = [e92[1] doubleValue];
+            BOOL ok92 = fabs(v92.frame.size.width - tw92) <= 2;
+            if (ok92) alive92++;
+            if (v92.frame.size.height < 120) {
+                topTotal92++;
+                if (ok92) topAlive92++;
+            }
+            if (!ok92 && dead92.length < 500)
+                [dead92 appendFormat:@"[%@ %@ %.0fx%.0f target=%.0f] ",
+                 e92[2], NSStringFromClass(v92.class),
+                 v92.frame.size.width, v92.frame.size.height, tw92];
+        }
+        CGFloat cellMax92 = 0; NSInteger cellCount92 = 0;
+        NSMutableArray<UIView *> *cstack92 = [NSMutableArray array];
+        for (UIScene *scene92 in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene92 isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win92 in ((UIWindowScene *)scene92).windows)
+                [cstack92 addObject:win92];
+        }
+        while (cstack92.count) {
+            UIView *cv92 = cstack92.lastObject; [cstack92 removeLastObject];
+            [cstack92 addObjectsFromArray:cv92.subviews];
+            if ([cv92 isKindOfClass:UICollectionViewCell.class] && !cv92.hidden) {
+                cellCount92++;
+                if (cv92.frame.size.width > cellMax92)
+                    cellMax92 = cv92.frame.size.width;
+            }
+        }
+        NSString *pline92 = [NSString stringWithFormat:
+            @"mac95 probe pip-survive2 app=%@ target=%.0f alive=%ld/%lu topAlive=%ld/%ld cellMax=%.0f cells=%ld dead=%@",
+            NSUserDefaults.lcGuestAppId ?: @"-", newSize.width,
+            (long)alive92, (unsigned long)survive76.count,
+            (long)topAlive92, (long)topTotal92, cellMax92, (long)cellCount92,
+            dead92.length ? dead92 : @"-"];
+        LCGuestLogWrite(pline92, pline92);
+        LCRecognizeEvidence(@"pip-survive2", pline92);
+    }
     NSString *line = [NSString stringWithFormat:
-        @"mac84 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
+        @"mac95 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
         NSUserDefaults.lcGuestAppId ?: @"-",
         oldSize.width, oldSize.height, newSize.width, newSize.height,
         (long)fixed, (long)pagesMoved, (long)candidates];
@@ -516,7 +787,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         LCRecognizeEvidence(newSize.width > oldSize.width ? @"container-not-follow-widen" : @"widen-residue-restore",
             [NSString stringWithFormat:@"%.0f->%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
              oldSize.width, newSize.width, (long)fixed, (long)pagesMoved, (long)candidates]);
-    // mac84 candidates=0且fixed=0记noop账并锁同宽对30秒彻底停手
+    // mac95 candidates=0且fixed=0记noop账并锁同宽对30秒彻底停手
     if (fixed == 0 && pagesMoved == 0) {
         LCNoopOldW83 = oldSize.width; LCNoopNewW83 = newSize.width;
         LCNoopAt83 = CACurrentMediaTime();
@@ -560,7 +831,7 @@ static void LCVirtualScreenPoll72(void) {
                     [stk80 addObjectsFromArray:win.subviews];
             }
             NSInteger guard80 = 0;
-            while (stk80.count && guard80++ < 1200) { // mac84 残留扫描上限4000->1200别堵客体主线程
+            while (stk80.count && guard80++ < 1200) { // mac95 残留扫描上限4000->1200别堵客体主线程
                 UIView *v80 = stk80.lastObject; [stk80 removeLastObject];
                 [stk80 addObjectsFromArray:v80.subviews];
                 if (!LCIsRenderLayerView(v80) &&
@@ -571,10 +842,10 @@ static void LCVirtualScreenPoll72(void) {
             }
         }
         lastRestore80 = CACurrentMediaTime();
-        // mac84 干净(无残留)长退避20秒再扫:旧版2秒一轮全树扫描+
+        // mac95 干净(无残留)长退避20秒再扫:旧版2秒一轮全树扫描+
         // 抑制账反复写文件,抖音前台搜索点按被主线程churn吞/暂停嫌疑。
         if (residue80 <= LCRealScreenSize72.width + 2)
-            lastRestore80 = CACurrentMediaTime() + 18.0;
+            lastRestore80 = CACurrentMediaTime() + 58.0; // mac95 干净退避60s,别搅抖音搜索/播放
         // mac81 看门狗一次性:同残留宽30秒内只还原一次,不反复搅视频层
         static CGFloat restoredResidue81 = 0;
         static CFTimeInterval restoredAt81 = 0;
@@ -582,10 +853,10 @@ static void LCVirtualScreenPoll72(void) {
         if (residue80 > LCRealScreenSize72.width + 2 &&
             fabs(residue80 - restoredResidue81) <= 2 &&
             CACurrentMediaTime() - restoredAt81 < 30.0) {
-            // mac84 抑制期只记账不重排,但有效宽钉死原生,轮询不许
+            // mac95 抑制期只记账不重排,但有效宽钉死原生,轮询不许
             // 再把489当目标宽推回去(440->489反复横跳源头之一)。
             LCEffectiveScreenSize72 = LCRealScreenSize72;
-            static CGFloat suppressedLogged84 = 0; // mac84 同残留只记一次账不反复写文件
+            static CGFloat suppressedLogged84 = 0; // mac95 同残留只记一次账不反复写文件
             if (fabs(residue80 - suppressedLogged84) > 2) {
                 suppressedLogged84 = residue80;
                 LCRecognizeEvidence(@"restore-watchdog-suppressed",
@@ -595,18 +866,54 @@ static void LCVirtualScreenPoll72(void) {
             restoredResidue81 = residue80;
             restoredAt81 = CACurrentMediaTime();
             NSString *r80 = [NSString stringWithFormat:
-                @"mac84 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
+                @"mac95 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
                 NSUserDefaults.lcGuestAppId ?: @"-", residue80,
                 LCRealScreenSize72.width, winW80];
             LCGuestLogWrite(r80, r80);
-            // mac84 还原绕过 noop 锁:489->440 是真还原不是空转,
+            // mac95 还原绕过 noop 锁:489->440 是真还原不是空转,
             // 清锁确保这轮真走;走完有效宽钉原生,残留未清30秒后
             // 看门狗可再试一轮(旧一次性永久放弃,489残留回不去)。
             LCNoopOldW83 = 0; LCNoopNewW83 = 0; LCNoopAt83 = 0;
             LCPagingRelayout72(CGSizeMake(residue80, LCRealScreenSize72.height),
                                LCRealScreenSize72);
             LCEffectiveScreenSize72 = LCRealScreenSize72;
-            LCRestoreArmed81 = YES; // mac84 保持武装,30秒节流防循环搅
+            LCRestoreArmed81 = YES; // mac95 保持武装,30秒节流防循环搅
+        }
+    }
+    // mac95 宽已到634但内容列停440居中黑边:eff没变化旧轮询永不
+    // 触发重排。eff>原生且不变时6秒节流扫窄列,发现清noop锁补一轮。
+    static CFTimeInterval lastNarrow88 = 0;
+    if (hasVS && eff.width > LCRealScreenSize72.width + 2 &&
+        fabs(eff.width - LCEffectiveScreenSize72.width) <= 2 &&
+        CACurrentMediaTime() - lastNarrow88 > 6.0) {
+        lastNarrow88 = CACurrentMediaTime();
+        BOOL narrow88 = NO;
+        NSMutableArray<UIView *> *stk88 = [NSMutableArray array];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows)
+                [stk88 addObjectsFromArray:win.subviews];
+        }
+        NSInteger guard88 = 0;
+        while (stk88.count && guard88++ < 1200 && !narrow88) {
+            UIView *v88 = stk88.lastObject; [stk88 removeLastObject];
+            [stk88 addObjectsFromArray:v88.subviews];
+            if (LCIsRenderLayerView(v88) || v88.hidden) continue;
+            if (v88.frame.size.height < 200) continue; // mac95 窄列扫描放宽
+            if (v88.frame.size.width < eff.width * 0.55) continue;
+            if (v88.frame.size.width > eff.width - 4) continue;
+            CGRect wr88 = [v88 convertRect:v88.bounds toView:nil];
+            CGFloat cx88 = (eff.width - v88.frame.size.width) / 2;
+            if (fabs(wr88.origin.x - cx88) <= 6 && cx88 > 8) narrow88 = YES;
+        }
+        if (narrow88) {
+            NSString *n88 = [NSString stringWithFormat:
+                @"mac95 probe narrow-column-retry app=%@ eff=%.0f native=%.0f",
+                NSUserDefaults.lcGuestAppId ?: @"-", eff.width,
+                LCRealScreenSize72.width];
+            LCGuestLogWrite(n88, n88);
+            LCNoopOldW83 = 0; LCNoopNewW83 = 0; LCNoopAt83 = 0;
+            LCPagingRelayout72(CGSizeMake(LCRealScreenSize72.width, eff.height), eff);
         }
     }
     if (eff.width < 50) return;
@@ -616,7 +923,7 @@ static void LCVirtualScreenPoll72(void) {
         CGSize old = LCEffectiveScreenSize72;
         LCEffectiveScreenSize72 = eff;
         NSInteger fixed82 = LCPagingRelayout72(old, eff);
-        // mac84 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
+        // mac95 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
         // 延迟补轮搅播放;真修过(fixed>0,GO类)才补轮等客体重建。
         if (fixed82 == 0) { LCMac59GeomSnapshot(@"vs-poll-noop"); return; }
         NSUInteger gen81 = ++LCWidthGen81;
@@ -654,7 +961,8 @@ static void LCInstallVirtualScreenHook(void) {
         // mac72 客体不一定再查UIScreen,0.5s轮询vs尺寸变化触发分页重排。
         dispatch_async(dispatch_get_main_queue(), ^{
             LCVirtualScreenPoll72();
-            [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+            // mac95 轮询1->2s降churn
+            [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
                 LCVirtualScreenPoll72();
             }];
         });
@@ -683,9 +991,10 @@ static void UIKitGuestHooksInit() {
     }
     // mac55 Dokkan 点击探针:只 Dokkan 装 sendEvent 探针,记落点/窗口/
     // 虚拟屏三组数定层坐标乱在哪,只记不改事件。
-    if ([NSUserDefaults.lcGuestAppId isEqualToString:@"jp.co.bandainamcogames.BNGI0221"]) {
-        swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEventDokkanProbe:));
-    }
+    // mac95 触摸探针扩全客体:抖音搜索点没跳转,落点/命中类/窗宽
+    // 记账定层(坐标错位还是handler没走),只记不改事件,0.3s节流。
+    swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEventDokkanProbe:));
+    swizzle(UIViewController.class, @selector(presentViewController:animated:completion:), @selector(hook_presentViewController94:animated:completion:)); // mac95 客体选择器present探针
     swizzle(UIScene.class, @selector(scene:didReceiveActions:fromTransitionContext:), @selector(hook_scene:didReceiveActions:fromTransitionContext:));
     swizzle(UIScene.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
@@ -1200,10 +1509,96 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
         static NSTimeInterval lastLogAt = 0;
         for (UITouch *touch in event.allTouches) {
             if (touch.phase != UITouchPhaseBegan && touch.phase != UITouchPhaseEnded) continue;
+            UIWindow *win = touch.window;
+            // mac95 专项探针:搜索触摸全程定层(began/ended/cancelled)。
+            // 命中入口类才记:落点/命中链/识别器数与状态/key/appState/
+            // 顶层签名,分清触摸没到、被取消、handler没跑、导航没跳。
+            if (win && touch.phase != UITouchPhaseMoved) {
+                CGPoint spt92 = [touch locationInView:win];
+                UIView *shit92 = [win hitTest:spt92 withEvent:event];
+                NSString *scls92 = shit92 ? NSStringFromClass(shit92.class) : @"-";
+                if ([scls92 containsString:@"Entrance"] ||
+                    [scls92 containsString:@"Search"] ||
+                    [scls92 containsString:@"search"]) {
+                    NSMutableString *chain92 = [NSMutableString string];
+                    NSInteger grCount92 = 0, grEnabled92 = 0;
+                    UIView *cv92 = shit92;
+                    for (int d92 = 0; cv92 && d92 < 8; cv92 = cv92.superview, d92++) {
+                        [chain92 appendFormat:@"%@(gr%lu)>",
+                         NSStringFromClass(cv92.class),
+                         (unsigned long)cv92.gestureRecognizers.count];
+                        for (UIGestureRecognizer *gr92 in cv92.gestureRecognizers) {
+                            grCount92++;
+                            if (gr92.enabled) grEnabled92++;
+                        }
+                    }
+                    NSString *sline92 = [NSString stringWithFormat:
+                        @"mac95 probe search-touch phase=%ld pt=%.0f,%.0f hit=%@ chain=%@ gr=%ld/%ld key=%d appState=%ld top=%@ win=%.0fx%.0f",
+                        (long)touch.phase, spt92.x, spt92.y, scls92, chain92,
+                        (long)grEnabled92, (long)grCount92,
+                        win.isKeyWindow ? 1 : 0,
+                        (long)UIApplication.sharedApplication.applicationState,
+                        LCTopSignature90(win),
+                        win.bounds.size.width, win.bounds.size.height];
+                    LCGuestLogWrite(sline92, sline92);
+                    LCRecognizeEvidence(@"search-touch", sline92);
+                }
+            }
+            // mac95 客体私信文件选择器探针无条件记:旧版只认top签名含
+            // Picker/Document,选择器调出3次点滑0账——系统远程视图触摸
+            // 可能不进客体sendEvent,或touch.window不是客体窗。改began/
+            // ended全记win类/top/落点/hit,选择器在场另记evidence。
+            // 只记不改事件;began/ended成对不记moved防刷屏。
+            if (win) {
+                NSString *top94 = LCTopSignature90(win);
+                CGPoint ppt94 = [touch locationInView:win];
+                UIView *phit94 = [win hitTest:ppt94 withEvent:event];
+                BOOL pickerish95 = [top94 containsString:@"Picker"] ||
+                    [top94 containsString:@"Document"] ||
+                    [top94 containsString:@"FileProvider"] ||
+                    [NSStringFromClass(win.class) containsString:@"Picker"] ||
+                    [NSStringFromClass(win.class) containsString:@"Document"];
+                NSString *pline94 = [NSString stringWithFormat:
+                    @"mac95 probe guest-touch-any phase=%ld pt=%.0f,%.0f hit=%@ winClass=%@ top=%@ pickerish=%d key=%d appState=%ld win=%.0fx%.0f",
+                    (long)touch.phase, ppt94.x, ppt94.y,
+                    phit94 ? NSStringFromClass(phit94.class) : @"-",
+                    NSStringFromClass(win.class), top94, pickerish95 ? 1 : 0,
+                    win.isKeyWindow ? 1 : 0,
+                    (long)UIApplication.sharedApplication.applicationState,
+                    win.bounds.size.width, win.bounds.size.height];
+                LCGuestLogWrite(pline94, pline94);
+                if (pickerish95) {
+                    NSString *pk95 = [NSString stringWithFormat:
+                        @"mac95 probe guest-picker-touch phase=%ld pt=%.0f,%.0f hit=%@ winClass=%@ top=%@ key=%d appState=%ld win=%.0fx%.0f",
+                        (long)touch.phase, ppt94.x, ppt94.y,
+                        phit94 ? NSStringFromClass(phit94.class) : @"-",
+                        NSStringFromClass(win.class), top94,
+                        win.isKeyWindow ? 1 : 0,
+                        (long)UIApplication.sharedApplication.applicationState,
+                        win.bounds.size.width, win.bounds.size.height];
+                    LCGuestLogWrite(pk95, pk95);
+                    LCRecognizeEvidence(@"guest-picker-touch", pk95);
+                }
+            }
+            if (touch.phase == UITouchPhaseEnded && win) {
+                CGPoint pt90 = [touch locationInView:win];
+                LCScheduleSearchFallback90([win hitTest:pt90 withEvent:event], win, event, [event.allTouches copy]);
+            }
             NSTimeInterval now = [NSDate date].timeIntervalSince1970;
             if (now - lastLogAt < 0.3) continue;
             lastLogAt = now;
-            UIWindow *win = touch.window;
+            // mac95 抖音搜索命中入口不跳转:客体窗非key时handler/导航
+            // 可能被吞,触摸开始先把客体窗设key(已key零开销)。
+            if (touch.phase == UITouchPhaseBegan && win && !win.isKeyWindow)
+                [win makeKeyWindow];
+            if (touch.phase == UITouchPhaseBegan && win &&
+                UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:UIApplicationDidBecomeActiveNotification
+                                  object:UIApplication.sharedApplication];
+                NSString *actLine = @"mac95 probe search-active-post appState was not active";
+                LCGuestLogWrite(actLine, actLine);
+            }
             CGPoint pt = [touch locationInView:win];
             CGSize vs = CGSizeZero;
             BOOL hasVS = LCVirtualScreenSize(&vs);
@@ -1213,7 +1608,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
             UIView *hit = [win hitTest:pt withEvent:event];
             CGSize sceneSize = win.windowScene.coordinateSpace.bounds.size;
             NSString *line = [NSString stringWithFormat:
-                @"dokkan tap phase=%ld pt=%.1f,%.1f win=%.0fx%.0f winOrigin=%.0f,%.0f root=%.0fx%.0f scene=%.0fx%.0f screen=%.0fx%.0f vs=%@%.0fx%.0f hit=%@",
+                @"dokkan tap phase=%ld pt=%.1f,%.1f win=%.0fx%.0f winOrigin=%.0f,%.0f root=%.0fx%.0f scene=%.0fx%.0f screen=%.0fx%.0f vs=%@%.0fx%.0f hit=%@ key=%d appState=%ld",
                 (long)touch.phase, pt.x, pt.y,
                 win.bounds.size.width, win.bounds.size.height,
                 win.frame.origin.x, win.frame.origin.y,
@@ -1221,7 +1616,8 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                 sceneSize.width, sceneSize.height,
                 UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height,
                 hasVS ? @"" : @"none ", vs.width, vs.height,
-                hit ? NSStringFromClass(hit.class) : @"-"];
+                hit ? NSStringFromClass(hit.class) : @"-", win.isKeyWindow ? 1 : 0,
+                (long)UIApplication.sharedApplication.applicationState];
             LCGuestLogWrite(line, line);
         }
     }
@@ -1537,6 +1933,34 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 
 @implementation UIViewController(LiveContainerHook)
 
+// mac95 客体文件选择器探针:present/完成全记(选择器类/presenter/key),
+// 选中取消走选择器窗触摸账+top签名变化对账。只记不改呈现。
+- (void)hook_presentViewController94:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
+    NSString *cls94 = NSStringFromClass(vc.class);
+    BOOL isPicker94 = [cls94 containsString:@"Picker"] || [cls94 containsString:@"Document"] || [cls94 containsString:@"FileProvider"];
+    if (isPicker94) {
+        NSString *line94 = [NSString stringWithFormat:
+            @"mac95 probe guest-picker-present picker=%@ presenter=%@ key=%d appState=%ld",
+            cls94, NSStringFromClass(self.class),
+            self.view.window.isKeyWindow ? 1 : 0,
+            (long)UIApplication.sharedApplication.applicationState];
+        LCGuestLogWrite(line94, line94);
+        LCRecognizeEvidence(@"guest-picker-present", line94);
+    }
+    void (^wrapped94)(void) = completion;
+    if (isPicker94) {
+        void (^orig94)(void) = completion;
+        wrapped94 = ^{
+            NSString *line94 = [NSString stringWithFormat:
+                @"mac95 probe guest-picker-presented picker=%@ top=%@",
+                cls94, vc.view.window ? LCTopSignature90(vc.view.window) : @"-"];
+            LCGuestLogWrite(line94, line94);
+            if (orig94) orig94();
+        };
+    }
+    [self hook_presentViewController94:vc animated:animated completion:wrapped94];
+}
+
 - (UIInterfaceOrientationMask)hook___supportedInterfaceOrientations {
     if(LCOrientationLock == UIInterfaceOrientationLandscapeRight) {
         return UIInterfaceOrientationMaskLandscape;
@@ -1692,7 +2116,7 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"vcam preview overlay"] ||
            [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac61 probe"] ||
            [line hasPrefix:@"mac57 probe"] || [line hasPrefix:@"mac72 probe"] ||
-           [line hasPrefix:@"mac84 probe"] || [line hasPrefix:@"mac65 probe"] ||
+           [line hasPrefix:@"mac95 probe"] || [line hasPrefix:@"mac65 probe"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。

@@ -115,6 +115,21 @@ final class LCDebugService: ObservableObject {
 
     private var listener: NWListener?
     private var relay: NWConnection?
+    // mac95 中继改走域名wss(CF隧道->东京WS桥8768->原中继8766),
+    // HELLO/PING以WS text帧发、HTTP请求binary帧收、响应binary回,
+    // 协议不变;旧IP:8766直连保留兜底,WS失败自动切回、TCP断再试WS。
+    private var relayWS: URLSessionWebSocketTask?
+    private var relayUseWSNext = true
+    static var relayWSURL: String {
+        let v = LCUtils.appGroupUserDefault.string(forKey: "LCRelayWSURL") ?? ""
+        return v.isEmpty ? "wss://relay.tutopool.loc.cc/" : v
+    }
+    // mac95 token校验防冒充:桥验X-Ferris-Token头,不对直接401。
+    // defaults可覆盖轮换;内置值只防路人冒充设备ID,不当强密钥吹。
+    static var relayToken: String {
+        let v = LCUtils.appGroupUserDefault.string(forKey: "LCRelayToken") ?? ""
+        return v.isEmpty ? "dd712fc8a01cd848e1f1c1eaf330c3e9f8baaa597830c2ce" : v
+    }
     private var relayBuffer = Data()
     // mac35: 东京机静态IP已换18.180.44.114,旧IP写死致远程离线;可配置覆盖防再换IP含错门
     static var relayHost: String {
@@ -230,7 +245,7 @@ final class LCDebugService: ObservableObject {
                 // mac34 回前台立刻拉中继(后台挂起watchdog不跑,回来别装死离线)
                 guard let self, self.listener != nil,
                       LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey),
-                      self.relay == nil else { return }
+                      self.relay == nil, self.relayWS == nil else { return }
                 self.queue.async { [weak self] in self?.startRelay() }
             }
             // mac36 退后台/挂画中画: 开后台任务续命+立刻心跳探活,
@@ -307,6 +322,9 @@ final class LCDebugService: ObservableObject {
             self?.listener = nil
             self?.relay?.cancel()
             self?.relay = nil
+            self?.relayWS?.cancel(with: .goingAway, reason: nil)
+            self?.relayWS = nil
+            self?.relayUseWSNext = true
             self?.relayAttemptedOnce = false
             self?.setRelayStatus("未连")
             self?.log("debug service stopped")
@@ -566,8 +584,124 @@ final class LCDebugService: ObservableObject {
 
     // MARK: - 远程中继（助手不在局域网：本机主动外连东京机，助手经服务器转发命令）
 
+    // mac95 WS主路:域名固定、证书自动、路径切换不断长连接。
+    private func startRelayWS() {
+        guard relayWS == nil, relay == nil,
+              let url = URL(string: Self.relayWSURL) else {
+            relayUseWSNext = false
+            startRelay()
+            return
+        }
+        setRelayStatus(relayAttemptedOnce ? "重连中" : "连接中")
+        relayAttemptedOnce = true
+        var req = URLRequest(url: url)
+        req.setValue(Self.relayToken, forHTTPHeaderField: "X-Ferris-Token")
+        req.setValue(Self.deviceID, forHTTPHeaderField: "X-Ferris-Device")
+        let task = URLSession.shared.webSocketTask(with: req)
+        relayWS = task
+        relayBuffer = Data()
+        relayWasReady = false
+        relayConnectedAt = Date()
+        relayLoggedFirstPong = false
+        relayLastPongAt = Date()
+        relayLastPingAt = Date()
+        task.resume()
+        // HELLO/PING走text帧,协议与TCP版逐字相同。
+        task.send(.string("HELLO \(Self.deviceID)\nPING\n")) { [weak self] err in
+            guard let self else { return }
+            self.queue.async {
+                if let err {
+                    self.log("debug relay ws hello send error \(err.localizedDescription)")
+                    self.relayWSFailed(task, reason: "hello-send")
+                } else {
+                    self.relayWasReady = true
+                    self.setRelayStatus("已连")
+                    self.log("debug relay mac95 ws connected id=\(Self.deviceID) url=\(Self.relayWSURL)")
+                }
+            }
+        }
+        relayWSReceive(task)
+        // 10秒没PONG算WS路不通,切旧IP直连兜底,不死等。
+        queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, self.relayWS === task, !self.relayLoggedFirstPong else { return }
+            self.log("debug relay ws no pong in 10s, fallback tcp")
+            self.relayWSFailed(task, reason: "no-pong")
+        }
+    }
+
+    private func relayWSFailed(_ task: URLSessionWebSocketTask, reason: String) {
+        guard relayWS === task else { return }
+        let alive = relayConnectedAt.map { Int(Date().timeIntervalSince($0)) } ?? -1
+        log("debug relay ws disconnected alive=\(alive)s reason=\(reason) fallback=tcp")
+        relayWS = nil
+        relayWasReady = false
+        relayConnectedAt = nil
+        task.cancel(with: .goingAway, reason: nil)
+        relayUseWSNext = false
+        if listener != nil,
+           LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
+            setRelayStatus("重连中")
+            scheduleRelayReconnect()
+        }
+    }
+
+    private func relayWSReceive(_ task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
+            guard let self else { return }
+            self.queue.async {
+                guard self.relayWS === task else { return }
+                switch result {
+                case .failure(let err):
+                    self.log("debug relay ws receive error \(err.localizedDescription)")
+                    self.relayWSFailed(task, reason: "receive")
+                case .success(let msg):
+                    self.relayLastPongAt = Date()
+                    switch msg {
+                    case .data(let data):
+                        self.relayBuffer.append(data)
+                    case .string(let s):
+                        self.relayBuffer.append(Data(s.utf8))
+                    @unknown default:
+                        break
+                    }
+                    if let pong = "PONG\n".data(using: .utf8) {
+                        while let r = self.relayBuffer.range(of: pong) {
+                            self.relayBuffer.removeSubrange(r)
+                            if !self.relayLoggedFirstPong {
+                                self.relayLoggedFirstPong = true
+                                self.log("debug relay ws pong ok (域名路真通)")
+                            }
+                        }
+                    }
+                    if !self.relayBuffer.isEmpty { self.drainRelayRequests() }
+                    self.relayWSReceive(task)
+                }
+            }
+        }
+    }
+
+    private func sendRelayText(_ s: String) {
+        if let task = relayWS {
+            task.send(.string(s)) { _ in }
+        } else {
+            relay?.send(content: Data(s.utf8), completion: .contentProcessed { _ in })
+        }
+    }
+
+    private func sendRelayData(_ data: Data) {
+        if let task = relayWS {
+            task.send(.data(data)) { _ in }
+        } else {
+            relay?.send(content: data, completion: .contentProcessed { _ in })
+        }
+    }
+
     private func startRelay() {
-        guard relay == nil else { return }
+        guard relay == nil, relayWS == nil else { return }
+        if relayUseWSNext {
+            startRelayWS()
+            return
+        }
         setRelayStatus(relayAttemptedOnce ? "重连中" : "连接中")
         relayAttemptedOnce = true
         let tcp = NWProtocolTCP.Options()
@@ -593,7 +727,7 @@ final class LCDebugService: ObservableObject {
                 self.relayLastPongAt = Date()
                 self.relayLastPingAt = Date()
                 self.setRelayStatus("已连")
-                self.log("debug relay mac84 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
+                self.log("debug relay mac95 connected id=\(Self.deviceID) host=\(Self.relayHost):\(Self.relayPort)")
                 // mac37 HELLO后立刻PING验PONG,别等看门狗10秒才知道含错门。
                 conn.send(content: Data("HELLO \(Self.deviceID)\nPING\n".utf8),
                           completion: .contentProcessed { [weak self] err in
@@ -624,6 +758,7 @@ final class LCDebugService: ObservableObject {
                 self.relayWasReady = false
                 self.relayConnectedAt = nil
                 if self.relay === conn { self.relay = nil }
+                self.relayUseWSNext = true // mac95 TCP断了下轮先试域名wss
                 // stop() 主动取消也会走到这里：开关关/监听没了就不报重连中，
                 // 状态保持 stop() 写的「未连」。
                 if self.listener != nil,
@@ -650,7 +785,7 @@ final class LCDebugService: ObservableObject {
                 // mac26 PiP/后台断线自动重连看门狗
                 if self.listener != nil,
                    LCUtils.appGroupUserDefault.bool(forKey: Self.enabledKey) {
-                    if self.relay == nil { self.startRelay() }
+                    if self.relay == nil && self.relayWS == nil { self.startRelay() }
                     else { self.relayStaleCheck(); self.relayPing(force: false) }
                 }
                 tick()
@@ -673,20 +808,25 @@ final class LCDebugService: ObservableObject {
 
     // mac36 心跳: 10秒一PING,服务器回PONG;25秒没PONG判僵尸取消重连。
     private func relayPing(force: Bool) {
-        guard let conn = relay else { return }
+        guard relay != nil || relayWS != nil else { return }
         if !force, let last = relayLastPingAt,
            Date().timeIntervalSince(last) < 5 { return } // mac37 5秒一PING保NAT
         relayLastPingAt = Date()
-        conn.send(content: Data("PING\n".utf8),
-                  completion: .contentProcessed { _ in })
+        sendRelayText("PING\n") // mac95 WS走text帧/TCP走裸流,协议不变
     }
     private func relayStaleCheck() {
-        guard let conn = relay, let last = relayLastPongAt else { return }
+        guard relay != nil || relayWS != nil, let last = relayLastPongAt else { return }
         if Date().timeIntervalSince(last) > 25 {
             log("debug relay zombie stale=\(Int(Date().timeIntervalSince(last)))s, cancel+reconnect")
-            relay = nil
-            conn.cancel()
-            scheduleRelayReconnect()
+            if let task = relayWS {
+                relayWSFailed(task, reason: "zombie")
+            } else {
+                let conn = relay
+                relay = nil
+                relayUseWSNext = true
+                conn?.cancel()
+                scheduleRelayReconnect()
+            }
         }
     }
 
@@ -706,13 +846,14 @@ final class LCDebugService: ObservableObject {
                         }
                     }
                 }
-                if !self.relayBuffer.isEmpty { self.drainRelayRequests(conn) }
+                if !self.relayBuffer.isEmpty { self.drainRelayRequests() }
             }
             if isComplete || error != nil {
                 let alive = self.relayConnectedAt.map { Int(Date().timeIntervalSince($0)) } ?? -1
                 self.log("debug relay receive ended alive=\(alive)s complete=\(isComplete) err=\(error?.localizedDescription ?? "nil")")
                 conn.cancel()
                 if self.relay === conn { self.relay = nil }
+                self.relayUseWSNext = true
                 self.scheduleRelayReconnect()
                 return
             }
@@ -721,7 +862,7 @@ final class LCDebugService: ObservableObject {
     }
 
     // REV3 D: 中继同样解析 POST+body（等 Content-Length 齐了再路由）。
-    private func drainRelayRequests(_ conn: NWConnection) {
+    private func drainRelayRequests() {
         // 缓冲超上限仍解析不出完整请求 = 坏请求，清掉防中继卡死。
         if relayBuffer.count > Self.maxWriteBytes + 65536 {
             relayBuffer.removeAll()
@@ -739,7 +880,7 @@ final class LCDebugService: ObservableObject {
             let reason = Self.reasonPhrase(status)
             var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: keep-alive\r\n\r\n".utf8)
             out.append(body)
-            conn.send(content: out, completion: .contentProcessed { _ in })
+            sendRelayData(out) // mac95 响应WS binary帧/TCP裸流
         }
     }
 
