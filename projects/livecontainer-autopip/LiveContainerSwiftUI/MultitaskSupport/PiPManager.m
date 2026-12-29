@@ -255,6 +255,57 @@ static void LCPiPSlotBoundaries(CGFloat ratios[3], CGFloat canvasW, CGFloat xs[4
     xs[2] = floor(canvasW * (ratios[0] + ratios[1]) / sum);
     xs[3] = canvasW;
 }
+// mac70 第四元素:三槽自然比例和<1.686时最右加桌面槽真内容撑宽到1.686
+// (1.381系统只给308x223,1.686给418x248,量级证伪档位随比例)。
+// 三app槽比例不动、与桌面槽共享边界无缝,桌面图aspectFill填满不露桌布缝;
+// 不拉画布留白(mac67白缝97)、不Fill裁app。桌面槽宽封顶一整页桌面比。
+// mac79 画中画窗口比例设置:三槽权重预设,默认0=1:1:1三等分。
+// 权重只决定三槽宽分配,总和恒1.686大档,客体viewport按槽比撑宽。
+static void LCPiPSlotWeights(CGFloat w[3]) {
+    NSInteger preset = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"];
+    w[0]=1; w[1]=1; w[2]=1;
+    // mac80 只留两档:0=1:1:1三等分;8=1:2:1中间吃条宽
+    // (旧440塞537槽的97pt条加到中间:中634边488.5,总宽1611不变,
+    // 权重按537归一0.910/1.181/0.910)。旧1..7/9档一律回三等分。
+    if (preset == 8) { w[0]=0.910; w[1]=1.181; w[2]=0.910; }
+}
+static NSInteger LCPiPComputeRatios(CGFloat guest[3], NSInteger guestN, CGFloat deskR, CGFloat out[4]) {
+    // mac82 未满3app也保最大窗:不管开0/1/2/3个,画布恒三槽总比
+    // 1.686大档(旧不足3自然比1.381系统只给308小窗实锤),空槽桌面
+    // 垫底,客体按所在槽比撑宽。单屏preset9走竖屏现成路不进这里,
+    // auto模式误入preset9仍一槽占满兜底。
+    out[3] = 0;
+    if (guestN == 1 && [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"] == 9) {
+        out[0] = 1099.0 / 652.0; out[1] = 0; out[2] = 0;
+        return 1;
+    }
+    // 横屏客体(比>0.9)满3时保持自然比旧路防挤压,总和撑到1.686。
+    if (guestN == 3 && (guest[0] >= 0.9 || guest[1] >= 0.9 || guest[2] >= 0.9)) {
+        CGFloat sum3 = guest[0] + guest[1] + guest[2];
+        for (NSInteger i = 0; i < 3; i++) out[i] = guest[i];
+        if (sum3 > 0.01 && sum3 < 1099.0 / 652.0) {
+            CGFloat k = (1099.0 / 652.0) / sum3;
+            for (NSInteger i = 0; i < 3; i++) out[i] *= k;
+        }
+        return 3;
+    }
+    CGFloat w[3]; LCPiPSlotWeights(w);
+    CGFloat wsum = w[0] + w[1] + w[2];
+    for (NSInteger i = 0; i < 3; i++)
+        out[i] = (1099.0 / 652.0) * w[i] / wsum;
+    (void)deskR;
+    return 3;
+}
+static void LCPiPSlotBoundariesN(CGFloat ratios[4], NSInteger n, CGFloat canvasW, CGFloat xs[5]) {
+    CGFloat sum = 0;
+    for (NSInteger i = 0; i < n; i++) sum += ratios[i];
+    if (sum < 0.01) sum = 1099.0 / 652.0;
+    CGFloat acc = 0;
+    xs[0] = 0;
+    for (NSInteger i = 0; i < n; i++) { acc += ratios[i]; xs[i + 1] = floor(canvasW * acc / sum); }
+    xs[n] = canvasW;
+    for (NSInteger i = n + 1; i < 5; i++) xs[i] = canvasW;
+}
 // mac52 只读诊断(GPT Stage1): 桌面槽链路身份+刷新计数,不改来源/频率/几何。
 // 桌面槽=整窗快照 UIImageView 换图(非 live view),客体槽=live view 直显,
 // 两槽机制不同;本轮只量 attach节拍/快照耗时/换图次数定层,不治流畅。
@@ -280,6 +331,61 @@ static NSString *LCPiPOrientationName(CGSize size) {
 }
 
 void LCPiPLogString(NSString *message) { LCPiPLog(@"%@", message); }
+// mac82 辨认器宿主侧落盘:mac81只有客体侧写,黑框/锁中间/置顶/保活
+// 全没账。宿主同格式写 ferris-evidence.log,appGroup+Documents双写
+// (远程/files只看得到Documents,旧账not found根),去重10秒带计数,
+// 串行异步不挡使用,256KB轮转.1不丢关键账。
+static void LCEvidence82(NSString *kind, NSString *detail) {
+    static NSMutableDictionary<NSString *, NSNumber *> *counts = nil;
+    static NSMutableDictionary<NSString *, NSNumber *> *lastAt = nil;
+    static dispatch_queue_t q = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        counts = [NSMutableDictionary dictionary];
+        lastAt = [NSMutableDictionary dictionary];
+        q = dispatch_queue_create("ferris.evidence.host", DISPATCH_QUEUE_SERIAL);
+    });
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSInteger count = 0;
+    @synchronized (counts) {
+        counts[kind] = @([counts[kind] integerValue] + 1);
+        count = [counts[kind] integerValue];
+        if (now - [lastAt[kind] doubleValue] < 10.0) return;
+        lastAt[kind] = @(now);
+    }
+    NSString *line = [NSString stringWithFormat:
+        @"mac82 evidence t=%.3f app=host kind=%@ count=%ld %@\n",
+        now, kind, (long)count, detail ?: @""];
+    LCPiPLog(@"mac82 evidence kind=%@ count=%ld %@", kind, (long)count, detail ?: @"");
+    dispatch_async(q, ^{
+        NSMutableArray<NSString *> *paths = [NSMutableArray array];
+        NSURL *group = [[NSFileManager defaultManager]
+            containerURLForSecurityApplicationGroupIdentifier:LCSharedUtils.appGroupID];
+        if (group.path.length)
+            [paths addObject:[group.path stringByAppendingPathComponent:@"ferris-evidence.log"]];
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        if (docs.length)
+            [paths addObject:[docs stringByAppendingPathComponent:@"ferris-evidence.log"]];
+        for (NSString *path in paths) {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSDictionary *attr = [fm attributesOfItemAtPath:path error:nil];
+            if ([attr fileSize] > 256 * 1024) {
+                NSString *old = [path stringByAppendingString:@".1"];
+                [fm removeItemAtPath:old error:nil];
+                [fm moveItemAtPath:path toPath:old error:nil];
+            }
+            if (![fm fileExistsAtPath:path])
+                [fm createFileAtPath:path contents:nil attributes:nil];
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (!fh) continue;
+            @try { [fh seekToEndOfFile];
+                   [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; }
+            @catch (__unused NSException *e) {}
+            [fh closeFile];
+        }
+    });
+}
 // mac20 日志精简真落地（mac19 没压住的根子逐条修）：
 // 1) 旧噪判定见 "err" 就放行，err=0/verr=- 每行都带，mic/beauty 全绕过
 //    限流（日志 193/199 是 mic guest 实锤）。现只认真错误：err=非零、
@@ -881,6 +987,7 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval autoLastStartRequest;
 @property(nonatomic) BOOL autoLoggedFirstFrame;
 @property(nonatomic) BOOL autoLiveViews;
+@property(nonatomic, strong) NSDictionary<NSString *, NSNumber *> *lcSlotIndexByUUID82; // mac82 uuid->槽位0/1/2,锁恒1
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *autoAttachedViews;
 @property(nonatomic, strong) NSMutableArray<UIView *> *autoBackdropViews; // mac35 空槽桌面页
 @property(nonatomic) CFTimeInterval autoLastProbe;
@@ -1106,7 +1213,9 @@ static PiPManager* sharedInstance = nil;
     // startAutoPiP 内部 1s 防抖/arm 失败都记 autoLastError 或日志；
     // 已 arm/pending/active 才算 accepted。
     if (self.autoPipMode || self.autoPendingStart ||
-        self.pipController.isPictureInPictureActive) {
+        self.pipController.isPictureInPictureActive ||
+        ([NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"] == 9 &&
+         !self.autoLastError.length)) { // mac82 单屏竖屏路异步起窗,已接受
         return nil;
     }
     return self.autoLastError.length ? self.autoLastError
@@ -1337,7 +1446,12 @@ static NSTimeInterval LCMac56BgAt = 0;
                  svc.isAppRunning, d.view.hidden];
             }
         }
-        LCPiPLog(@"keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",
+        if (killed.length)
+            LCEvidence82(@"keepalive-killed",
+                [NSString stringWithFormat:@"bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f",
+                 CACurrentMediaTime() - LCMac56BgAt,
+                 alive.length ? alive : @"-", killed, LCHostFootprintMB()]);
+        LCPiPLog(@"mac82 keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",
                  CACurrentMediaTime() - LCMac56BgAt,
                  alive.length ? alive : @"-", killed.length ? killed : @"-",
                  LCHostFootprintMB(),
@@ -1886,6 +2000,82 @@ static NSTimeInterval LCMac56BgAt = 0;
              self.lockBaselineSize.width, self.lockBaselineSize.height);
 }
 
+
+// mac82 摩天轮定序唯一口径(arm/attach共用,防两处算出两套):
+// 转谁谁前台,其余顺序前三上PiP,五app第四前台等;锁定转到它下来
+// 前台,上去必中间槽1(不足3app也占中间,空槽NSNull占位桌面垫底);
+// 锁定窗隐藏/最小化也进槽(mac81锁不在slots实锤:隐藏窗被visible
+// 过滤掉)。返回长度3数组(Decorated或NSNull),slotMapOut给uuid->槽位。
+- (NSArray *)lcDesiredSlots82ForDecorated:(NSArray<DecoratedAppSceneViewController *> *)allDecs
+                              slotMapOut:(NSDictionary<NSString *, NSNumber *> **)slotMapOut {
+    NSArray<NSString *> *order = [NSUserDefaults.lcSharedDefaults arrayForKey:@"LCFerrisOrderUUIDs"];
+    NSString *fg = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCFerrisForegroundUUID"];
+    NSString *lock = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCPiPLockedMiddleUUID"];
+    NSInteger preset = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"];
+    NSMutableArray<DecoratedAppSceneViewController *> *sorted = [NSMutableArray array];
+    for (NSString *u in order)
+        for (DecoratedAppSceneViewController *d in allDecs)
+            if ([d.dataUUID isEqualToString:u] && ![sorted containsObject:d]) [sorted addObject:d];
+    for (DecoratedAppSceneViewController *d in allDecs)
+        if (![sorted containsObject:d]) [sorted addObject:d];
+    DecoratedAppSceneViewController *lockDec = nil;
+    for (DecoratedAppSceneViewController *d in sorted)
+        if ([d.dataUUID isEqualToString:lock]) lockDec = d;
+    NSMutableArray *slots = [NSMutableArray arrayWithObjects:
+        NSNull.null, NSNull.null, NSNull.null, nil];
+    if (preset == 9) {
+        DecoratedAppSceneViewController *single = lockDec;
+        if (!single)
+            for (DecoratedAppSceneViewController *d in sorted)
+                if ([d.dataUUID isEqualToString:fg]) { single = d; break; }
+        if (!single) single = sorted.firstObject;
+        if (single) slots[0] = single;
+    } else {
+        NSMutableArray<DecoratedAppSceneViewController *> *desired = [NSMutableArray array];
+        if (sorted.count > 3) {
+            for (DecoratedAppSceneViewController *d in sorted) {
+                if ([d.dataUUID isEqualToString:fg]) continue;
+                if (desired.count < 3) [desired addObject:d];
+            }
+            if (lockDec && ![lockDec.dataUUID isEqualToString:fg] &&
+                ![desired containsObject:lockDec] && desired.count == 3)
+                desired[2] = lockDec;
+        } else {
+            [desired addObjectsFromArray:sorted];
+        }
+        BOOL lockUp = lockDec && ![lockDec.dataUUID isEqualToString:fg] &&
+                      [desired containsObject:lockDec];
+        if (lockUp) {
+            [desired removeObject:lockDec];
+            slots[1] = lockDec; // mac82 锁恒中间,不管几个app
+            NSInteger fill[2] = {0, 2};
+            NSInteger fi = 0;
+            for (DecoratedAppSceneViewController *d in desired) {
+                if (fi < 2) slots[fill[fi++]] = d;
+            }
+        } else {
+            for (NSInteger i = 0; i < (NSInteger)desired.count && i < 3; i++)
+                slots[i] = desired[i];
+        }
+        if (lock.length && !lockUp && ![lock isEqualToString:fg])
+            LCEvidence82(@"lock-not-in-slots",
+                [NSString stringWithFormat:@"lock=%@ fg=%@ sorted=%lu desired=%lu",
+                 lock, fg ?: @"-", (unsigned long)sorted.count,
+                 (unsigned long)desired.count]);
+    }
+    if (slotMapOut) {
+        NSMutableDictionary *map = [NSMutableDictionary dictionary];
+        for (NSInteger i = 0; i < 3; i++) {
+            id d = slots[i];
+            if ([d isKindOfClass:DecoratedAppSceneViewController.class] &&
+                [(DecoratedAppSceneViewController *)d dataUUID].length)
+                map[[(DecoratedAppSceneViewController *)d dataUUID]] = @(i);
+        }
+        *slotMapOut = [map copy];
+    }
+    return [slots copy];
+}
+
 - (BOOL)armAutoPiP {
     if (self.autoPipMode && self.pipController) return YES;
     [self lcSetLiveDirectFlag:NO]; // mac33 清上轮残留, attach 成功再置位
@@ -1919,21 +2109,47 @@ static NSTimeInterval LCMac56BgAt = 0;
         CGFloat ratios51[3] = {0, 0, 0};
         NSInteger n51 = 0;
         NSMutableArray<NSNumber *> *guestRatios = [NSMutableArray array];
+        NSMutableArray<DecoratedAppSceneViewController *> *guestDecs = [NSMutableArray array];
         for (UIView *v in host.subviews) {
-            if (v.hidden) continue;
             DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
-            if (d && d.appSceneVC.contentView)
-                [guestRatios addObject:@(LCPiPContentRatio([self lcCanonicalGuestSizeForDecorated:d]))];
+            NSString *lockArm82 = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCPiPLockedMiddleUUID"];
+            if (d && d.appSceneVC.contentView &&
+                (!v.hidden || [d.dataUUID isEqualToString:lockArm82]))
+                [guestDecs addObject:d];
         }
-        if (guestRatios.count > 3)
-            guestRatios = [[guestRatios subarrayWithRange:NSMakeRange(guestRatios.count - 3, 3)] mutableCopy];
+        // mac82 arm同attach共用定序:锁恒中间/隐藏锁进槽/空槽占位
+        NSDictionary<NSString *, NSNumber *> *slotMap82 = nil;
+        NSArray *slots82 = [self lcDesiredSlots82ForDecorated:guestDecs slotMapOut:&slotMap82];
+        self.lcSlotIndexByUUID82 = slotMap82;
+        guestDecs = [NSMutableArray array];
+        for (id d in slots82)
+            if ([d isKindOfClass:DecoratedAppSceneViewController.class]) [guestDecs addObject:d];
+        guestRatios = [NSMutableArray array];
+        for (DecoratedAppSceneViewController *d in guestDecs)
+            [guestRatios addObject:@(LCPiPContentRatio([self lcCanonicalGuestSizeForDecorated:d]))];
         for (NSNumber *r in guestRatios) ratios51[n51++] = r.doubleValue;
+        // mac82 开窗前按所在槽比下发viewport,不足3app也撑宽填槽保大窗
+        {
+            CGFloat tmpR[4]; LCPiPComputeRatios(ratios51, n51, LCPiPContentRatio(size), tmpR);
+            for (DecoratedAppSceneViewController *d in guestDecs) {
+                NSInteger slot = slotMap82[d.dataUUID] ? slotMap82[d.dataUUID].integerValue : 0;
+                if (slot >= 0 && slot < 3) [d lcApplyPiPViewportWithRatio:tmpR[slot]];
+            }
+            if (n51 < 3)
+                LCEvidence82(@"fewer-than-three-max-canvas",
+                    [NSString stringWithFormat:@"guests=%ld canvasRatio=%.3f", (long)n51,
+                     tmpR[0] + tmpR[1] + tmpR[2]]);
+        }
         CGFloat deskR = LCPiPContentRatio(size);
-        while (n51 < 3) ratios51[n51++] = deskR;
-        CGFloat sumR = MIN(MAX(ratios51[0] + ratios51[1] + ratios51[2], 1099.0/652.0), 2.10); // mac66 画布比例下限1.686拉宽:三槽完整fit居中,槽界共享无缝,缝隙露桌面垫底不Fill裁切
+        CGFloat ratios70[4]; NSInteger n70 = LCPiPComputeRatios(ratios51, n51, deskR, ratios70);
+        CGFloat naturalSum68 = ratios70[0] + ratios70[1] + ratios70[2];
+        CGFloat sumR = MIN(MAX(naturalSum68 + ratios70[3], 0.90), 2.10); // mac70 第四桌面槽撑宽,不拉画布
         canvasSize = CGSizeMake(size.height * sumR, size.height);
-        LCPiPLog(@"mac66 probe canvas ratios=%.3f/%.3f/%.3f sum=%.3f canvas=%.0fx%.0f",
-                 ratios51[0], ratios51[1], ratios51[2], sumR, canvasSize.width, canvasSize.height);
+        LCPiPLog(@"mac82 probe canvas preset=%ld ratios=%.3f/%.3f/%.3f extra=%.3f slots=%ld naturalSum=%.3f sum=%.3f canvas=%.0fx%.0f seamCanvas=0 t=%.3f",
+                 (long)[NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"],
+                 ratios70[0], ratios70[1], ratios70[2], ratios70[3], (long)n70, naturalSum68, sumR,
+                 canvasSize.width, canvasSize.height,
+                 [[NSDate date] timeIntervalSince1970]);
     }
     CGFloat canvasOffsetX = LCWideCanvasOffsetX(size, canvasSize);
     self.hostMirrorHostSize = size;
@@ -1947,7 +2163,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, canvasSize.width, canvasSize.height)];
     // mac20: 画布=宿主尺寸无两侧，深色空底删除；系统比例偶有偏差时
     // 露出的边用自适应系统底色，不再深色条。
-    container.backgroundColor = UIColor.systemBackgroundColor;
+    container.backgroundColor = UIColor.blackColor; // mac79 画布底深色不露白
     container.clipsToBounds = YES;
     container.layer.anchorPoint = CGPointMake(0, 0);
     container.layer.position = CGPointMake(0, 0);
@@ -2083,6 +2299,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     [self refreshAutoPiPOrientationIfNeeded:@"arm" force:YES];
     // 开窗前先截一帧整容器，PiP 打开即是 LiveContainer 界面而不是黑占位。
     [self captureHostMirrorFrameForce:YES];
+    LCPiPLog(@"mac70 probe magnitude submit want=%.1fx%.1f longest=%.1f ratio=%.3f canvas=%.0fx%.0f canvasRatio=%.3f preferredSet=%ld source=%.0fx%.0f screen=%.0fx%.0f t=%.3f", videoCallVC.preferredContentSize.width, videoCallVC.preferredContentSize.height, MAX(videoCallVC.preferredContentSize.width, videoCallVC.preferredContentSize.height), videoCallVC.preferredContentSize.height>=2?videoCallVC.preferredContentSize.width/videoCallVC.preferredContentSize.height:0, canvasSize.width, canvasSize.height, canvasSize.height>=2?canvasSize.width/canvasSize.height:0, (long)self.autoPreferredSetCount, host.bounds.size.width, host.bounds.size.height, UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height, [[NSDate date] timeIntervalSince1970]);
     LCPiPLog(@"armed: host=%.0fx%.0f canvas=%.0fx%.0f offsetX=%.0f windows=%lu possible=%d large=%d hostMirror=1 want=%.0fx%.0f", size.width, size.height, canvasSize.width, canvasSize.height, canvasOffsetX,
              (unsigned long)self.autoItems.count, self.pipController.isPictureInPicturePossible,
              LCLargeWindowEnabled(),
@@ -2133,20 +2350,94 @@ static NSTimeInterval LCMac56BgAt = 0;
     NSInteger moved = 0;
     NSInteger already = 0;
     NSSet<UIView *> *desiredWins = nil;
-    // mac35 四应用三槽轮换: 只挂最近/最前3个可见客窗(子视图序靠后=靠前),
-    // 第4个起留在侧栏,点谁谁靠前下个tick换进槽;已挂但掉出前3的先还原回宿主。
+    NSArray<UIView *> *desiredOrdered81 = @[];
+    // mac82 摩天轮规则共用定序:锁恒中间槽1/隐藏锁进槽/空槽占位,
+    // desiredOrdered按槽序(0,1,2)排列,slotMap记真实槽位。
     {
-        NSMutableArray<UIView *> *visibleWins = [NSMutableArray array];
+        NSMutableArray<DecoratedAppSceneViewController *> *allDecs82 = [NSMutableArray array];
+        NSMutableDictionary<NSString *, UIView *> *winByUUID82 = [NSMutableDictionary dictionary];
         for (UIView *v in host.subviews) {
-            // mac38 已挂客窗壳被隐藏(mac37去白块),不能因此判掉出前3:
-            // 旧版隐藏->desired排除->还原->再挂循环=白块闪+不流畅根。
+            DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
+            if (!d) continue;
             BOOL attached = NO;
             for (NSDictionary *e in self.autoAttachedViews)
                 if (e[@"windowView"] == v) { attached = YES; break; }
-            if ((!v.hidden || attached) && [self decoratedForWindowView:v]) [visibleWins addObject:v];
+            NSString *lock82 = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCPiPLockedMiddleUUID"];
+            // 可见/已挂/锁定窗进定序池,普通最小化窗不被拉进PiP
+            if (!v.hidden || attached || [d.dataUUID isEqualToString:lock82]) {
+                [allDecs82 addObject:d];
+                if (d.dataUUID.length) winByUUID82[d.dataUUID] = v;
+            }
         }
-        desiredWins = [NSSet setWithArray:
-            visibleWins.count > 3 ? [visibleWins subarrayWithRange:NSMakeRange(visibleWins.count - 3, 3)] : visibleWins];
+        NSDictionary<NSString *, NSNumber *> *slotMap82 = nil;
+        NSArray *slots82 = [self lcDesiredSlots82ForDecorated:allDecs82 slotMapOut:&slotMap82];
+        self.lcSlotIndexByUUID82 = slotMap82;
+        NSMutableArray<UIView *> *desired82 = [NSMutableArray array];
+        for (id d in slots82) {
+            if (![d isKindOfClass:DecoratedAppSceneViewController.class]) continue;
+            UIView *v = winByUUID82[[(DecoratedAppSceneViewController *)d dataUUID]];
+            if (v) [desired82 addObject:v];
+        }
+        desiredOrdered81 = [desired82 copy];
+        desiredWins = [NSSet setWithArray:desiredOrdered81];
+        static NSString *lastFerrisSig81 = nil;
+        NSMutableString *fsig81 = [NSMutableString stringWithFormat:@"preset=%ld fg=%@ lock=%@ slots=",
+            (long)[NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"],
+            [NSUserDefaults.lcSharedDefaults stringForKey:@"LCFerrisForegroundUUID"] ?: @"-",
+            [NSUserDefaults.lcSharedDefaults stringForKey:@"LCPiPLockedMiddleUUID"] ?: @"-"];
+        for (NSInteger i = 0; i < 3; i++) {
+            id d = slots82[i];
+            [fsig81 appendFormat:@"%ld:%@,", (long)i,
+             [d isKindOfClass:DecoratedAppSceneViewController.class]
+                 ? [(DecoratedAppSceneViewController *)d dataUUID] : @"empty"];
+        }
+        if (![fsig81 isEqualToString:lastFerrisSig81]) {
+            lastFerrisSig81 = [fsig81 copy];
+            LCPiPLog(@"mac82 probe ferris-rule %@", fsig81);
+        }
+        // mac79 换序冻结画布:摩天轮转动时客窗序连续变,逐tick重排=
+        // 内容缩略图+白底(mac78视频实锤)。序变化先冻结旧呈现0.7秒
+        // (上限1.2秒不无限拖),稳定后一轮原子发布新序,不露中间态。
+        {
+            NSMutableString *sig79 = [NSMutableString string];
+            for (UIView *v in desiredOrdered81) {
+                DecoratedAppSceneViewController *d79 = [self decoratedForWindowView:v];
+                [sig79 appendFormat:@"|%p@%ld", v,
+                 (long)(self.lcSlotIndexByUUID82[d79.dataUUID].integerValue)];
+            }
+            static NSString *lastSig79 = nil;
+            static CFTimeInterval freezeStart79 = 0;
+            CFTimeInterval now79 = CACurrentMediaTime();
+            if (self.autoAttachedViews.count >= 1 && lastSig79 &&
+                ![sig79 isEqualToString:lastSig79]) {
+                // mac80 提速:旧固定冻0.7s+4Hz对账=切回滞后1-3s。
+                // 序稳定一tick(对账已提10Hz)即发布,上限0.35s防连续转拖死。
+                static NSString *pendingSig80 = nil;
+                static CFTimeInterval pendingSince80 = 0;
+                if (freezeStart79 == 0) {
+                    freezeStart79 = now79;
+                    LCPiPLog(@"mac82 probe swap-freeze sig=%@ t=%.3f", sig79, [[NSDate date] timeIntervalSince1970]);
+                }
+                if (![sig79 isEqualToString:pendingSig80]) {
+                    pendingSig80 = [sig79 copy]; pendingSince80 = now79;
+                }
+                if (now79 - pendingSince80 < 0.12 && now79 - freezeStart79 < 0.35)
+                    return (NSInteger)self.autoAttachedViews.count; // 冻结旧画布等序稳定
+                pendingSig80 = nil;
+                LCPiPLog(@"mac82 probe swap-publish held=%.2f sig=%@", now79 - freezeStart79, sig79);
+                freezeStart79 = 0;
+            } else if (freezeStart79 != 0 && [sig79 isEqualToString:lastSig79]) {
+                freezeStart79 = 0; // 转回原序,取消冻结
+            }
+            if (self.autoAttachedViews.count >= 1 || !lastSig79)
+                lastSig79 = [sig79 copy];
+            else if (freezeStart79 == 0)
+                lastSig79 = [sig79 copy];
+        }
+        // mac79 原子发布:本轮全部槽位/内容几何变更关动画同帧落位,
+        // 不让系统逐个提交中间帧露白。
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         NSMutableArray<NSDictionary *> *keep = [NSMutableArray array];
         for (NSDictionary *entry in self.autoAttachedViews) {
             UIView *content = entry[@"view"];
@@ -2171,6 +2462,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                     content.layer.anchorPoint = CGPointMake(0.5, 0.5);
                     content.layer.position = CGPointMake(originalSuper.bounds.size.width / 2,
                                                          originalSuper.bounds.size.height / 2);
+                    [dec62 lcClearPiPViewport]; // mac79 轮换出槽清宽viewport还原原生
                     [dec62 restoreAfterPiP]; // mac62 轮换出槽同样fit一次
                 } else {
                     if (entry[@"bounds"]) content.bounds = [entry[@"bounds"] CGRectValue];
@@ -2185,15 +2477,8 @@ static NSTimeInterval LCMac56BgAt = 0;
         }
         self.autoAttachedViews = keep;
     }
-    for (UIView *view in host.subviews) {
-        // mac30 三槽封顶: 第4个起不搬（旧 MIN(idx,2) 叠到右槽互相盖）。
-        if (moved + already >= 3) {
-            DecoratedAppSceneViewController *extra = [self decoratedForWindowView:view];
-            if (extra && !view.hidden) {
-                /* mac38 去刷屏 */ (void)extra;
-            }
-            continue;
-        }
+    for (UIView *view in desiredOrdered81) { // mac82 按槽序挂,锁中间不靠host序
+        if (moved + already >= (NSInteger)desiredOrdered81.count) continue;
         DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
         if (!decorated) continue;
         if (desiredWins && ![desiredWins containsObject:view]) continue; // mac35 只挂前3轮换
@@ -2201,7 +2486,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         UIView *content = svc.contentView;
         if (!content) continue;
         if (content.superview == self.autoContainer || content.superview.superview == self.autoContainer) { already++; continue; }
-        if (view.hidden) continue;
+        // mac82 desired里的隐藏窗(锁定/最小化)照挂,窗壳随后隐藏
         UIView *originalSuper = content.superview;
         if (!originalSuper) continue;
         [self lcResetContentToCanonicalForDecorated:decorated]; // mac62 存档前拉回canonical
@@ -2231,14 +2516,31 @@ static NSTimeInterval LCMac56BgAt = 0;
         view.hidden = YES;
         // mac31 不隐藏客窗: 隐藏后截帧只剩桌布, 三app同屏靠客体可见截帧
         // mac26 三屏槽位：前3个客体左中右占满，槽容器裁边，内容等比填高
-        NSInteger slotIdx = moved + already;
+        // mac79 换入撑宽:轮换进槽的客体没走arm撑宽,440塞537槽
+        // fit后两侧露白缩略图。按目标槽比下发viewport同代重排。
+        {
+            // mac82 按真实槽位下发viewport,不足3app也填槽;单屏preset9
+            // 已走竖屏现成路,auto里误入才清宽原生兜底。
+            NSInteger preset82 = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"];
+            NSInteger pos82 = self.lcSlotIndexByUUID82[decorated.dataUUID]
+                ? self.lcSlotIndexByUUID82[decorated.dataUUID].integerValue : 0;
+            if (preset82 == 9) {
+                [decorated lcClearPiPViewport];
+            } else {
+                CGFloat g82[3] = {0.562, 0.562, 0.562};
+                CGFloat r82[4]; LCPiPComputeRatios(g82, (NSInteger)desiredOrdered81.count, 0.462, r82);
+                if (pos82 >= 0 && pos82 < 3) [decorated lcApplyPiPViewportWithRatio:r82[pos82]];
+            }
+        }
+        NSInteger slotIdx = self.lcSlotIndexByUUID82[decorated.dataUUID]
+            ? self.lcSlotIndexByUUID82[decorated.dataUUID].integerValue : (moved + already);
         CGSize canvas = self.autoContainer.bounds.size;
         NSInteger si49 = MIN(slotIdx,2);
         CGFloat sx0 = floor(canvas.width * si49 / 3.0), sx1 = floor(canvas.width * (si49 + 1) / 3.0);
         CGFloat slotW = sx1 - sx0; // mac49 精确槽界修偏左白条,fill保持mac38 MAX
         UIView *slotView = [[UIView alloc] initWithFrame:CGRectMake(sx0, 0, slotW, canvas.height)];
         slotView.clipsToBounds = YES;
-        slotView.backgroundColor = UIColor.clearColor; // mac28 去槽间黑条
+        slotView.backgroundColor = UIColor.blackColor; // mac79 槽底深色,换序间隙不露白块
         [self.autoContainer addSubview:slotView];
         [slotView addSubview:content];
         // mac28 填满槽宽高（等比放大裁边），不再只填高留左右黑条。
@@ -2254,7 +2556,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
         // 槽视图记进 entry，detach 时移除（entry 已建，补记）
         NSMutableDictionary *lastEntry = [self.autoAttachedViews.lastObject mutableCopy];
-        if (lastEntry) { lastEntry[@"slotView"] = slotView; self.autoAttachedViews[self.autoAttachedViews.count - 1] = lastEntry; }
+        if (lastEntry) { lastEntry[@"slotView"] = slotView; lastEntry[@"slotIndex"] = @(slotIdx); self.autoAttachedViews[self.autoAttachedViews.count - 1] = lastEntry; }
         (void)rect; (void)anchor;
         moved++;
     }
@@ -2262,8 +2564,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     // 前后序(desiredWins子视图序)重排,再走下面槽位布局。
     if (desiredWins) {
         NSMutableArray<NSDictionary *> *ordered = [NSMutableArray array];
-        for (UIView *v in host.subviews) {
-            if (![desiredWins containsObject:v]) continue;
+        for (UIView *v in desiredOrdered81) {
             DecoratedAppSceneViewController *d = [self decoratedForWindowView:v];
             for (NSDictionary *e in self.autoAttachedViews)
                 if (e[@"view"] == d.appSceneVC.contentView && ![ordered containsObject:e])
@@ -2278,31 +2579,41 @@ static NSTimeInterval LCMac56BgAt = 0;
     {
         CGSize canvas = self.autoContainer.bounds.size;
         // mac51 比例分槽: 客体按内容比,空槽按桌面比,共享边界无缝
-        CGFloat ratios51[3];
+        CGFloat guest51[3] = {0, 0, 0};
         CGFloat deskR51 = LCPiPContentRatio(self.hostMirrorHostSize);
-        for (NSInteger i = 0; i < 3; i++) {
-            ratios51[i] = deskR51;
-            if (i < (NSInteger)self.autoAttachedViews.count) {
-                UIView *c51 = self.autoAttachedViews[i][@"view"];
-                if (c51) ratios51[i] = LCPiPContentRatio(c51.bounds.size);
-            }
+        NSInteger gn51 = MIN((NSInteger)self.autoAttachedViews.count, 3);
+        for (NSInteger i = 0; i < gn51; i++) {
+            UIView *c51 = self.autoAttachedViews[i][@"view"];
+            DecoratedAppSceneViewController *d51 = [self decoratedForWindowView:self.autoAttachedViews[i][@"windowView"]];
+            // mac71 槽比认viewport目标比,不等客体重排完bounds才跟上。
+            guest51[i] = (d51 && d51.lcPiPViewportSize.width > 50)
+                ? LCPiPContentRatio(d51.lcPiPViewportSize)
+                : (c51 ? LCPiPContentRatio(c51.bounds.size) : deskR51);
         }
-        CGFloat xs51[4];
-        LCPiPSlotBoundaries(ratios51, canvas.width, xs51);
-        static CGFloat lastXs51[4] = {-1,-1,-1,-1};
+        CGFloat ratios51[4]; NSInteger n51 = LCPiPComputeRatios(guest51, gn51, deskR51, ratios51);
+        CGFloat xs51[5];
+        LCPiPSlotBoundariesN(ratios51, n51, canvas.width, xs51);
+        static CGFloat lastXs51[5] = {-1,-1,-1,-1,-1};
         if (fabs(xs51[1]-lastXs51[1]) > 0.5 || fabs(xs51[2]-lastXs51[2]) > 0.5 ||
-            fabs(xs51[3]-lastXs51[3]) > 0.5) {
-            lastXs51[1]=xs51[1]; lastXs51[2]=xs51[2]; lastXs51[3]=xs51[3];
-            LCPiPLog(@"mac53 slots ratios=%.3f/%.3f/%.3f bounds=%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
-                     ratios51[0], ratios51[1], ratios51[2], xs51[0], xs51[1], xs51[2], xs51[3],
+            fabs(xs51[3]-lastXs51[3]) > 0.5 || fabs(xs51[4]-lastXs51[4]) > 0.5) {
+            lastXs51[1]=xs51[1]; lastXs51[2]=xs51[2]; lastXs51[3]=xs51[3]; lastXs51[4]=xs51[4];
+            LCPiPLog(@"mac72 slots ratios=%.3f/%.3f/%.3f extra=%.3f slots=%ld bounds=%.0f/%.0f/%.0f/%.0f/%.0f canvas=%.0fx%.0f fit=1",
+                     ratios51[0], ratios51[1], ratios51[2], ratios51[3], (long)n51,
+                     xs51[0], xs51[1], xs51[2], xs51[3], xs51[4],
                      canvas.width, canvas.height);
         }
-        NSInteger idx = 0;
+        NSInteger seqIdx82 = 0;
         for (NSDictionary *entry in self.autoAttachedViews) {
-            if (idx >= 3) break;
             UIView *slotView = entry[@"slotView"];
             UIView *content = entry[@"view"];
-            if (!slotView || !content) { idx++; continue; }
+            if (!slotView || !content) { seqIdx82++; continue; }
+            DecoratedAppSceneViewController *dSlot82 =
+                [self decoratedForWindowView:entry[@"windowView"]];
+            NSInteger idx = self.lcSlotIndexByUUID82[dSlot82.dataUUID]
+                ? self.lcSlotIndexByUUID82[dSlot82.dataUUID].integerValue
+                : (entry[@"slotIndex"] ? [entry[@"slotIndex"] integerValue] : seqIdx82);
+            seqIdx82++;
+            if (idx < 0 || idx >= 3) continue;
             CGFloat rx0 = xs51[idx], rx1 = xs51[idx + 1];
             CGRect wantSlot = CGRectMake(rx0, 0, rx1 - rx0, canvas.height);
             if (!CGRectEqualToRect(slotView.frame, wantSlot)) slotView.frame = wantSlot; // mac49精确槽界
@@ -2318,10 +2629,81 @@ static NSTimeInterval LCMac56BgAt = 0;
                     content.layer.anchorPoint = CGPointMake(0.5, 0.5);
                     content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
                 }
+                // mac82 轮换黑框自愈分级:个别app缩略图黑框不自恢复、
+                // 要切后台才好,其他马上恢复。旧看门狗只重下发同viewport
+                // (同值早退=没下发)。现按app计数升级:1重下发槽比,
+                // 2清宽再下发逼scene帧重推,3内容摘下重挂槽+重布局重绘,
+                // 4清宽+原生帧+槽比全套。健康即清计数。不靠切后台。
+                CGFloat visW80 = content.bounds.size.width * fabs(content.transform.a);
+                CGFloat visH80 = content.bounds.size.height * fabs(content.transform.d);
+                DecoratedAppSceneViewController *dWd80 =
+                    [self decoratedForWindowView:entry[@"windowView"]];
+                static NSMutableDictionary<NSString *, NSNumber *> *healCount82 = nil;
+                static NSMutableDictionary<NSString *, NSNumber *> *healLast82 = nil;
+                if (!healCount82) { healCount82 = [NSMutableDictionary dictionary];
+                                     healLast82 = [NSMutableDictionary dictionary]; }
+                NSString *healKey82 = dWd80.dataUUID ?: dWd80.title ?: @"?";
+                if (visW80 >= slotW * 0.92 && visH80 >= canvas.height * 0.92) {
+                    [healCount82 removeObjectForKey:healKey82];
+                } else if ([NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"] != 9 &&
+                           canvas.height > 50 && dWd80) {
+                    CFTimeInterval nowWd80 = CACurrentMediaTime();
+                    if (nowWd80 - [healLast82[healKey82] doubleValue] > 0.8) {
+                        healLast82[healKey82] = @(nowWd80);
+                        NSInteger step82 = [healCount82[healKey82] integerValue] + 1;
+                        healCount82[healKey82] = @(step82);
+                        CGFloat ratio82 = slotW / canvas.height;
+                        LCPiPLog(@"mac82 probe watchdog-heal slot=%ld app=%@ step=%ld vis=%.0fx%.0f slot=%.0fx%.0f bounds=%.0fx%.0f t=%.3f",
+                                 (long)idx, dWd80.title, (long)step82, visW80, visH80,
+                                 slotW, canvas.height, content.bounds.size.width,
+                                 content.bounds.size.height,
+                                 [[NSDate date] timeIntervalSince1970]);
+                        LCEvidence82(@"rotation-black-frame",
+                            [NSString stringWithFormat:@"app=%@ slot=%ld step=%ld vis=%.0fx%.0f slotSize=%.0fx%.0f bounds=%.0fx%.0f",
+                             dWd80.title ?: @"?", (long)idx, (long)step82, visW80, visH80,
+                             slotW, canvas.height, content.bounds.size.width,
+                             content.bounds.size.height]);
+                        if (step82 == 1) {
+                            [dWd80 lcApplyPiPViewportWithRatio:ratio82];
+                        } else if (step82 == 2) {
+                            [dWd80 lcClearPiPViewport];
+                            [dWd80 lcApplyPiPViewportWithRatio:ratio82];
+                        } else if (step82 == 3) {
+                            [content removeFromSuperview];
+                            [slotView addSubview:content];
+                            content.transform = CGAffineTransformMakeScale(fillScale, fillScale);
+                            content.layer.anchorPoint = CGPointMake(0.5, 0.5);
+                            content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
+                            content.hidden = NO; content.alpha = 1;
+                            [content setNeedsLayout]; [content layoutIfNeeded];
+                            [content setNeedsDisplay];
+                            [dWd80 lcApplyPiPViewportWithRatio:ratio82];
+                        } else {
+                            [dWd80 lcClearPiPViewport];
+                            [content setNeedsLayout]; [content layoutIfNeeded];
+                            [dWd80 lcApplyPiPViewportWithRatio:ratio82];
+                            healCount82[healKey82] = @0; // 循环升级不放弃
+                        }
+                    }
+                }
             }
-            idx++;
         }
     }
+    { static NSString *lastSlotSig69 = nil;
+      NSMutableString *sig69 = [NSMutableString string];
+      for (NSDictionary *e69 in self.autoAttachedViews) {
+          UIView *sv69 = e69[@"slotView"]; UIView *cv69 = e69[@"view"];
+          [sig69 appendFormat:@"|%.0f,%.0f,%.0fx%.0f t=%.3f p=%.0f,%.0f b=%.0fx%.0f hid=%d",
+           sv69.frame.origin.x, sv69.frame.origin.y, sv69.frame.size.width, sv69.frame.size.height,
+           cv69.transform.a, cv69.layer.position.x, cv69.layer.position.y,
+           cv69.bounds.size.width, cv69.bounds.size.height, cv69.hidden];
+      }
+      if (![sig69 isEqualToString:lastSlotSig69]) {
+          lastSlotSig69 = [sig69 copy];
+          LCPiPLog(@"mac82 probe slots canvas=%.0fx%.0f attached=%lu sig=%@ t=%.3f",
+                   self.autoContainer.bounds.size.width, self.autoContainer.bounds.size.height,
+                   (unsigned long)self.autoAttachedViews.count, sig69, [[NSDate date] timeIntervalSince1970]);
+      } }
     // 整容器镜像层必须在客体 live view 之上（挖洞透出客体），attach 后置顶。
     if (self.hostMirrorView.superview == self.autoContainer) {
         [self.autoContainer sendSubviewToBack:self.hostMirrorView]; // mac32 live客体置顶直显
@@ -2334,12 +2716,33 @@ static NSTimeInterval LCMac56BgAt = 0;
     // 空槽完整桌面页(aspectFit);远程操作时客槽live跟随,空槽桌面随tick刷新。
     {
         static CFTimeInterval lastBackdropAt = 0;
-        NSInteger wantBackdrop = 3 - (moved + already);
+        // mac70 backdrop=空槽桌面+第四桌面槽(撑宽),三app满槽时也要1个
+        CGFloat guest70[3] = {0, 0, 0};
+        CGFloat deskR70 = LCPiPContentRatio(self.hostMirrorHostSize);
+        NSInteger gn70 = MIN((NSInteger)self.autoAttachedViews.count, 3);
+        for (NSInteger i = 0; i < gn70; i++) {
+            UIView *c70 = self.autoAttachedViews[i][@"view"];
+            DecoratedAppSceneViewController *d70 = [self decoratedForWindowView:self.autoAttachedViews[i][@"windowView"]];
+            guest70[i] = (d70 && d70.lcPiPViewportSize.width > 50)
+                ? LCPiPContentRatio(d70.lcPiPViewportSize)
+                : (c70 ? LCPiPContentRatio(c70.bounds.size) : deskR70);
+        }
+        CGFloat ratios70[4]; NSInteger n70 = LCPiPComputeRatios(guest70, gn70, deskR70, ratios70);
+        // mac82 空槽按真实槽位(锁中间时空槽在两边,旧顺序垫底盖锁槽)
+        NSMutableIndexSet *emptySlots82 = [NSMutableIndexSet indexSet];
+        for (NSInteger i = 0; i < n70; i++) [emptySlots82 addIndex:(NSUInteger)i];
+        for (NSNumber *occ in self.lcSlotIndexByUUID82.allValues)
+            [emptySlots82 removeIndex:(NSUInteger)occ.integerValue];
+        NSInteger wantBackdrop = (NSInteger)emptySlots82.count;
         // mac37 三槽满时别每0.25秒还截桌面快照烧主线程(不流畅根之一)
         if (wantBackdrop == 0 && self.autoBackdropViews.count == 0) goto backdropDone;
         CFTimeInterval nowB = CACurrentMediaTime();
         // mac36 空槽桌面0.2秒刷图(旧5秒节流=桌面槽假死延迟根),原地换图不重建防闪。
-        if ((NSInteger)self.autoBackdropViews.count == wantBackdrop && wantBackdrop > 0) {
+        BOOL backdropTagsOK82 = (NSInteger)self.autoBackdropViews.count == wantBackdrop;
+        if (backdropTagsOK82)
+            for (UIView *b in self.autoBackdropViews)
+                if (![emptySlots82 containsIndex:(NSUInteger)(b.tag - 8200)]) backdropTagsOK82 = NO;
+        if (backdropTagsOK82 && wantBackdrop > 0) {
             if (nowB - lastBackdropAt < 0.2) goto backdropDone;
             lastBackdropAt = nowB;
             LCMac52BackdropRefresh++;
@@ -2366,25 +2769,21 @@ static NSTimeInterval LCMac56BgAt = 0;
                 if (self.hostMirrorView) self.hostMirrorView.image = fresh;
                 // mac50 桌面槽刷新时同步重对精确槽界,画布变尺寸后不留旧框偏移
                 CGSize cv50 = self.autoContainer.bounds.size;
-                NSInteger bi50 = 3 - (NSInteger)self.autoBackdropViews.count;
-                CGFloat ratios51[3]; CGFloat deskR51 = LCPiPContentRatio(self.hostMirrorHostSize);
-                for (NSInteger i = 0; i < 3; i++) {
-                    ratios51[i] = deskR51;
-                    if (i < (NSInteger)self.autoAttachedViews.count) {
-                        UIView *c51 = self.autoAttachedViews[i][@"view"];
-                        if (c51) ratios51[i] = LCPiPContentRatio(c51.bounds.size);
-                    }
-                }
-                CGFloat xs51[4]; LCPiPSlotBoundaries(ratios51, cv50.width, xs51);
+                CGFloat xs51[5]; LCPiPSlotBoundariesN(ratios70, n70, cv50.width, xs51);
                 for (UIView *b in self.autoBackdropViews) {
+                    NSInteger bi50 = b.tag - 8200; // mac82 空槽真实槽位
+                    if (bi50 < 0 || bi50 >= n70) continue;
                     CGFloat bx0 = xs51[bi50], bx1 = xs51[bi50 + 1];
                     b.frame = CGRectMake(bx0, 0, bx1 - bx0, cv50.height);
                     for (UIView *sub in b.subviews)
                         if ([sub isKindOfClass:UIImageView.class]) {
                             ((UIImageView *)sub).image = fresh;
                             sub.frame = b.bounds;
+                            // mac70 窄桌面槽aspectFill真内容填满,整页槽ScaleToFill
+                            ((UIImageView *)sub).contentMode =
+                                (bx1 - bx0) / MAX(cv50.height, 1) < deskR70 * 0.98
+                                ? UIViewContentModeScaleAspectFill : UIViewContentModeScaleToFill;
                         }
-                    bi50++;
                 }
             }
             goto backdropDone;
@@ -2402,19 +2801,13 @@ static NSTimeInterval LCMac56BgAt = 0;
         for (UIView *b in self.autoBackdropViews) [b removeFromSuperview];
         [self.autoBackdropViews removeAllObjects];
         CGSize canvas = self.autoContainer.bounds.size;
-        CGFloat ratios51[3]; CGFloat deskR51 = LCPiPContentRatio(self.hostMirrorHostSize);
-        for (NSInteger i = 0; i < 3; i++) {
-            ratios51[i] = deskR51;
-            if (i < (NSInteger)self.autoAttachedViews.count) {
-                UIView *c51 = self.autoAttachedViews[i][@"view"];
-                if (c51) ratios51[i] = LCPiPContentRatio(c51.bounds.size);
-            }
-        }
-        CGFloat xs51[4]; LCPiPSlotBoundaries(ratios51, canvas.width, xs51);
-        for (NSInteger i = moved + already; i < 3; i++) {
+        CGFloat xs51[5]; LCPiPSlotBoundariesN(ratios70, n70, canvas.width, xs51);
+        for (NSInteger i = 0; i < n70; i++) {
+            if (![emptySlots82 containsIndex:(NSUInteger)i]) continue;
             // mac51 桌面槽与客体槽同一比例共享边界,无缝
             CGFloat bx0 = xs51[i], bx1 = xs51[i + 1];
             UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(bx0, 0, bx1 - bx0, canvas.height)];
+            slot.tag = 8200 + i; // mac82 空槽槽位标记
             slot.clipsToBounds = YES;
             slot.userInteractionEnabled = NO;
             if (desktop) {
@@ -2423,13 +2816,18 @@ static NSTimeInterval LCMac56BgAt = 0;
                 // mac50 桌面页铺满槽:旧aspectFit桌面比(440/956)窄于槽比(493/956),
                 // 左右各留缝露容器白底=中间/右边白条根,图标映射也内缩对不齐;
                 // ScaleToFill整页不裁、坐标按槽比例 exact 对齐,只横向微拉。
-                iv.contentMode = UIViewContentModeScaleToFill;
+                iv.contentMode = (bx1 - bx0) / MAX(canvas.height, 1) < deskR70 * 0.98
+                    ? UIViewContentModeScaleAspectFill : UIViewContentModeScaleToFill; // mac70 窄桌面槽填满无缝
                 iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
                 [slot addSubview:iv];
             }
             [self.autoContainer addSubview:slot];
             [self.autoBackdropViews addObject:slot];
         }
+    }
+    for (NSDictionary *e82 in self.autoAttachedViews) {
+        UIView *sv82 = e82[@"slotView"];
+        if (sv82) [self.autoContainer bringSubviewToFront:sv82]; // mac82 客槽恒在桌面垫底之上
     }
     backdropDone:;
     NSInteger hidden = 0;
@@ -2444,6 +2842,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                  (unsigned long)host.subviews.count, (long)hidden, self.autoContainer != nil,
                  self.hostMirrorCanvasOffsetX);
     }
+    [CATransaction commit]; // mac79 原子发布收口
     return moved + already;
 }
 
@@ -2508,6 +2907,9 @@ static NSTimeInterval LCMac56BgAt = 0;
         // 随后restoreAfterPiP只fit一次。无逻辑尺寸才退回存档。
         DecoratedAppSceneViewController *dec62 =
             [self decoratedForWindowView:entry[@"windowView"]];
+        // mac80 切回强制还原原生宽:先清拉宽viewport再算逻辑尺寸,
+        // 旧路detach拿537逻辑恢复bounds=前台白条根,清宽在后太晚。
+        if (dec62) [dec62 lcClearPiPViewport];
         CGSize logical62 = dec62.appSceneVC.lcGuestLogicalSize;
         if (logical62.width > 50 && logical62.height > 50) {
             content.transform = CGAffineTransformIdentity;
@@ -2531,6 +2933,27 @@ static NSTimeInterval LCMac56BgAt = 0;
         LCPiPLog(@"detach content frame=%@ bounds=%@ super=%@",
                  NSStringFromCGRect(content.frame), NSStringFromCGRect(content.bounds),
                  NSStringFromCGRect(originalSuper.bounds));
+        // mac80 切回白块探针:detach当刻+0.5/1.5s后内容几何/隐藏/父层留账,
+        // 定层白块是几何没恢复还是客体没重绘(PaJiPaJi切回白块实锤待账)。
+        {
+            DecoratedAppSceneViewController *dW80 = dec62;
+            UIView *cW80 = content;
+            for (NSNumber *delay80 in @[@0, @0.5, @1.5]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                    (int64_t)(delay80.doubleValue * NSEC_PER_SEC)),
+                    dispatch_get_main_queue(), ^{
+                    LCPiPLog(@"mac82 probe return-white app=%@ delay=%.1f frame=%@ bounds=%@ transform=%.3f hidden=%d alpha=%.2f super=%@ superBounds=%@ winHidden=%d t=%.3f",
+                             dW80.title, delay80.doubleValue,
+                             NSStringFromCGRect(cW80.frame),
+                             NSStringFromCGRect(cW80.bounds),
+                             cW80.transform.a, cW80.hidden, cW80.alpha,
+                             NSStringFromClass(cW80.superview.class),
+                             NSStringFromCGRect(cW80.superview.bounds),
+                             ((UIView *)entry[@"windowView"]).hidden,
+                             [[NSDate date] timeIntervalSince1970]);
+                });
+            }
+        }
     }
     [self.autoAttachedViews removeAllObjects];
     for (UIView *b in self.autoBackdropViews) [b removeFromSuperview];
@@ -2545,6 +2968,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         svc.shouldIgnoreSceneUpdates = NO;
         [svc setBackgroundNotificationEnabled:YES];
         svc.view.clipsToBounds = YES;
+        [decorated lcClearPiPViewport]; // mac71 退出还原原生逻辑再恢复
         [decorated restoreAfterPiP];
     }
     LCPiPLog(@"live views detached");
@@ -2615,6 +3039,72 @@ static NSTimeInterval LCMac56BgAt = 0;
     CGAffineTransform transform = CGAffineTransformMakeScale(scaleX, scaleY);
     transform = CGAffineTransformTranslate(transform, dx / scaleX - rect.origin.x, dy / scaleY - rect.origin.y);
     container.transform = transform;
+    // mac79 镜像分辨率:mac77 实锤倍率本来满屏3.0拉满无变化,字仍
+    // 马赛克。画布1611逻辑宽缩进418窗 fitScale=0.259,客体 backing
+    // 1611px/槽缩到418px物理是3.85倍缩小,糊在缩小采样/镜像源像素,
+    // 不在 contentsScale。本轮:遍历上限64->256(深层客体视图之前没
+    // 摸到)、minificationFilterBias=-0.5 选更细 mip 锐化边缘、
+    // 容器关 shouldRasterize 防低清栅格缓存;探针打镜像图/样本池/
+    // 每槽 attached 层真实像素与采样参数定层。逻辑尺寸/三等分不动。
+    {
+        CGFloat scrScale78 = UIScreen.mainScreen.scale;
+        NSMutableArray<UIView *> *stack78 = [NSMutableArray arrayWithObject:container];
+        NSInteger touched78 = 0, visited78 = 0;
+        container.layer.shouldRasterize = NO;
+        while (stack78.count && visited78 < 256) {
+            UIView *v78 = stack78.lastObject; [stack78 removeLastObject];
+            [stack78 addObjectsFromArray:v78.subviews];
+            visited78++;
+            if (v78.contentScaleFactor < scrScale78) {
+                v78.contentScaleFactor = scrScale78; touched78++;
+            }
+            if (v78.layer.contentsScale < scrScale78)
+                v78.layer.contentsScale = scrScale78;
+            v78.layer.minificationFilter = kCAFilterTrilinear;
+            v78.layer.minificationFilterBias = -0.5;
+            v78.layer.magnificationFilter = kCAFilterLinear;
+        }
+        static CGSize lastMirrorResBounds = {0, 0};
+        if (fabs(bounds.size.width - lastMirrorResBounds.width) > 2 ||
+            fabs(bounds.size.height - lastMirrorResBounds.height) > 2) {
+            lastMirrorResBounds = bounds.size;
+            UIImage *mirrorImg = self.hostMirrorView.image;
+            NSMutableString *slotDump = [NSMutableString string];
+            for (NSDictionary *entry in self.autoAttachedViews) {
+                UIView *av = entry[@"view"];
+                if (!av) continue;
+                [slotDump appendFormat:@"[%@ bounds=%.0fx%.0f csf=%.1f contentsScale=%.1f minF=%@ bias=%.2f raster=%d rasterScale=%.2f contents=%@]",
+                 NSStringFromClass(av.class), av.bounds.size.width,
+                 av.bounds.size.height, av.contentScaleFactor,
+                 av.layer.contentsScale, av.layer.minificationFilter,
+                 av.layer.minificationFilterBias, av.layer.shouldRasterize,
+                 av.layer.rasterizationScale,
+                 av.layer.contents ? NSStringFromClass([av.layer.contents class]) : @"nil"];
+            }
+            LCPiPLog(@"mac82 probe mirror-res screenScale=%.1f pipBounds=%.0fx%.0f pipPx=%.0fx%.0f canvas=%.0fx%.0f fitScale=%.3f visited=%ld touched=%ld mirrorHidden=%d mirrorImgPx=%zux%zu mirrorImgScale=%.2f sampleHidden=%d samplePool=%.0fx%.0f slots=%@",
+                     scrScale78, bounds.size.width, bounds.size.height,
+                     bounds.size.width * scrScale78,
+                     bounds.size.height * scrScale78,
+                     container.bounds.size.width, container.bounds.size.height,
+                     fitScale, (long)visited78, (long)touched78,
+                     self.hostMirrorView.hidden,
+                     mirrorImg.CGImage ? CGImageGetWidth(mirrorImg.CGImage) : 0,
+                     mirrorImg.CGImage ? CGImageGetHeight(mirrorImg.CGImage) : 0,
+                     mirrorImg.scale, self.autoPiPSampleView.hidden,
+                     self.autoPiPPixelPoolSize.width,
+                     self.autoPiPPixelPoolSize.height, slotDump);
+        }
+    }
+    { static CGFloat lastFit69 = -1; static CGSize lastBounds69 = {0,0};
+      if (fabs(fitScale-lastFit69)>0.005 || fabs(bounds.size.width-lastBounds69.width)>2 || fabs(bounds.size.height-lastBounds69.height)>2) {
+          lastFit69 = fitScale; lastBounds69 = bounds.size;
+          LCPiPLog(@"mac82 probe shrink pipBounds=%.0fx%.0f rect=%.0fx%.0f fitScale=%.3f dx=%.1f dy=%.1f containerBounds=%.0fx%.0f attached=%lu backdrop=%lu mirrorHidden=%d mirrorImage=%d sampleHidden=%d t=%.3f",
+                   bounds.size.width, bounds.size.height, rect.size.width, rect.size.height, fitScale, dx, dy,
+                   container.bounds.size.width, container.bounds.size.height,
+                   (unsigned long)self.autoAttachedViews.count, (unsigned long)self.autoBackdropViews.count,
+                   self.hostMirrorView.hidden, self.hostMirrorView.image != nil, self.autoPiPSampleView.hidden,
+                   [[NSDate date] timeIntervalSince1970]);
+      } }
     if (self.autoPiPSampleView.superview == pipView) {
         self.autoPiPSampleView.frame = bounds;
     }
@@ -2948,7 +3438,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     }
     if (!window || window.bounds.size.width < 2) return self.cachedHostImage;
     UIGraphicsImageRendererFormat *hf = [UIGraphicsImageRendererFormat defaultFormat];
-    hf.scale = 0.5; // mac36 降截帧成本换频率
+    hf.scale = 1.0; // mac79 桌面垫底0.5倍是低清源之一,抬到1.0(缓存10Hz成本可控)
     hf.opaque = YES;
     UIGraphicsImageRenderer *hr = [[UIGraphicsImageRenderer alloc]
         initWithSize:window.bounds.size format:hf];
@@ -3070,8 +3560,9 @@ static NSTimeInterval LCMac56BgAt = 0;
 // 画布 1611x956 左中右三槽各 537x956。垫底永远是宿主桌面快照
 // aspect-fill（空槽/客体截空露桌面, 不黑不蓝）; 客体 drawViewHierarchy
 // 等比填满裁进槽; JPEG 帧作次选; 无客体桌面高占满居中 + 垫底填满。
-// 输出长边锁死 1152px: 旧版 format.scale 乘了存值 LCCanvasScale=0.75,
-// 1152 被打成 864x512 实锤, 存值不再参与 PiP 合成倍率。
+// 输出长边 mac79 起按 PiP 窗物理像素x1.25 超采样(418pt@3=1254px
+// ->1568px,钳1152..2048):旧锁死1152px比窗物理像素还少,镜像一露
+// 面就是放大马赛克。存值 LCCanvasScale 不再参与 PiP 合成倍率。
 - (UIImage *)renderHostMirrorWithWindow:(UIWindow *)window
                            hostInWindow:(CGRect)hostInWindow
                                   holes:(NSArray<NSValue *> *)holes
@@ -3110,7 +3601,16 @@ static NSTimeInterval LCMac56BgAt = 0;
     for (id gi in guestImages) if ([gi isKindOfClass:UIImage.class]) guestImageCount++;
     NSUInteger guestCount = MAX(guestViews.count, guestImageCount);
 
-    CGFloat outScale = 1152.0 / MAX(canvasSize.width, canvasSize.height);
+    CGFloat pipPxW78 = self.pipVideoCallViewController.view.bounds.size.width *
+                       UIScreen.mainScreen.scale;
+    CGFloat targetLong78 = MIN(MAX(pipPxW78 * 1.25, 1152.0), 2048.0);
+    CGFloat outScale = targetLong78 / MAX(canvasSize.width, canvasSize.height);
+    if (seq <= 1 || (seq % 150) == 0) {
+        LCPiPLog(@"mac82 probe mirror-out seq=%lu canvas=%.0fx%.0f outScale=%.3f outPx=%.0fx%.0f pipPxW=%.0f",
+                 (unsigned long)seq, canvasSize.width, canvasSize.height,
+                 outScale, canvasSize.width * outScale,
+                 canvasSize.height * outScale, pipPxW78);
+    }
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = outScale;
     format.opaque = YES;
@@ -3585,7 +4085,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     // mac36 槽位对账1Hz->4Hz: 摩天轮转顺序跟换+空槽桌面刷图跟手,
     // 返回transform漂移自愈也更快。attach内部空槽0.2秒节流防截帧烧。
     static CFTimeInterval lastAttachReconcile = 0;
-    if (now - lastAttachReconcile > 0.25) {
+    if (now - lastAttachReconcile > 0.1) { // mac80 对账4Hz->10Hz轮换跟手
         lastAttachReconcile = now;
         if (self.pipController.isPictureInPictureActive && self.autoLiveViews) [self attachLiveViews];
     }
@@ -3612,7 +4112,8 @@ static NSTimeInterval LCMac56BgAt = 0;
 - (void)beginAutoBackgroundTask {
     if (self.autoBackgroundTask != UIBackgroundTaskInvalid) return;
     __weak typeof(self) weakSelf = self;
-    self.autoBackgroundTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"LCAutoPiPStart" expirationHandler:^{
+    self.autoBackgroundTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"FerrisKeepAlive" expirationHandler:^{
+        LCEvidence82(@"keepalive-bg-task-expired", @"system background time exhausted");
         [weakSelf endAutoBackgroundTask];
     }];
 }
@@ -3667,7 +4168,44 @@ static NSTimeInterval LCMac56BgAt = 0;
 }
 
 - (void)startAutoPiP {
-    LCPiPLog(@"startAutoPiP called (manual)");
+    LCPiPLog(@"mac82 startAutoPiP called (manual)");
+    // mac82 单屏走最初竖屏画中画现成路(startPiPWithVC,点app底栏同款),
+    // 不套三槽横画布;只单app这样,三app路不动。长按框住谁谁上单屏。
+    if ([NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"] == 9) {
+        if (self.pipController.isPictureInPictureActive && !self.autoPipMode) {
+            [self stopPiP]; return;
+        }
+        if (self.autoPipMode && self.pipController.isPictureInPictureActive) {
+            [self stopPiP]; return;
+        }
+        NSString *lock82 = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCPiPLockedMiddleUUID"];
+        NSString *fg82 = [NSUserDefaults.lcSharedDefaults stringForKey:@"LCFerrisForegroundUUID"];
+        NSArray<NSString *> *order82 = [NSUserDefaults.lcSharedDefaults arrayForKey:@"LCFerrisOrderUUIDs"];
+        NSMutableArray<NSString *> *want82 = [NSMutableArray array];
+        if (lock82.length) [want82 addObject:lock82];
+        if (fg82.length) [want82 addObject:fg82];
+        [want82 addObjectsFromArray:order82 ?: @[]];
+        DecoratedAppSceneViewController *target82 = nil;
+        for (NSString *u in want82) {
+            for (DecoratedAppSceneViewController *d in [self decoratedWindowsInHost])
+                if ([d.dataUUID isEqualToString:u]) { target82 = d; break; }
+            if (target82) break;
+        }
+        if (!target82) target82 = [self decoratedWindowsInHost].firstObject;
+        if (!target82) {
+            self.autoLastError = @"single-screen: no running app";
+            LCEvidence82(@"single-screen-no-app", @"preset=9");
+            return;
+        }
+        [target82 lcClearPiPViewport]; // 竖屏原生完整,不拉宽
+        LCPiPLog(@"mac82 probe single-screen portrait route app=%@ uuid=%@",
+                 target82.title, target82.dataUUID);
+        LCEvidence82(@"single-screen-portrait",
+            [NSString stringWithFormat:@"app=%@ uuid=%@", target82.title ?: @"-",
+             target82.dataUUID ?: @"-"]);
+        [self startPiPWithVC:target82.appSceneVC];
+        return;
+    }
     if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
         self.pendingManualStartAt = CACurrentMediaTime();
         LCPiPLog(@"startAutoPiP pending: app not active, retry on becomeActive");
@@ -3801,13 +4339,48 @@ static NSTimeInterval LCMac56BgAt = 0;
     [self logKeepAliveDiag:@"resign"];
 }
 - (void)handleWillEnterForeground {
+    [self endAutoBackgroundTask]; // mac82 后台任务回前台即结束
     [self assertAllGuestsForeground:@"host-foreground"];
     [self logKeepAliveDiag:@"foreground"];
     [self installThreeFingerSwipeUp]; // 窗口可能已换，回前台补装三指上滑
+    // mac82 回前台白屏自愈:客体还活但内容几何残留/没重绘时,
+    // 清PiP拉宽残留(仅真残留,不搅正常客体)+强制布局重绘+留账。
+    if (!self.pipController.isPictureInPictureActive) {
+        for (DecoratedAppSceneViewController *d in [self decoratedWindowsInHost]) {
+            if (!d.appSceneVC.isAppRunning) continue;
+            UIView *content = d.appSceneVC.contentView;
+            BOOL residue = d.lcPiPViewportSize.width > 50 && !self.autoPipMode;
+            BOOL badGeom = !content || content.bounds.size.width < 50 ||
+                           content.hidden || content.alpha < 0.05;
+            if (residue) [d lcClearPiPViewport];
+            if (residue || badGeom) {
+                [d restoreAfterPiP];
+                content.hidden = NO; content.alpha = 1;
+                [content setNeedsLayout]; [content layoutIfNeeded];
+                [content setNeedsDisplay];
+                LCEvidence82(@"white-return-heal",
+                    [NSString stringWithFormat:@"app=%@ residue=%d badGeom=%d bounds=%.0fx%.0f hidden=%d",
+                     d.title ?: @"?", residue, badGeom,
+                     content.bounds.size.width, content.bounds.size.height,
+                     content.hidden]);
+            }
+        }
+    }
 }
 - (void)handleDidEnterBackground {
     [self assertAllGuestsForeground:@"host-background"];
     [self logKeepAliveDiag:@"background"];
+    // mac82 后台保活:有客体在跑就正规beginBackgroundTask托底
+    // (系统给的后台时间,不搞假音频/心跳/定位),回前台/过期结束。
+    // 130秒PaJiPaJi被杀实锤,宿主先别被系统挂起连累客体scene。
+    BOOL anyRunning82 = NO;
+    for (DecoratedAppSceneViewController *d in [self decoratedWindowsInHost])
+        if (d.appSceneVC.isAppRunning) anyRunning82 = YES;
+    if (anyRunning82) {
+        [self beginAutoBackgroundTask];
+        LCPiPLog(@"mac82 keepalive background-task begin guests=%lu",
+                 (unsigned long)[self decoratedWindowsInHost].count);
+    }
     if (!self.pipController || self.pipController.isPictureInPictureActive || self.autoTransitionStarted) return;
     LCPiPLog(@"didEnterBackground: PiP not active, destroying idle controller (auto=%d)", self.autoPipMode);
     self.autoPendingStart = NO;
@@ -3846,6 +4419,13 @@ static NSTimeInterval LCMac56BgAt = 0;
 }
 
 - (void)restoreAutoPiP {
+    // mac71 开窗失败/中止兜底:清掉已下发的宽viewport还原原生。
+    { UIView *host71 = [self autoHostView];
+      for (UIView *v71 in host71.subviews) {
+          DecoratedAppSceneViewController *d71 = [self decoratedForWindowView:v71];
+          if (d71 && d71.lcPiPViewportSize.width > 50 && !self.autoLiveViews)
+              [d71 lcClearPiPViewport];
+      } }
     if (self.autoLiveViews) {
         [self detachLiveViews];
         self.autoLiveViews = NO;
@@ -4014,6 +4594,12 @@ static NSTimeInterval LCMac56BgAt = 0;
                  pipBounds.width, pipBounds.height, logScale,
                  (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount,
                  UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
+        LCPiPLog(@"mac70 probe magnitude actual want=%.1fx%.1f got=%.1fx%.1f gotRatio=%.3f scale=%.3f canvas=%.0fx%.0f preferredSet=%ld preferredSkippedSame=%ld t=%.3f",
+                 want.width, want.height, pipBounds.width, pipBounds.height,
+                 pipBounds.height>=2?pipBounds.width/pipBounds.height:0, logScale,
+                 containerSize.width, containerSize.height,
+                 (long)self.autoPreferredSetCount, (long)self.autoPreferredSkippedCount,
+                 [[NSDate date] timeIntervalSince1970]);
         [self notifyAutoPiPState];
         return;
     }
@@ -4095,6 +4681,16 @@ static NSTimeInterval LCMac56BgAt = 0;
     }
     if (context == &kAutoPiPBoundsContext) {
         if (self.autoPipMode) {
+            { static CGSize lastLogged68 = {0,0};
+              CGSize bs68 = self.pipVideoCallViewController.view.bounds.size;
+              if (fabs(bs68.width-lastLogged68.width)>2 || fabs(bs68.height-lastLogged68.height)>2) {
+                  lastLogged68 = bs68;
+                  CGSize want68 = self.pipVideoCallViewController.preferredContentSize;
+                  LCPiPLog(@"mac70 probe magnitude bounds got=%.1fx%.1f gotRatio=%.3f want=%.1fx%.1f preferredSet=%ld t=%.3f",
+                           bs68.width, bs68.height, bs68.height>=2?bs68.width/bs68.height:0,
+                           want68.width, want68.height, (long)self.autoPreferredSetCount,
+                           [[NSDate date] timeIntervalSince1970]);
+              } }
             [self applyAutoContainerScale];
             // bounds 一变立刻 poll，不等 10fps tick，捏大峰值不漏采。
             [self pollLockPinchSize];

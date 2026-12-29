@@ -174,6 +174,8 @@ struct LCPiPSettingsView: View {
     @AppStorage("LCCanvasAspect", store: LCUtils.appGroupUserDefault) var canvasAspect: Double = 1099.0 / 652.0
     @AppStorage("LCCanvasScale", store: LCUtils.appGroupUserDefault) var canvasScale: Double = 1.0
     @AppStorage("LCVerboseLog", store: LCUtils.appGroupUserDefault) var verboseLog = false
+    // mac79 三app槽宽比例,默认1:1:1三等分
+    @AppStorage("LCPiPSlotRatioPreset", store: LCUtils.appGroupUserDefault) var pipSlotRatioPreset = 0
     @State private var pipDiagnostics = ""
     @State private var showPiPDiagnostics = false
 
@@ -226,6 +228,17 @@ struct LCPiPSettingsView: View {
                         Text("只能点 dock 图标手动开，切后台不会自动起。内容完整不裁、等比跟着窗口适应；回前台不结束。")
                             .font(.footnote)
                             .foregroundColor(.gray)
+                    }
+                    Picker(selection: $pipSlotRatioPreset) {
+                        Text("1:1:1（三等分）").tag(0)
+                        Text("1:2:1（中间吃条宽）").tag(8)
+                        Text("单屏（竖屏画中画，长按哪个上哪个）").tag(9)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("画中画窗口比例")
+                            Text("默认 1:1:1 三等分；1:2:1 把侧面黑白条的宽加到中间槽；单屏走竖屏画中画现成路，长按哪个 App 哪个上单屏。总宽不变，改完下次开画中画生效。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
                     }
                     Toggle(isOn: $pipLargeWindow) {
                         VStack(alignment: .leading, spacing: 4) {

@@ -12,6 +12,65 @@ BOOL launchURLProcessed = NO;
 
 static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine);
 static BOOL LCVirtualScreenSize(CGSize *outSize);
+// mac81 辨认器病历本:同类毛病自动认+留账,单独证据文件不跟流水日志挤,
+// 只记变化去重计数,异步批量写不挡使用,上限轮转不丢关键账。
+static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
+    static NSMutableDictionary<NSString *, NSNumber *> *counts = nil;
+    static NSMutableDictionary<NSString *, NSNumber *> *lastAt = nil;
+    static dispatch_queue_t q = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        counts = [NSMutableDictionary dictionary];
+        lastAt = [NSMutableDictionary dictionary];
+        q = dispatch_queue_create("ferris.evidence", DISPATCH_QUEUE_SERIAL);
+    });
+    NSString *app = NSUserDefaults.lcGuestAppId ?: @"-";
+    NSString *key = [NSString stringWithFormat:@"%@|%@", app, kind];
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    @synchronized ([NSUserDefaults class]) {
+        counts[key] = @([counts[key] integerValue] + 1);
+        if (now - [lastAt[key] doubleValue] < 10.0) return; // 同病10秒只记一条带计数
+        lastAt[key] = @(now);
+    }
+    NSInteger count = [counts[key] integerValue];
+    NSString *line = [NSString stringWithFormat:
+        @"mac82 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
+        now, app, kind, (long)count, detail ?: @""];
+    dispatch_async(q, ^{
+        @synchronized ([NSUserDefaults class]) {
+          // mac82 双写:appGroup+客体Documents,任一路径通账就不丢
+          NSMutableArray<NSString *> *paths82 = [NSMutableArray array];
+          NSString *group = [NSUserDefaults lcAppGroupPath];
+          if (group.length)
+              [paths82 addObject:[group stringByAppendingPathComponent:@"ferris-evidence.log"]];
+          NSString *docs82 = [NSSearchPathForDirectoriesInDomains(
+              NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+          if (docs82.length)
+              [paths82 addObject:[docs82 stringByAppendingPathComponent:@"ferris-evidence.log"]];
+          for (NSString *path in paths82) {
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSDictionary *attr = [fm attributesOfItemAtPath:path error:nil];
+            if ([attr fileSize] > 256 * 1024) {
+                NSString *old = [path stringByAppendingString:@".1"];
+                [fm removeItemAtPath:old error:nil];
+                [fm moveItemAtPath:path toPath:old error:nil];
+            }
+            if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (!fh) continue;
+            @try { [fh seekToEndOfFile]; [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; }
+            @catch (__unused NSException *e) {}
+            [fh closeFile];
+          }
+        }
+    });
+}
+static BOOL LCIsRenderLayerView(UIView *v) {
+    NSString *cls = NSStringFromClass(v.class);
+    NSString *layerCls = NSStringFromClass(v.layer.class);
+    return [cls containsString:@"MTKView"] || [cls containsString:@"Metal"] ||
+           [layerCls containsString:@"Metal"] || [layerCls containsString:@"AVPlayerLayer"];
+}
 // mac61 探针补证据:客体几何快照。Blued 读到 vs=320 仍右切,断点在
 // vs->scene->window->root->内部布局哪层没证据;Dokkan vs 初值/后值
 // 不一致也缺时序。只读快照,不改任何 frame/bounds/transform。
@@ -52,9 +111,500 @@ static void LCMac59GeomSnapshot(NSString *reason) {
 }
 // mac56 单一 once 安装虚拟屏 UIScreen 钩子,构造期与 setDelegate 共用,
 // 防重复 swizzle 把钩子换回去。
+// mac72 GO分页传播:客体分页scrollView页宽按启动原生宽缓存,viewport
+// 撑宽537后多97露出下一页。vs尺寸一变,通用把横向分页contentSize/
+// offset按新页宽同代重排(只认contentSize≈整数页x旧宽的分页容器,
+// 不写死bundle),并强制整窗重布局让缓存屏宽的布局重算。
+
+// mac79 约束探针+改约束:mac75 实锤页子视图找到也挪了(pagesMoved=2),
+// 但下一轮 whole/页宽弹回 880/440,frame 改动被客体 autolayout 约束
+// 或 layoutSubviews 弹回。本轮:落位前探整页容器+页的约束(tamic/
+// 宽/leading 等全打日志定层),通用改与旧页宽/整页宽相等的宽约束
+// constant、页位 leading 约束 constant 到新宽(退出反向同路),不写死
+// bundle/类名;尾部 layoutIfNeeded 后加存活探针,whole=1074/页=537
+// 保持才算落位存活。三等分不动。
+static NSString *LCAttrName77(NSLayoutAttribute a) {
+    switch (a) {
+        case NSLayoutAttributeLeft: return @"left";
+        case NSLayoutAttributeRight: return @"right";
+        case NSLayoutAttributeTop: return @"top";
+        case NSLayoutAttributeBottom: return @"bottom";
+        case NSLayoutAttributeLeading: return @"leading";
+        case NSLayoutAttributeTrailing: return @"trailing";
+        case NSLayoutAttributeWidth: return @"width";
+        case NSLayoutAttributeHeight: return @"height";
+        case NSLayoutAttributeCenterX: return @"centerX";
+        case NSLayoutAttributeCenterY: return @"centerY";
+        default: return [NSString stringWithFormat:@"attr%ld", (long)a];
+    }
+}
+static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
+                                       CGFloat oldX, CGFloat newX, NSString *role) {
+    NSMutableSet<NSLayoutConstraint *> *seen = [NSMutableSet set];
+    NSMutableArray<NSLayoutConstraint *> *all = [NSMutableArray array];
+    [all addObjectsFromArray:view.constraints];
+    NSInteger depth = 0;
+    for (UIView *anc = view.superview; anc && depth < 3; anc = anc.superview, depth++)
+        [all addObjectsFromArray:anc.constraints];
+    NSInteger adjusted = 0, dumped = 0;
+    for (NSLayoutConstraint *c in all) {
+        if ([seen containsObject:c]) continue;
+        [seen addObject:c];
+        if (c.firstItem != view && c.secondItem != view) continue;
+        if (dumped < ([role isEqualToString:@"fullwidth"] ? 0 : 24)) { // mac79 全宽枚举量大不逐条刷约束日志
+            dumped++;
+            NSString *line = [NSString stringWithFormat:
+                @"mac82 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
+                NSUserDefaults.lcGuestAppId ?: @"-", role,
+                NSStringFromClass(view.class),
+                view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
+                c.firstItem ? NSStringFromClass([c.firstItem class]) : @"nil",
+                LCAttrName77(c.firstAttribute), (long)c.relation,
+                c.secondItem ? NSStringFromClass([c.secondItem class]) : @"nil",
+                c.secondItem ? LCAttrName77(c.secondAttribute) : @"-",
+                c.multiplier, c.constant, c.priority, c.active ? 1 : 0];
+            LCGuestLogWrite(line, line);
+        }
+        if (!c.active || c.relation != NSLayoutRelationEqual) continue;
+        // 宽约束 constant=旧宽 -> 新宽(页 440->537,整页 880->1074)
+        if (c.firstItem == view && c.firstAttribute == NSLayoutAttributeWidth &&
+            !c.secondItem && fabs(c.constant - oldW) <= 2 &&
+            fabs(newW - oldW) > 2) {
+            c.constant = newW;
+            adjusted++;
+            continue;
+        }
+        // 页位 leading/left constant=旧页位 -> 新页位
+        if (c.firstItem == view &&
+            (c.firstAttribute == NSLayoutAttributeLeading ||
+             c.firstAttribute == NSLayoutAttributeLeft) &&
+            c.secondItem == view.superview &&
+            (c.secondAttribute == NSLayoutAttributeLeading ||
+             c.secondAttribute == NSLayoutAttributeLeft) &&
+            fabs(c.constant - oldX) <= 2 && fabs(newX - oldX) > 2) {
+            c.constant = newX;
+            adjusted++;
+            continue;
+        }
+        // 反向 leading:superview.leading = view.leading + const(-旧页位)
+        if (c.secondItem == view &&
+            (c.secondAttribute == NSLayoutAttributeLeading ||
+             c.secondAttribute == NSLayoutAttributeLeft) &&
+            c.firstItem == view.superview &&
+            (c.firstAttribute == NSLayoutAttributeLeading ||
+             c.firstAttribute == NSLayoutAttributeLeft) &&
+            fabs(c.constant + oldX) <= 2 && fabs(newX - oldX) > 2) {
+            c.constant = -newX;
+            adjusted++;
+            continue;
+        }
+    }
+    NSString *sum = [NSString stringWithFormat:
+        @"mac82 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
+        NSUserDefaults.lcGuestAppId ?: @"-", role,
+        NSStringFromClass(view.class),
+        view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
+        (long)dumped, (long)adjusted, oldW, newW, oldX, newX];
+    LCGuestLogWrite(sum, sum);
+    return adjusted;
+}
+static CGSize LCRealScreenSize72 = {0, 0};
+static CGSize LCEffectiveScreenSize72 = {0, 0};
+static NSUInteger LCWidthGen81 = 0;
+static BOOL LCRestoreArmed81 = NO;
+static BOOL LCPrevHasVS81 = NO;
+static NSInteger LCNoVSBeats81 = 0;
+static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
+    if (oldSize.width < 50 || newSize.width < 50) return 0;
+    if (fabs(oldSize.width - newSize.width) < 2) return 0;
+    // mac74 定层:mac72 paging-fix 全日志0条根因是 LCGuestLogIsKey
+    // 放行名单只有 mac57/mac61 probe,mac72 行被门控掐掉,异步跑没跑
+    // 都看不见。本轮:放行名单补 mac72/mac74/mac65;重排改同步执行
+    // (轮询本就在主队列),进入/完成双探针;判据放宽并把页面子视图
+    // 跟宽——GO 内容停440黑条97,是分页页子视图 frame/约束停旧宽,
+    // 只改 contentSize/offset 不够,页容器须按新页宽重排内部才重布局。
+    NSString *enter = [NSString stringWithFormat:
+        @"mac82 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
+        NSUserDefaults.lcGuestAppId ?: @"-",
+        oldSize.width, oldSize.height, newSize.width, newSize.height];
+    LCGuestLogWrite(enter, enter);
+    NSInteger fixed = 0, pagesMoved = 0, candidates = 0, constraintsAdjusted = 0;
+    NSMutableArray<NSArray *> *survive76 = [NSMutableArray array];
+    NSMutableArray<UIView *> *stack = [NSMutableArray array];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *win in ((UIWindowScene *)scene).windows) [stack addObject:win];
+    }
+    while (stack.count) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+        [stack addObjectsFromArray:v.subviews];
+        if (![v isKindOfClass:UIScrollView.class]) continue;
+        UIScrollView *sv = (UIScrollView *)v;
+        if (!sv.pagingEnabled) continue;
+        candidates++;
+        CGFloat cw = sv.contentSize.width;
+        // 页数:contentSize 可能已被 scene 撑宽改掉,旧宽/新宽/bounds
+        // 三口径取能整除者;都不整除按 bounds 宽估页数(至少2页才动)。
+        NSInteger pages = 0;
+        for (NSNumber *basis in @[@(oldSize.width), @(newSize.width), @(sv.bounds.size.width)]) {
+            CGFloat b = basis.doubleValue;
+            if (b < 50) continue;
+            NSInteger pf = (NSInteger)llround(cw / b);
+            if (pf >= 2 && fabs(cw - pf * b) <= 2) { pages = pf; break; }
+        }
+        if (pages < 2 && cw > newSize.width * 1.3) {
+            // mac79 二次进入兜底:contentSize 已是新宽口径(重进时客体
+            // 按 537 重建)旧口径整除全 miss 时按新宽估页数再落位。
+            NSInteger pf = (NSInteger)llround(cw / newSize.width);
+            if (pf >= 2) pages = pf;
+        }
+        if (pages < 2) {
+            NSString *skip = [NSString stringWithFormat:
+                @"mac82 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
+                NSUserDefaults.lcGuestAppId ?: @"-",
+                NSStringFromClass(sv.class), sv.bounds.size.width,
+                sv.bounds.size.height, cw, sv.contentSize.height,
+                sv.contentOffset.x, sv.hidden ? 1 : 0,
+                sv.pagingEnabled ? 1 : 0];
+            LCGuestLogWrite(skip, skip);
+            continue;
+        }
+        CGFloat idxBasis = fabs(cw - pages * newSize.width) <= 2 ? newSize.width : oldSize.width;
+        NSInteger idx = (NSInteger)llround(sv.contentOffset.x / MAX(idxBasis, 1));
+        idx = MAX(0, MIN(idx, pages - 1));
+        // mac74 页子视图清单探针:mac73 pagesMoved=0,判据(宽≈旧宽
+        // 且 x 整数页位)没命中。先把候选分页容器全部直接子视图
+        // 类名/frame/hidden 打出来定层,再放宽重排:高≈容器高、
+        // 宽在[0.5,1.3]x旧宽、x≈整数页x旧宽(容差0.25页)的子视图
+        // 按 x 排序逐页落位新页宽,内部 autolayout 跟宽填满。
+        NSMutableString *dump = [NSMutableString string];
+        for (UIView *sub in sv.subviews) {
+            [dump appendFormat:@"[%@ %.0f,%.0f %.0fx%.0f h=%d]",
+             NSStringFromClass(sub.class), sub.frame.origin.x,
+             sub.frame.origin.y, sub.frame.size.width,
+             sub.frame.size.height, sub.hidden ? 1 : 0];
+        }
+        NSString *dumpLine = [NSString stringWithFormat:
+            @"mac82 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
+            NSUserDefaults.lcGuestAppId ?: @"-",
+            NSStringFromClass(sv.class), sv.bounds.size.width,
+            sv.bounds.size.height, cw, sv.contentSize.height,
+            sv.contentOffset.x, (long)pages, dump];
+        LCGuestLogWrite(dumpLine, dumpLine);
+        // mac75 递归整页容器:mac74 清单实锤 GO 分页容器直接子层只有
+        // 一个 880=2x440 整页容器,真页子视图在它下一层,判据在直接
+        // 子层无对象 pagesMoved 恒0。本轮:直接子层找不到逐页子视图
+        // 时,进宽≈pagesx旧宽的整页容器子层找页子视图逐页落位,并把
+        // 整页容器宽改 pagesx新宽;通用不写死 bundle/类名,三等分不动。
+        NSMutableArray<UIView *> *pageViews = [NSMutableArray array];
+        NSMutableArray<UIView *> *wholeContainers = [NSMutableArray array];
+        for (UIView *page in sv.subviews) {
+            CGRect f = page.frame;
+            if (f.size.height < sv.bounds.size.height * 0.7) continue;
+            if (fabs(f.size.width - pages * oldSize.width) <= oldSize.width * 0.3 &&
+                f.size.width > oldSize.width * 1.3) {
+                [wholeContainers addObject:page];
+                continue;
+            }
+            if (f.size.width < oldSize.width * 0.5 ||
+                f.size.width > oldSize.width * 1.3) continue;
+            CGFloat pageIdxF = f.origin.x / oldSize.width;
+            if (fabs(pageIdxF - llround(pageIdxF)) > 0.25) continue;
+            [pageViews addObject:page];
+        }
+        if (pageViews.count < 2) {
+            for (UIView *whole in wholeContainers) {
+                NSMutableString *ndump = [NSMutableString string];
+                NSMutableArray<UIView *> *nested = [NSMutableArray array];
+                for (UIView *page in whole.subviews) {
+                    CGRect f = page.frame;
+                    [ndump appendFormat:@"[%@ %.0f,%.0f %.0fx%.0f h=%d]",
+                     NSStringFromClass(page.class), f.origin.x, f.origin.y,
+                     f.size.width, f.size.height, page.hidden ? 1 : 0];
+                    if (f.size.height < sv.bounds.size.height * 0.7) continue;
+                    if (f.size.width < oldSize.width * 0.5 ||
+                        f.size.width > oldSize.width * 1.3) continue;
+                    CGFloat pageIdxF = f.origin.x / oldSize.width;
+                    if (fabs(pageIdxF - llround(pageIdxF)) > 0.25) continue;
+                    [nested addObject:page];
+                }
+                NSString *nline = [NSString stringWithFormat:
+                    @"mac82 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
+                    NSUserDefaults.lcGuestAppId ?: @"-",
+                    NSStringFromClass(whole.class), whole.frame.size.width,
+                    whole.frame.size.height, ndump];
+                LCGuestLogWrite(nline, nline);
+                constraintsAdjusted += LCAdjustConstraints77(whole,
+                    pages * oldSize.width, pages * newSize.width,
+                    whole.frame.origin.x, whole.frame.origin.x, @"whole");
+                [survive76 addObject:@[whole, @(pages * newSize.width), @"whole"]];
+                if (nested.count >= 2 && (NSInteger)nested.count <= pages + 2) {
+                    [pageViews addObjectsFromArray:nested];
+                    CGRect wf = whole.frame;
+                    wf.size.width = pages * newSize.width;
+                    whole.frame = wf;
+                    [whole setNeedsLayout];
+                } else {
+                    // 子层无逐页子视图(autolayout 约束排):整页容器改宽
+                    // 后强制内部重布局,看约束跟不跟宽。
+                    CGRect wf = whole.frame;
+                    wf.size.width = pages * newSize.width;
+                    whole.frame = wf;
+                    [whole setNeedsLayout];
+                    [whole layoutIfNeeded];
+                }
+            }
+        }
+        [pageViews sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            return a.frame.origin.x < b.frame.origin.x ? NSOrderedAscending
+                 : a.frame.origin.x > b.frame.origin.x ? NSOrderedDescending
+                 : NSOrderedSame;
+        }];
+        if ((NSInteger)pageViews.count >= 2 &&
+            (NSInteger)pageViews.count <= pages + 2) {
+            NSInteger pi = 0;
+            for (UIView *page in pageViews) {
+                constraintsAdjusted += LCAdjustConstraints77(page,
+                    oldSize.width, newSize.width,
+                    pi * oldSize.width, pi * newSize.width, @"page");
+                [survive76 addObject:@[page, @(newSize.width), @"page"]];
+                CGRect f = page.frame;
+                f.origin.x = pi * newSize.width;
+                f.size.width = newSize.width;
+                page.frame = f;
+                [page setNeedsLayout];
+                pagesMoved++;
+                pi++;
+            }
+        }
+        sv.contentSize = CGSizeMake(pages * newSize.width, sv.contentSize.height);
+        sv.contentOffset = CGPointMake(idx * newSize.width, sv.contentOffset.y);
+        if ([sv isKindOfClass:UICollectionView.class])
+            [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
+        fixed++;
+    }
+    // mac79 全容器枚举:mac76 交友分页约束改对存活,但聊天页黑条、
+    // 顶栏底栏没跟宽——它们不是分页容器,candidates 只命中交友一个。
+    // 通用枚举全部左对齐全宽视图(宽≈旧宽、x≈0、父宽已新宽,含隐藏
+    // 页/tab),按深度浅->深逐个改宽约束 constant+frame 到新宽;顶底
+    // 栏/聊天容器/列表全覆盖,不写死 bundle/类名,三等分不动。退出
+    // 还原同路反向。居中固定宽卡 x!=0 不误伤。
+    {
+        NSMutableArray<NSArray *> *fw = [NSMutableArray array];
+        NSMutableArray<NSArray *> *walk = [NSMutableArray array];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows)
+                [walk addObject:@[win, @0]];
+        }
+        while (walk.count) {
+            NSArray *e = walk.lastObject; [walk removeLastObject];
+            UIView *v = e[0]; NSInteger depth = [e[1] integerValue];
+            for (UIView *sub in v.subviews)
+                [walk addObject:@[sub, @(depth + 1)]];
+            if (!v.superview) continue;
+            if (LCIsRenderLayerView(v)) continue; // mac81 渲染层天然宽不改
+            if (fabs(v.frame.size.width - oldSize.width) > 2) continue;
+            // mac81 1:2:1全应用吃满:居中停旧宽(两边黑条)也认,不只左对齐
+            CGFloat centeredX = (v.superview.bounds.size.width - oldSize.width) / 2;
+            if (fabs(v.frame.origin.x) > 2 && fabs(v.frame.origin.x - centeredX) > 4) continue;
+            if (v.frame.size.height < 20) continue;
+            [fw addObject:@[v, @(depth)]];
+        }
+        [fw sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+            return [a[1] compare:b[1]];
+        }];
+        NSInteger fwFixed = 0;
+        NSMutableString *fwDump = [NSMutableString string];
+        for (NSArray *e in fw) {
+            if (fwFixed >= 200) break;
+            UIView *v = e[0];
+            // 父宽须已到新宽(浅层先处理,父刚被撑宽也算)
+            if (fabs(v.superview.bounds.size.width - newSize.width) > 4) continue; // mac81 父宽须已到新宽
+            if (fabs(v.frame.size.width - oldSize.width) > 2) continue;
+            constraintsAdjusted += LCAdjustConstraints77(v,
+                oldSize.width, newSize.width, 0, 0, @"fullwidth");
+            CGRect f = v.frame; f.origin.x = 0; f.size.width = newSize.width; v.frame = f;
+            [v setNeedsLayout];
+            [survive76 addObject:@[v, @(newSize.width), @"fullwidth"]];
+            if (fwDump.length < 600)
+                [fwDump appendFormat:@"[%@ %.0fx%.0f h=%d d=%ld]",
+                 NSStringFromClass(v.class), v.frame.size.width,
+                 v.frame.size.height, v.hidden ? 1 : 0,
+                 (long)[e[1] integerValue]];
+            fwFixed++;
+        }
+        NSString *fwLine = [NSString stringWithFormat:
+            @"mac82 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
+            NSUserDefaults.lcGuestAppId ?: @"-",
+            oldSize.width, newSize.width,
+            (unsigned long)fw.count, (long)fwFixed, fwDump];
+        LCGuestLogWrite(fwLine, fwLine);
+        fixed += fwFixed > 0 ? 1 : 0;
+    }
+    // mac79 镜像分辨率:客体窗倍率本来满屏,糊不在这。探针打窗
+    // bounds/trait displayScale/实际 scale 定客体源像素;缩小采样
+    // bias=-0.5 锐化。逻辑宽不动,只升不降。
+    {
+        CGFloat scrScale = UIScreen.mainScreen.scale;
+        NSMutableString *winDump = [NSMutableString string];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+                if (win.contentScaleFactor < scrScale)
+                    win.contentScaleFactor = scrScale;
+                win.layer.contentsScale = MAX(win.layer.contentsScale, scrScale);
+                win.layer.minificationFilter = kCAFilterTrilinear;
+                win.layer.minificationFilterBias = -0.5;
+                [winDump appendFormat:@"[win %.0fx%.0f csf=%.1f contentsScale=%.1f traitScale=%.1f raster=%d]",
+                 win.bounds.size.width, win.bounds.size.height,
+                 win.contentScaleFactor, win.layer.contentsScale,
+                 win.traitCollection.displayScale, win.layer.shouldRasterize];
+            }
+        }
+        NSString *rLine = [NSString stringWithFormat:
+            @"mac82 probe render app=%@ screenScale=%.1f %@",
+            NSUserDefaults.lcGuestAppId ?: @"-", scrScale, winDump];
+        LCGuestLogWrite(rLine, rLine);
+    }
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+            [win setNeedsLayout];
+            [win layoutIfNeeded];
+        }
+    }
+    // mac79 存活探针:layoutIfNeeded 后 whole/页宽是否仍新宽,
+    // 弹回旧宽说明约束没改中或 layoutSubviews 手算,下轮定层。
+    if (survive76.count) {
+        NSMutableString *sv76 = [NSMutableString string];
+        for (NSArray *e in survive76) {
+            UIView *v76 = e[0];
+            [sv76 appendFormat:@"[%@ %@ %.0fx%.0f target=%.0f alive=%d]",
+             e[2], NSStringFromClass(v76.class),
+             v76.frame.size.width, v76.frame.size.height,
+             [e[1] doubleValue],
+             fabs(v76.frame.size.width - [e[1] doubleValue]) <= 2 ? 1 : 0];
+        }
+        NSString *svLine = [NSString stringWithFormat:
+            @"mac82 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
+            NSUserDefaults.lcGuestAppId ?: @"-",
+            (long)constraintsAdjusted, sv76];
+        LCGuestLogWrite(svLine, svLine);
+    }
+    NSString *line = [NSString stringWithFormat:
+        @"mac82 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
+        NSUserDefaults.lcGuestAppId ?: @"-",
+        oldSize.width, oldSize.height, newSize.width, newSize.height,
+        (long)fixed, (long)pagesMoved, (long)candidates];
+    LCGuestLogWrite(line, line);
+    if (fixed > 0 || pagesMoved > 0)
+        LCRecognizeEvidence(newSize.width > oldSize.width ? @"container-not-follow-widen" : @"widen-residue-restore",
+            [NSString stringWithFormat:@"%.0f->%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
+             oldSize.width, newSize.width, (long)fixed, (long)pagesMoved, (long)candidates]);
+    // mac82 candidates=0且fixed=0记noop账,上层据此停手不空转
+    if (fixed == 0 && pagesMoved == 0)
+        LCRecognizeEvidence(@"paging-noop-stop",
+            [NSString stringWithFormat:@"%.0f->%.0f candidates=%ld",
+             oldSize.width, newSize.width, (long)candidates]);
+    return fixed + pagesMoved;
+}
+static void LCVirtualScreenPoll72(void) {
+    CGSize vs = CGSizeZero;
+    BOOL hasVS = LCVirtualScreenSize(&vs);
+    CGSize eff = hasVS ? vs : LCRealScreenSize72;
+    if (hasVS) { LCRestoreArmed81 = YES; LCNoVSBeats81 = 0; }
+    else if (LCPrevHasVS81) { LCNoVSBeats81 = 1; }
+    else if (LCRestoreArmed81) { LCNoVSBeats81++; }
+    LCPrevHasVS81 = hasVS;
+    // mac80 切回前台强制还原原生宽:VS已清但客体窗仍停拉宽宽
+    // (随机app白条实锤,轮询变化边沿可能已错过/约束残留)。
+    // 无VS+窗宽>原生+2时按窗宽->原生反向重排清拉宽约束,节流2s。
+    static CFTimeInterval lastRestore80 = 0;
+    if (!hasVS && LCRestoreArmed81 && LCNoVSBeats81 >= 2 && LCRealScreenSize72.width > 50 &&
+        fabs(eff.width - LCRealScreenSize72.width) <= 2 &&
+        CACurrentMediaTime() - lastRestore80 > 2.0) {
+        CGFloat winW80 = 0;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows)
+                winW80 = MAX(winW80, win.bounds.size.width);
+        }
+        // 窗宽可能已被宿主恢复原生,但内部全宽视图仍停拉宽:
+        // 探最宽左对齐子视图宽作残留口径。
+        CGFloat residue80 = winW80;
+        if (residue80 <= LCRealScreenSize72.width + 2) {
+            NSMutableArray<UIView *> *stk80 = [NSMutableArray array];
+            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                if (![scene isKindOfClass:UIWindowScene.class]) continue;
+                for (UIWindow *win in ((UIWindowScene *)scene).windows)
+                    [stk80 addObjectsFromArray:win.subviews];
+            }
+            NSInteger guard80 = 0;
+            while (stk80.count && guard80++ < 4000) {
+                UIView *v80 = stk80.lastObject; [stk80 removeLastObject];
+                [stk80 addObjectsFromArray:v80.subviews];
+                if (!LCIsRenderLayerView(v80) &&
+                    fabs(v80.frame.origin.x) <= 2 &&
+                    v80.frame.size.width > residue80 && v80.frame.size.width <= 640 &&
+                    v80.frame.size.height >= 20)
+                    residue80 = v80.frame.size.width;
+            }
+        }
+        lastRestore80 = CACurrentMediaTime();
+        // mac81 看门狗一次性:同残留宽30秒内只还原一次,不反复搅视频层
+        static CGFloat restoredResidue81 = 0;
+        static CFTimeInterval restoredAt81 = 0;
+        if (residue80 <= LCRealScreenSize72.width + 2) restoredResidue81 = 0;
+        if (residue80 > LCRealScreenSize72.width + 2 &&
+            fabs(residue80 - restoredResidue81) <= 2 &&
+            CACurrentMediaTime() - restoredAt81 < 30.0) {
+            LCRecognizeEvidence(@"restore-watchdog-suppressed",
+                [NSString stringWithFormat:@"residue=%.0f native=%.0f", residue80, LCRealScreenSize72.width]);
+        } else if (residue80 > LCRealScreenSize72.width + 2) {
+            restoredResidue81 = residue80;
+            restoredAt81 = CACurrentMediaTime();
+            NSString *r80 = [NSString stringWithFormat:
+                @"mac82 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
+                NSUserDefaults.lcGuestAppId ?: @"-", residue80,
+                LCRealScreenSize72.width, winW80];
+            LCGuestLogWrite(r80, r80);
+            LCPagingRelayout72(CGSizeMake(residue80, LCRealScreenSize72.height),
+                               LCRealScreenSize72);
+            LCEffectiveScreenSize72 = LCRealScreenSize72;
+            LCRestoreArmed81 = NO; // mac81 一次性,残留只记证据不再循环搅
+        }
+    }
+    if (eff.width < 50) return;
+    if (LCEffectiveScreenSize72.width < 50) { LCEffectiveScreenSize72 = eff; return; }
+    if (fabs(eff.width - LCEffectiveScreenSize72.width) > 2 ||
+        fabs(eff.height - LCEffectiveScreenSize72.height) > 2) {
+        CGSize old = LCEffectiveScreenSize72;
+        LCEffectiveScreenSize72 = eff;
+        NSInteger fixed82 = LCPagingRelayout72(old, eff);
+        // mac82 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
+        // 延迟补轮搅播放;真修过(fixed>0,GO类)才补轮等客体重建。
+        if (fixed82 == 0) { LCMac59GeomSnapshot(@"vs-poll-noop"); return; }
+        NSUInteger gen81 = ++LCWidthGen81;
+        for (NSNumber *delay in @[@0.6, @1.5]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                dispatch_get_main_queue(), ^{
+                if (gen81 != LCWidthGen81) return; // mac81 过期轮次作废防对打闪烁
+                CGSize cur81 = CGSizeZero;
+                BOOL hasCur81 = LCVirtualScreenSize(&cur81);
+                CGSize curEff81 = hasCur81 ? cur81 : LCRealScreenSize72;
+                if (fabs(curEff81.width - eff.width) > 2) return;
+                LCPagingRelayout72(old, eff);
+            });
+        }
+        LCMac59GeomSnapshot(@"vs-poll-change");
+    }
+}
 static void LCInstallVirtualScreenHook(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        LCRealScreenSize72 = UIScreen.mainScreen.bounds.size;
         swizzle(UIScreen.class, @selector(bounds), @selector(hook_screenBounds));
         swizzle(UIScreen.class, @selector(nativeBounds), @selector(hook_screenNativeBounds));
         // mac57 三链探针(几何链):钩子装没装上、装时虚拟屏写入值
@@ -67,6 +617,13 @@ static void LCInstallVirtualScreenHook(void) {
             vs.width, vs.height,
             (void *)class_getMethodImplementation(UIScreen.class, @selector(bounds))];
         LCGuestLogWrite(line, line);
+        // mac72 客体不一定再查UIScreen,0.5s轮询vs尺寸变化触发分页重排。
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCVirtualScreenPoll72();
+            [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+                LCVirtualScreenPoll72();
+            }];
+        });
     });
 }
 
@@ -1100,7 +1657,8 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line hasPrefix:@"beauty ball"] ||
            [line containsString:@"vcam preview overlay"] ||
            [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac61 probe"] ||
-           [line hasPrefix:@"mac57 probe"] ||
+           [line hasPrefix:@"mac57 probe"] || [line hasPrefix:@"mac72 probe"] ||
+           [line hasPrefix:@"mac82 probe"] || [line hasPrefix:@"mac65 probe"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。

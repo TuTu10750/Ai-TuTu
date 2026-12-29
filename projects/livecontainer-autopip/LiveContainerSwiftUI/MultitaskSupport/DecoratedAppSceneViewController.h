@@ -12,6 +12,10 @@ API_AVAILABLE(ios(16.0))
 
 @property(nonatomic) BOOL isMaximized;
 @property(nonatomic) CGFloat scaleRatio;
+// mac71 PiP三app大窗:开窗前给客体新viewport比例重排填满,退出清零还原原生。
+@property(nonatomic) CGSize lcPiPViewportSize;
+- (void)lcApplyPiPViewportWithRatio:(CGFloat)ratio;
+- (void)lcClearPiPViewport;
 // REV3: 远程 /window 端点与诊断只读暴露（实现仍在 .m 私有接口）。
 @property(nonatomic, readonly) NSString *dataUUID;
 @property(nonatomic, readonly) int pid;

@@ -210,9 +210,6 @@
             } else {
                 [PiPManager.shared startPiPWithVC:self.appSceneVC];
             }
-        }],
-        [UICustomViewMenuElement elementWithViewProvider:^UIView *(UICustomViewMenuElement *element) {
-            return [self scaleSliderViewWithTitle:@"lc.multitask.scale".loc min:0.2 max:1.0 value:MIN(self.scaleRatio, 1.0) stepInterval:0.01];
         }]
     ];
     
@@ -553,9 +550,7 @@
             content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
         }
     }
-    CGFloat user = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
-    // mac35 PaJiPaJi(Flutter)逻辑宽被scale放大选侧边栏骨架卡启动页:钳user=1按窗重排
-    if ([[(self.appSceneVC.bundleId ?: @"") lowercaseString] containsString:@"pajipaji"]) user = 1.0;
+    CGFloat user = 1.0; // mac67 老缩放逻辑全去掉:user恒1,内容只跟窗口fit走,随意拖完整自适应
     CGSize appSize = content.bounds.size;
     CGSize viewSize = self.appSceneVC.view.bounds.size;
     CGFloat scale = user;
@@ -575,7 +570,7 @@
         // canonical guest+当前窗口整代重算;user完整模式钳<=1,只作
         // 窗内缩小系数。旧fit*user(user>1.01)双乘拖大四边切实锤
         // (rendered354x768>window303x661),整段去掉不留放大裁切路。
-        scale = fit * MIN(user, 1.0);
+        scale = fit; // mac67 唯一scale=fit,不乘任何user残留
         // mac57 三链探针(几何链):旧 fit 日志全局静态节流 10s,多窗时
         // 后来客体(如 Blued)整段无记录,证据断层。改按客体节流且
         // fit>=0.99 也记,带 adaptive/rendered/anchor/clips 定层。
@@ -587,7 +582,7 @@
             CFTimeInterval nowFit = CACurrentMediaTime();
             if (nowFit - lastFitByGuest[fitKey].doubleValue > 10.0) {
                 lastFitByGuest[fitKey] = @(nowFit);
-                LCPiPLog(@"mac66 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
+                LCPiPLog(@"mac67 probe fit %@ bundle=%@ pid=%d adaptive=%d guest=%.0fx%.0f window=%.0fx%.0f fit=%.3f user=%.3f scale=%.3f rendered=%.0fx%.0f rorigin=%.0f,%.0f anchor=%.2f,%.2f clips=%d hosting=%d",
                          self.title, self.appSceneVC.bundleId ?: @"-", self.appSceneVC.pid,
                          [self scaleWithResizeEnabled],
                          appSize.width, appSize.height,
@@ -620,7 +615,7 @@
 }
 
 - (void)scaleSliderChanged:(_UIPrototypingMenuSlider *)slider {
-    self.scaleRatio = MIN(MAX(slider.value, 0.15), 1.0); // mac66 user<=1完整模式
+    self.scaleRatio = 1.0; // mac67 老滑杆逻辑去掉,恒1
     self.appSceneVC.scaleRatio = _scaleRatio;
     [self applyVirtualScreenIfEnabled]; // mac61 scale 变逻辑尺寸同源跟
     [self applyContentScale];
@@ -1075,13 +1070,8 @@
 
 - (void)scheduleFanAutoHide {
     if (!self.fanOpen || self.fanResizing) return;
-    // mac28 大窗三键不隐藏：最大化或宽>=340 时不自动回收，
-    // 反向四角滑/点键本身才收；小窗保持 3 秒自动收。
-    if (self.isMaximized || self.view.bounds.size.width >= 340) {
-        LCPiPLog(@"fan large window keep open %@ w=%.0f maximized=%d",
-                 self.title, self.view.bounds.size.width, self.isMaximized);
-        return;
-    }
+    // mac82 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
+    // 下两角斜滑再呼出。旧大窗常驻三键一直露着盖客体右上角。
     NSInteger generation = ++self.fanAutoHideGeneration;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1821,7 +1811,7 @@
         }
         // mac63 Restart 恢复读键:默认关(mac28 定),明确开才松手重启重排。
         BOOL relaunch = [self restartOnResizeEnabled];
-        LCPiPLog(@"mac66 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
+        LCPiPLog(@"mac67 probe four-toggle %@ fit=%d aspect=%d virtual=%d restart=%d frame=%@ scale=%.3f",
                  self.title, [self scaleWithResizeEnabled], [self aspectLockEnabled],
                  [self virtualScreenEnabled], relaunch,
                  NSStringFromCGRect(self.view.frame), self.scaleRatio);
@@ -2023,16 +2013,15 @@
 - (CGFloat)effectiveContentScale {
     CGSize appSize = self.appSceneVC.contentView.bounds.size;
     CGSize viewSize = self.appSceneVC.view.bounds.size;
-    CGFloat user = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
     if (appSize.width < 2 || appSize.height < 2 || viewSize.width < 2 || viewSize.height < 2) {
-        return user;
+        return 1.0; // mac67 user恒1
     }
     CGFloat fit = viewSize.width / appSize.width;
     CGFloat fitY = viewSize.height / appSize.height;
     if (fitY < fit) fit = fitY;
     if (fit > 1.0) fit = 1.0;
-    // mac66 与 applyContentScale 同口径:fit*MIN(user,1),无双乘。
-    return fit * MIN(user, 1.0);
+    // mac67 与 applyContentScale 同口径:scale=fit,user恒1。
+    return fit;
 }
 
 - (void)applyContentScaleCentered {
@@ -2188,7 +2177,81 @@
 
 // Experimental: hand the guest a display configuration that matches the window, so
 // apps reading UIScreen.main.bounds lay themselves out for this window size.
+// mac71 PiP viewport重排:保高撑宽到目标槽比例(440x956->537x956),
+// scene帧+虚拟屏同口径下发,客体自己按宽屏重排填满槽,不拉伸不裁切。
+// 画质=客体按新逻辑尺寸原生渲染;掉帧风险只在重排瞬间。
+- (void)lcApplyPiPViewportWithRatio:(CGFloat)ratio {
+    if (ratio < 0.30 || ratio > 1.20) return;
+    CGSize dev = UIScreen.mainScreen.bounds.size;
+    CGFloat devH = MAX(dev.width, dev.height);
+    if (devH < 50) devH = 956;
+    CGSize vp = CGSizeMake(round(devH * ratio), devH);
+    // mac82 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
+    if (self.lcPiPViewportSize.width > 50 &&
+        fabs(vp.width - self.lcPiPViewportSize.width) <= 2 &&
+        fabs(vp.height - self.lcPiPViewportSize.height) <= 2) return;
+    self.lcPiPViewportSize = vp;
+    self.appSceneVC.lcGuestLogicalSize = vp;
+    NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+    NSString *bid = self.appSceneVC.bundleId ?: @"";
+    if (bid.length) {
+        [shared setDouble:vp.width forKey:[@"LCVirtualScreenW." stringByAppendingString:bid]];
+        [shared setDouble:vp.height forKey:[@"LCVirtualScreenH." stringByAppendingString:bid]];
+    }
+    if (self.dataUUID.length) {
+        [shared setDouble:vp.width forKey:[@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]];
+        [shared setDouble:vp.height forKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
+    }
+    [shared synchronize];
+    self.lastVirtualScreenSize = vp;
+    if (self.appSceneVC.isAppRunning) {
+        [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+            settings.peripheryInsets = UIEdgeInsetsZero;
+            settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        }];
+        // mac72 GO分页露出根因:hosting路径帧只落contentView.bounds,
+        // 客体scene没收到537帧,分页页宽停440露出97。直推scene帧同代。
+        [self.appSceneVC lcPushSceneFrameSize:vp];
+    }
+    [self applyContentScale];
+    LCPiPLog(@"mac82 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
+}
+- (void)lcClearPiPViewport {
+    // mac80 切回前台强制还原:不许早退。轮换出/重进路径可能已清
+    // lcPiPViewportSize,但VS键/scene帧仍停拉宽,随机app白条。
+    // 无条件清VS键+直推原生帧+探针,幂等。
+    BOOL hadVP80 = self.lcPiPViewportSize.width > 50;
+    CGSize native = [self lcGuestLogicalSizeForWindowSize:self.view.bounds.size scale:self.scaleRatio];
+    // mac82 无拉宽残留且逻辑已原生:直接停手,不清键不推scene帧,
+    // 旧无条件清+推是抖音宽度推拉/反复失活搅播放的源头之一。
+    if (!hadVP80 && self.lastVirtualScreenSize.width < 50 &&
+        CGSizeEqualToSize(self.appSceneVC.lcGuestLogicalSize, native)) return;
+    self.lcPiPViewportSize = CGSizeZero;
+    self.appSceneVC.lcGuestLogicalSize = native;
+    NSUserDefaults *shared = NSUserDefaults.lcSharedDefaults;
+    NSString *bid = self.appSceneVC.bundleId ?: @"";
+    if (bid.length) {
+        [shared removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:bid]];
+        [shared removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:bid]];
+    }
+    if (self.dataUUID.length) {
+        [shared removeObjectForKey:[@"LCVirtualScreenW." stringByAppendingString:self.dataUUID]];
+        [shared removeObjectForKey:[@"LCVirtualScreenH." stringByAppendingString:self.dataUUID]];
+    }
+    [shared synchronize];
+    self.lastVirtualScreenSize = CGSizeZero;
+    // mac72 退出同代直推原生帧,分页页宽跟回原生不残留宽页。
+    if (self.appSceneVC.isAppRunning) [self.appSceneVC lcPushSceneFrameSize:native];
+    LCPiPLog(@"mac82 probe restore-native %@ native=%.0fx%.0f hadVP=%d", self.title, native.width, native.height, hadVP80 ? 1 : 0);
+}
+
 - (void)applyVirtualScreenIfEnabled {
+    // mac71 PiP viewport期间:逻辑尺寸锁目标槽尺寸,不许布局拉回原生。
+    if (self.lcPiPViewportSize.width > 50) {
+        if (!CGSizeEqualToSize(self.appSceneVC.lcGuestLogicalSize, self.lcPiPViewportSize))
+            self.appSceneVC.lcGuestLogicalSize = self.lcPiPViewportSize;
+        return;
+    }
     // mac61 通用修:排除口径按方向不按名字一刀切。mac58 远程实锤
     // GO Play 竖屏界面被名字排除、vs=none 读真机440排版超出scene260
     // 右切。只有真横屏(content宽>高)的 GO Play 类才排除不强制;
@@ -2374,8 +2437,8 @@
         restoreMaxFrame = UIScreen.mainScreen.bounds;
     }
     CGFloat scale = [st[@"scale"] doubleValue];
-    if (scale > 1.0) { // mac66 清旧存档scale:>1是双乘残留,整代失效钳1重算fit
-        LCPiPLog(@"mac66 probe old-scale-cleared %@ scale=%.3f -> 1.000", self.title, scale);
+    if (fabs(scale - 1.0) > 0.001) { // mac67 清旧存档scale:!=1全是老逻辑残留(0.705实锤),回默认1
+        LCPiPLog(@"mac67 probe old-scale-cleared %@ scale=%.3f -> 1.000", self.title, scale);
         scale = 1.0;
     }
     if (scale >= 0.15 && scale <= 1.0) {
@@ -2475,7 +2538,7 @@
         @"y": @((storeFrame.origin.y - maxFrame.origin.y) / maxFrame.size.height),
         @"w": @(storeFrame.size.width),
         @"h": @(storeFrame.size.height),
-        @"scale": @(MIN(MAX(self.scaleRatio, 0.15), 1.0)), // mac66 存档scale钳<=1
+        @"scale": @(1.0), // mac67 存档scale恒1,不再存老缩放残留
         @"maximized": @(maximized)
     };
     [NSUserDefaults.lcSharedDefaults setObject:st forKey:[self windowStateKey]];

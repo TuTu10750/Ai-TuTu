@@ -299,6 +299,8 @@ struct LCSettingsView: View {
                 .lcGlassGroupCard()
                 DisclosureGroup("关于") {
                 Group {
+                    Text("Ferris").font(.headline)
+                    Text("基于 LiveContainer 制作").font(.footnote).foregroundColor(.secondary)
                     HStack {
                         Image("GitHub")
                         Button("LiveContainer/LiveContainer") {

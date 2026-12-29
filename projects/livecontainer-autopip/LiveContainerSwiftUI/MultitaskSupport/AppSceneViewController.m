@@ -315,6 +315,14 @@ static BOOL LCKeepAliveEnabledScene(void) {
     BOOL fg = settings && [settings respondsToSelector:@selector(isForeground)] ? [settings isForeground] : NO;
     NSUInteger deact = settings ? [[settings valueForKey:@"deactivationReasons"] unsignedIntegerValue] : 0;
     if (fg && deact == 0) return;
+    // mac82 fg-pin别反复失活钉回搅客体(抖音暂停吞点击嫌疑):
+    // 同客体2秒内只钉一次,宿主前后台关键reason不节流。
+    static NSMutableDictionary<NSNumber *, NSNumber *> *pinLast82 = nil;
+    if (!pinLast82) pinLast82 = [NSMutableDictionary dictionary];
+    BOOL critical82 = [reason hasPrefix:@"host-"] || [reason isEqualToString:@"scene-setup"];
+    CFTimeInterval now82 = CACurrentMediaTime();
+    if (!critical82 && now82 - [pinLast82[@(self.pid)] doubleValue] < 2.0) return;
+    pinLast82[@(self.pid)] = @(now82);
     [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *s) {
         s.foreground = YES;
         s.deactivationReasons = 0;
@@ -327,6 +335,36 @@ static BOOL LCKeepAliveEnabledScene(void) {
                  (unsigned long)self.lcPinAssertCount, reason ?: @"-", fg,
                  (unsigned long)deact, [self lcSceneDiag]);
     }
+}
+
+- (void)lcPushSceneFrameSize:(CGSize)size {
+    if (size.width < 50 || size.height < 50) return;
+    FBScene *scene = self.presenter.scene;
+    if (!scene) return;
+    // mac82 scene帧同尺寸不重推,宽度推拉停手
+    id curSettings82 = scene.settings;
+    CGRect curFrame82 = [curSettings82 respondsToSelector:@selector(frame)]
+        ? [curSettings82 frame] : CGRectZero;
+    BOOL landscape82 = [curSettings82 respondsToSelector:@selector(interfaceOrientation)] &&
+        UIInterfaceOrientationIsLandscape([curSettings82 interfaceOrientation]);
+    CGSize want82 = size;
+    if (landscape82 == (want82.height > want82.width))
+        want82 = CGSizeMake(want82.height, want82.width);
+    if (fabs(curFrame82.size.width - want82.width) <= 2 &&
+        fabs(curFrame82.size.height - want82.height) <= 2 &&
+        [curSettings82 isForeground] &&
+        [[curSettings82 valueForKey:@"deactivationReasons"] unsignedIntegerValue] == 0)
+        return;
+    [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *s) {
+        CGSize sz = size;
+        BOOL landscape = UIInterfaceOrientationIsLandscape(s.interfaceOrientation);
+        if (landscape == (sz.height > sz.width)) sz = CGSizeMake(sz.height, sz.width);
+        s.frame = CGRectMake(0, 0, sz.width, sz.height);
+        s.peripheryInsets = UIEdgeInsetsZero;
+        s.safeAreaInsetsPortrait = UIEdgeInsetsZero;
+        if (self.lcPinForeground) { s.foreground = YES; s.deactivationReasons = 0; }
+    }];
+    LCPiPLog(@"mac82 probe scene-push pid=%d frame=%.0fx%.0f", self.pid, size.width, size.height);
 }
 
 - (void)terminate {

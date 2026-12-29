@@ -96,16 +96,37 @@
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hitView = nil;
+    UIView *hitWindow = nil;
     if (!self.hidden && self.alpha > 0.01 && self.userInteractionEnabled) {
-        // 只查可见窗口，且只吃窗口范围：逐个把点换算进窗口坐标调其
-        // hitTest（LCDecoratedWindowView 自带溢出子视图补查，扇形键/
-        // 角区露在窗外那半仍可点）。宿主层本身永不作为命中结果——
-        // 无可见窗口或点在窗口外一律返回 nil，触摸透传给桌面/设置页。
-        for (UIView *subview in self.subviews.reverseObjectEnumerator) {
-            if (![self lcIsVisibleWindow:subview]) continue;
-            CGPoint subPoint = [self convertPoint:point toView:subview];
-            UIView *subHit = [subview hitTest:subPoint withEvent:event];
-            if (subHit) { hitView = subHit; break; }
+        // mac82 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
+        // 顶部把手/扇形键溢出区不许抢被盖app露出部分的点击(点Altare
+        // 不上层根之一);第二遍才查溢出子视图。宿主层永不作命中结果。
+        for (NSInteger pass = 0; pass < 2 && !hitView; pass++) {
+            for (UIView *subview in self.subviews.reverseObjectEnumerator) {
+                if (![self lcIsVisibleWindow:subview]) continue;
+                CGPoint subPoint = [self convertPoint:point toView:subview];
+                BOOL inBody = CGRectContainsPoint(subview.bounds, subPoint);
+                if (pass == 0 && !inBody) continue;
+                if (pass == 1 && inBody) continue;
+                UIView *subHit = [subview hitTest:subPoint withEvent:event];
+                if (subHit) { hitView = subHit; hitWindow = subview; break; }
+            }
+        }
+        // mac82 点击置顶主路:真实触摸落到哪个窗哪个立刻上层,
+        // 异步提层不搅本次hitTest,客体触摸照常送达不取消。
+        if (hitWindow && event && event.type == UIEventTypeTouches &&
+            self.subviews.lastObject != hitWindow) {
+            UIView *win82 = hitWindow;
+            DecoratedAppSceneViewController *dec82 =
+                (id)win82._viewDelegate;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self bringSubviewToFront:win82];
+                LCPiPLog(@"mac82 probe click-front host uuid=%@ title=%@ point=%.0f,%.0f",
+                         [dec82 isKindOfClass:DecoratedAppSceneViewController.class]
+                             ? dec82.dataUUID : @"-",
+                         [dec82 isKindOfClass:DecoratedAppSceneViewController.class]
+                             ? dec82.title : @"-", point.x, point.y);
+            });
         }
     }
     self.shouldForwardTapAction = hitView != nil;

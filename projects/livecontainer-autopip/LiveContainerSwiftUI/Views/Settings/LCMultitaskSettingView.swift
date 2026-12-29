@@ -22,6 +22,7 @@ struct LCMultitaskSettingView: View {
     // mac28 拖动重启设置去掉，拖窗不重启；记忆窗口位置保留。
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
+    @AppStorage("LCDockAlwaysShow", store: LCUtils.appGroupUserDefault) var dockAlwaysShow = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     @AppStorage("LCHoldingHand", store: LCUtils.appGroupUserDefault) var holdingHand = ""
 
@@ -75,12 +76,19 @@ struct LCMultitaskSettingView: View {
                         .foregroundColor(.secondary)
                         .font(.caption)
                 }
-                Slider(value: $dockWidth, in: 48...120) {
+                Slider(value: $dockWidth, in: 32...120) {
                     Text("侧 Dock 栏调整")
                 }
                 .tint(.accentColor)
             }
             .padding(.vertical, 4)
+            Toggle(isOn: $dockAlwaysShow) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("侧 Dock 长显")
+                    Text("开启后侧 Dock 不自动收起，一直显示。")
+                        .font(.footnote).foregroundColor(.gray)
+                }
+            }
             } header: {
                 Text("多任务与窗口")
             }
