@@ -4,7 +4,36 @@
 #import "../LiveContainer/utils.h"
 #import "../LiveContainer/FoundationPrivate.h"
 
+
 BOOL fixFilePicker;
+// mac105 强制证据双写:mac104状态账只走NSLog,evidence四份全0,
+// 开关生没生效证明不了。同步写共享区+客体Documents,不节流。
+static void LCPickerEvidence105(NSString *detail) {
+    NSString *line = [NSString stringWithFormat:
+        @"mac105 evidence t=%.3f app=%@ kind=fix-file-picker %@\n",
+        [NSDate date].timeIntervalSince1970,
+        NSUserDefaults.lcGuestAppId ?: @"-", detail ?: @""];
+    NSLog(@"[LC] %@", line);
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    NSString *group = [NSUserDefaults lcAppGroupPath];
+    if (group.length)
+        [paths addObject:[group stringByAppendingPathComponent:@"ferris-evidence.log"]];
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    if (docs.length)
+        [paths addObject:[docs stringByAppendingPathComponent:@"ferris-evidence.log"]];
+    for (NSString *path in paths) {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:path])
+            [fm createFileAtPath:path contents:nil attributes:nil];
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!fh) continue;
+        @try { [fh seekToEndOfFile];
+               [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]]; }
+        @catch (__unused NSException *e) {}
+        [fh closeFile];
+    }
+}
 __attribute__((constructor))
 static void NSFMGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
@@ -19,19 +48,32 @@ static void NSFMGuestHooksInit() {
         swizzle(UIDocumentPickerViewController.class, @selector(setAllowsMultipleSelection:), @selector(hook_setAllowsMultipleSelection:));
     }
     id fixNew104 = NSUserDefaults.guestAppInfo[@"fixFilePickerNew"];
-    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac104 未设默认开
-    NSLog(@"[LC] mac104 probe fix-file-picker new=%d explicit=%d legacy=%d sidestore=%d",
-          fixNewOn104 ? 1 : 0, fixNew104 ? 1 : 0, fixFilePicker ? 1 : 0,
-          NSUserDefaults.isSideStore ? 1 : 0);
+    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac105 未设默认开
+    BOOL hook105 = NO;
     if (fixNewOn104 || NSUserDefaults.isSideStore) {
-        swizzle(DOCConfiguration.class, @selector(setHostIdentifier:), @selector(hook_setHostIdentifier:));
+        hook105 = DOCConfiguration.class != nil;
+        if (hook105)
+            swizzle(DOCConfiguration.class, @selector(setHostIdentifier:), @selector(hook_setHostIdentifier:));
     }
+    // mac105 启动强制记:开关显式值/默认/legacy/钩子装没装/DOC类在不在
+    LCPickerEvidence105([NSString stringWithFormat:
+        @"what=startup new=%d explicit=%d explicitVal=%d legacy=%d sidestore=%d hookInstalled=%d docClass=%@ guestInfoKeys=%lu",
+        fixNewOn104 ? 1 : 0, fixNew104 ? 1 : 0,
+        fixNew104 ? ([fixNew104 boolValue] ? 1 : 0) : -1,
+        fixFilePicker ? 1 : 0, NSUserDefaults.isSideStore ? 1 : 0,
+        hook105 ? 1 : 0,
+        DOCConfiguration.class ? NSStringFromClass(DOCConfiguration.class) : @"nil",
+        (unsigned long)NSUserDefaults.guestAppInfo.count]);
 
 }
 
 @implementation UIDocumentPickerViewController(LiveContainerHook)
 
 - (instancetype)hook_initForOpeningContentTypes:(NSArray<UTType *> *)contentTypes asCopy:(BOOL)asCopy {
+    LCPickerEvidence105([NSString stringWithFormat:
+        @"what=picker-init asCopy=%d legacy=%d types=%lu",
+        asCopy ? 1 : 0, fixFilePicker ? 1 : 0,
+        (unsigned long)contentTypes.count]);
     
     // prevent crash when selecting only folder
     BOOL shouldMultiselect = NO;
@@ -108,6 +150,8 @@ static void NSFMGuestHooksInit() {
 @implementation DOCConfiguration(LiveContainerHook)
 
 - (void)hook_setHostIdentifier:(NSString *)ignored {
+    LCPickerEvidence105([NSString stringWithFormat:
+        @"what=set-host-id-enter ignored=%@", ignored ?: @"nil"]);
     CFErrorRef error = NULL;
     void* taskSelf = SecTaskCreateFromSelf(NULL);
     CFTypeRef value = SecTaskCopyValueForEntitlement(taskSelf, CFSTR("application-identifier"), &error);
@@ -118,8 +162,12 @@ static void NSFMGuestHooksInit() {
         NSRange dotRange = [entStr rangeOfString:@"."];
         if (dotRange.location != NSNotFound) {
                NSString *result = [entStr substringFromIndex:dotRange.location + 1];
+            LCPickerEvidence105([NSString stringWithFormat:
+                @"what=set-host-id-applied hostId=%@", result]);
             [self hook_setHostIdentifier:result];
         } else {
+            LCPickerEvidence105([NSString stringWithFormat:
+                @"what=set-host-id-applied hostId=%@", entStr]);
             [self hook_setHostIdentifier:entStr];
         }
     } else if (error) {
