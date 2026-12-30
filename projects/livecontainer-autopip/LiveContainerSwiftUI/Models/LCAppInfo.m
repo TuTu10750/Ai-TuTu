@@ -638,7 +638,7 @@
     if(_info[@"fixFilePickerNew"] != nil) {
         return [_info[@"fixFilePickerNew"] boolValue];
     } else {
-        return NO;
+        return YES; // mac104 Fix File Picker官方通病开关默认开,显式关才关
     }
 }
 

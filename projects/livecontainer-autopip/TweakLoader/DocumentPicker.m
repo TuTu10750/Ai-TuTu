@@ -18,7 +18,12 @@ static void NSFMGuestHooksInit() {
         swizzle(NSURL.class, @selector(startAccessingSecurityScopedResource), @selector(hook_startAccessingSecurityScopedResource));
         swizzle(UIDocumentPickerViewController.class, @selector(setAllowsMultipleSelection:), @selector(hook_setAllowsMultipleSelection:));
     }
-    if ([NSUserDefaults.guestAppInfo[@"fixFilePickerNew"] boolValue] || NSUserDefaults.isSideStore) {
+    id fixNew104 = NSUserDefaults.guestAppInfo[@"fixFilePickerNew"];
+    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac104 未设默认开
+    NSLog(@"[LC] mac104 probe fix-file-picker new=%d explicit=%d legacy=%d sidestore=%d",
+          fixNewOn104 ? 1 : 0, fixNew104 ? 1 : 0, fixFilePicker ? 1 : 0,
+          NSUserDefaults.isSideStore ? 1 : 0);
+    if (fixNewOn104 || NSUserDefaults.isSideStore) {
         swizzle(DOCConfiguration.class, @selector(setHostIdentifier:), @selector(hook_setHostIdentifier:));
     }
 
