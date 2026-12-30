@@ -556,7 +556,7 @@
 }
 
 - (void)lcModalGeometryCheck109 {
-    // mac110 扩窗退役(retrigger2):scene随窗后小窗选择器几何本就一致,
+    // mac110 扩窗退役(retrigger3):scene随窗后小窗选择器几何本就一致,
     // 不再临时扩窗(跳回卡死根源)。旗只护手势让行。
     return;
 }
