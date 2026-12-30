@@ -6,11 +6,11 @@
 
 
 BOOL fixFilePicker;
-// mac105 强制证据双写:mac104状态账只走NSLog,evidence四份全0,
+// mac106 强制证据双写:mac104状态账只走NSLog,evidence四份全0,
 // 开关生没生效证明不了。同步写共享区+客体Documents,不节流。
 static void LCPickerEvidence105(NSString *detail) {
     NSString *line = [NSString stringWithFormat:
-        @"mac105 evidence t=%.3f app=%@ kind=fix-file-picker %@\n",
+        @"mac106 evidence t=%.3f app=%@ kind=fix-file-picker %@\n",
         [NSDate date].timeIntervalSince1970,
         NSUserDefaults.lcGuestAppId ?: @"-", detail ?: @""];
     NSLog(@"[LC] %@", line);
@@ -37,7 +37,10 @@ static void LCPickerEvidence105(NSString *detail) {
 __attribute__((constructor))
 static void NSFMGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
-    fixFilePicker = [NSUserDefaults.guestAppInfo[@"doSymlinkInbox"] boolValue];
+    // mac106 legacy对照:新版FixFilePicker完整走完仍点滑不了(mac105
+    // 实锤),legacy强拷贝路默认开对照,显式关才关。
+    id legacy106 = NSUserDefaults.guestAppInfo[@"doSymlinkInbox"];
+    fixFilePicker = !legacy106 || [legacy106 boolValue];
     
     swizzle(UIDocumentPickerViewController.class, @selector(initForOpeningContentTypes:asCopy:), @selector(hook_initForOpeningContentTypes:asCopy:));
     swizzle(UIDocumentPickerViewController.class, @selector(initWithDocumentTypes:inMode:), @selector(hook_initWithDocumentTypes:inMode:));
@@ -48,14 +51,14 @@ static void NSFMGuestHooksInit() {
         swizzle(UIDocumentPickerViewController.class, @selector(setAllowsMultipleSelection:), @selector(hook_setAllowsMultipleSelection:));
     }
     id fixNew104 = NSUserDefaults.guestAppInfo[@"fixFilePickerNew"];
-    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac105 未设默认开
+    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac106 未设默认开
     BOOL hook105 = NO;
     if (fixNewOn104 || NSUserDefaults.isSideStore) {
         hook105 = DOCConfiguration.class != nil;
         if (hook105)
             swizzle(DOCConfiguration.class, @selector(setHostIdentifier:), @selector(hook_setHostIdentifier:));
     }
-    // mac105 启动强制记:开关显式值/默认/legacy/钩子装没装/DOC类在不在
+    // mac106 启动强制记:开关显式值/默认/legacy/钩子装没装/DOC类在不在
     LCPickerEvidence105([NSString stringWithFormat:
         @"what=startup new=%d explicit=%d explicitVal=%d legacy=%d sidestore=%d hookInstalled=%d docClass=%@ guestInfoKeys=%lu",
         fixNewOn104 ? 1 : 0, fixNew104 ? 1 : 0,
