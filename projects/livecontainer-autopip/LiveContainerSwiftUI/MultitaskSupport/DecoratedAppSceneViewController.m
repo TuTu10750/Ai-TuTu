@@ -26,7 +26,7 @@
 @property(nonatomic) BOOL restoredWithFallbackBounds;
 @property(nonatomic) BOOL isRestartingForReflow;
 @property(nonatomic) CGFloat lastFitScale;
-// mac109 文件弹窗几何归一:弹窗在场临时把窗扩到接近原生
+// mac110 文件弹窗几何归一:弹窗在场临时把窗扩到接近原生
 // (fit~0.9,真机放大395x859 fit0.898能选/缩小243x529 fit0.553
 // 失效实锤),关窗恢复原帧。存档守卫防临时帧污染窗口记忆。
 @property(nonatomic) BOOL lcModalGeometryExpanded109;
@@ -69,7 +69,7 @@
 @property(nonatomic) BOOL cornerGestureFired;
 @property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
 @property(nonatomic, strong) UILongPressGestureRecognizer *topHandleLongPress;
-@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac109 窗身触摸置顶旁听
+@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac110 窗身触摸置顶旁听
 @property(nonatomic, strong) UIView *topHandleVisualView;
 @property(nonatomic) BOOL topDragArmed;
 @property(nonatomic) BOOL topHandleEverWorked;
@@ -204,7 +204,7 @@
     [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
     [rootVC addChildViewController:self];
     [self setupDecoratedView];
-    // mac109 几何归一巡查:0.5s看客体弹窗旗,举旗扩窗/降旗恢复。
+    // mac110 几何归一巡查:0.5s看客体弹窗旗,举旗扩窗/降旗恢复。
     __weak typeof(self) weakSelf109 = self;
     _lcModalGeometryTimer109 = [NSTimer
         scheduledTimerWithTimeInterval:0.5 repeats:YES
@@ -386,7 +386,7 @@
     self.windowBarHandleView.hidden = YES;
     self.windowBarHandleView.userInteractionEnabled = NO;
     [self setupFanChrome];
-    // mac109 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
+    // mac110 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
     // 不进本 VC touchesBegan(旧 FIXME),只滑边角/把手才置顶实锤。
     // 根视图挂零时长长按旁听:祖先识别器收得到后代(客体视图)落点,
     // cancels/delays 全关+同时识别,客体点按/滚动/拖窗/缩放一概不拦,
@@ -556,63 +556,9 @@
 }
 
 - (void)lcModalGeometryCheck109 {
-    if (!self.view.window || self.isMaximized) return;
-    NSUserDefaults *d109 = NSUserDefaults.lcSharedDefaults;
-    NSTimeInterval at109 = [d109 doubleForKey:@"LCGuestModalPicker108At"];
-    NSTimeInterval age109 = [NSDate date].timeIntervalSince1970 - at109;
-    NSString *flagBundle109 = [d109 stringForKey:@"LCGuestModalPicker109Bundle"];
-    NSString *myBundle109 = self.appSceneVC.bundleId ?: @"";
-    if ([myBundle109 hasSuffix:@".app"])
-        myBundle109 = [myBundle109 substringToIndex:myBundle109.length - 4];
-    BOOL mine109 = flagBundle109.length &&
-        [flagBundle109 isEqualToString:myBundle109];
-    BOOL fresh109 = at109 > 0 && age109 >= 0 && age109 < 45 && mine109;
-    if (fresh109 && !self.lcModalGeometryExpanded109 &&
-        !self.view.hidden && self.view.alpha >= 0.01) {
-        CGSize guest109 = self.appSceneVC.lcGuestLogicalSize;
-        CGRect safe109 = UIEdgeInsetsInsetRect(self.view.window.frame,
-                                               self.view.window.safeAreaInsets);
-        if (guest109.width < 50 || guest109.height < 50 ||
-            safe109.size.width < 100 || safe109.size.height < 100) return;
-        CGFloat fitNow109 = MIN(self.view.frame.size.width / guest109.width,
-                                self.view.frame.size.height / guest109.height);
-        if (fitNow109 >= 0.85) return; // 已接近原生,真机证明显能选,不动
-        CGFloat targetW109 = MIN(guest109.width * 0.9, safe109.size.width);
-        CGFloat targetH109 = targetW109 * guest109.height / guest109.width;
-        if (targetH109 > safe109.size.height) {
-            targetH109 = safe109.size.height;
-            targetW109 = targetH109 * guest109.width / guest109.height;
-        }
-        self.lcModalGeometrySavedFrame109 = self.view.frame;
-        CGRect nf109 = CGRectMake(
-            MAX(safe109.origin.x, MIN(CGRectGetMaxX(safe109) - targetW109,
-                (safe109.size.width - targetW109) * 0.5 + safe109.origin.x)),
-            MAX(safe109.origin.y, MIN(CGRectGetMaxY(safe109) - targetH109,
-                (safe109.size.height - targetH109) * 0.5 + safe109.origin.y)),
-            targetW109, targetH109);
-        self.lcModalGeometryExpanded109 = YES;
-        [self.view.superview bringSubviewToFront:self.view];
-        self.view.frame = nf109;
-        [self.view layoutIfNeeded];
-        [self applyContentScale];
-        LCPiPLog(@"mac109 probe modal-geometry expand app=%@ from=%@ to=%@ fit=%.3f",
-                 self.title, NSStringFromCGRect(self.lcModalGeometrySavedFrame109),
-                 NSStringFromCGRect(nf109), targetW109 / guest109.width);
-        LCFerrisEvidence(@"modal-geometry",
-            [NSString stringWithFormat:@"expand app=%@ to=%.0fx%.0f fit=%.3f",
-             self.title, targetW109, targetH109, targetW109 / guest109.width]);
-    } else if ((!fresh109 || self.view.hidden) &&
-               self.lcModalGeometryExpanded109) {
-        self.lcModalGeometryExpanded109 = NO;
-        self.view.frame = self.lcModalGeometrySavedFrame109;
-        [self.view layoutIfNeeded];
-        [self applyContentScale];
-        LCPiPLog(@"mac109 probe modal-geometry restore app=%@ frame=%@",
-                 self.title, NSStringFromCGRect(self.view.frame));
-        LCFerrisEvidence(@"modal-geometry",
-            [NSString stringWithFormat:@"restore app=%@ frame=%@",
-             self.title, NSStringFromCGRect(self.view.frame)]);
-    }
+    // mac110 扩窗退役:scene随窗后小窗选择器几何本就一致,
+    // 不再临时扩窗(跳回卡死根源)。旗只护手势让行。
+    return;
 }
 
 - (void)applyContentScale {
@@ -638,6 +584,25 @@
                      self.title, bounds62.width, bounds62.height,
                      logical62.width, logical62.height);
             content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
+        }
+    }
+    // mac110 变换恒等:非PiP加宽期content bounds=窗口,scale=1,
+    // 祖先链无缩放,远程选择器触摸不用复合变换。PiP槽内
+    // (lcPiPViewportSize在场或content不在本窗)保留fit。
+    if (self.lcPiPViewportSize.width <= 50 &&
+        [content isDescendantOfView:self.view]) {
+        CGSize win110 = self.appSceneVC.view.bounds.size;
+        if (win110.width > 50 && win110.height > 50) {
+            if (fabs(content.bounds.size.width - win110.width) > 2 ||
+                fabs(content.bounds.size.height - win110.height) > 2)
+                content.bounds = CGRectMake(0, 0, win110.width, win110.height);
+            content.transform = CGAffineTransformIdentity;
+            content.layer.sublayerTransform = CATransform3DIdentity;
+            CGPoint anchor110 = content.layer.anchorPoint;
+            content.layer.position = CGPointMake(win110.width * anchor110.x,
+                                                 win110.height * anchor110.y);
+            self.lastFitScale = 1.0;
+            return;
         }
     }
     CGFloat user = 1.0; // mac67 老缩放逻辑全去掉:user恒1,内容只跟窗口fit走,随意拖完整自适应
@@ -910,14 +875,14 @@
         pan.maximumNumberOfTouches = 1;
         // REV3 A2/A5: 非斜向不识别（shouldBegin 方向门控放行客体），
         // 且不取消客体触摸，角区不再整块盖住客体点击。
-        pan.cancelsTouchesInView = (i >= 2); // mac109 下两角恢复YES只下角斜滑取消,上角NO透传搜索
+        pan.cancelsTouchesInView = (i >= 2); // mac110 下两角恢复YES只下角斜滑取消,上角NO透传搜索
         pan.delaysTouchesBegan = NO;
         pan.delaysTouchesEnded = NO;
         pan.name = [NSString stringWithFormat:@"LCCornerPan89-%ld", (long)i];
         pan.delegate = self;
-        if (i >= 2) { [zone addGestureRecognizer:pan]; } // mac109 下两角pan挂回zone,滑哪个窗哪个出三键
-        else { [self.view addGestureRecognizer:pan]; } // mac109 上两角根视图旁听透传
-        zone.userInteractionEnabled = (i >= 2); // mac109 回退mac89误伤:下角YES上角NO
+        if (i >= 2) { [zone addGestureRecognizer:pan]; } // mac110 下两角pan挂回zone,滑哪个窗哪个出三键
+        else { [self.view addGestureRecognizer:pan]; } // mac110 上两角根视图旁听透传
+        zone.userInteractionEnabled = (i >= 2); // mac110 回退mac89误伤:下角YES上角NO
         [self.view addSubview:zone];
         [self.cornerZoneViews addObject:zone];
     }
@@ -1005,8 +970,8 @@
         // 外延 20pt（最大化安全区内缩时角区落在 bounds 外也摸得到；
         // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
         // mac19 角区扩大到 64（窗内 44+外延 20），斜滑更容易摸到。
-        zone.userInteractionEnabled = bottom; // mac109 下角YES上角NO,layout不覆盖
-        // mac109 左下时灵时不灵实锤:进区29/29必出,滑不出是起滑擦到
+        zone.userInteractionEnabled = bottom; // mac110 下角YES上角NO,layout不覆盖
+        // mac110 左下时灵时不灵实锤:进区29/29必出,滑不出是起滑擦到
         // 区外(差2-8pt)。下两角只往窗外延20->36,窗内足迹仍28不吃
         // 客体底栏;防误呼靠斜滑阈值ix>2/iy>2/sum>6不变,点按不触发。
         zone.frame = CGRectMake(right ? size.width - 28 : (bottom ? -36 : -20),
@@ -1169,7 +1134,7 @@
 
 - (void)scheduleFanAutoHide {
     if (!self.fanOpen || self.fanResizing) return;
-    // mac109 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
+    // mac110 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
     // 下两角斜滑再呼出。旧大窗常驻三键一直露着盖客体右上角。
     NSInteger generation = ++self.fanAutoHideGeneration;
     __weak typeof(self) weakSelf = self;
@@ -1205,7 +1170,7 @@
 }
 
 - (void)cornerZonePanned:(UIPanGestureRecognizer *)sender {
-    // mac109 专项探针:边角三键呼出定层。began/changed(节流)/ended
+    // mac110 专项探针:边角三键呼出定层。began/changed(节流)/ended
     // 全记:落点/位移分量/阈值差多少/fanOpen/是否触发,分清手势没
     // 识别、方向门控挡、阈值没凑够、触发了三键没出。
     NSInteger ziProbe92 = [sender.name hasPrefix:@"LCCornerPan89-"]
@@ -1220,7 +1185,7 @@
     if (sender.state != UIGestureRecognizerStateChanged ||
         CACurrentMediaTime() - lastCornerLog92 > 0.25) {
         lastCornerLog92 = CACurrentMediaTime();
-        LCPiPLog(@"mac109 probe corner-pan app=%@ zone=%ld state=%ld loc=%.0f,%.0f trans=%.0f,%.0f inward=%.0f,%.0f sum=%.0f fanOpen=%d fired=%d maximized=%d win=%.0fx%.0f",
+        LCPiPLog(@"mac110 probe corner-pan app=%@ zone=%ld state=%ld loc=%.0f,%.0f trans=%.0f,%.0f inward=%.0f,%.0f sum=%.0f fanOpen=%d fired=%d maximized=%d win=%.0fx%.0f",
                  self.title, (long)ziProbe92, (long)sender.state,
                  loc92.x, loc92.y, tr92.x, tr92.y, ix92, iy92, ix92 + iy92,
                  self.fanOpen ? 1 : 0, self.cornerGestureFired ? 1 : 0,
@@ -1239,7 +1204,7 @@
     }
     if (sender.state != UIGestureRecognizerStateChanged || self.cornerGestureFired) return;
     NSInteger zi89 = [[sender.name substringFromIndex:14] integerValue];
-    UIView *zone = (zi89 >= 0 && zi89 < (NSInteger)self.cornerZoneViews.count) ? self.cornerZoneViews[zi89] : sender.view; // mac109 pan挂根视图,zone按名取
+    UIView *zone = (zi89 >= 0 && zi89 < (NSInteger)self.cornerZoneViews.count) ? self.cornerZoneViews[zi89] : sender.view; // mac110 pan挂根视图,zone按名取
     BOOL right = (zone.tag == 1 || zone.tag == 3);
     BOOL bottom = (zone.tag >= 2);
     // REV3 A2: 累计方向判阈——translation 全程不清零，斜滑分量慢慢凑也算；
@@ -1247,7 +1212,7 @@
     CGPoint translation = [sender translationInView:self.view];
     CGFloat ix = right ? -translation.x : translation.x;
     CGFloat iy = bottom ? -translation.y : translation.y;
-    if (ix > 2 && iy > 2 && ix + iy > 6) { // mac109 阈值回>2/sum>6撤销上轮抬阈值
+    if (ix > 2 && iy > 2 && ix + iy > 6) { // mac110 阈值回>2/sum>6撤销上轮抬阈值
         self.cornerGestureFired = YES;
         if (!self.fanOpen) [self summonFanFromRight:right bottom:bottom];
     } else if (ix < -2 && iy < -2 && ix + iy < -8) {
@@ -1310,12 +1275,12 @@
     // mac22 四角失效：角区斜滑与屏幕边缘 pan/三指 pan 同属 window 级
     // 竞争，旧版互斥时边缘手势先赢、角区被 fail。角区允许与它们同时
     // 识别，斜滑先凑齐阈值呼扇形，扇形锁定随即禁用侧栏。
-    if ([gestureRecognizer.name hasPrefix:@"LCCornerPan89-"]) return YES; // mac109 角区旁听与客体同时识别
+    if ([gestureRecognizer.name hasPrefix:@"LCCornerPan89-"]) return YES; // mac110 角区旁听与客体同时识别
     if (gestureRecognizer == self.topStripPanGesture) return YES;
     if (gestureRecognizer == self.topHandleLongPress) return YES; // mac27 与客体/三指同时识别
     if (otherGestureRecognizer == self.topHandleLongPress) return YES;
     if (gestureRecognizer == self.lcBodyFrontGesture83 ||
-        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac109 窗身旁听与客体/拖窗同时识别
+        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac110 窗身旁听与客体/拖窗同时识别
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
@@ -1338,7 +1303,7 @@
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer == self.lcBodyFrontGesture83) {
-        // mac109 文件模态让行:客体选择器举旗新鲜(<45s)时窗身零时长
+        // mac110 文件模态让行:客体选择器举旗新鲜(<45s)时窗身零时长
         // 长按不收触摸,不跟系统远程视图抢;旗过期/降旗自动恢复
         // 点击置顶。只挡这一个全窗旁听,角区三键/顶条拖窗不动。
         NSTimeInterval modalAt108 = [NSUserDefaults.lcSharedDefaults
@@ -1349,7 +1314,7 @@
             static NSTimeInterval lastYieldLog108 = 0;
             if ([NSDate date].timeIntervalSince1970 - lastYieldLog108 > 5) {
                 lastYieldLog108 = [NSDate date].timeIntervalSince1970;
-                LCPiPLog(@"mac109 probe modal-yield bodyFront yielded app=%@",
+                LCPiPLog(@"mac110 probe modal-yield bodyFront yielded app=%@",
                          self.title);
                 LCFerrisEvidence(@"modal-yield",
                     [NSString stringWithFormat:
@@ -1357,15 +1322,15 @@
             }
             return NO;
         }
-        return !self.view.hidden && self.view.alpha >= 0.01; // mac109 窗身任何落点都旁听
+        return !self.view.hidden && self.view.alpha >= 0.01; // mac110 窗身任何落点都旁听
     }
     if ([gestureRecognizer.name hasPrefix:@"LCCornerPan89-"]) {
         NSInteger zi89 = [[gestureRecognizer.name substringFromIndex:14] integerValue];
         if (zi89 < 0 || zi89 >= (NSInteger)self.cornerZoneViews.count) return NO;
         CGPoint pt89 = [touch locationInView:self.view];
         BOOL accept92 = CGRectContainsPoint(
-            CGRectInset(self.cornerZoneViews[zi89].frame, -36, -36), pt89); // mac109 48区落点稍偏accept=0,感应扩到120
-        // mac109 专项探针:边角落点收/拒定层(只记角区附近触摸防刷屏)。
+            CGRectInset(self.cornerZoneViews[zi89].frame, -36, -36), pt89); // mac110 48区落点稍偏accept=0,感应扩到120
+        // mac110 专项探针:边角落点收/拒定层(只记角区附近触摸防刷屏)。
         // 落点在窗角120内却被拒=感应区太小/坐标偏;收了没pan账=手势竞争。
         CGSize bs92 = self.view.bounds.size;
         BOOL nearCorner92 = (pt89.x < 120 || pt89.x > bs92.width - 120) &&
@@ -1374,7 +1339,7 @@
             static CFTimeInterval lastCornerTouch92 = 0;
             if (CACurrentMediaTime() - lastCornerTouch92 > 0.3) {
                 lastCornerTouch92 = CACurrentMediaTime();
-                LCPiPLog(@"mac109 probe corner-touch app=%@ zone=%ld accept=%d pt=%.0f,%.0f zoneFrame=%@ touchView=%@ fanOpen=%d",
+                LCPiPLog(@"mac110 probe corner-touch app=%@ zone=%ld accept=%d pt=%.0f,%.0f zoneFrame=%@ touchView=%@ fanOpen=%d",
                          self.title, (long)zi89, accept92 ? 1 : 0,
                          pt89.x, pt89.y,
                          NSStringFromCGRect(self.cornerZoneViews[zi89].frame),
@@ -1413,7 +1378,7 @@
     if (gestureRecognizer == self.resizePanGesture) {
         return self.markArmed;
     }
-    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac109 不设方向/时长门控
+    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac110 不设方向/时长门控
     return YES;
 }
 
@@ -1724,7 +1689,7 @@
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
-    [self.lcModalGeometryTimer109 invalidate]; // mac109 关窗停巡查
+    [self.lcModalGeometryTimer109 invalidate]; // mac110 关窗停巡查
     self.lcModalGeometryTimer109 = nil;
     [self saveWindowState]; // mac29 关闭即存位置+大小，重开原样
     // mac16 定版：App 被终止（手动关闭/被系统杀/崩溃）一律自动关窗，
@@ -2006,7 +1971,7 @@
     [self lcRaiseWindow83:@"touchesBegan" point:[touches.anyObject locationInView:self.view.superview]];
 }
 
-// mac109 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
+// mac110 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
 - (void)lcRaiseWindow83:(NSString *)via point:(CGPoint)point {
     UIView *host83 = self.view.superview;
     if (!host83 || self.view.hidden || self.view.alpha < 0.01) return;
@@ -2018,18 +1983,18 @@
             top83 = cand83; break;
         }
     }
-    // mac109 专项探针:置顶提层/不提层都记账,分清窗内点没触发、
+    // mac110 专项探针:置顶提层/不提层都记账,分清窗内点没触发、
     // 触发了但已最上、触发了真提层。via分body-touch/touchesBegan。
     CGPoint local92 = [self.view convertPoint:point fromView:host83];
     BOOL inside92 = CGRectContainsPoint(self.view.bounds, local92);
-    LCPiPLog(@"mac109 probe click-front raise via=%@ app=%@ uuid=%@ point=%.0f,%.0f local=%.0f,%.0f zone=%@ alreadyTop=%d",
+    LCPiPLog(@"mac110 probe click-front raise via=%@ app=%@ uuid=%@ point=%.0f,%.0f local=%.0f,%.0f zone=%@ alreadyTop=%d",
              via, self.title, self.dataUUID, point.x, point.y,
              local92.x, local92.y,
              inside92 ? @"inside" : (local92.y < 0 ? @"top-strip" : @"overflow"),
              top83 == self.view ? 1 : 0);
     if (top83 == self.view) return;
     [host83 bringSubviewToFront:self.view];
-    LCPiPLog(@"mac109 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
+    LCPiPLog(@"mac110 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
              via, self.title, self.dataUUID, point.x, point.y);
     LCFerrisEvidence(@"bring-to-front",
         [NSString stringWithFormat:@"via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
@@ -2038,7 +2003,7 @@
 
 - (void)lcBodyTouchBringToFront83:(UILongPressGestureRecognizer *)sender {
     if (sender.state != UIGestureRecognizerStateBegan) return;
-    // mac109 抖音搜索点了没跳转:点窗身先把客体scene钉回前台
+    // mac110 抖音搜索点了没跳转:点窗身先把客体scene钉回前台
     // (失活态客体吞导航/暂停视频),再提层。pin内部查fg/deact,
     // 已前台零开销不搅触摸。
     [self.appSceneVC lcAssertForegroundPinned:@"host-touch"];
@@ -2296,17 +2261,16 @@
 }
 
 - (CGSize)lcGuestLogicalSizeForWindowSize:(CGSize)winSize scale:(CGFloat)scale {
-    // mac65 原生整页缩放:客体逻辑恒为真机原生尺寸(竖440x956
-    // 口径),不随窗口/scale 推导。mac61-64 用窗口/scale 推260宽
-    // 逻辑,客体按260重排、字号行高不缩小,列表叠字堆挤实锤。
-    // 窗口大小只改宿主 fit transform 倍数,整页等比变小,客体
-    // 内部布局/字号/行距原样。横窗给横原生尺寸。
+    // mac110 scene随窗(回原版几何):逻辑尺寸=窗口尺寸,scene帧=
+    // 窗口,content变换恒等,系统远程选择器几何与scene一致,
+    // 小窗可点滑(原版机制)。PiP加宽走lcPiPViewportSize单独
+    // 下发,不经这里。窗口无效才退原生兜底。
     (void)scale;
+    if (winSize.width > 50 && winSize.height > 50)
+        return CGSizeMake(round(winSize.width), round(winSize.height));
     CGSize dev = UIScreen.mainScreen.bounds.size;
     CGFloat devW = MIN(dev.width, dev.height), devH = MAX(dev.width, dev.height);
     if (devW < 50) { devW = 440; devH = 956; }
-    if (winSize.width > winSize.height && winSize.width > 50)
-        return CGSizeMake(devH, devW);
     return CGSizeMake(devW, devH);
 }
 
@@ -2399,7 +2363,7 @@
     CGFloat devH = MAX(dev.width, dev.height);
     if (devH < 50) devH = 956;
     CGSize vp = CGSizeMake(round(devH * ratio), devH);
-    // mac109 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
+    // mac110 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
     if (self.lcPiPViewportSize.width > 50 &&
         fabs(vp.width - self.lcPiPViewportSize.width) <= 2 &&
         fabs(vp.height - self.lcPiPViewportSize.height) <= 2) return;
@@ -2427,7 +2391,7 @@
         [self.appSceneVC lcPushSceneFrameSize:vp];
     }
     [self applyContentScale];
-    LCPiPLog(@"mac109 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
+    LCPiPLog(@"mac110 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
 }
 - (void)lcClearPiPViewport {
     // mac80 切回前台强制还原:不许早退。轮换出/重进路径可能已清
@@ -2435,7 +2399,7 @@
     // 无条件清VS键+直推原生帧+探针,幂等。
     BOOL hadVP80 = self.lcPiPViewportSize.width > 50;
     CGSize native = [self lcGuestLogicalSizeForWindowSize:self.view.bounds.size scale:self.scaleRatio];
-    // mac109 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
+    // mac110 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
     // 两者已清但 content.bounds/VS键仍停489 时直接返回,单屏内容
     // 缩左上、抖音宽度回不到440 全是这笔。三处全原生才停手。
     CGSize content83 = self.appSceneVC.contentView.bounds.size;
@@ -2467,7 +2431,7 @@
     self.lastVirtualScreenSize = CGSizeZero;
     // mac72 退出同代直推原生帧,分页页宽跟回原生不残留宽页。
     if (self.appSceneVC.isAppRunning) [self.appSceneVC lcPushSceneFrameSize:native];
-    // mac109 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
+    // mac110 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
     // 内容就是440原生完整,不带着489进 PiP 缩一圈。PiP 槽内 content
     // 由 attach 布局管,这里只动窗内 content(superview 是本窗层级)。
     UIView *contentView83 = self.appSceneVC.contentView;
@@ -2477,7 +2441,7 @@
         contentView83.bounds = CGRectMake(0, 0, native.width, native.height);
         [self applyContentScale];
     }
-    LCPiPLog(@"mac109 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
+    LCPiPLog(@"mac110 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
              self.title, native.width, native.height, hadVP80 ? 1 : 0,
              content83.width, content83.height, vsKey83);
     LCFerrisEvidence(@"restore-native-440",
@@ -2741,7 +2705,7 @@
 }
 
 - (void)saveWindowState {
-    // mac109 弹窗临时扩窗不落盘:存原帧,窗口记忆不被污染。
+    // mac110 弹窗临时扩窗不落盘:存原帧,窗口记忆不被污染。
     if (self.lcModalGeometryExpanded109) {
         [self saveWindowStateWithFrame:self.lcModalGeometrySavedFrame109
                              maximized:self.isMaximized];

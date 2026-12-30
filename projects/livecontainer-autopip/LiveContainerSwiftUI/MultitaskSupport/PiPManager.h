@@ -14,7 +14,7 @@
 // the same LC-AutoPiP.log as PiP/keepalive events (mac12 真运行定层).
 void LCPiPLog(NSString *format, ...);
 void LCPiPLogString(NSString *message);
-// mac109 ferris-evidence.log host dual-write (appGroup+Documents), deduped.
+// mac110 ferris-evidence.log host dual-write (appGroup+Documents), deduped.
 void LCFerrisEvidence(NSString *kind, NSString *detail);
 
 API_AVAILABLE(ios(16.0))
@@ -43,6 +43,6 @@ API_AVAILABLE(ios(16.0))
 
 @end
 
-// mac109 retrigger2 queue-cancelled
+// mac110 retrigger2 queue-cancelled
 
-// mac109 convergence retrigger: queue cancelled
+// mac110 convergence retrigger: queue cancelled
