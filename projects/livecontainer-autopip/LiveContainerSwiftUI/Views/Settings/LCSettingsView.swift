@@ -298,41 +298,11 @@ struct LCSettingsView: View {
                 }
                 .lcGlassGroupCard()
                 DisclosureGroup("关于") {
-                Group {
-                    Text("Ferris").font(.headline)
-                    Text("基于 LiveContainer 制作").font(.footnote).foregroundColor(.secondary)
-                    HStack {
-                        Image("GitHub")
-                        Button("LiveContainer/LiveContainer") {
-                            openGitHub()
-                        }
-                    }
-                    HStack {
-                        Image("Twitter")
-                        Button("khanhduytran0") {
-                            openTwitter()
-                        }
-                    }
-                    HStack {
-                        Image("GitHub")
-                        Button("Huge_Black") {
-                            openGitHub2()
-                        }
-                    }
-                }
-                Text("lc.settings.about".loc).font(.footnote).foregroundColor(.secondary)
-                
-                VStack{
-                    Text(LCUtils.getVersionInfo())
-                        .foregroundStyle(.gray)
+                    Text("本工程基于livecontainer进行二次魔改")
+                        .font(.footnote).foregroundColor(.secondary)
                         .onTapGesture(count: 5) {
                             sharedModel.developerMode = true
                         }
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .background(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                
                 }
                 .lcGlassGroupCard()
                 if sharedModel.developerMode {

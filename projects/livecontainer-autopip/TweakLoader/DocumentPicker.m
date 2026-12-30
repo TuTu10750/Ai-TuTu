@@ -37,10 +37,10 @@ static void LCPickerEvidence105(NSString *detail) {
 __attribute__((constructor))
 static void NSFMGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
-    // mac108 legacy对照:新版FixFilePicker完整走完仍点滑不了(mac105
-    // 实锤),legacy强拷贝路默认开对照,显式关才关。
+    // mac108收敛:选择器单开新版FixFilePicker,legacy强拷贝回原版
+    // 默认关(双开对照基线消失无法二分),显式开才开。
     id legacy106 = NSUserDefaults.guestAppInfo[@"doSymlinkInbox"];
-    fixFilePicker = !legacy106 || [legacy106 boolValue];
+    fixFilePicker = legacy106 && [legacy106 boolValue];
     
     swizzle(UIDocumentPickerViewController.class, @selector(initForOpeningContentTypes:asCopy:), @selector(hook_initForOpeningContentTypes:asCopy:));
     swizzle(UIDocumentPickerViewController.class, @selector(initWithDocumentTypes:inMode:), @selector(hook_initWithDocumentTypes:inMode:));

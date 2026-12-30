@@ -2154,27 +2154,19 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
             // 系统远程视图began可能被吞、moved全是空气(所有app文件
             // 管理器点滑卡死对上共用层)。模态外原样保留(搜索靠它
             // 设key),不影响已过功能;只摘这两样,探针记账不动。
-            if (touch.phase == UITouchPhaseBegan && win && LCModalPickerActive108) {
+            // mac108收敛:sendEvent私货全摘——落指不再makeKeyWindow抢key、
+            // 不再伪造DidBecomeActive,回原版触摸路径零拦截(全量对照:
+            // 原版零拦截,我们began中途换key+伪造激活是搜索/文件共用
+            // 嫌疑)。只记账:key/appState当刻值留证据,不改事件。
+            if (touch.phase == UITouchPhaseBegan && win) {
                 NSString *yieldLine = [NSString stringWithFormat:
-                    @"mac108 probe modal-yield sendEvent-yielded key=%d appState=%ld winClass=%@",
+                    @"mac108 probe modal-yield sendEvent-untouched key=%d appState=%ld modal=%d winClass=%@",
                     win.isKeyWindow ? 1 : 0,
                     (long)UIApplication.sharedApplication.applicationState,
+                    LCModalPickerActive108 ? 1 : 0,
                     NSStringFromClass(win.class)];
                 LCGuestLogWrite(yieldLine, yieldLine);
                 LCRecognizeEvidence(@"modal-yield", yieldLine);
-            } else {
-                // mac108 抖音搜索命中入口不跳转:客体窗非key时handler/导航
-                // 可能被吞,触摸开始先把客体窗设key(已key零开销)。
-                if (touch.phase == UITouchPhaseBegan && win && !win.isKeyWindow)
-                    [win makeKeyWindow];
-                if (touch.phase == UITouchPhaseBegan && win &&
-                    UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-                    [[NSNotificationCenter defaultCenter]
-                        postNotificationName:UIApplicationDidBecomeActiveNotification
-                                      object:UIApplication.sharedApplication];
-                    NSString *actLine = @"mac108 probe search-active-post appState was not active";
-                    LCGuestLogWrite(actLine, actLine);
-                }
             }
             CGPoint pt = [touch locationInView:win];
             CGSize vs = CGSizeZero;

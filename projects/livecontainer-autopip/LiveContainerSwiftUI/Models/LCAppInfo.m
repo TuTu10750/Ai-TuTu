@@ -562,7 +562,7 @@
     if(_info[@"doSymlinkInbox"] != nil) {
         return [_info[@"doSymlinkInbox"] boolValue];
     } else {
-        return YES; // mac108 legacy强拷贝默认开对照,显式关才关
+        return NO; // mac108收敛:选择器单开新版,legacy回原版默认关,显式开才开
     }
 }
 - (void)setDoSymlinkInbox:(bool)doSymlinkInbox {

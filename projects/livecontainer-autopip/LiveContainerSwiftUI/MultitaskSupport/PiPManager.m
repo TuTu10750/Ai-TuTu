@@ -1860,6 +1860,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 
 - (void)handleThreeFingerPan:(UIPanGestureRecognizer *)recognizer {
     if (!self.threeFingerEnabled) return;
+    if (recognizer.numberOfTouches != 3) return; // mac108收敛:三指只认三指,单/双指永不触发
     CFTimeInterval now = CACurrentMediaTime();
     if (recognizer.state == UIGestureRecognizerStateBegan) {
         // 多层识别器同触摸会先后 Began, 刚触发过的不许重置 fired 去重。
@@ -1910,9 +1911,14 @@ static NSTimeInterval LCMac56BgAt = 0;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
        shouldReceiveTouch:(UITouch *)touch {
     if (!self.threeFingerEnabled) return NO;
-    // mac108 模态(导入文件管理器/弹窗)在场时三指不收触摸,整页点滑归模态
+    // mac108收敛:模态在场三指不收触摸。宿主presented查不到客体
+    // picker(守卫失效实锤),补读客体举的共享旗,新鲜(<45s)即让行。
     UIWindow *win91 = touch.window ?: [self lcKeyWindow];
     if (win91.rootViewController.presentedViewController) return NO;
+    double modalAt108 = [[NSUserDefaults lcSharedDefaults]
+        doubleForKey:@"LCGuestModalPicker108At"];
+    if (modalAt108 > 0 &&
+        NSDate.date.timeIntervalSince1970 - modalAt108 < 45.0) return NO;
     return YES;
 }
 
@@ -3402,7 +3408,10 @@ static NSTimeInterval LCMac56BgAt = 0;
     CGFloat dy = (bounds.size.height - rect.size.height * scaleY) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scaleX, scaleY);
     transform = CGAffineTransformTranslate(transform, dx / scaleX - rect.origin.x, dy / scaleY - rect.origin.y);
-    container.transform = transform;
+    // mac108收敛:尺寸只切一次——同transform不重复写,防开/关PiP时
+    // 客体被反复尺寸切当滑动乱刷视频。
+    if (!CGAffineTransformEqualToTransform(container.transform, transform))
+        container.transform = transform;
     // mac79 镜像分辨率:mac77 实锤倍率本来满屏3.0拉满无变化,字仍
     // 马赛克。画布1611逻辑宽缩进418窗 fitScale=0.259,客体 backing
     // 1611px/槽缩到418px物理是3.85倍缩小,糊在缩小采样/镜像源像素,
