@@ -290,7 +290,7 @@ static NSString *LCSearchGateDump101(id obj) {
                 if (![low containsString:@"search"] &&
                     ![low containsString:@"context"] &&
                     ![low containsString:@"entrance"]) continue;
-                id v = *(id __unsafe_unretained *)((char *)(__bridge void *)obj + off);
+                id v = object_getIvar(obj, il[i]);
                 [out appendFormat:@"%@=%@,", name,
                  v ? NSStringFromClass([v class]) : @"nil"];
             }
