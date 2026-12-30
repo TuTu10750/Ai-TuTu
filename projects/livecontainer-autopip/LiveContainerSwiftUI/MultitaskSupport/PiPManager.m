@@ -270,7 +270,7 @@ static void LCPiPSlotWeights(CGFloat w[3]) {
     if (preset == 8) { w[0]=0.910; w[1]=1.181; w[2]=0.910; }
 }
 static NSInteger LCPiPComputeRatios(CGFloat guest[3], NSInteger guestN, CGFloat deskR, CGFloat out[4]) {
-    // mac111 未满3app也保最大窗:不管开0/1/2/3个,画布恒三槽总比
+    // mac112 未满3app也保最大窗:不管开0/1/2/3个,画布恒三槽总比
     // 1.686大档(旧不足3自然比1.381系统只给308小窗实锤),空槽桌面
     // 垫底,客体按所在槽比撑宽。单屏preset9走竖屏现成路不进这里,
     // auto模式误入preset9仍一槽占满兜底。
@@ -331,7 +331,7 @@ static NSString *LCPiPOrientationName(CGSize size) {
 }
 
 void LCPiPLogString(NSString *message) { LCPiPLog(@"%@", message); }
-// mac111 辨认器宿主侧落盘:mac81只有客体侧写,黑框/锁中间/置顶/保活
+// mac112 辨认器宿主侧落盘:mac81只有客体侧写,黑框/锁中间/置顶/保活
 // 全没账。宿主同格式写 ferris-evidence.log,appGroup+Documents双写
 // (远程/files只看得到Documents,旧账not found根),去重10秒带计数,
 // 串行异步不挡使用,256KB轮转.1不丢关键账。
@@ -354,9 +354,9 @@ void LCFerrisEvidence(NSString *kind, NSString *detail) {
         lastAt[kind] = @(now);
     }
     NSString *line = [NSString stringWithFormat:
-        @"mac111 evidence t=%.3f app=host kind=%@ count=%ld %@\n",
+        @"mac112 evidence t=%.3f app=host kind=%@ count=%ld %@\n",
         now, kind, (long)count, detail ?: @""];
-    LCPiPLog(@"mac111 evidence kind=%@ count=%ld %@", kind, (long)count, detail ?: @"");
+    LCPiPLog(@"mac112 evidence kind=%@ count=%ld %@", kind, (long)count, detail ?: @"");
     dispatch_async(q, ^{
         NSMutableArray<NSString *> *paths = [NSMutableArray array];
         NSURL *group = [[NSFileManager defaultManager]
@@ -689,7 +689,7 @@ static void LCMicHostDrainGuestFile(void) {
     } @catch (__unused NSException *e) {}
     [fh closeFile];
 }
-// mac111 宿主合并客体Documents证据:mac97实锤客体行只进客体Documents
+// mac112 宿主合并客体Documents证据:mac97实锤客体行只进客体Documents
 // ferris-evidence.log,共享区副本0行,上传宿主份全host行。宿主排水时
 // 扫各客体容器Documents同名文件,按路径偏移增量合并进LC-AutoPiP.log
 // (guest-evidence前缀)并原样追加宿主Documents ferris-evidence.log,
@@ -1055,17 +1055,17 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) CFTimeInterval autoLastStartRequest;
 @property(nonatomic) BOOL autoLoggedFirstFrame;
 @property(nonatomic) BOOL autoLiveViews;
-@property(nonatomic, strong) NSDictionary<NSString *, NSNumber *> *lcSlotIndexByUUID82; // mac111 uuid->槽位0/1/2,锁恒1
+@property(nonatomic, strong) NSDictionary<NSString *, NSNumber *> *lcSlotIndexByUUID82; // mac112 uuid->槽位0/1/2,锁恒1
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *autoAttachedViews;
 @property(nonatomic, strong) NSMutableArray<UIView *> *autoBackdropViews; // mac35 空槽桌面页
 @property(nonatomic) CFTimeInterval autoLastProbe;
 @property(nonatomic, copy) NSString *autoLastProbeResult;
 @property(nonatomic) NSUInteger autoFrameCount;
 @property(nonatomic) UIBackgroundTaskIdentifier autoBackgroundTask;
-@property(nonatomic) CGSize lcLastGoodPiPBounds83; // mac111 418大档好 bounds
-@property(nonatomic) CFTimeInterval lcBoundsFlipSince83; // mac111 翻跳起始
-@property(nonatomic) BOOL lcBoundsFlipRecovered83; // mac111 本轮翻跳已重报 preferred
-@property(nonatomic) CFTimeInterval lcBoundsFlipCheckAt83; // mac111 复查节流防排队爆炸
+@property(nonatomic) CGSize lcLastGoodPiPBounds83; // mac112 418大档好 bounds
+@property(nonatomic) CFTimeInterval lcBoundsFlipSince83; // mac112 翻跳起始
+@property(nonatomic) BOOL lcBoundsFlipRecovered83; // mac112 本轮翻跳已重报 preferred
+@property(nonatomic) CFTimeInterval lcBoundsFlipCheckAt83; // mac112 复查节流防排队爆炸
 @property(nonatomic) CGRect autoContentRect;
 @property(nonatomic) CGFloat autoReportedAspect;
 @property(nonatomic) NSInteger autoPreferredSetCount;
@@ -1159,7 +1159,7 @@ static PiPManager* sharedInstance = nil;
     // mac19: active 报 controller 真值 + autoMode/pending 过渡态分开，
     // 窗已出 active 还在过渡时不再误报失败。
     CFTimeInterval lastPTS = MAX(self.hostMirrorLastGoodPTS, self.guestLastFramePTS);
-    // mac111 帧龄账修:live直显不走JPEG帧,lastPTS是旧账,frameAge
+    // mac112 帧龄账修:live直显不走JPEG帧,lastPTS是旧账,frameAge
     // 61秒stale=0自相矛盾。直显时frameAge=-1/state=live_direct。
     double frameAge = [self lcLiveDirectActive] ? -1 :
         (lastPTS > 0 ? (double)(CACurrentMediaTime() - lastPTS) : -1);
@@ -1291,7 +1291,7 @@ static PiPManager* sharedInstance = nil;
     if (self.autoPipMode || self.autoPendingStart ||
         self.pipController.isPictureInPictureActive ||
         ([NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"] == 9 &&
-         !self.autoLastError.length)) { // mac111 单屏竖屏路异步起窗,已接受
+         !self.autoLastError.length)) { // mac112 单屏竖屏路异步起窗,已接受
         return nil;
     }
     return self.autoLastError.length ? self.autoLastError
@@ -1313,7 +1313,7 @@ static PiPManager* sharedInstance = nil;
     BOOL active = self.pipController.isPictureInPictureActive;
     CFTimeInterval lastPTS = MAX(self.hostMirrorLastGoodPTS, self.guestLastFramePTS);
     double frameAge = [self lcLiveDirectActive] ? -1 :
-        (lastPTS > 0 ? (double)(now - lastPTS) : -1); // mac111 直显帧龄不拿JPEG旧账
+        (lastPTS > 0 ? (double)(now - lastPTS) : -1); // mac112 直显帧龄不拿JPEG旧账
     BOOL visible = active && self.autoContainer &&
         self.autoContainer.bounds.size.width >= 2 &&
         self.pipVideoCallViewController.view.bounds.size.width >= 2;
@@ -1532,14 +1532,14 @@ static NSTimeInterval LCMac56BgAt = 0;
                  (long)NSProcessInfo.processInfo.thermalState,
                  NSProcessInfo.processInfo.isLowPowerModeEnabled,
                  [defaults stringForKey:@"LCKeepAliveCheckpointPhase83"] ?: @"-"]);
-        LCPiPLog(@"mac111 keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",
+        LCPiPLog(@"mac112 keepalive probe fg bgDur=%.0fs alive=%@ killed=%@ hostMB=%.0f thermal=%ld lowPower=%d detail=%@",
                  CACurrentMediaTime() - LCMac56BgAt,
                  alive.length ? alive : @"-", killed.length ? killed : @"-",
                  LCHostFootprintMB(),
                  (long)NSProcessInfo.processInfo.thermalState,
                  NSProcessInfo.processInfo.isLowPowerModeEnabled,
                  detail.length ? detail : @"-");
-        // mac111 检查点对账完清掉,下轮后台重新存,不拿旧账冒充新死因。
+        // mac112 检查点对账完清掉,下轮后台重新存,不拿旧账冒充新死因。
         // 窗口位置/尺寸恢复走既有 saveWindowState 存档,客体被杀后
         // 重开按存档 frame 回位;进程本身合法手段救不回,明说不假装。
         [defaults removeObjectForKey:@"LCKeepAliveCheckpointGuests83"];
@@ -1770,7 +1770,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     swipe.name = @"LCThreeFinger";
     swipe.minimumNumberOfTouches = 3;
     swipe.maximumNumberOfTouches = 3;
-    swipe.cancelsTouchesInView = NO; // mac111 三指不取消单指触摸:导入选择器/抖音搜索被吞嫌疑,注释原意就是NO
+    swipe.cancelsTouchesInView = NO; // mac112 三指不取消单指触摸:导入选择器/抖音搜索被吞嫌疑,注释原意就是NO
     swipe.delaysTouchesBegan = NO;
     swipe.delaysTouchesEnded = NO;
     swipe.delegate = self;
@@ -1823,7 +1823,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     self.threeFingerSwipeDown = self.threeFingerSwipeUp;
     self.threeFingerWindow = window;
     if (added > 0) {
-        // mac111 治刷屏:watch每秒重装、added>0就打且算key不限速,
+        // mac112 治刷屏:watch每秒重装、added>0就打且算key不限速,
         // mac95实锤1355/1999行挤掉搜索/文件账。30秒汇一行带计数。
         static CFTimeInterval lastInstallLogAt96 = 0;
         static NSInteger suppressedInstall96 = 0;
@@ -1860,7 +1860,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 
 - (void)handleThreeFingerPan:(UIPanGestureRecognizer *)recognizer {
     if (!self.threeFingerEnabled) return;
-    if (recognizer.numberOfTouches != 3) return; // mac111收敛:三指只认三指,单/双指永不触发
+    if (recognizer.numberOfTouches != 3) return; // mac112收敛:三指只认三指,单/双指永不触发
     CFTimeInterval now = CACurrentMediaTime();
     if (recognizer.state == UIGestureRecognizerStateBegan) {
         // 多层识别器同触摸会先后 Began, 刚触发过的不许重置 fired 去重。
@@ -1911,7 +1911,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
        shouldReceiveTouch:(UITouch *)touch {
     if (!self.threeFingerEnabled) return NO;
-    // mac111收敛:模态在场三指不收触摸。宿主presented查不到客体
+    // mac112收敛:模态在场三指不收触摸。宿主presented查不到客体
     // picker(守卫失效实锤),补读客体举的共享旗,新鲜(<45s)即让行。
     UIWindow *win91 = touch.window ?: [self lcKeyWindow];
     if (win91.rootViewController.presentedViewController) return NO;
@@ -2108,7 +2108,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 }
 
 
-// mac111 摩天轮定序唯一口径(arm/attach共用,防两处算出两套):
+// mac112 摩天轮定序唯一口径(arm/attach共用,防两处算出两套):
 // 转谁谁前台,其余顺序前三上PiP,五app第四前台等;锁定转到它下来
 // 前台,上去必中间槽1(不足3app也占中间,空槽NSNull占位桌面垫底);
 // 锁定窗隐藏/最小化也进槽(mac81锁不在slots实锤:隐藏窗被visible
@@ -2150,14 +2150,14 @@ static NSTimeInterval LCMac56BgAt = 0;
         } else {
             [desired addObjectsFromArray:sorted];
         }
-        // mac111 锁恒中间含单客体/未满3:旧 lockUp 要求锁!=前台,单客体
+        // mac112 锁恒中间含单客体/未满3:旧 lockUp 要求锁!=前台,单客体
         // 时锁定者就是前台,被判不进中间落左槽 x=0 实锤。前台排除只在
         // >3 摩天轮(转到谁谁留前台)成立;<=3 全员上槽,锁必占槽1。
         BOOL lockUp = lockDec && [desired containsObject:lockDec] &&
                       (sorted.count <= 3 || ![lockDec.dataUUID isEqualToString:fg]);
         if (lockUp) {
             [desired removeObject:lockDec];
-            slots[1] = lockDec; // mac111 锁恒中间,不管几个app
+            slots[1] = lockDec; // mac112 锁恒中间,不管几个app
             NSInteger fill[2] = {0, 2};
             NSInteger fi = 0;
             for (DecoratedAppSceneViewController *d in desired) {
@@ -2167,7 +2167,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             for (NSInteger i = 0; i < (NSInteger)desired.count && i < 3; i++)
                 slots[i] = desired[i];
         }
-        // mac111 锁刷屏修:定序10Hz对账每轮都记账,90秒620次刷爆辨认器。
+        // mac112 锁刷屏修:定序10Hz对账每轮都记账,90秒620次刷爆辨认器。
         // 签名(锁/前台/槽况)不变不记,变了才记一笔。
         {
             static NSString *lastLockSig85 = nil;
@@ -2242,7 +2242,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                 (!v.hidden || [d.dataUUID isEqualToString:lockArm82]))
                 [guestDecs addObject:d];
         }
-        // mac111 arm同attach共用定序:锁恒中间/隐藏锁进槽/空槽占位
+        // mac112 arm同attach共用定序:锁恒中间/隐藏锁进槽/空槽占位
         NSDictionary<NSString *, NSNumber *> *slotMap82 = nil;
         NSArray *slots82 = [self lcDesiredSlots82ForDecorated:guestDecs slotMapOut:&slotMap82];
         self.lcSlotIndexByUUID82 = slotMap82;
@@ -2253,7 +2253,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         for (DecoratedAppSceneViewController *d in guestDecs)
             [guestRatios addObject:@(LCPiPContentRatio([self lcCanonicalGuestSizeForDecorated:d]))];
         for (NSNumber *r in guestRatios) ratios51[n51++] = r.doubleValue;
-        // mac111 开窗前按所在槽比下发viewport,不足3app也撑宽填槽保大窗
+        // mac112 开窗前按所在槽比下发viewport,不足3app也撑宽填槽保大窗
         {
             CGFloat tmpR[4]; LCPiPComputeRatios(ratios51, n51, LCPiPContentRatio(size), tmpR);
             for (DecoratedAppSceneViewController *d in guestDecs) {
@@ -2270,7 +2270,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         CGFloat naturalSum68 = ratios70[0] + ratios70[1] + ratios70[2];
         CGFloat sumR = MIN(MAX(naturalSum68 + ratios70[3], 0.90), 2.10); // mac70 第四桌面槽撑宽,不拉画布
         canvasSize = CGSizeMake(size.height * sumR, size.height);
-        LCPiPLog(@"mac111 probe canvas preset=%ld ratios=%.3f/%.3f/%.3f extra=%.3f slots=%ld naturalSum=%.3f sum=%.3f canvas=%.0fx%.0f seamCanvas=0 t=%.3f",
+        LCPiPLog(@"mac112 probe canvas preset=%ld ratios=%.3f/%.3f/%.3f extra=%.3f slots=%ld naturalSum=%.3f sum=%.3f canvas=%.0fx%.0f seamCanvas=0 t=%.3f",
                  (long)[NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"],
                  ratios70[0], ratios70[1], ratios70[2], ratios70[3], (long)n70, naturalSum68, sumR,
                  canvasSize.width, canvasSize.height,
@@ -2369,7 +2369,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     { CGFloat f51 = 1099.0 / MAX(canvasSize.width, canvasSize.height);
       videoCallVC.preferredContentSize = CGSizeMake(canvasSize.width * f51, canvasSize.height * f51); } // mac51 preferred跟画布总比例
     videoCallVC.view.backgroundColor = UIColor.systemBackgroundColor;
-    // mac111 开窗翻跳:view.frame预置preferred横档(1099x652)不给
+    // mac112 开窗翻跳:view.frame预置preferred横档(1099x652)不给
     // 画布1611/竖框440,系统首帧按横比落位,少一次竖->横翻跳。
     videoCallVC.view.frame = CGRectMake(0, 0,
         videoCallVC.preferredContentSize.width,
@@ -2480,7 +2480,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     NSInteger already = 0;
     NSSet<UIView *> *desiredWins = nil;
     NSArray<UIView *> *desiredOrdered81 = @[];
-    // mac111 摩天轮规则共用定序:锁恒中间槽1/隐藏锁进槽/空槽占位,
+    // mac112 摩天轮规则共用定序:锁恒中间槽1/隐藏锁进槽/空槽占位,
     // desiredOrdered按槽序(0,1,2)排列,slotMap记真实槽位。
     {
         NSMutableArray<DecoratedAppSceneViewController *> *allDecs82 = [NSMutableArray array];
@@ -2522,7 +2522,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         }
         if (![fsig81 isEqualToString:lastFerrisSig81]) {
             lastFerrisSig81 = [fsig81 copy];
-            LCPiPLog(@"mac111 probe ferris-rule %@", fsig81);
+            LCPiPLog(@"mac112 probe ferris-rule %@", fsig81);
         }
         // mac79 换序冻结画布:摩天轮转动时客窗序连续变,逐tick重排=
         // 内容缩略图+白底(mac78视频实锤)。序变化先冻结旧呈现0.7秒
@@ -2545,7 +2545,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                 static CFTimeInterval pendingSince80 = 0;
                 if (freezeStart79 == 0) {
                     freezeStart79 = now79;
-                    LCPiPLog(@"mac111 probe swap-freeze sig=%@ t=%.3f", sig79, [[NSDate date] timeIntervalSince1970]);
+                    LCPiPLog(@"mac112 probe swap-freeze sig=%@ t=%.3f", sig79, [[NSDate date] timeIntervalSince1970]);
                 }
                 if (![sig79 isEqualToString:pendingSig80]) {
                     pendingSig80 = [sig79 copy]; pendingSince80 = now79;
@@ -2553,7 +2553,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                 if (now79 - pendingSince80 < 0.12 && now79 - freezeStart79 < 0.35)
                     return (NSInteger)self.autoAttachedViews.count; // 冻结旧画布等序稳定
                 pendingSig80 = nil;
-                LCPiPLog(@"mac111 probe swap-publish held=%.2f sig=%@", now79 - freezeStart79, sig79);
+                LCPiPLog(@"mac112 probe swap-publish held=%.2f sig=%@", now79 - freezeStart79, sig79);
                 freezeStart79 = 0;
             } else if (freezeStart79 != 0 && [sig79 isEqualToString:lastSig79]) {
                 freezeStart79 = 0; // 转回原序,取消冻结
@@ -2606,7 +2606,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         }
         self.autoAttachedViews = keep;
     }
-    for (UIView *view in desiredOrdered81) { // mac111 按槽序挂,锁中间不靠host序
+    for (UIView *view in desiredOrdered81) { // mac112 按槽序挂,锁中间不靠host序
         if (moved + already >= (NSInteger)desiredOrdered81.count) continue;
         DecoratedAppSceneViewController *decorated = [self decoratedForWindowView:view];
         if (!decorated) continue;
@@ -2615,7 +2615,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         UIView *content = svc.contentView;
         if (!content) continue;
         if (content.superview == self.autoContainer || content.superview.superview == self.autoContainer) {
-            // mac111 已挂客体补下发:换槽/换比例后旧宽(489)残留不更新,
+            // mac112 已挂客体补下发:换槽/换比例后旧宽(489)残留不更新,
             // 前台窗fit留边搜索位错位。按当前槽比补一发,2pt内自停手。
             NSInteger preset85 = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"];
             if (preset85 != 9) {
@@ -2628,7 +2628,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             }
             already++; continue;
         }
-        // mac111 desired里的隐藏窗(锁定/最小化)照挂,窗壳随后隐藏
+        // mac112 desired里的隐藏窗(锁定/最小化)照挂,窗壳随后隐藏
         UIView *originalSuper = content.superview;
         if (!originalSuper) continue;
         [self lcResetContentToCanonicalForDecorated:decorated]; // mac62 存档前拉回canonical
@@ -2661,7 +2661,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         // mac79 换入撑宽:轮换进槽的客体没走arm撑宽,440塞537槽
         // fit后两侧露白缩略图。按目标槽比下发viewport同代重排。
         {
-            // mac111 按真实槽位下发viewport,不足3app也填槽;单屏preset9
+            // mac112 按真实槽位下发viewport,不足3app也填槽;单屏preset9
             // 已走竖屏现成路,auto里误入才清宽原生兜底。
             NSInteger preset82 = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"];
             NSInteger pos82 = self.lcSlotIndexByUUID82[decorated.dataUUID]
@@ -2771,7 +2771,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                     content.layer.anchorPoint = CGPointMake(0.5, 0.5);
                     content.layer.position = CGPointMake(slotW / 2, canvas.height / 2);
                 }
-                // mac111 轮换黑框自愈分级:个别app缩略图黑框不自恢复、
+                // mac112 轮换黑框自愈分级:个别app缩略图黑框不自恢复、
                 // 要切后台才好,其他马上恢复。旧看门狗只重下发同viewport
                 // (同值早退=没下发)。现按app计数升级:1重下发槽比,
                 // 2清宽再下发逼scene帧重推,3内容摘下重挂槽+重布局重绘,
@@ -2785,13 +2785,13 @@ static NSTimeInterval LCMac56BgAt = 0;
                 if (!healCount82) { healCount82 = [NSMutableDictionary dictionary];
                                      healLast82 = [NSMutableDictionary dictionary]; }
                 NSString *healKey82 = dWd80.dataUUID ?: dWd80.title ?: @"?";
-                // mac111 黑缩略定层:外框尺寸健康(489/488 t=0.998)但
+                // mac112 黑缩略定层:外框尺寸健康(489/488 t=0.998)但
                 // 内容缩左上黑底,旧判据只看vis尺寸永远健康不自愈。
                 // content.bounds与viewport目标宽差>4/隐藏/透明也算病。
                 BOOL mismatch84 = dWd80.lcPiPViewportSize.width > 50 &&
                     fabs(content.bounds.size.width - dWd80.lcPiPViewportSize.width) > 4;
                 BOOL dead84 = content.hidden || content.alpha < 0.05;
-                // mac111 中间黑缩略实锤(mac85接管):锁中间slot=1中槽
+                // mac112 中间黑缩略实锤(mac85接管):锁中间slot=1中槽
                 // 634x956、guest已634、vis满槽,旧判据判健康永不自愈,
                 // 但hosting内层只占左上一小块、layer.contents=nil,
                 // 黑底缩略挂在那。补内层覆盖判定:content直子+孙子
@@ -2811,10 +2811,10 @@ static NSTimeInterval LCMac56BgAt = 0;
                 }
                 BOOL innerSick86 = !CGRectIsNull(innerUnion86) &&
                     content.bounds.size.width > 50 &&
-                    // mac111 左右黑边也算病(宽阈值0.80->0.90)
+                    // mac112 左右黑边也算病(宽阈值0.80->0.90)
                     (innerUnion86.size.width < content.bounds.size.width * 0.90 ||
                      innerUnion86.size.height < content.bounds.size.height * 0.80);
-                // mac111 专项探针:画中画几何定层(只记不改)。签名变化才记,
+                // mac112 专项探针:画中画几何定层(只记不改)。签名变化才记,
                 // 分清槽宽/内容bounds/可见宽/内层并集/viewport哪层没占满。
                 { static NSMutableDictionary<NSString *, NSString *> *geoSig92 = nil;
                   if (!geoSig92) geoSig92 = [NSMutableDictionary dictionary];
@@ -2834,7 +2834,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                     content.layer.position.x, content.layer.position.y];
                   if (![geoSig92[healKey82] isEqualToString:geo92]) {
                       geoSig92[healKey82] = geo92;
-                      LCPiPLog(@"mac111 probe pip-geometry %@", geo92);
+                      LCPiPLog(@"mac112 probe pip-geometry %@", geo92);
                       LCFerrisEvidence(@"pip-geometry", geo92);
                   } }
                 if (visW80 >= slotW * 0.92 && visH80 >= canvas.height * 0.92 &&
@@ -2848,7 +2848,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                         NSInteger step82 = [healCount82[healKey82] integerValue] + 1;
                         healCount82[healKey82] = @(step82);
                         CGFloat ratio82 = slotW / canvas.height;
-                        LCPiPLog(@"mac111 probe watchdog-heal slot=%ld app=%@ step=%ld vis=%.0fx%.0f slot=%.0fx%.0f bounds=%.0fx%.0f t=%.3f",
+                        LCPiPLog(@"mac112 probe watchdog-heal slot=%ld app=%@ step=%ld vis=%.0fx%.0f slot=%.0fx%.0f bounds=%.0fx%.0f t=%.3f",
                                  (long)idx, dWd80.title, (long)step82, visW80, visH80,
                                  slotW, canvas.height, content.bounds.size.width,
                                  content.bounds.size.height,
@@ -2861,18 +2861,18 @@ static NSTimeInterval LCMac56BgAt = 0;
                              CGRectIsNull(innerUnion86) ? 0 : innerUnion86.size.width,
                              CGRectIsNull(innerUnion86) ? 0 : innerUnion86.size.height,
                              innerSick86 ? 1 : 0]);
-                        // mac111 压闪帧:旧 step2 清宽(中间原生缩帧先发布=
+                        // mac112 压闪帧:旧 step2 清宽(中间原生缩帧先发布=
                         // 闪一下)step3 摘下重挂(必闪)。改温和升级:
                         // 1 重下发槽比;2 同帧原子重排(transform/anchor/
                         // position 在 attach 的 CATransaction 内一次落位,
                         // 不摘不清除,保留上一好帧呈现);3 才清宽+槽比
                         // 同 runloop 连发;4 摘下重挂兜底。无 JPEG 截帧链。
                         if (step82 == 1) {
-                            // mac111 同宽早退会吞重下发:清记录逼VS+scene帧真推
+                            // mac112 同宽早退会吞重下发:清记录逼VS+scene帧真推
                             if (mismatch84 || dead84 || innerSick86)
                                 dWd80.lcPiPViewportSize = CGSizeZero;
                             content.hidden = NO; content.alpha = 1;
-                            // mac111 内层缩左上:直子hosting框拉满content
+                            // mac112 内层缩左上:直子hosting框拉满content
                             // bounds同代落位,不摘不闪,逼客体重排填满。
                             if (innerSick86) {
                                 for (UIView *sub86 in content.subviews) {
@@ -2882,7 +2882,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                                         UIViewAutoresizingFlexibleHeight;
                                 }
                                 [content setNeedsLayout]; [content layoutIfNeeded];
-                                LCPiPLog(@"mac111 probe inner-stretch app=%@ inner=%.0fx%.0f bounds=%.0fx%.0f",
+                                LCPiPLog(@"mac112 probe inner-stretch app=%@ inner=%.0fx%.0f bounds=%.0fx%.0f",
                                          dWd80.title, innerUnion86.size.width,
                                          innerUnion86.size.height,
                                          content.bounds.size.width,
@@ -2938,7 +2938,7 @@ static NSTimeInterval LCMac56BgAt = 0;
       }
       if (![sig69 isEqualToString:lastSlotSig69]) {
           lastSlotSig69 = [sig69 copy];
-          LCPiPLog(@"mac111 probe slots canvas=%.0fx%.0f attached=%lu sig=%@ t=%.3f",
+          LCPiPLog(@"mac112 probe slots canvas=%.0fx%.0f attached=%lu sig=%@ t=%.3f",
                    self.autoContainer.bounds.size.width, self.autoContainer.bounds.size.height,
                    (unsigned long)self.autoAttachedViews.count, sig69, [[NSDate date] timeIntervalSince1970]);
       } }
@@ -2966,7 +2966,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                 : (c70 ? LCPiPContentRatio(c70.bounds.size) : deskR70);
         }
         CGFloat ratios70[4]; NSInteger n70 = LCPiPComputeRatios(guest70, gn70, deskR70, ratios70);
-        // mac111 空槽按真实槽位(锁中间时空槽在两边,旧顺序垫底盖锁槽)
+        // mac112 空槽按真实槽位(锁中间时空槽在两边,旧顺序垫底盖锁槽)
         NSMutableIndexSet *emptySlots82 = [NSMutableIndexSet indexSet];
         for (NSInteger i = 0; i < n70; i++) [emptySlots82 addIndex:(NSUInteger)i];
         for (NSNumber *occ in self.lcSlotIndexByUUID82.allValues)
@@ -2981,7 +2981,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             for (UIView *b in self.autoBackdropViews)
                 if (![emptySlots82 containsIndex:(NSUInteger)(b.tag - 8200)]) backdropTagsOK82 = NO;
         if (backdropTagsOK82 && wantBackdrop > 0) {
-            if (nowB - lastBackdropAt < 0.8) goto backdropDone; // mac111 空槽桌面刷新0.2->0.8s,整窗截帧别搅PiP帧
+            if (nowB - lastBackdropAt < 0.8) goto backdropDone; // mac112 空槽桌面刷新0.2->0.8s,整窗截帧别搅PiP帧
             lastBackdropAt = nowB;
             LCMac52BackdropRefresh++;
             UIImage *fresh = [self cachedHostDesktopImageWithWindow:self.autoPiPWindow force:NO];
@@ -3009,7 +3009,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                 CGSize cv50 = self.autoContainer.bounds.size;
                 CGFloat xs51[5]; LCPiPSlotBoundariesN(ratios70, n70, cv50.width, xs51);
                 for (UIView *b in self.autoBackdropViews) {
-                    NSInteger bi50 = b.tag - 8200; // mac111 空槽真实槽位
+                    NSInteger bi50 = b.tag - 8200; // mac112 空槽真实槽位
                     if (bi50 < 0 || bi50 >= n70) continue;
                     CGFloat bx0 = xs51[bi50], bx1 = xs51[bi50 + 1];
                     b.frame = CGRectMake(bx0, 0, bx1 - bx0, cv50.height);
@@ -3045,9 +3045,9 @@ static NSTimeInterval LCMac56BgAt = 0;
             // mac51 桌面槽与客体槽同一比例共享边界,无缝
             CGFloat bx0 = xs51[i], bx1 = xs51[i + 1];
             UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(bx0, 0, bx1 - bx0, canvas.height)];
-            slot.tag = 8200 + i; // mac111 空槽槽位标记
+            slot.tag = 8200 + i; // mac112 空槽槽位标记
             slot.clipsToBounds = YES;
-            slot.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1]; // mac111 空槽深底不露白
+            slot.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1]; // mac112 空槽深底不露白
             slot.userInteractionEnabled = NO;
             if (desktop) {
                 UIImageView *iv = [[UIImageView alloc] initWithFrame:slot.bounds];
@@ -3066,7 +3066,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     }
     for (NSDictionary *e82 in self.autoAttachedViews) {
         UIView *sv82 = e82[@"slotView"];
-        if (sv82) [self.autoContainer bringSubviewToFront:sv82]; // mac111 客槽恒在桌面垫底之上
+        if (sv82) [self.autoContainer bringSubviewToFront:sv82]; // mac112 客槽恒在桌面垫底之上
     }
     backdropDone:;
     NSInteger hidden = 0;
@@ -3181,7 +3181,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                     (int64_t)(delay80.doubleValue * NSEC_PER_SEC)),
                     dispatch_get_main_queue(), ^{
-                    LCPiPLog(@"mac111 probe return-white app=%@ delay=%.1f frame=%@ bounds=%@ transform=%.3f hidden=%d alpha=%.2f super=%@ superBounds=%@ winHidden=%d t=%.3f",
+                    LCPiPLog(@"mac112 probe return-white app=%@ delay=%.1f frame=%@ bounds=%@ transform=%.3f hidden=%d alpha=%.2f super=%@ superBounds=%@ winHidden=%d t=%.3f",
                              dW80.title, delay80.doubleValue,
                              NSStringFromCGRect(cW80.frame),
                              NSStringFromCGRect(cW80.bounds),
@@ -3267,15 +3267,15 @@ static NSTimeInterval LCMac56BgAt = 0;
     CGRect rect = self.autoContentRect;
     if (rect.size.width < 2 || rect.size.height < 2) rect = container.bounds;
     if (bounds.size.width < 2 || bounds.size.height < 2) return;
-    // mac111 未满3大窗防闪:canvas1611 got418 后 pipBounds 同秒
+    // mac112 未满3大窗防闪:canvas1611 got418 后 pipBounds 同秒
     // 418x248->440x956(整屏竖框)->418 翻跳,按竖框 fit 内容成一条
     // 小带闪屏,偶尔卡小不恢复。横画布(auto三槽)下竖框 bounds 必是
     // 系统过渡翻跳不是真尺寸:不发布该帧,保持上一好帧 transform,
     // 0.15s 后复查;翻跳持续>1s 判定卡住,重报 preferred(画布比)
     // 拉回418档一次,仍不恢复才接受新 bounds 防永久冻帧。
-    // mac111 闪小窗补全:翻跳不止竖框,418大档同秒掉308小档再回
+    // mac112 闪小窗补全:翻跳不止竖框,418大档同秒掉308小档再回
     // (用户视频闪小窗/偶尔卡小不恢复)同属过渡翻跳,一样不发布。
-    // mac111 闪守卫误判修:初始bounds=画布1611x956曾被记lastGood,
+    // mac112 闪守卫误判修:初始bounds=画布1611x956曾被记lastGood,
     // 正常418大窗被判翻跳reassert churn。好帧只认真PiP档(宽<=屏宽),
     // 画布尺寸永不算好帧;存量 implausible 好帧当场作废。
     if (self.lcLastGoodPiPBounds83.width > UIScreen.mainScreen.bounds.size.width + 2)
@@ -3283,7 +3283,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     BOOL flip84 = bounds.size.height > bounds.size.width * 1.2 ||
         (self.lcLastGoodPiPBounds83.width > 2 &&
          bounds.size.width < self.lcLastGoodPiPBounds83.width * 0.85);
-    // mac111 开窗翻跳:首帧bounds=440x956竖框、无好帧时旧路直接发布
+    // mac112 开窗翻跳:首帧bounds=440x956竖框、无好帧时旧路直接发布
     // 竖框fit成小带再跳418。横画布下竖框/小档永不发布:无好帧先按
     // 418x248大档预期fit落位hold,复查等系统给真大档,超时才接受。
     if (self.autoPipMode && rect.size.width > rect.size.height * 1.2 && flip84 &&
@@ -3292,12 +3292,12 @@ static NSTimeInterval LCMac56BgAt = 0;
         if (self.lcBoundsFlipSince83 == 0) {
             self.lcBoundsFlipSince83 = now87;
             self.lcBoundsFlipRecovered83 = NO;
-            LCPiPLog(@"mac111 probe bounds-flip first-frame-hold pipBounds=%.0fx%.0f canvas=%.0fx%.0f",
+            LCPiPLog(@"mac112 probe bounds-flip first-frame-hold pipBounds=%.0fx%.0f canvas=%.0fx%.0f",
                      bounds.size.width, bounds.size.height, rect.size.width, rect.size.height);
             LCFerrisEvidence(@"bounds-flip-first-frame",
                 [NSString stringWithFormat:@"pipBounds=%.0fx%.0f canvas=%.0fx%.0f",
                  bounds.size.width, bounds.size.height, rect.size.width, rect.size.height]);
-            // mac111 首帧竖框即刻重报preferred,不等超时
+            // mac112 首帧竖框即刻重报preferred,不等超时
             { CGFloat f93 = 1099.0 / MAX(rect.size.width, rect.size.height);
               self.pipVideoCallViewController.preferredContentSize =
                   CGSizeMake(rect.size.width * f93, rect.size.height * f93); }
@@ -3330,7 +3330,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         if (self.lcBoundsFlipSince83 == 0) {
             self.lcBoundsFlipSince83 = now83;
             self.lcBoundsFlipRecovered83 = NO;
-            LCPiPLog(@"mac111 probe bounds-flip hold pipBounds=%.0fx%.0f lastGood=%.0fx%.0f canvas=%.0fx%.0f",
+            LCPiPLog(@"mac112 probe bounds-flip hold pipBounds=%.0fx%.0f lastGood=%.0fx%.0f canvas=%.0fx%.0f",
                      bounds.size.width, bounds.size.height,
                      self.lcLastGoodPiPBounds83.width, self.lcLastGoodPiPBounds83.height,
                      rect.size.width, rect.size.height);
@@ -3340,7 +3340,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                  self.lcLastGoodPiPBounds83.width, self.lcLastGoodPiPBounds83.height,
                  rect.size.width, rect.size.height,
                  (unsigned long)self.autoAttachedViews.count]);
-            // mac111 翻跳即刻重报preferred拉回大档,不等0.9s守卫到期
+            // mac112 翻跳即刻重报preferred拉回大档,不等0.9s守卫到期
             // (探针healed 0.19/0.28s,系统窗翻跳本身宿主改不了,
             // 只能缩短+hold内容几何不发布小带)。
             if (!self.lcBoundsFlipRecovered83) {
@@ -3348,11 +3348,11 @@ static NSTimeInterval LCMac56BgAt = 0;
                 CGFloat f93 = 1099.0 / MAX(rect.size.width, rect.size.height);
                 self.pipVideoCallViewController.preferredContentSize =
                     CGSizeMake(rect.size.width * f93, rect.size.height * f93);
-                LCPiPLog(@"mac111 probe bounds-flip immediate-reassert preferred=%.0fx%.0f",
+                LCPiPLog(@"mac112 probe bounds-flip immediate-reassert preferred=%.0fx%.0f",
                          rect.size.width * f93, rect.size.height * f93);
             }
         }
-        if (now83 - self.lcBoundsFlipSince83 < 0.9) { // mac111 过渡翻跳先hold不重报,旧0.35就reassert churn搅帧
+        if (now83 - self.lcBoundsFlipSince83 < 0.9) { // mac112 过渡翻跳先hold不重报,旧0.35就reassert churn搅帧
             if (now83 - self.lcBoundsFlipCheckAt83 > 0.14) {
                 self.lcBoundsFlipCheckAt83 = now83;
                 __weak typeof(self) weakSelf83 = self;
@@ -3368,7 +3368,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             CGFloat f83 = 1099.0 / MAX(rect.size.width, rect.size.height);
             self.pipVideoCallViewController.preferredContentSize =
                 CGSizeMake(rect.size.width * f83, rect.size.height * f83);
-            LCPiPLog(@"mac111 probe bounds-flip recover reassert preferred=%.0fx%.0f stuck=%.0fx%.0f",
+            LCPiPLog(@"mac112 probe bounds-flip recover reassert preferred=%.0fx%.0f stuck=%.0fx%.0f",
                      rect.size.width * f83, rect.size.height * f83,
                      bounds.size.width, bounds.size.height);
             LCFerrisEvidence(@"bounds-flip-recover",
@@ -3382,7 +3382,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             });
             return;
         }
-        if (now83 - self.lcBoundsFlipSince83 < 2.0) return; // mac111 等系统回大档,不急接受小档
+        if (now83 - self.lcBoundsFlipSince83 < 2.0) return; // mac112 等系统回大档,不急接受小档
         // 重报后仍小/竖框>1.2s:接受现状防冻死(用户真捏小不硬顶),
         // 好帧口径同步小档防下轮再触发翻跳死循环。
         self.lcBoundsFlipSince83 = 0;
@@ -3390,13 +3390,13 @@ static NSTimeInterval LCMac56BgAt = 0;
             self.lcLastGoodPiPBounds83 = bounds.size;
     } else if (self.autoPipMode && bounds.size.width >= bounds.size.height) {
         if (self.lcBoundsFlipSince83 != 0) {
-            LCPiPLog(@"mac111 probe bounds-flip healed pipBounds=%.0fx%.0f held=%.2fs",
+            LCPiPLog(@"mac112 probe bounds-flip healed pipBounds=%.0fx%.0f held=%.2fs",
                      bounds.size.width, bounds.size.height,
                      CACurrentMediaTime() - self.lcBoundsFlipSince83);
             self.lcBoundsFlipSince83 = 0;
         }
         if (bounds.size.width <= UIScreen.mainScreen.bounds.size.width + 2)
-            self.lcLastGoodPiPBounds83 = bounds.size; // mac111 只认真PiP横档,画布1611不算
+            self.lcLastGoodPiPBounds83 = bounds.size; // mac112 只认真PiP横档,画布1611不算
     }
     container.clipsToBounds = YES;
     // 拉伸 X/Y 存值不再作用于整容器（非等比拉伸=变形，违定版口径）；
@@ -3408,7 +3408,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     CGFloat dy = (bounds.size.height - rect.size.height * scaleY) * 0.5;
     CGAffineTransform transform = CGAffineTransformMakeScale(scaleX, scaleY);
     transform = CGAffineTransformTranslate(transform, dx / scaleX - rect.origin.x, dy / scaleY - rect.origin.y);
-    // mac111收敛:尺寸只切一次——同transform不重复写,防开/关PiP时
+    // mac112收敛:尺寸只切一次——同transform不重复写,防开/关PiP时
     // 客体被反复尺寸切当滑动乱刷视频。
     if (!CGAffineTransformEqualToTransform(container.transform, transform))
         container.transform = transform;
@@ -3454,7 +3454,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                  av.layer.rasterizationScale,
                  av.layer.contents ? NSStringFromClass([av.layer.contents class]) : @"nil"];
             }
-            LCPiPLog(@"mac111 probe mirror-res screenScale=%.1f pipBounds=%.0fx%.0f pipPx=%.0fx%.0f canvas=%.0fx%.0f fitScale=%.3f visited=%ld touched=%ld mirrorHidden=%d mirrorImgPx=%zux%zu mirrorImgScale=%.2f sampleHidden=%d samplePool=%.0fx%.0f slots=%@",
+            LCPiPLog(@"mac112 probe mirror-res screenScale=%.1f pipBounds=%.0fx%.0f pipPx=%.0fx%.0f canvas=%.0fx%.0f fitScale=%.3f visited=%ld touched=%ld mirrorHidden=%d mirrorImgPx=%zux%zu mirrorImgScale=%.2f sampleHidden=%d samplePool=%.0fx%.0f slots=%@",
                      scrScale78, bounds.size.width, bounds.size.height,
                      bounds.size.width * scrScale78,
                      bounds.size.height * scrScale78,
@@ -3471,7 +3471,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     { static CGFloat lastFit69 = -1; static CGSize lastBounds69 = {0,0};
       if (fabs(fitScale-lastFit69)>0.005 || fabs(bounds.size.width-lastBounds69.width)>2 || fabs(bounds.size.height-lastBounds69.height)>2) {
           lastFit69 = fitScale; lastBounds69 = bounds.size;
-          LCPiPLog(@"mac111 probe shrink pipBounds=%.0fx%.0f rect=%.0fx%.0f fitScale=%.3f dx=%.1f dy=%.1f containerBounds=%.0fx%.0f attached=%lu backdrop=%lu mirrorHidden=%d mirrorImage=%d sampleHidden=%d t=%.3f",
+          LCPiPLog(@"mac112 probe shrink pipBounds=%.0fx%.0f rect=%.0fx%.0f fitScale=%.3f dx=%.1f dy=%.1f containerBounds=%.0fx%.0f attached=%lu backdrop=%lu mirrorHidden=%d mirrorImage=%d sampleHidden=%d t=%.3f",
                    bounds.size.width, bounds.size.height, rect.size.width, rect.size.height, fitScale, dx, dy,
                    container.bounds.size.width, container.bounds.size.height,
                    (unsigned long)self.autoAttachedViews.count, (unsigned long)self.autoBackdropViews.count,
@@ -3805,7 +3805,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 - (UIImage *)cachedHostDesktopImageWithWindow:(UIWindow *)window force:(BOOL)force {
     CFTimeInterval now = CACurrentMediaTime();
     if (!force && self.cachedHostImage &&
-        now - self.cachedHostImageAt < 0.4) { // mac111 桌面快照缓存0.1->0.4s降整窗drawHierarchy churn
+        now - self.cachedHostImageAt < 0.4) { // mac112 桌面快照缓存0.1->0.4s降整窗drawHierarchy churn
         LCMac52CaptureCacheHit++;
         return self.cachedHostImage;
     }
@@ -3823,7 +3823,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     UIImage *hostImage = nil;
     @try {
         hostImage = [hr imageWithActions:^(UIGraphicsImageRendererContext *c) {
-            // mac111 两侧白块根:旧填systemBackgroundColor(白),客体
+            // mac112 两侧白块根:旧填systemBackgroundColor(白),客体
             // 内容搬进PiP后桌面空窗区没像素就露整块白。改深色底,
             // 空槽垫底不再刺眼白块,桌面图标/桌布照常画在上面。
             [[UIColor colorWithWhite:0.13 alpha:1] setFill];
@@ -3982,7 +3982,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     CGFloat targetLong78 = MIN(MAX(pipPxW78 * 1.25, 1152.0), 2048.0);
     CGFloat outScale = targetLong78 / MAX(canvasSize.width, canvasSize.height);
     if (seq <= 1 || (seq % 150) == 0) {
-        LCPiPLog(@"mac111 probe mirror-out seq=%lu canvas=%.0fx%.0f outScale=%.3f outPx=%.0fx%.0f pipPxW=%.0f",
+        LCPiPLog(@"mac112 probe mirror-out seq=%lu canvas=%.0fx%.0f outScale=%.3f outPx=%.0fx%.0f pipPxW=%.0f",
                  (unsigned long)seq, canvasSize.width, canvasSize.height,
                  outScale, canvasSize.width * outScale,
                  canvasSize.height * outScale, pipPxW78);
@@ -4485,7 +4485,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     }
 }
 
-// mac111 保活检查点:进后台/任务过期前把客体名单+窗口态落盘,
+// mac112 保活检查点:进后台/任务过期前把客体名单+窗口态落盘,
 // 回前台对照谁被杀、后台多久、过期时剩余时间,死因有账可查。
 // 合法边界明说:beginBackgroundTask 系统只给约30秒量级,过期后
 // 宿主被挂起、客体 scene 随之被系统回收,无假音频/心跳/定位/
@@ -4507,7 +4507,7 @@ static NSTimeInterval LCMac56BgAt = 0;
                    forKey:@"LCKeepAliveCheckpointAt83"];
     [defaults83 setObject:phase ?: @"-" forKey:@"LCKeepAliveCheckpointPhase83"];
     [defaults83 synchronize];
-    LCPiPLog(@"mac111 keepalive checkpoint phase=%@ guests=%@ bgRemain=%.0fs hostMB=%.0f thermal=%ld lowPower=%d",
+    LCPiPLog(@"mac112 keepalive checkpoint phase=%@ guests=%@ bgRemain=%.0fs hostMB=%.0f thermal=%ld lowPower=%d",
              phase, [guests83 componentsJoinedByString:@";"],
              remain83 > 1e8 ? -1 : remain83, LCHostFootprintMB(),
              (long)NSProcessInfo.processInfo.thermalState,
@@ -4529,7 +4529,7 @@ static NSTimeInterval LCMac56BgAt = 0;
              NSProcessInfo.processInfo.isLowPowerModeEnabled]);
         [strong83 endAutoBackgroundTask];
     }];
-    LCPiPLog(@"mac111 keepalive bg-task begin id=%lu bgRemain=%.0fs",
+    LCPiPLog(@"mac112 keepalive bg-task begin id=%lu bgRemain=%.0fs",
              (unsigned long)self.autoBackgroundTask,
              [UIApplication sharedApplication].backgroundTimeRemaining > 1e8
                  ? -1 : [UIApplication sharedApplication].backgroundTimeRemaining);
@@ -4585,14 +4585,14 @@ static NSTimeInterval LCMac56BgAt = 0;
 }
 
 - (void)startAutoPiP {
-    // mac111 翻跳账跨会话清零:held 20s 是旧会话起始没清,新开窗重记
+    // mac112 翻跳账跨会话清零:held 20s 是旧会话起始没清,新开窗重记
     self.lcBoundsFlipSince83 = 0;
     self.lcBoundsFlipRecovered83 = NO;
-    LCPiPLog(@"mac111 startAutoPiP called (manual)");
-    // mac111 单屏走最初竖屏画中画现成路(startPiPWithVC,点app底栏同款),
+    LCPiPLog(@"mac112 startAutoPiP called (manual)");
+    // mac112 单屏走最初竖屏画中画现成路(startPiPWithVC,点app底栏同款),
     // 不套三槽横画布;只单app这样,三app路不动。长按框住谁谁上单屏。
     if ([NSUserDefaults.lcSharedDefaults integerForKey:@"LCPiPSlotRatioPreset"] == 9) {
-        // mac111 单屏入口证据:旧只有started账,未触发/触发没起来分不清
+        // mac112 单屏入口证据:旧只有started账,未触发/触发没起来分不清
         LCFerrisEvidence(@"single-screen-entry",
             [NSString stringWithFormat:@"preset=9 active=%d autoMode=%d lock=%@ fg=%@",
              self.pipController.isPictureInPictureActive ? 1 : 0,
@@ -4624,12 +4624,12 @@ static NSTimeInterval LCMac56BgAt = 0;
             LCFerrisEvidence(@"single-screen-no-app", @"preset=9");
             return;
         }
-        // mac111 开单屏前彻底清489残留(VS键/content.bounds/scene帧),
+        // mac112 开单屏前彻底清489残留(VS键/content.bounds/scene帧),
         // 等客体按440重排一拍再开窗,不带着拉宽进竖屏 PiP。
         CGSize before83 = target82.appSceneVC.contentView.bounds.size;
         [target82 lcClearPiPViewport];
         [target82 restoreAfterPiP];
-        LCPiPLog(@"mac111 probe single-screen portrait route app=%@ uuid=%@ contentWas=%.0fx%.0f logical=%.0fx%.0f",
+        LCPiPLog(@"mac112 probe single-screen portrait route app=%@ uuid=%@ contentWas=%.0fx%.0f logical=%.0fx%.0f",
                  target82.title, target82.dataUUID, before83.width, before83.height,
                  target82.appSceneVC.lcGuestLogicalSize.width,
                  target82.appSceneVC.lcGuestLogicalSize.height);
@@ -4646,7 +4646,7 @@ static NSTimeInterval LCMac56BgAt = 0;
             PiPManager *strong83 = weakSelf83;
             if (!strong83) return;
             if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
-                LCPiPLog(@"mac111 single-screen start aborted: app not active");
+                LCPiPLog(@"mac112 single-screen start aborted: app not active");
                 return;
             }
             [targetKeep83 lcClearPiPViewport]; // 重排期间又被拉宽则再清一次
@@ -4702,7 +4702,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 }
 
 #pragma mark - Single app PiP (unchanged behaviour)
-// mac111 单屏原生尺寸口径:客体逻辑尺寸(清宽后=440x956),不拿小窗
+// mac112 单屏原生尺寸口径:客体逻辑尺寸(清宽后=440x956),不拿小窗
 // bounds 报 preferred——旧按窗报+489残留内容 fit 缩左上右下黑。
 - (CGSize)lcSingleNativeSize83ForVC:(AppSceneViewController *)vc {
     CGSize logical83 = vc.lcGuestLogicalSize;
@@ -4727,10 +4727,10 @@ static NSTimeInterval LCMac56BgAt = 0;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([self.pipController isPictureInPictureActive] * 0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self.displayingVC = vc;
-        // mac111 任何单屏入口(底栏/菜单/preset9)先清拉宽残留再报尺寸
+        // mac112 任何单屏入口(底栏/菜单/preset9)先清拉宽残留再报尺寸
         [(DecoratedAppSceneViewController *)vc.delegate lcClearPiPViewport];
         self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        // mac111 preferred 按原生逻辑比报,系统给的窗与内容同比例 fit 撑满
+        // mac112 preferred 按原生逻辑比报,系统给的窗与内容同比例 fit 撑满
         self.pipVideoCallViewController.preferredContentSize =
             LCPiPPreferredSize([self lcSingleNativeSize83ForVC:vc], NO);
         if(vc.usesHostingControllerAPI) {
@@ -4801,11 +4801,11 @@ static NSTimeInterval LCMac56BgAt = 0;
     [self logKeepAliveDiag:@"resign"];
 }
 - (void)handleWillEnterForeground {
-    [self endAutoBackgroundTask]; // mac111 后台任务回前台即结束
+    [self endAutoBackgroundTask]; // mac112 后台任务回前台即结束
     [self assertAllGuestsForeground:@"host-foreground"];
     [self logKeepAliveDiag:@"foreground"];
     [self installThreeFingerSwipeUp]; // 窗口可能已换，回前台补装三指上滑
-    // mac111 回前台白屏自愈:客体还活但内容几何残留/没重绘时,
+    // mac112 回前台白屏自愈:客体还活但内容几何残留/没重绘时,
     // 清PiP拉宽残留(仅真残留,不搅正常客体)+强制布局重绘+留账。
     if (!self.pipController.isPictureInPictureActive) {
         for (DecoratedAppSceneViewController *d in [self decoratedWindowsInHost]) {
@@ -4832,7 +4832,7 @@ static NSTimeInterval LCMac56BgAt = 0;
 - (void)handleDidEnterBackground {
     [self assertAllGuestsForeground:@"host-background"];
     [self logKeepAliveDiag:@"background"];
-    // mac111 后台保活:有客体在跑就正规beginBackgroundTask托底
+    // mac112 后台保活:有客体在跑就正规beginBackgroundTask托底
     // (系统给的后台时间,不搞假音频/心跳/定位),回前台/过期结束。
     // 130秒PaJiPaJi被杀实锤,宿主先别被系统挂起连累客体scene。
     BOOL anyRunning82 = NO;
@@ -4841,7 +4841,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     if (anyRunning82) {
         [self lcKeepaliveCheckpoint83:@"didEnterBackground"];
         [self beginAutoBackgroundTask];
-        LCPiPLog(@"mac111 keepalive background-task begin guests=%lu",
+        LCPiPLog(@"mac112 keepalive background-task begin guests=%lu",
                  (unsigned long)[self decoratedWindowsInHost].count);
     }
     if (!self.pipController || self.pipController.isPictureInPictureActive || self.autoTransitionStarted) return;
@@ -5002,7 +5002,7 @@ static NSTimeInterval LCMac56BgAt = 0;
              self.pipVideoCallViewController.preferredContentSize.width,
              self.pipVideoCallViewController.preferredContentSize.height);
     [self.displayingDecoratedVC minimizeWindowPiP];
-    // mac111 单屏内容撑满:旧版把 content.frame 压成小窗尺寸+按小窗报
+    // mac112 单屏内容撑满:旧版把 content.frame 压成小窗尺寸+按小窗报
     // preferred,489残留内容 fit 后缩左上。现清宽->bounds 归原生逻辑
     // ->transform 清零,KVO 按 PiP bounds 等比 fit 居中撑满整窗。
     [self.displayingDecoratedVC lcClearPiPViewport];
@@ -5027,7 +5027,7 @@ static NSTimeInterval LCMac56BgAt = 0;
     [self observePiPBoundsOnce];
     self.pipVideoCallViewController.preferredContentSize =
         LCPiPPreferredSize(native83, NO);
-    LCPiPLog(@"mac111 probe single-fill willStart native=%.0fx%.0f contentBounds=%.0fx%.0f",
+    LCPiPLog(@"mac112 probe single-fill willStart native=%.0fx%.0f contentBounds=%.0fx%.0f",
              native83.width, native83.height,
              singleContent83.bounds.size.width, singleContent83.bounds.size.height);
     self.pipVideoCallViewController.view.backgroundColor = UIColor.blackColor;
@@ -5184,7 +5184,7 @@ static NSTimeInterval LCMac56BgAt = 0;
         }
         // 单 App 路：同一定死完整不裁的等比 fit + 居中。
         CGRect rect = [change[@"new"] CGRectValue];
-        // mac111 bounds 到达时内容若又停拉宽宽,清一次残留再 fit,
+        // mac112 bounds 到达时内容若又停拉宽宽,清一次残留再 fit,
         // 不让489内容在竖窗里缩一圈;同尺寸重复 KVO 不重复清。
         {
             CGSize native83 = [self lcSingleNativeSize83ForVC:self.displayingVC];
