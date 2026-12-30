@@ -562,7 +562,7 @@
     if(_info[@"doSymlinkInbox"] != nil) {
         return [_info[@"doSymlinkInbox"] boolValue];
     } else {
-        return YES; // mac106 legacy强拷贝默认开对照,显式关才关
+        return YES; // mac107 legacy强拷贝默认开对照,显式关才关
     }
 }
 - (void)setDoSymlinkInbox:(bool)doSymlinkInbox {
@@ -638,7 +638,7 @@
     if(_info[@"fixFilePickerNew"] != nil) {
         return [_info[@"fixFilePickerNew"] boolValue];
     } else {
-        return YES; // mac106 Fix File Picker官方通病开关默认开,显式关才关
+        return YES; // mac107 Fix File Picker官方通病开关默认开,显式关才关
     }
 }
 
