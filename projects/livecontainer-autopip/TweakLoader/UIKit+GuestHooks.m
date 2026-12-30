@@ -4954,3 +4954,5 @@ static void LCBeautyInit(void) {
     LCInstallMicProbe(); // 客体入口装麦克风探针/转发，无条件日志在安装内
     LCBeautyBallStart();
 }
+
+// mac99 retrigger build
