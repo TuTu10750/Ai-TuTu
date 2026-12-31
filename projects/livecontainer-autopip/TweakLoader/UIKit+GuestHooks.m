@@ -536,6 +536,98 @@ static void LCSearchChainLog101(NSString *what, id obj, NSString *extra) {
     enterFrom:(id)ef pageName:(id)pn fresh:(id)fr isHalfScreen:(BOOL)half;
 - (void)hook113_finalJumpUrl:(id)url pageName:(id)pn enterFrom:(id)ef
     isHalfScreen:(BOOL)half clickTime:(unsigned long long)ct urlParams:(id)up
+    trackData:(id)td ges:(id)g fromCaption:(BOOL)c;
+- (void)hook102_openURL:(NSURL *)url options:(NSDictionary *)opt
+    completionHandler:(void (^)(BOOL))done;
+- (BOOL)hook102_openURL:(NSURL *)url;
+@end
+@implementation NSObject (LCHook101)
+- (void)hook101_onDiscoverButtonClicked:(id)ges {
+    LCSearchChainLog101(@"handler-enter", self,
+        [NSString stringWithFormat:@"ges=%@ state=%ld",
+         NSStringFromClass([ges class]),
+         [ges isKindOfClass:UIGestureRecognizer.class] ?
+             (long)((UIGestureRecognizer *)ges).state : -1L]);
+    [self hook101_onDiscoverButtonClicked:ges];
+    LCSearchChainLog101(@"handler-exit", self, @"");
+}
+- (void)hook101_jumpToSearchWithSearchWord:(id)w ges:(id)g fromCaption:(id)c {
+    LCSearchCtrl111 = self; LCSearchGes111 = g; LCSearchCaption111 = c;
+    LCSearchChainLog101(@"jump-enter", self,
+        [NSString stringWithFormat:@"word=%@ caption=%@", w, c]);
+    // mac115 final早退账:不重装mac102会闪退的final/handle钩子,
+    // 在jump出口记耗时+派发差+canOpen自查+顶层签名。耗时极短、
+    // dispatchDelta=0、顶层不变三件齐,就是final内部早退或走
+    // 不经openURL的内部路由被吞,下一轮只攻这一层。
+    NSTimeInterval t109 = [NSDate date].timeIntervalSince1970;
+    NSInteger base109 = LCRouteDispatchCount105;
+    [self hook101_jumpToSearchWithSearchWord:w ges:g fromCaption:c];
+    UIWindow *kw109 = nil;
+    for (UIScene *sc109 in UIApplication.sharedApplication.connectedScenes) {
+        if (![sc109 isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w109 in ((UIWindowScene *)sc109).windows)
+            if (w109.isKeyWindow) { kw109 = w109; break; }
+        if (kw109) break;
+    }
+    BOOL canAweme109 = canAppOpenItself(
+        [NSURL URLWithString:@"aweme://search"]);
+    LCSearchChainLog101(@"final-early-exit-check", self,
+        [NSString stringWithFormat:
+         @"elapsedMs=%.1f dispatchDelta=%ld canSelfAweme=%d top=%@",
+         ([NSDate date].timeIntervalSince1970 - t109) * 1000.0,
+         (long)(LCRouteDispatchCount105 - base109),
+         canAweme109 ? 1 : 0,
+         kw109 ? LCTopSignature90(kw109) : @"no-key-window"]);
+    LCSearchChainLog101(@"jump-exit", self, @"");
+}
+static __weak id LCSearchCtrl111 = nil;
+static NSString *LCSearchUrl111 = nil;
+static id LCSearchCaption111 = nil;
+static id LCSearchGes111 = nil;
+- (id)hook101_generateSearchURLWithParams:(id)p fromCaption:(id)c {
+    id url = [self hook101_generateSearchURLWithParams:p fromCaption:c];
+    LCSearchCtrl111 = self;
+    LCSearchUrl111 = [[url description] copy];
+    LCSearchCaption111 = c;
+    LCSearchChainLog101(@"gen-url", self,
+        [NSString stringWithFormat:@"url=%@ urlCls=%@ paramsCls=%@ captionCls=%@ dispatchCount=%ld", url ?: @"nil", url?NSStringFromClass([url class]):@"nil", p?NSStringFromClass([p class]):@"nil", c?NSStringFromClass([c class]):@"nil",
+         (long)LCRouteDispatchCount105]);
+    // mac115 派发定层:gen-url后0.5/2秒查派发计数涨没涨+顶层签名,
+    // 分清final内部早退没派发/派发了被拒/派发成功没跳页。
+    NSInteger base105 = LCRouteDispatchCount105;
+    NSString *urlStr105 = [url description] ?: @"nil";
+    // mac115 删拼参数直调(15次全被final吞);只抓真参数定层。
+    for (NSNumber *delay105 in @[@0.5, @2.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(delay105.doubleValue * NSEC_PER_SEC)),
+            dispatch_get_main_queue(), ^{
+            UIWindow *kw105 = nil;
+            for (UIScene *sc105 in UIApplication.sharedApplication.connectedScenes) {
+                if (![sc105 isKindOfClass:UIWindowScene.class]) continue;
+                for (UIWindow *w105 in ((UIWindowScene *)sc105).windows)
+                    if (w105.isKeyWindow) { kw105 = w105; break; }
+                if (kw105) break;
+            }
+            NSString *line105 = [NSString stringWithFormat:
+                @"mac115 probe search-dispatch-check after=%.1fs url=%@ dispatchDelta=%ld top=%@",
+                delay105.doubleValue, urlStr105,
+                (long)(LCRouteDispatchCount105 - base105),
+                kw105 ? LCTopSignature90(kw105) : @"no-key-window"];
+            LCGuestLogWrite(line105, line105);
+            LCRecognizeEvidence(@"search-dispatch", line105);
+        });
+    }
+    return url;
+}
+- (BOOL)hook101_shouldHideSearchEntrance {
+    BOOL r = [self hook101_shouldHideSearchEntrance];
+    LCSearchChainLog101(@"should-hide", self,
+        [NSString stringWithFormat:@"result=%d", r ? 1 : 0]);
+    return r;
+}
+
+- (void)hook113_finalJumpUrl:(id)url pageName:(id)pn enterFrom:(id)ef
+    isHalfScreen:(BOOL)half clickTime:(unsigned long long)ct urlParams:(id)up
     trackData:(id)td ges:(id)g fromCaption:(BOOL)c {
     // mac115 删置位:mac114实锤ctx置位无罪(final进30次全吞)。
     // 改导航链快照只记账,原样调原实现,不改行为减变量。
