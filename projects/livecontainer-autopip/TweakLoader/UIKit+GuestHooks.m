@@ -726,6 +726,13 @@ static void LCSearchNavSnapshot118(id ctrl, id ges, BOOL half) {
     }
 }
 
+// mac118 navi push/present记账钩状态:addMethod路存原IMP直调,
+// exchange路(类自带实现)走hook选择器调原实现,两路分清防递归。
+static IMP LCNav118OrigPushIMP = NULL;
+static IMP LCNav118OrigPresentIMP = NULL;
+static BOOL LCNav118PushExchanged = NO;
+static BOOL LCNav118PresentExchanged = NO;
+static Class LCNav118NaviCls = Nil;
 // mac118 navi push/present记账钩安装:只装navi类本身,不动全局
 // UINavigationController。类自带实现走exchange;继承实现走
 // addMethod覆盖+存原IMP直调,绝不exchange父类方法污染全局。
@@ -773,13 +780,6 @@ static void LCSearchChainLog101(NSString *what, id obj, NSString *extra) {
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"search-chain", line);
 }
-// mac118 navi push/present记账钩状态:addMethod路存原IMP直调,
-// exchange路(类自带实现)走hook选择器调原实现,两路分清防递归。
-static IMP LCNav118OrigPushIMP = NULL;
-static IMP LCNav118OrigPresentIMP = NULL;
-static BOOL LCNav118PushExchanged = NO;
-static BOOL LCNav118PresentExchanged = NO;
-static Class LCNav118NaviCls = Nil;
 @interface NSObject (LCHook101)
 - (void)hook101_onDiscoverButtonClicked:(id)ges;
 - (void)hook101_jumpToSearchWithSearchWord:(id)w ges:(id)g fromCaption:(id)c;
