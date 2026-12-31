@@ -16,7 +16,7 @@ BOOL launchURLProcessed = NO;
 static void LCGuestLogWrite(NSString *probeLine, NSString *nsLogLine);
 static BOOL LCVirtualScreenSize(CGSize *outSize);
 
-// mac117 抖音搜索命中入口不跳转兜底:真手指命中入口视图,断点在
+// mac118 抖音搜索命中入口不跳转兜底:真手指命中入口视图,断点在
 // handler/导航。触摸结束0.45秒后若顶层VC签名没变(没跳转),对命中
 // 视图及祖先的点按识别器目标/控件补发一次,识别器被宿主手势取消
 // 时也能进搜索;已跳转则不补发防双跳。只认入口/搜索类名不误伤。
@@ -33,7 +33,7 @@ static NSString *LCTopSignature90(UIWindow *win) {
         [sig appendFormat:@"/child%lu", (unsigned long)vc.childViewControllers.count];
     return sig;
 }
-// mac117 返回真执行数:旧版进分支就置fired,targets取不到也算补发,
+// mac118 返回真执行数:旧版进分支就置fired,targets取不到也算补发,
 // 假阳性空转还堵死a11y/replay后路(23下实锤)。0执行必须走后路记no-fire。
 static __attribute__((unused)) NSInteger LCFireTapTargets90(UIGestureRecognizer *gr) {
     NSInteger executed95 = 0;
@@ -52,7 +52,7 @@ static __attribute__((unused)) NSInteger LCFireTapTargets90(UIGestureRecognizer 
         } @catch (NSException *e) { target = nil; action = NULL; }
         if (target && action && [target respondsToSelector:action]) {
             NSString *line = [NSString stringWithFormat:
-                @"mac117 probe search-fallback fire target=%@ action=%@",
+                @"mac118 probe search-fallback fire target=%@ action=%@",
                 NSStringFromClass([target class]), NSStringFromSelector(action)];
             LCGuestLogWrite(line, line);
 #pragma clang diagnostic push
@@ -65,12 +65,12 @@ static __attribute__((unused)) NSInteger LCFireTapTargets90(UIGestureRecognizer 
     return executed95;
 }
 static void LCRecognizeEvidence(NSString *kind, NSString *detail);
-// mac117 文件模态让行:客体弹文件选择器时往共享区举旗(时间戳),
+// mac118 文件模态让行:客体弹文件选择器时往共享区举旗(时间戳),
 // 宿主全窗手势(edgePan/windowTap/bodyFront)看见新鲜旗(<45s)就
 // shouldBegin/shouldReceiveTouch 让行,不跟系统远程视图抢触摸;
 // 客体每15s续旗,选择器关/客体被杀旗过期自动恢复,不卡死已过功能。
 static NSTimer *LCModalPickerTimer108 = nil;
-// mac117 本进程模态在场标记:sendEvent私货摘除只认它,不读共享区
+// mac118 本进程模态在场标记:sendEvent私货摘除只认它,不读共享区
 // (共享旗是给宿主的,残留旗误让行实锤过);举旗/降旗同步置位。
 static BOOL LCModalPickerActive108 = NO;
 static __weak UIViewController *LCModalPickerCurrent110 = nil;
@@ -82,7 +82,7 @@ static void LCModalPickerFlag108(BOOL on, NSString *why) {
     if (on) {
         [d setDouble:[NSDate date].timeIntervalSince1970
               forKey:@"LCGuestModalPicker108At"];
-        // mac117 举旗带包名:宿主几何归一只放大举旗客体那扇窗,
+        // mac118 举旗带包名:宿主几何归一只放大举旗客体那扇窗,
         // 不误放大其他窗。关窗同删,残留靠时间戳新鲜度兜底。
         [d setObject:[[NSBundle mainBundle] bundleIdentifier] ?: @""
               forKey:@"LCGuestModalPicker109Bundle"];
@@ -92,12 +92,12 @@ static void LCModalPickerFlag108(BOOL on, NSString *why) {
     }
     [d synchronize];
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe modal-yield flag=%d why=%@", on ? 1 : 0, why ?: @"-"];
+        @"mac118 probe modal-yield flag=%d why=%@", on ? 1 : 0, why ?: @"-"];
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"modal-yield", line);
 }
 static void LCModalPickerArm108(UIViewController *picker) {
-    // mac117 旗认实例+代次:新picker接管旗,旧dismiss不得误降。
+    // mac118 旗认实例+代次:新picker接管旗,旧dismiss不得误降。
     LCModalPickerCurrent110 = picker;
     LCModalPickerGen110++;
     [LCModalPickerTimer108 invalidate];
@@ -115,10 +115,10 @@ static void LCModalPickerArm108(UIViewController *picker) {
             }
         }];
 }
-static NSInteger LCRouteDispatchCount105 = 0; // mac117 派发计数
+static NSInteger LCRouteDispatchCount105 = 0; // mac118 派发计数
 BOOL canAppOpenItself(NSURL *url);
 BOOL shouldRedirectOpenURLToHost(NSURL *url);
-// mac117 搜索只记账不补发:mac95实锤targets在但action读不到,补发/
+// mac118 搜索只记账不补发:mac95实锤targets在但action读不到,补发/
 // a11y/replay全是猜,还会双跳风险。改记手势状态变化点(0.45/1.2秒)、
 // responder链、顶层签名,分清识别器没识别、handler没进、导航没提交。
 static void LCSearchStateProbe96(UIView *h, UIWindow *w, NSString *when, NSString *before) {
@@ -147,13 +147,13 @@ static void LCSearchStateProbe96(UIView *h, UIWindow *w, NSString *when, NSStrin
     for (int d = 0; r && d < 12; r = r.nextResponder, d++)
         [resp appendFormat:@"%@>", NSStringFromClass(r.class)];
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe search-state when=%@ hit=%@ before=%@ top=%@ grs=[%@] responder=%@",
+        @"mac118 probe search-state when=%@ hit=%@ before=%@ top=%@ grs=[%@] responder=%@",
         when, NSStringFromClass(h.class), before, LCTopSignature90(w), grs, resp];
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"search-state", line);
 }
 
-// mac117 窗口层级/key/QuickPanel探针:mac98实锤DIQPNoKeyWindow非key窗
+// mac118 窗口层级/key/QuickPanel探针:mac98实锤DIQPNoKeyWindow非key窗
 // 50秒接管覆盖区触摸、滑不了点不了,但面板何时出现/消失/key何时
 // 易主全无账。key通知+present/dismiss/触摸began时快照全窗签名,
 // 只记变化(diff),QuickPanel在场翻转单记。只读不改窗。
@@ -177,13 +177,13 @@ static void LCWindowSnapshot99(NSString *reason) {
     static BOOL lastQP99 = NO;
     if (lastSig99 && [lastSig99 isEqualToString:sig]) return;
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe window-hierarchy reason=%@ quickpanel=%d wins=%@",
+        @"mac118 probe window-hierarchy reason=%@ quickpanel=%d wins=%@",
         reason, qp99 ? 1 : 0, sig.length ? sig : @"-"];
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"window-hierarchy", line);
     if (qp99 != lastQP99) {
         NSString *qline = [NSString stringWithFormat:
-            @"mac117 probe quickpanel-%@ reason=%@ wins=%@",
+            @"mac118 probe quickpanel-%@ reason=%@ wins=%@",
             qp99 ? @"appear" : @"disappear", reason, sig.length ? sig : @"-"];
         LCGuestLogWrite(qline, qline);
         LCRecognizeEvidence(qp99 ? @"quickpanel-appear" : @"quickpanel-disappear", qline);
@@ -191,7 +191,7 @@ static void LCWindowSnapshot99(NSString *reason) {
     }
     lastSig99 = [sig copy];
 }
-// mac117 search handler/导航提交探针:mac98手势state动了(state1/2)
+// mac118 search handler/导航提交探针:mac98手势state动了(state1/2)
 // 页面没跳,handler入口无账。handler是客体私有方法钩不到,改记
 // 导航提交面:push/setViewControllers/present/dismiss/viewDidAppear,
 // 搜索触摸后2秒内或Search类名才记,分清handler没进导航还是
@@ -201,12 +201,12 @@ static void LCNavProbe99(NSString *what, NSString *cls) {
     BOOL searchish = [cls containsString:@"Search"] || [cls containsString:@"search"];
     if (!searchish && now - LCLastSearchTouch99 > 2.0) return;
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe nav-commit what=%@ vc=%@ sinceSearchTouch=%.2f",
+        @"mac118 probe nav-commit what=%@ vc=%@ sinceSearchTouch=%.2f",
         what, cls, LCLastSearchTouch99 ? now - LCLastSearchTouch99 : -1.0];
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"nav-commit", line);
 }
-// mac117 search handler入口深挖:mac117实锤13下真命中入口、手势
+// mac118 search handler入口深挖:mac118实锤13下真命中入口、手势
 // state1/2识别了、nav-commit无Search类VC,断点在handler入口。
 // handler私有方法名未知钩不到,先运行时自省:入口视图/祖先/识别器/
 // targets逐个记类链、疑似handler方法名(关键词过滤)、成员变量
@@ -235,7 +235,7 @@ static void LCSearchHandlerDump100(UIView *hit) {
             @try { tg = [gr valueForKey:@"_targets"]; } @catch (NSException *e) {}
             for (id t in tg) {
                 NSString *wline = [NSString stringWithFormat:
-                    @"mac117 probe search-handler targetwrap cls=%@ desc=%.220@",
+                    @"mac118 probe search-handler targetwrap cls=%@ desc=%.220@",
                     NSStringFromClass([t class]), [t description]];
                 LCGuestLogWrite(wline, wline);
                 LCRecognizeEvidence(@"search-handler", wline);
@@ -248,7 +248,7 @@ static void LCSearchHandlerDump100(UIView *hit) {
                 @try { dep = [gr valueForKey:k]; } @catch (NSException *e) {}
                 if (dep) {
                     NSString *dline = [NSString stringWithFormat:
-                        @"mac117 probe search-handler gr=%@ %@=%@",
+                        @"mac118 probe search-handler gr=%@ %@=%@",
                         NSStringFromClass(gr.class), k, dep];
                     LCGuestLogWrite(dline, dline);
                     LCRecognizeEvidence(@"search-handler", dline);
@@ -306,14 +306,14 @@ static void LCSearchHandlerDump100(UIView *hit) {
             if (il) free(il);
         }
         NSString *line = [NSString stringWithFormat:
-            @"mac117 probe search-handler obj=%@ chain=%@ methods=[%@] ivars=[%@]",
+            @"mac118 probe search-handler obj=%@ chain=%@ methods=[%@] ivars=[%@]",
             NSStringFromClass([obj class]), chain, methods, ivars];
         LCGuestLogWrite(line, line);
         LCRecognizeEvidence(@"search-handler", line);
     }
 }
 
-// mac117 按真名钩入口出口跳转链:mac100自省实锤真handler
+// mac118 按真名钩入口出口跳转链:mac100自省实锤真handler
 // onDiscoverButtonClicked:->AWEHPTopBarSearchEntranceController,
 // 跳转链jumpToSearchWithSearchWord:ges:fromCaption:/
 // _generateSearchURLWithParams:fromCaption:/管控门
@@ -354,11 +354,11 @@ static NSString *LCSearchGateDump101(id obj) {
     return out.length ? out : @"-";
 }
 
-// mac117 搜索导航链快照:单任务通/多任务final吞,差异只剩托管scene
+// mac118 搜索导航链快照:单任务通/多任务final吞,差异只剩托管scene
 // 身份。final-enter时快照整条链只记账不改行为:手势窗/key窗/rootVC/
 // 顶层/nav是否nil/scene原始状态/context字段/带router-nav方法清单。
 // 分三行写防单行截断;单多同口径逐字段比,差的字段就是门。
-static NSString *LCNav117ObjDump(id obj, NSUInteger cap) {
+static NSString *LCNav118ObjDump(id obj, NSUInteger cap) {
     if (!obj) return @"nil";
     NSMutableString *out = [NSMutableString stringWithFormat:@"%@[",
         NSStringFromClass([obj class])];
@@ -394,7 +394,7 @@ static NSString *LCNav117ObjDump(id obj, NSUInteger cap) {
     [out appendString:@"]"];
     return out;
 }
-static id LCNav117IvarObj(id obj, NSString *want) {
+static id LCNav118IvarObj(id obj, NSString *want) {
     for (Class c = [obj class]; c && c != NSObject.class;
          c = class_getSuperclass(c)) {
         unsigned ic = 0; Ivar *il = class_copyIvarList(c, &ic);
@@ -415,11 +415,11 @@ static id LCNav117IvarObj(id obj, NSString *want) {
     return nil;
 }
 
-// mac117 深快照+三候选对照:mac116实锤navi活着、context字典空,
+// mac118 深快照+三候选对照:mac116实锤navi活着、context字典空,
 // 且fix把resolve返回的NSDictionary喂setContext:污染后续轮次。
 // 本轮删污染喂法,resolve三候选(selTop/respVC/selVC)对照记账,
 // 任一非空才合并进现有context字典;补可见性账(part=vis)。
-static NSString *LCNav117Enc(id obj, SEL sel) {
+static NSString *LCNav118Enc(id obj, SEL sel) {
     if (!obj || !sel) return @"";
     Method m = class_getInstanceMethod([obj class], sel);
     if (!m) return @"";
@@ -433,12 +433,12 @@ static NSString *LCNav117Enc(id obj, SEL sel) {
     }
     return out;
 }
-static id LCNav117CallObj(id obj, SEL sel) {
-    if (![LCNav117Enc(obj, sel) isEqualToString:@"@@:"]) return nil;
+static id LCNav118CallObj(id obj, SEL sel) {
+    if (![LCNav118Enc(obj, sel) isEqualToString:@"@@:"]) return nil;
     IMP imp = [obj methodForSelector:sel];
     return imp ? ((id (*)(id, SEL))imp)(obj, sel) : nil;
 }
-static BOOL LCNav117BoolIvar(id obj, NSString *want, BOOL *found) {
+static BOOL LCNav118BoolIvar(id obj, NSString *want, BOOL *found) {
     *found = NO;
     for (Class c = [obj class]; c && c != NSObject.class;
          c = class_getSuperclass(c)) {
@@ -459,7 +459,7 @@ static BOOL LCNav117BoolIvar(id obj, NSString *want, BOOL *found) {
     }
     return NO;
 }
-static NSString *LCNav117NavDesc(id nav) {
+static NSString *LCNav118NavDesc(id nav) {
     if (!nav) return @"nil";
     if ([nav isKindOfClass:UINavigationController.class]) {
         UINavigationController *n = nav;
@@ -471,12 +471,37 @@ static NSString *LCNav117NavDesc(id nav) {
     }
     return NSStringFromClass([nav class]);
 }
-static void LCSearchNavDeep117(id ctrl, UIView *gesView,
+static NSString *LCNav118Rect(CGRect r) {
+    return [NSString stringWithFormat:@"%.0f,%.0f,%.0fx%.0f",
+        r.origin.x, r.origin.y, r.size.width, r.size.height];
+}
+static NSString *LCNav118Insets(UIEdgeInsets e) {
+    return [NSString stringWithFormat:@"t%.0f l%.0f b%.0f r%.0f",
+        e.top, e.left, e.bottom, e.right];
+}
+static UIViewController *LCNav118SelTop(void) {
+    UIWindow *kw = nil;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+        if (![sc isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows)
+            if (w.isKeyWindow) { kw = w; break; }
+        if (kw) break;
+    }
+    UIViewController *root = kw.rootViewController;
+    UIViewController *sel = [root isKindOfClass:UITabBarController.class]
+        ? ((UITabBarController *)root).selectedViewController : root;
+    if ([sel isKindOfClass:UINavigationController.class])
+        return ((UINavigationController *)sel).topViewController;
+    return sel.navigationController
+        ? sel.navigationController.topViewController : sel;
+}
+static void LCNav118InstallNaviHooks(id navi);
+static void LCSearchNavDeep118(id ctrl, id ges, UIView *gesView,
                                UIViewController *rootVC, id ctx, BOOL half) {
-    static BOOL inFix117 = NO;
     @try {
         SEL naviSel = NSSelectorFromString(@"naviController");
-        id navi = LCNav117CallObj(ctrl, naviSel);
+        id navi = LCNav118CallObj(ctrl, naviSel);
+        LCNav118InstallNaviHooks(navi); // mac118 final原实现前装push/present记账
         UIViewController *selVC = nil;
         if ([rootVC isKindOfClass:UITabBarController.class])
             selVC = ((UITabBarController *)rootVC).selectedViewController;
@@ -499,7 +524,7 @@ static void LCSearchNavDeep117(id ctrl, UIView *gesView,
                 respVC = (UIViewController *)r;
             r = r.nextResponder;
         }
-        id dict = ctx ? LCNav117IvarObj(ctx, @"_dictionary") : nil;
+        id dict = ctx ? LCNav118IvarObj(ctx, @"_dictionary") : nil;
         NSUInteger dictCount = [dict isKindOfClass:NSDictionary.class]
             ? ((NSDictionary *)dict).count : 0;
         NSString *dictKeys = @"";
@@ -511,27 +536,27 @@ static void LCSearchNavDeep117(id ctrl, UIView *gesView,
                     [[keys componentsJoinedByString:@","] length])];
         }
         BOOL hasUpdFound = NO;
-        BOOL hasUpd = LCNav117BoolIvar(ctrl, @"_hasUpdatedContext",
+        BOOL hasUpd = LCNav118BoolIvar(ctrl, @"_hasUpdatedContext",
                                        &hasUpdFound);
         SEL resolveSel = NSSelectorFromString(
             @"_resolvePageContextWithFeedVC:isHalfScreen:extraLogParams:");
         NSString *line = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=deep naviEnc=%@ navi=%@ selVC=%@ selNav=%@ selTop=%@ respVC=%@ respNav=%@ chain=%@ ctxCls=%@ dictCls=%@ dictCount=%lu dictKeys=[%@] hasUpdated=%d/%d resolveEnc=%@ setCtxEnc=%@",
-            LCNav117Enc(ctrl, naviSel), LCNav117NavDesc(navi),
+            @"mac118 probe search-nav118 part=deep naviEnc=%@ navi=%@ selVC=%@ selNav=%@ selTop=%@ respVC=%@ respNav=%@ chain=%@ ctxCls=%@ dictCls=%@ dictCount=%lu dictKeys=[%@] hasUpdated=%d/%d resolveEnc=%@ setCtxEnc=%@",
+            LCNav118Enc(ctrl, naviSel), LCNav118NavDesc(navi),
             selVC ? NSStringFromClass(selVC.class) : @"nil",
-            LCNav117NavDesc(selNav),
+            LCNav118NavDesc(selNav),
             selTop ? NSStringFromClass(selTop.class) : @"nil",
             respVC ? NSStringFromClass(respVC.class) : @"nil",
-            LCNav117NavDesc(respVC.navigationController), chain,
+            LCNav118NavDesc(respVC.navigationController), chain,
             ctx ? NSStringFromClass([ctx class]) : @"nil",
             dict ? NSStringFromClass([dict class]) : @"nil",
             (unsigned long)dictCount, dictKeys,
             hasUpd ? 1 : 0, hasUpdFound ? 1 : 0,
-            LCNav117Enc(ctrl, resolveSel),
-            LCNav117Enc(ctrl, NSSelectorFromString(@"setContext:"))];
+            LCNav118Enc(ctrl, resolveSel),
+            LCNav118Enc(ctrl, NSSelectorFromString(@"setContext:"))];
         LCGuestLogWrite(line, line);
-        LCRecognizeEvidence(@"search-nav117", line);
-        // mac117 可见性账:navi/feedRoot/入口view的window与可见状态,
+        LCRecognizeEvidence(@"search-nav118", line);
+        // mac118 可见性账:navi/feedRoot/入口view的window与可见状态,
         // tab选中下标、navi presented/transition、feedRoot子VC类名。
         {
             UIViewController *naviVC = [navi isKindOfClass:UIViewController.class]
@@ -542,7 +567,7 @@ static void LCSearchNavDeep117(id ctrl, UIView *gesView,
                     [kids appendFormat:@"%@,", NSStringFromClass(k.class)];
             }
             NSString *vis = [NSString stringWithFormat:
-                @"mac117 probe search-nav117 part=vis naviWin=%@ naviWinKey=%d naviLoaded=%d naviHidden=%d naviAlpha=%.2f feedWin=%@ feedLoaded=%d feedHidden=%d feedAlpha=%.2f gesWin=%@ gesHidden=%d gesAlpha=%.2f tabIdx=%ld naviPresented=%@ naviTrans=%d feedKids=[%@] selTopPresented=%@",
+                @"mac118 probe search-nav118 part=vis naviWin=%@ naviWinKey=%d naviLoaded=%d naviHidden=%d naviAlpha=%.2f feedWin=%@ feedLoaded=%d feedHidden=%d feedAlpha=%.2f gesWin=%@ gesHidden=%d gesAlpha=%.2f tabIdx=%ld naviPresented=%@ naviTrans=%d feedKids=[%@] selTopPresented=%@",
                 naviVC.viewIfLoaded.window ? NSStringFromClass(naviVC.viewIfLoaded.window.class) : @"nil",
                 naviVC.viewIfLoaded.window.isKeyWindow ? 1 : 0,
                 naviVC.isViewLoaded ? 1 : 0,
@@ -562,129 +587,64 @@ static void LCSearchNavDeep117(id ctrl, UIView *gesView,
                 selTop.presentedViewController
                     ? NSStringFromClass(selTop.presentedViewController.class) : @"nil"];
             LCGuestLogWrite(vis, vis);
-            LCRecognizeEvidence(@"search-nav117", vis);
+            LCRecognizeEvidence(@"search-nav118", vis);
         }
-        // mac117 删污染:mac116把resolve返回的NSDictionary喂setContext:,
-        // 类型喂错污染后续轮次。本轮三候选对照只记账;任一返回非空
-        // 字典才合并进现有context._dictionary,绝不setContext(字典)。
-        BOOL needFix = (dictCount == 0);
-        if (!needFix || inFix117) {
-            NSString *skip = [NSString stringWithFormat:
-                @"mac117 probe search-nav117 part=fix action=skip naviNil=%d dictCount=%lu inFix=%d",
-                navi ? 0 : 1, (unsigned long)dictCount, inFix117 ? 1 : 0];
-            LCGuestLogWrite(skip, skip);
-            LCRecognizeEvidence(@"search-nav117", skip);
-            return;
+
+        // mac118 几何/身份账:触摸落点y多任务62/68/77单任务94/87,
+        // 专盯安全区/坐标身份这一层,单多同口径。
+        {
+            UIWindow *gwin = gesView.window;
+            UIViewController *naviVC2 = [navi isKindOfClass:UIViewController.class]
+                ? (UIViewController *)navi : nil;
+            UIView *naviView = naviVC2.viewIfLoaded;
+            UIView *feedView = selTop.viewIfLoaded;
+            UITraitCollection *tc = gesView.traitCollection;
+            CGPoint locView = CGPointMake(-1, -1), locWin = CGPointMake(-1, -1);
+            if ([ges isKindOfClass:UIGestureRecognizer.class]) {
+                locView = [(UIGestureRecognizer *)ges locationInView:gesView];
+                locWin = [(UIGestureRecognizer *)ges locationInView:nil];
+            }
+            CGFloat sbH = -1;
+            if (gwin.windowScene.statusBarManager)
+                sbH = gwin.windowScene.statusBarManager.statusBarFrame.size.height;
+            NSString *geo = [NSString stringWithFormat:
+                @"mac118 probe search-nav118 part=geo gesFrame=%@ gesBounds=%@ gesWinRect=%@ gesSafe=[%@] winFrame=%@ winBounds=%@ winSafe=[%@] naviFrame=%@ naviWinRect=%@ feedFrame=%@ feedWinRect=%@ rootFrame=%@ traitH=%ld traitV=%ld scale=%.1f idiom=%ld locView=%.0f,%.0f locWin=%.0f,%.0f screen=%@ statusBarH=%.0f",
+                LCNav118Rect(gesView.frame), LCNav118Rect(gesView.bounds),
+                LCNav118Rect([gesView convertRect:gesView.bounds toView:nil]),
+                LCNav118Insets(gesView.safeAreaInsets),
+                LCNav118Rect(gwin.frame), LCNav118Rect(gwin.bounds),
+                LCNav118Insets(gwin.safeAreaInsets),
+                LCNav118Rect(naviView.frame),
+                LCNav118Rect([naviView convertRect:naviView.bounds toView:nil]),
+                LCNav118Rect(feedView.frame),
+                LCNav118Rect([feedView convertRect:feedView.bounds toView:nil]),
+                LCNav118Rect(rootVC.viewIfLoaded.frame),
+                (long)tc.horizontalSizeClass, (long)tc.verticalSizeClass,
+                tc.displayScale, (long)tc.userInterfaceIdiom,
+                locView.x, locView.y, locWin.x, locWin.y,
+                LCNav118Rect(UIScreen.mainScreen.bounds), sbH];
+            LCGuestLogWrite(geo, geo);
+            LCRecognizeEvidence(@"search-nav118", geo);
         }
-        NSString *enc = LCNav117Enc(ctrl, resolveSel);
-        BOOL retObj = [enc isEqualToString:@"@@:@B@"];
-        BOOL retVoid = [enc isEqualToString:@"v@:@B@"];
-        NSArray *candNames = @[@"selTop", @"respVC", @"selVC"];
-        NSArray *cands = @[selTop ?: NSNull.null, respVC ?: NSNull.null,
-                           selVC ?: NSNull.null];
-        NSMutableString *candLog = [NSMutableString string];
-        NSDictionary *bestDict = nil;
-        NSString *bestName = @"none";
-        NSMutableArray *seen = [NSMutableArray array];
-        for (NSUInteger ci = 0; ci < cands.count; ci++) {
-            id cand = cands[ci];
-            if (cand == NSNull.null) {
-                [candLog appendFormat:@"%@=nil;", candNames[ci]];
-                continue;
-            }
-            BOOL dup = NO;
-            for (id sv in seen) if (sv == cand) dup = YES;
-            if (dup) {
-                [candLog appendFormat:@"%@=dup(%@);", candNames[ci],
-                    NSStringFromClass([cand class])];
-                continue;
-            }
-            [seen addObject:cand];
-            id resolved = nil;
-            if (retObj || retVoid) {
-                inFix117 = YES;
-                IMP imp = [ctrl methodForSelector:resolveSel];
-                if (imp && retObj)
-                    resolved = ((id (*)(id, SEL, id, BOOL, id))imp)(
-                        ctrl, resolveSel, cand, half, nil);
-                else if (imp)
-                    ((void (*)(id, SEL, id, BOOL, id))imp)(
-                        ctrl, resolveSel, cand, half, nil);
-                inFix117 = NO;
-            }
-            id rdict = nil;
-            if ([resolved isKindOfClass:NSDictionary.class])
-                rdict = resolved;
-            else if (resolved)
-                rdict = LCNav117IvarObj(resolved, @"_dictionary");
-            NSUInteger rc = [rdict isKindOfClass:NSDictionary.class]
-                ? ((NSDictionary *)rdict).count : 0;
-            NSString *rkeys = @"";
-            if (rc > 0) {
-                NSArray *ks = [[(NSDictionary *)rdict allKeys]
-                    sortedArrayUsingSelector:@selector(compare:)];
-                NSString *joined = [ks componentsJoinedByString:@","];
-                rkeys = [joined substringToIndex:
-                    MIN((NSUInteger)300, joined.length)];
-                if (!bestDict) { bestDict = rdict; bestName = candNames[ci]; }
-            }
-            [candLog appendFormat:@"%@(%@)->%@ dict=%lu keys=[%@];",
-                candNames[ci], NSStringFromClass([cand class]),
-                resolved ? NSStringFromClass([resolved class]) : @"nil",
-                (unsigned long)rc, rkeys];
+        // mac118 删context合并:mac117轮A/B鉴别实锤字典6键照吞,
+        // 合并陪跑不对症,删掉减变量,只记账不改行为。
+        {
+            NSString *fix = [NSString stringWithFormat:
+                @"mac118 probe search-nav118 part=fix action=removed118 naviNil=%d dictCount=%lu hasUpdated=%d/%d",
+                navi ? 0 : 1, (unsigned long)dictCount,
+                hasUpd ? 1 : 0, hasUpdFound ? 1 : 0];
+            LCGuestLogWrite(fix, fix);
+            LCRecognizeEvidence(@"search-nav118", fix);
         }
-        NSString *action = @"record-only";
-        if (bestDict && ctx) {
-            id curDict = LCNav117IvarObj(ctx, @"_dictionary");
-            if ([curDict isKindOfClass:NSMutableDictionary.class]) {
-                [(NSMutableDictionary *)curDict addEntriesFromDictionary:bestDict];
-                action = @"merged-mutable";
-            } else if ([LCNav117Enc(ctx, NSSelectorFromString(@"setDictionary:"))
-                    isEqualToString:@"v@:@"]) {
-                NSMutableDictionary *merged = [NSMutableDictionary dictionary];
-                if ([curDict isKindOfClass:NSDictionary.class])
-                    [merged addEntriesFromDictionary:curDict];
-                [merged addEntriesFromDictionary:bestDict];
-                IMP dimp = [ctx methodForSelector:
-                    NSSelectorFromString(@"setDictionary:")];
-                if (dimp) ((void (*)(id, SEL, id))dimp)(
-                    ctx, NSSelectorFromString(@"setDictionary:"), merged);
-                action = @"merged-setDictionary";
-            }
-            if (![action isEqualToString:@"record-only"] &&
-                [LCNav117Enc(ctrl,
-                    NSSelectorFromString(@"setHasUpdatedContext:"))
-                    isEqualToString:@"v@:B"]) {
-                IMP himp = [ctrl methodForSelector:
-                    NSSelectorFromString(@"setHasUpdatedContext:")];
-                if (himp) ((void (*)(id, SEL, BOOL))himp)(
-                    ctrl, NSSelectorFromString(@"setHasUpdatedContext:"), YES);
-            }
-        }
-        id ctx2 = LCNav117IvarObj(ctrl, @"_context");
-        id dict2 = ctx2 ? LCNav117IvarObj(ctx2, @"_dictionary") : nil;
-        BOOL hasUpd2Found = NO;
-        BOOL hasUpd2 = LCNav117BoolIvar(ctrl, @"_hasUpdatedContext",
-                                        &hasUpd2Found);
-        NSString *fix = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=fix action=%@ best=%@ enc=%@ cands=%@ ctxAfter=%@ dictCountAfter=%lu hasUpdatedAfter=%d/%d",
-            action, bestName, enc, candLog,
-            ctx2 ? NSStringFromClass([ctx2 class]) : @"nil",
-            (unsigned long)([dict2 isKindOfClass:NSDictionary.class]
-                ? ((NSDictionary *)dict2).count : 0),
-            hasUpd2 ? 1 : 0, hasUpd2Found ? 1 : 0];
-        LCGuestLogWrite(fix, fix);
-        LCRecognizeEvidence(@"search-nav117", fix);
     } @catch (NSException *e) {
-        inFix117 = NO;
         NSString *line = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=deep-exc exc=%@ reason=%@",
+            @"mac118 probe search-nav118 part=deep-exc exc=%@ reason=%@",
             e.name, e.reason ?: @""];
         LCGuestLogWrite(line, line);
-        LCRecognizeEvidence(@"search-nav117", line);
+        LCRecognizeEvidence(@"search-nav118", line);
     }
 }
-static void LCSearchNavSnapshot117(id ctrl, id ges, BOOL half) {
+static void LCSearchNavSnapshot118(id ctrl, id ges, BOOL half) {
     @try {
         UIView *gesView = [ges isKindOfClass:UIGestureRecognizer.class]
             ? ((UIGestureRecognizer *)ges).view : nil;
@@ -710,7 +670,7 @@ static void LCSearchNavSnapshot117(id ctrl, id ges, BOOL half) {
         while (topVC.presentedViewController)
             topVC = topVC.presentedViewController;
         NSString *line1 = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=win appState=%ld gesView=%@ gesWin=%@ gesWinKey=%d gesSceneState=%ld kw=%@ rootVC=%@ rootNav=%@ topVC=%@ topNav=%@ wins=%@",
+            @"mac118 probe search-nav118 part=win appState=%ld gesView=%@ gesWin=%@ gesWinKey=%d gesSceneState=%ld kw=%@ rootVC=%@ rootNav=%@ topVC=%@ topNav=%@ wins=%@",
             (long)UIApplication.sharedApplication.applicationState,
             gesView ? NSStringFromClass(gesView.class) : @"nil",
             gesWin ? NSStringFromClass(gesWin.class) : @"nil",
@@ -723,15 +683,15 @@ static void LCSearchNavSnapshot117(id ctrl, id ges, BOOL half) {
             topVC.navigationController ? NSStringFromClass(topVC.navigationController.class) : @"nil",
             wins];
         LCGuestLogWrite(line1, line1);
-        LCRecognizeEvidence(@"search-nav117", line1);
-        id ctx = LCNav117IvarObj(ctrl, @"_context");
-        id entryCtx = LCNav117IvarObj(ctrl, @"_searchEntryContext");
+        LCRecognizeEvidence(@"search-nav118", line1);
+        id ctx = LCNav118IvarObj(ctrl, @"_context");
+        id entryCtx = LCNav118IvarObj(ctrl, @"_searchEntryContext");
         NSString *line2 = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=ctx ctrl=%@ context=%@ entryContext=%@",
-            LCNav117ObjDump(ctrl, 500), LCNav117ObjDump(ctx, 700),
-            LCNav117ObjDump(entryCtx, 700)];
+            @"mac118 probe search-nav118 part=ctx ctrl=%@ context=%@ entryContext=%@",
+            LCNav118ObjDump(ctrl, 500), LCNav118ObjDump(ctx, 700),
+            LCNav118ObjDump(entryCtx, 700)];
         LCGuestLogWrite(line2, line2);
-        LCRecognizeEvidence(@"search-nav117", line2);
+        LCRecognizeEvidence(@"search-nav118", line2);
         NSMutableString *meths = [NSMutableString string];
         for (Class c = [ctrl class]; c && c != NSObject.class;
              c = class_getSuperclass(c)) {
@@ -753,32 +713,79 @@ static void LCSearchNavSnapshot117(id ctrl, id ges, BOOL half) {
             if (meths.length >= 900) break;
         }
         NSString *line3 = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=methods ctrlCls=%@ methods=[%@]",
+            @"mac118 probe search-nav118 part=methods ctrlCls=%@ methods=[%@]",
             NSStringFromClass([ctrl class]), meths];
         LCGuestLogWrite(line3, line3);
-        LCRecognizeEvidence(@"search-nav117", line3);
-        LCSearchNavDeep117(ctrl, gesView, rootVC, ctx, half);
+        LCRecognizeEvidence(@"search-nav118", line3);
+        LCSearchNavDeep118(ctrl, ges, gesView, rootVC, ctx, half);
     } @catch (NSException *e) {
         NSString *line = [NSString stringWithFormat:
-            @"mac117 probe search-nav117 part=exc exc=%@", e.name];
+            @"mac118 probe search-nav118 part=exc exc=%@", e.name];
         LCGuestLogWrite(line, line);
-        LCRecognizeEvidence(@"search-nav117", line);
+        LCRecognizeEvidence(@"search-nav118", line);
     }
+}
+
+// mac118 navi push/present记账钩安装:只装navi类本身,不动全局
+// UINavigationController。类自带实现走exchange;继承实现走
+// addMethod覆盖+存原IMP直调,绝不exchange父类方法污染全局。
+static void LCNav118InstallNaviHooks(id navi) {
+    if (!navi || ![navi isKindOfClass:UINavigationController.class]) return;
+    Class cls = [navi class];
+    if (LCNav118NaviCls == cls) return;
+    if (LCNav118NaviCls) return; // 只装首个navi类,防多类状态串扰
+    LCNav118NaviCls = cls;
+    struct { SEL orig; SEL hook; IMP *store; BOOL *exchanged; } items[2] = {
+        { @selector(pushViewController:animated:),
+          @selector(hook118_pushVC:animated:),
+          &LCNav118OrigPushIMP, &LCNav118PushExchanged },
+        { @selector(presentViewController:animated:completion:),
+          @selector(hook118_presentVC:animated:completion:),
+          &LCNav118OrigPresentIMP, &LCNav118PresentExchanged },
+    };
+    for (int i = 0; i < 2; i++) {
+        Method orig = class_getInstanceMethod(cls, items[i].orig);
+        if (!orig) continue;
+        const char *enc = method_getTypeEncoding(orig);
+        IMP hookIMP = class_getMethodImplementation(NSObject.class,
+                                                    items[i].hook);
+        if (class_addMethod(cls, items[i].orig, hookIMP, enc)) {
+            *items[i].store = method_getImplementation(orig);
+            *items[i].exchanged = NO;
+        } else if (class_addMethod(cls, items[i].hook, hookIMP, enc)) {
+            method_exchangeImplementations(orig,
+                class_getInstanceMethod(cls, items[i].hook));
+            *items[i].exchanged = YES;
+        }
+    }
+    NSString *line = [NSString stringWithFormat:
+        @"mac118 probe search-nav118 part=navi-hook-install cls=%@ pushExchanged=%d presentExchanged=%d",
+        NSStringFromClass(cls), LCNav118PushExchanged ? 1 : 0,
+        LCNav118PresentExchanged ? 1 : 0];
+    LCGuestLogWrite(line, line);
+    LCRecognizeEvidence(@"search-nav118", line);
 }
 static void LCSearchChainLog101(NSString *what, id obj, NSString *extra) {
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe search-chain what=%@ cls=%@ gates=[%@] %@",
+        @"mac118 probe search-chain what=%@ cls=%@ gates=[%@] %@",
         what, NSStringFromClass([obj class]),
         LCSearchGateDump101(obj), extra ?: @""];
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"search-chain", line);
 }
+// mac118 navi push/present记账钩状态:addMethod路存原IMP直调,
+// exchange路(类自带实现)走hook选择器调原实现,两路分清防递归。
+static IMP LCNav118OrigPushIMP = NULL;
+static IMP LCNav118OrigPresentIMP = NULL;
+static BOOL LCNav118PushExchanged = NO;
+static BOOL LCNav118PresentExchanged = NO;
+static Class LCNav118NaviCls = Nil;
 @interface NSObject (LCHook101)
 - (void)hook101_onDiscoverButtonClicked:(id)ges;
 - (void)hook101_jumpToSearchWithSearchWord:(id)w ges:(id)g fromCaption:(id)c;
 - (id)hook101_generateSearchURLWithParams:(id)p fromCaption:(id)c;
 - (BOOL)hook101_shouldHideSearchEntrance;
-// mac117 最后跳转/中间逻辑/路由打开:mac101实锤handler进/jump走/
+// mac118 最后跳转/中间逻辑/路由打开:mac101实锤handler进/jump走/
 // URL生成就是不跳,断点在gen-url之后jump返回之前。钩真名
 // _performFinalSearchJumpWithUrl:...与_handleGestureLogicWithGes:...
 // 入口出口+UIApplication openURL(只记search/aweme),分清final没进/
@@ -808,6 +815,14 @@ static void LCSearchChainLog101(NSString *what, id obj, NSString *extra) {
 - (void)hook113_finalJumpUrl:(id)url pageName:(id)pn enterFrom:(id)ef
     isHalfScreen:(BOOL)half clickTime:(unsigned long long)ct urlParams:(id)up
     trackData:(id)td ges:(id)g fromCaption:(BOOL)c;
+- (BOOL)hook118_handleGes:(id)g searchUrl:(id)url itemID:(id)iid
+    clickTime:(unsigned long long)ct launch:(id)ls currentVC:(id)vc
+    prefetch:(BOOL)pf middle:(BOOL)mid phWord:(id)pw videoInfo:(id)vi
+    author:(id)au enterFrom:(id)ef pageName:(id)pn fresh:(id)fr
+    isHalfScreen:(BOOL)half;
+- (void)hook118_pushVC:(UIViewController *)vc animated:(BOOL)animated;
+- (void)hook118_presentVC:(UIViewController *)vc animated:(BOOL)animated
+    completion:(void (^)(void))done;
 - (void)hook102_openURL:(NSURL *)url options:(NSDictionary *)opt
     completionHandler:(void (^)(BOOL))done;
 - (BOOL)hook102_openURL:(NSURL *)url;
@@ -826,7 +841,7 @@ static void LCSearchChainLog101(NSString *what, id obj, NSString *extra) {
     LCSearchCtrl111 = self; LCSearchGes111 = g; LCSearchCaption111 = c;
     LCSearchChainLog101(@"jump-enter", self,
         [NSString stringWithFormat:@"word=%@ caption=%@", w, c]);
-    // mac117 final早退账:不重装mac102会闪退的final/handle钩子,
+    // mac118 final早退账:不重装mac102会闪退的final/handle钩子,
     // 在jump出口记耗时+派发差+canOpen自查+顶层签名。耗时极短、
     // dispatchDelta=0、顶层不变三件齐,就是final内部早退或走
     // 不经openURL的内部路由被吞,下一轮只攻这一层。
@@ -863,11 +878,11 @@ static id LCSearchGes111 = nil;
     LCSearchChainLog101(@"gen-url", self,
         [NSString stringWithFormat:@"url=%@ urlCls=%@ paramsCls=%@ captionCls=%@ dispatchCount=%ld", url ?: @"nil", url?NSStringFromClass([url class]):@"nil", p?NSStringFromClass([p class]):@"nil", c?NSStringFromClass([c class]):@"nil",
          (long)LCRouteDispatchCount105]);
-    // mac117 派发定层:gen-url后0.5/2秒查派发计数涨没涨+顶层签名,
+    // mac118 派发定层:gen-url后0.5/2秒查派发计数涨没涨+顶层签名,
     // 分清final内部早退没派发/派发了被拒/派发成功没跳页。
     NSInteger base105 = LCRouteDispatchCount105;
     NSString *urlStr105 = [url description] ?: @"nil";
-    // mac117 删拼参数直调(15次全被final吞);只抓真参数定层。
+    // mac118 删拼参数直调(15次全被final吞);只抓真参数定层。
     for (NSNumber *delay105 in @[@0.5, @2.0]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
             (int64_t)(delay105.doubleValue * NSEC_PER_SEC)),
@@ -880,7 +895,7 @@ static id LCSearchGes111 = nil;
                 if (kw105) break;
             }
             NSString *line105 = [NSString stringWithFormat:
-                @"mac117 probe search-dispatch-check after=%.1fs url=%@ dispatchDelta=%ld top=%@",
+                @"mac118 probe search-dispatch-check after=%.1fs url=%@ dispatchDelta=%ld top=%@",
                 delay105.doubleValue, urlStr105,
                 (long)(LCRouteDispatchCount105 - base105),
                 kw105 ? LCTopSignature90(kw105) : @"no-key-window"];
@@ -900,25 +915,131 @@ static id LCSearchGes111 = nil;
 - (void)hook113_finalJumpUrl:(id)url pageName:(id)pn enterFrom:(id)ef
     isHalfScreen:(BOOL)half clickTime:(unsigned long long)ct urlParams:(id)up
     trackData:(id)td ges:(id)g fromCaption:(BOOL)c {
-    // mac117 删置位:mac114实锤ctx置位无罪(final进30次全吞)。
+    // mac118 删置位:mac114实锤ctx置位无罪(final进30次全吞)。
     // 改导航链快照只记账,原样调原实现,不改行为减变量。
-    NSString *urlStr117 = [url description] ?: @"nil";
-    NSString *urlPre117 = urlStr117.length > 120 ? [urlStr117 substringToIndex:120] : urlStr117;
-    LCSearchChainLog101(@"final-enter116", self,
-        [NSString stringWithFormat:@"urlPre=%@ urlLen=%lu urlCls=%@ page=%@ from=%@ half=%d clickTime=%llu urlParamsCls=%@ trackCls=%@ gesCls=%@ gesState=%ld caption=%d",
-         urlPre117, (unsigned long)urlStr117.length,
+    NSString *urlStr118 = [url description] ?: @"nil";
+    NSString *urlPre118 = urlStr118.length > 120 ? [urlStr118 substringToIndex:120] : urlStr118;
+    LCSearchChainLog101(@"final-enter118", self,
+        [NSString stringWithFormat:@"urlPre=%@ urlLen=%lu urlCls=%@ page=%@ from=%@ half=%d clickTime=%llu urlParamsCls=%@ urlParamsKeys=[%@] trackCls=%@ trackKeys=[%@] gesCls=%@ gesState=%ld caption=%d",
+         urlPre118, (unsigned long)urlStr118.length,
          url?NSStringFromClass([url class]):@"nil", pn, ef,
          half?1:0, ct, up?NSStringFromClass([up class]):@"nil",
-         td?NSStringFromClass([td class]):@"nil", g?NSStringFromClass([g class]):@"nil",
+         [up isKindOfClass:NSDictionary.class] ? [[[up allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@","] : @"-",
+         td?NSStringFromClass([td class]):@"nil",
+         [td isKindOfClass:NSDictionary.class] ? [[[td allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@","] : @"-",
+         g?NSStringFromClass([g class]):@"nil",
          [g isKindOfClass:UIGestureRecognizer.class]?(long)((UIGestureRecognizer*)g).state:-1L, c?1:0]);
-    LCSearchNavSnapshot117(self, g, half);
+    LCSearchNavSnapshot118(self, g, half);
     [self hook113_finalJumpUrl:url pageName:pn enterFrom:ef isHalfScreen:half
         clickTime:ct urlParams:up trackData:td ges:g fromCaption:c];
-    LCSearchChainLog101(@"final-exit116", self,
+    LCSearchChainLog101(@"final-exit118", self,
         [NSString stringWithFormat:@"dispatchCount=%ld",
          (long)LCRouteDispatchCount105]);
 }
-// mac117 最后跳转入口出口:只记不改,原样调原实现。
+
+// mac118 navi push/present只记账:分清final从不调push还是调了被吞。
+- (void)hook118_pushVC:(UIViewController *)vc animated:(BOOL)animated {
+    NSUInteger before118 = [self isKindOfClass:UINavigationController.class]
+        ? ((UINavigationController *)self).viewControllers.count : 0;
+    NSString *line118 = [NSString stringWithFormat:
+        @"mac118 probe search-nav118 part=push navi=%@ vc=%@ animated=%d stackBefore=%lu",
+        NSStringFromClass([self class]),
+        vc ? NSStringFromClass(vc.class) : @"nil", animated ? 1 : 0,
+        (unsigned long)before118];
+    LCGuestLogWrite(line118, line118);
+    LCRecognizeEvidence(@"search-nav118", line118);
+    if (LCNav118PushExchanged)
+        [self hook118_pushVC:vc animated:animated];
+    else if (LCNav118OrigPushIMP)
+        ((void (*)(id, SEL, id, BOOL))LCNav118OrigPushIMP)(
+            self, @selector(pushViewController:animated:), vc, animated);
+    NSString *done118 = [NSString stringWithFormat:
+        @"mac118 probe search-nav118 part=push-done vc=%@ stackAfter=%lu top=%@",
+        vc ? NSStringFromClass(vc.class) : @"nil",
+        (unsigned long)([self isKindOfClass:UINavigationController.class]
+            ? ((UINavigationController *)self).viewControllers.count : 0),
+        [self isKindOfClass:UINavigationController.class] &&
+            ((UINavigationController *)self).topViewController
+            ? NSStringFromClass(((UINavigationController *)self).topViewController.class)
+            : @"nil"];
+    LCGuestLogWrite(done118, done118);
+    LCRecognizeEvidence(@"search-nav118", done118);
+}
+- (void)hook118_presentVC:(UIViewController *)vc animated:(BOOL)animated
+    completion:(void (^)(void))done {
+    NSString *line118 = [NSString stringWithFormat:
+        @"mac118 probe search-nav118 part=present from=%@ vc=%@ animated=%d",
+        NSStringFromClass([self class]),
+        vc ? NSStringFromClass(vc.class) : @"nil", animated ? 1 : 0];
+    LCGuestLogWrite(line118, line118);
+    LCRecognizeEvidence(@"search-nav118", line118);
+    if (LCNav118PresentExchanged)
+        [self hook118_presentVC:vc animated:animated completion:done];
+    else if (LCNav118OrigPresentIMP)
+        ((void (*)(id, SEL, id, BOOL, id))LCNav118OrigPresentIMP)(
+            self, @selector(presentViewController:animated:completion:),
+            vc, animated, done);
+}
+// mac118 handle层:currentVC身份从没记过,多任务若拿到tabbar/nil
+// router可能拒推。只记账+条件修复(currentVC为tabbar/nil才换selTop),
+// 正常纯记账不改行为。轻量日志不走gate dump,防mac102/103叠钩闪退。
+- (BOOL)hook118_handleGes:(id)g searchUrl:(id)url itemID:(id)iid
+    clickTime:(unsigned long long)ct launch:(id)ls currentVC:(id)vc
+    prefetch:(BOOL)pf middle:(BOOL)mid phWord:(id)pw videoInfo:(id)vi
+    author:(id)au enterFrom:(id)ef pageName:(id)pn fresh:(id)fr
+    isHalfScreen:(BOOL)half {
+    id useVC118 = vc;
+    NSString *action118 = @"keep";
+    @try {
+        LCNav118InstallNaviHooks(LCNav118CallObj(self,
+            NSSelectorFromString(@"naviController")));
+        id entry118 = LCNav118IvarObj(self, @"_searchEntryContext");
+        id ctx118 = LCNav118IvarObj(self, @"_context");
+        id dict118 = ctx118 ? LCNav118IvarObj(ctx118, @"_dictionary") : nil;
+        if (!vc || [vc isKindOfClass:UITabBarController.class]) {
+            UIViewController *selTop118 = LCNav118SelTop();
+            if (selTop118 && selTop118 != vc) {
+                useVC118 = selTop118;
+                action118 = @"replace-selTop";
+            } else action118 = @"replace-failed";
+        }
+        NSString *line118 = [NSString stringWithFormat:
+            @"mac118 probe search-handle118 part=enter currentVC=%@ useVC=%@ action=%@ itemID=%@ prefetch=%d middle=%d enterFrom=%@ pageName=%@ half=%d gesState=%ld entryCtx=%@ ctxDict=%lu urlLen=%lu",
+            vc ? NSStringFromClass([vc class]) : @"nil",
+            useVC118 ? NSStringFromClass([useVC118 class]) : @"nil",
+            action118,
+            iid ? NSStringFromClass([iid class]) : @"nil",
+            pf ? 1 : 0, mid ? 1 : 0, ef, pn, half ? 1 : 0,
+            [g isKindOfClass:UIGestureRecognizer.class]
+                ? (long)((UIGestureRecognizer *)g).state : -1L,
+            entry118 ? NSStringFromClass([entry118 class]) : @"nil",
+            (unsigned long)([dict118 isKindOfClass:NSDictionary.class]
+                ? ((NSDictionary *)dict118).count : 0),
+            (unsigned long)[[url description] length]];
+        LCGuestLogWrite(line118, line118);
+        LCRecognizeEvidence(@"search-handle118", line118);
+    } @catch (NSException *e) {
+        NSString *line118 = [NSString stringWithFormat:
+            @"mac118 probe search-handle118 part=enter-exc exc=%@", e.name];
+        LCGuestLogWrite(line118, line118);
+        LCRecognizeEvidence(@"search-handle118", line118);
+    }
+    BOOL r118 = [self hook118_handleGes:g searchUrl:url itemID:iid
+        clickTime:ct launch:ls currentVC:useVC118 prefetch:pf middle:mid
+        phWord:pw videoInfo:vi author:au enterFrom:ef pageName:pn
+        fresh:fr isHalfScreen:half];
+    @try {
+        id entry118 = LCNav118IvarObj(self, @"_searchEntryContext");
+        NSString *line118 = [NSString stringWithFormat:
+            @"mac118 probe search-handle118 part=exit result=%d action=%@ entryCtx=%@",
+            r118 ? 1 : 0, action118,
+            entry118 ? NSStringFromClass([entry118 class]) : @"nil"];
+        LCGuestLogWrite(line118, line118);
+        LCRecognizeEvidence(@"search-handle118", line118);
+    } @catch (NSException *e) {}
+    return r118;
+}
+// mac118 最后跳转入口出口:只记不改,原样调原实现。
 - (void)hook102_finalJumpUrl:(id)url pageName:(id)pn enterFrom:(id)ef
     isHalfScreen:(BOOL)half clickTime:(id)ct urlParams:(id)up
     trackData:(id)td ges:(id)g fromCaption:(id)c {
@@ -971,7 +1092,7 @@ static id LCSearchGes111 = nil;
         [NSString stringWithFormat:@"result=%d", r103 ? 1 : 0]);
     return r103;
 }
-// mac117 Q整数包装:mac102 clickType=Q(unsigned long long时间戳)落进
+// mac118 Q整数包装:mac102 clickType=Q(unsigned long long时间戳)落进
 // id包装,ARC把整数当对象指针接传retain/release,首次闪退后面卡死。
 // 整数一律unsigned long long包装,handle返回BOOL对齐原实现。
 - (void)hook102_finalJumpUrlQ:(id)url pageName:(id)pn enterFrom:(id)ef
@@ -1000,7 +1121,7 @@ static id LCSearchGes111 = nil;
         [NSString stringWithFormat:@"result=%d", r103 ? 1 : 0]);
     return r103;
 }
-// mac117 路由派发面:只记search/aweme/snssdk,防刷屏;记接收/拒绝。
+// mac118 路由派发面:只记search/aweme/snssdk,防刷屏;记接收/拒绝。
 static BOOL LCIsSearchRoute102(NSURL *url) {
     NSString *u = url.absoluteString.lowercaseString ?: @"";
     return [u containsString:@"search"] || [u hasPrefix:@"aweme:"] ||
@@ -1050,11 +1171,11 @@ static void LCInstallSearchChainHook101(void) {
             class_getInstanceMethod(cls, pairs[i].hook));
         installed++;
     }
-    // mac117 撤mac102叠加探针:handle/final/openURL三层钩子不再安装
+    // mac118 撤mac102叠加探针:handle/final/openURL三层钩子不再安装
     // (mac102闪退卡死/mac103点多闪退死在handle-exit后final-enter前,
     // 双swizzle openURL亦嫌疑)。实现保留休眠不装,改记原版改写账。
 
-    // mac117 只装final一个exact签名钩子(Q+BOOL),不叠handle/openURL。
+    // mac118 只装final一个exact签名钩子(Q+BOOL),不叠handle/openURL。
     {
         SEL fsel113 = NSSelectorFromString(@"_performFinalSearchJumpWithUrl:pageName:enterFrom:isHalfScreen:clickIntoSearchTime:urlParams:trackData:ges:fromCaption:");
         Method fm113 = class_getInstanceMethod(cls, fsel113);
@@ -1081,14 +1202,41 @@ static void LCInstallSearchChainHook101(void) {
                 [ctx113 appendFormat:@"%@;", n113];
         }
         if (ml113) free(ml113);
-        NSString *line113 = [NSString stringWithFormat:@"mac117 probe search-final-install enc=%@ ok=%d ctxMethods=[%@]", types113, ok113?1:0, ctx113];
+        NSString *line113 = [NSString stringWithFormat:@"mac118 probe search-final-install enc=%@ ok=%d ctxMethods=[%@]", types113, ok113?1:0, ctx113];
         LCGuestLogWrite(line113, line113);
         LCRecognizeEvidence(@"search-chain", line113);
+    }
+    // mac118 handle钩:编码严格对齐B@:@@@Q@@BB@@@@@@B才装,
+    // currentVC记账+tabbar/nil条件替换selTop,不叠openURL。
+    {
+        SEL hsel118 = NSSelectorFromString(@"_handleGestureLogicWithGes:searchUrl:itemID:clickIntoSearchTime:launchTaskSessionIdentifier:currentVC:gsTouchPrefetch:isMiddlePrelayout:searchVideoPHWord:currentVideoInfo:itemAuthorId:enterFrom:pageName:lifeHomepageFreshType:isHalfScreen:");
+        Method hm118 = class_getInstanceMethod(cls, hsel118);
+        const char *enc118 = hm118 ? method_getTypeEncoding(hm118) : "";
+        NSMutableString *types118 = [NSMutableString string];
+        for (const char *e118 = enc118; *e118; e118++) {
+            if (*e118 == '"') { while (*++e118 && *e118 != '"') {} if (!*e118) break; continue; }
+            if (!isdigit((unsigned char)*e118)) [types118 appendFormat:@"%c", *e118];
+        }
+        BOOL ok118 = [types118 isEqualToString:@"B@:@@@Q@@BB@@@@@@B"];
+        if (hm118 && ok118) {
+            SEL hook118 = @selector(hook118_handleGes:searchUrl:itemID:clickTime:launch:currentVC:prefetch:middle:phWord:videoInfo:author:enterFrom:pageName:fresh:isHalfScreen:);
+            IMP himp118 = class_getMethodImplementation(NSObject.class, hook118);
+            if (class_addMethod(cls, hook118, himp118, enc118)) {
+                method_exchangeImplementations(hm118,
+                    class_getInstanceMethod(cls, hook118));
+                installed++;
+            }
+        }
+        NSString *line118 = [NSString stringWithFormat:
+            @"mac118 probe search-handle118 part=install enc=%@ ok=%d",
+            types118, ok118 ? 1 : 0];
+        LCGuestLogWrite(line118, line118);
+        LCRecognizeEvidence(@"search-handle118", line118);
     }
     if (installed > 0) {
         LCSearchChainInstalled101 = YES;
         NSString *line = [NSString stringWithFormat:
-            @"mac117 probe search-chain what=hook-installed cls=%@ count=%d",
+            @"mac118 probe search-chain what=hook-installed cls=%@ count=%d",
             NSStringFromClass(cls), installed];
         LCGuestLogWrite(line, line);
         LCRecognizeEvidence(@"search-chain", line);
@@ -1098,26 +1246,26 @@ static void LCScheduleSearchFallback90(UIView *hit, UIWindow *win, UIEvent *evt9
     (void)evt93; (void)touches93;
     if (!hit || !win) return;
     NSString *cls = NSStringFromClass(hit.class);
-    // mac117 搜索探针判定放宽:mac97用户前台点搜索好几次账0条,判定只认
+    // mac118 搜索探针判定放宽:mac97用户前台点搜索好几次账0条,判定只认
     // 类名含Entrance/Search可能漏。调用方顶部区域(y<140)触摸无条件
     // 排采样,hit类名原样记search-state,不靠类名猜入口。
     BOOL topTouch98 = NO;
     for (UITouch *tt98 in touches93) {
         if ([tt98 locationInView:win].y < 140) { topTouch98 = YES; break; }
     }
-    if ([cls containsString:@"LeftSideBar"]) return; // mac117 侧边栏误记排除
+    if ([cls containsString:@"LeftSideBar"]) return; // mac118 侧边栏误记排除
     if (!topTouch98 && ![cls containsString:@"Entrance"] &&
         ![cls containsString:@"Search"] && ![cls containsString:@"search"]) return;
     if ([cls containsString:@"Entrance"] || [cls containsString:@"Search"] ||
         [cls containsString:@"search"])
-        LCLastSearchTouch99 = [NSDate date].timeIntervalSince1970; // mac117 导航探针时间锚
+        LCLastSearchTouch99 = [NSDate date].timeIntervalSince1970; // mac118 导航探针时间锚
     if ([cls containsString:@"Entrance"] || [cls containsString:@"Search"])
-        LCInstallSearchChainHook101(); LCSearchHandlerDump100(hit); // mac117 handler入口深挖自省
+        LCInstallSearchChainHook101(); LCSearchHandlerDump100(hit); // mac118 handler入口深挖自省
     LCWindowSnapshot99(@"search-touch");
     NSString *before = LCTopSignature90(win);
     __weak UIView *weakHit = hit;
     __weak UIWindow *weakWin = win;
-    for (NSNumber *delay in @[@0.0, @0.05, @0.2, @0.45, @1.2]) { // mac117 全程采样:ended当刻起0/0.05/0.2/0.45/1.2,旧版只0.45/1.2看不到识别瞬间
+    for (NSNumber *delay in @[@0.0, @0.05, @0.2, @0.45, @1.2]) { // mac118 全程采样:ended当刻起0/0.05/0.2/0.45/1.2,旧版只0.45/1.2看不到识别瞬间
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
             (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
             dispatch_get_main_queue(), ^{
@@ -1145,18 +1293,18 @@ static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
     NSTimeInterval now = [NSDate date].timeIntervalSince1970;
     @synchronized ([NSUserDefaults class]) {
         counts[key] = @([counts[key] integerValue] + 1);
-        // mac117 搜索/文件选择器探针走evidence且不节流:mac95刷屏挤tail丢账
-        BOOL urgent96 = [kind containsString:@"url-rewrite"] || [kind containsString:@"fix-file-picker"] || [kind containsString:@"picker"] || [kind containsString:@"search"] || [kind containsString:@"touch-any"] || [kind containsString:@"window"] || [kind containsString:@"nav-"] || [kind containsString:@"vc-appear"]; // mac117 window/nav探针不节流防挤账
+        // mac118 搜索/文件选择器探针走evidence且不节流:mac95刷屏挤tail丢账
+        BOOL urgent96 = [kind containsString:@"url-rewrite"] || [kind containsString:@"fix-file-picker"] || [kind containsString:@"picker"] || [kind containsString:@"search"] || [kind containsString:@"touch-any"] || [kind containsString:@"window"] || [kind containsString:@"nav-"] || [kind containsString:@"vc-appear"]; // mac118 window/nav探针不节流防挤账
         if (!urgent96 && now - [lastAt[key] doubleValue] < 10.0) return;
         lastAt[key] = @(now);
     }
     NSInteger count = [counts[key] integerValue];
     NSString *line = [NSString stringWithFormat:
-        @"mac117 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
+        @"mac118 evidence t=%.3f app=%@ kind=%@ count=%ld %@\n",
         now, app, kind, (long)count, detail ?: @""];
     dispatch_async(q, ^{
         @synchronized ([NSUserDefaults class]) {
-          // mac117 双写:appGroup+客体Documents,任一路径通账就不丢
+          // mac118 双写:appGroup+客体Documents,任一路径通账就不丢
           NSMutableArray<NSString *> *paths82 = [NSMutableArray array];
           NSString *group = [NSUserDefaults lcAppGroupPath];
           if (group.length)
@@ -1165,7 +1313,7 @@ static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
               NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
           if (docs82.length)
               [paths82 addObject:[docs82 stringByAppendingPathComponent:@"ferris-evidence.log"]];
-          // mac117 证据写路定层:mac97客体行只进Documents、共享区副本0行,
+          // mac118 证据写路定层:mac97客体行只进Documents、共享区副本0行,
           // 旧版写失败静默continue分不清路径空/沙盒拒。记每路结果,
           // 共享区失败时往Documents副本补一行write-diag(60秒节流)。
           static NSTimeInterval lastDiag98 = 0;
@@ -1204,7 +1352,7 @@ static void LCRecognizeEvidence(NSString *kind, NSString *detail) {
               NSFileHandle *dfh98 = [NSFileHandle fileHandleForWritingAtPath:dpath98];
               if (dfh98) {
                   NSString *dline98 = [NSString stringWithFormat:
-                      @"mac117 evidence-write-diag t=%.3f app=%@ groupPath=%@ results=%@\n",
+                      @"mac118 evidence-write-diag t=%.3f app=%@ groupPath=%@ results=%@\n",
                       now98, app, group ?: @"-", diag98];
                   @try { [dfh98 seekToEndOfFile];
                          [dfh98 writeData:[dline98 dataUsingEncoding:NSUTF8StringEncoding]]; }
@@ -1294,7 +1442,7 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
     NSMutableArray<NSLayoutConstraint *> *all = [NSMutableArray array];
     [all addObjectsFromArray:view.constraints];
     NSInteger depth = 0;
-    for (UIView *anc = view.superview; anc && depth < 3; anc = anc.superview, depth++) // mac117 回退祖先搜索6->3
+    for (UIView *anc = view.superview; anc && depth < 3; anc = anc.superview, depth++) // mac118 回退祖先搜索6->3
         [all addObjectsFromArray:anc.constraints];
     NSInteger adjusted = 0, dumped = 0;
     for (NSLayoutConstraint *c in all) {
@@ -1304,7 +1452,7 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
         if (dumped < ([role isEqualToString:@"fullwidth"] ? 0 : 24)) { // mac79 全宽枚举量大不逐条刷约束日志
             dumped++;
             NSString *line = [NSString stringWithFormat:
-                @"mac117 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
+                @"mac118 probe constraint app=%@ role=%@ view=%@ tamic=%d first=%@.%@ rel=%ld second=%@.%@ mult=%.3f const=%.1f prio=%.0f active=%d",
                 NSUserDefaults.lcGuestAppId ?: @"-", role,
                 NSStringFromClass(view.class),
                 view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
@@ -1349,10 +1497,10 @@ static NSInteger LCAdjustConstraints77(UIView *view, CGFloat oldW, CGFloat newW,
             continue;
         }
     }
-    // mac117 回退mac90-93约束改写:改centerX/trailing常数不存不还+宽钉
+    // mac118 回退mac90-93约束改写:改centerX/trailing常数不存不还+宽钉
     // 把抖音顶栏揉乱搜索图标裁出窗外。只保留原有宽constant/leading调整。
     NSString *sum = [NSString stringWithFormat:
-        @"mac117 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
+        @"mac118 probe constraint-sum app=%@ role=%@ view=%@ tamic=%d dumped=%ld adjusted=%ld %.0f->%.0f x%.0f->%.0f",
         NSUserDefaults.lcGuestAppId ?: @"-", role,
         NSStringFromClass(view.class),
         view.translatesAutoresizingMaskIntoConstraints ? 1 : 0,
@@ -1366,7 +1514,7 @@ static NSUInteger LCWidthGen81 = 0;
 static BOOL LCRestoreArmed81 = NO;
 static BOOL LCPrevHasVS81 = NO;
 static NSInteger LCNoVSBeats81 = 0;
-// mac117 candidates=0 彻底停手账:同宽对 noop 过就记死,30秒内同对
+// mac118 candidates=0 彻底停手账:同宽对 noop 过就记死,30秒内同对
 // 再进直接返回不走树不 layoutIfNeeded 全窗——抖音搜索页停住声音
 // 还在,33行 paging 空转全窗重排搅主线程是嫌疑之一。宽对变了才解。
 static CGFloat LCNoopOldW83 = 0, LCNoopNewW83 = 0;
@@ -1380,8 +1528,8 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
           fabs(newSize.width - LCNoopNewW83) <= 2) ||
          (fabs(oldSize.width - LCNoopNewW83) <= 2 &&
           fabs(newSize.width - LCNoopOldW83) <= 2)) &&
-        CACurrentMediaTime() - LCNoopAt83 < 30.0) { // mac117 noop锁回30s:8s空转又回来搅搜索/播放,真还原走清锁路不受影响
-        return 0; // mac117 同对已证 noop,彻底停手不空转
+        CACurrentMediaTime() - LCNoopAt83 < 30.0) { // mac118 noop锁回30s:8s空转又回来搅搜索/播放,真还原走清锁路不受影响
+        return 0; // mac118 同对已证 noop,彻底停手不空转
     }
     // mac74 定层:mac72 paging-fix 全日志0条根因是 LCGuestLogIsKey
     // 放行名单只有 mac57/mac61 probe,mac72 行被门控掐掉,异步跑没跑
@@ -1390,7 +1538,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
     // 跟宽——GO 内容停440黑条97,是分页页子视图 frame/约束停旧宽,
     // 只改 contentSize/offset 不够,页容器须按新页宽重排内部才重布局。
     NSString *enter = [NSString stringWithFormat:
-        @"mac117 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
+        @"mac118 probe paging-fix-enter app=%@ %.0fx%.0f->%.0fx%.0f",
         NSUserDefaults.lcGuestAppId ?: @"-",
         oldSize.width, oldSize.height, newSize.width, newSize.height];
     LCGuestLogWrite(enter, enter);
@@ -1426,7 +1574,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         }
         if (pages < 2) {
             NSString *skip = [NSString stringWithFormat:
-                @"mac117 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
+                @"mac118 probe paging-skip app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f hidden=%d paging=%d",
                 NSUserDefaults.lcGuestAppId ?: @"-",
                 NSStringFromClass(sv.class), sv.bounds.size.width,
                 sv.bounds.size.height, cw, sv.contentSize.height,
@@ -1451,7 +1599,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
              sub.frame.size.height, sub.hidden ? 1 : 0];
         }
         NSString *dumpLine = [NSString stringWithFormat:
-            @"mac117 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
+            @"mac118 probe page-subviews app=%@ sv=%@ bounds=%.0fx%.0f content=%.0fx%.0f offset=%.0f pages=%ld subs=%@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             NSStringFromClass(sv.class), sv.bounds.size.width,
             sv.bounds.size.height, cw, sv.contentSize.height,
@@ -1495,7 +1643,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                     [nested addObject:page];
                 }
                 NSString *nline = [NSString stringWithFormat:
-                    @"mac117 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
+                    @"mac118 probe page-nested app=%@ whole=%@ %.0fx%.0f subs=%@",
                     NSUserDefaults.lcGuestAppId ?: @"-",
                     NSStringFromClass(whole.class), whole.frame.size.width,
                     whole.frame.size.height, ndump];
@@ -1543,7 +1691,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                 pi++;
             }
         }
-        sv.clipsToBounds = YES; // mac117 相邻页两侧露出=重复裁切填边,分页容器裁剪
+        sv.clipsToBounds = YES; // mac118 相邻页两侧露出=重复裁切填边,分页容器裁剪
         for (UIView *pv91 in pageViews) pv91.clipsToBounds = YES;
         for (UIView *wv91 in wholeContainers) wv91.clipsToBounds = YES;
         sv.contentSize = CGSizeMake(pages * newSize.width, sv.contentSize.height);
@@ -1573,23 +1721,23 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                 [walk addObject:@[sub, @(depth + 1)]];
             if (!v.superview) continue;
             if (LCIsRenderLayerView(v)) continue; // mac81 渲染层天然宽不改
-            // mac117 中间左右没拉满:槽位488->634时抖音内容列停原生440,
+            // mac118 中间左右没拉满:槽位488->634时抖音内容列停原生440,
             // 旧判据只认宽≈oldSize(488)全 miss,黑边留着。放宽认
             // 宽在[0.62*父宽, oldSize+2]、左对齐或居中、父宽已到新宽
             // 的全宽列,逐个撑到父宽。居中固定宽卡(<0.62父宽)不误伤。
-            // mac117 中间440黑边根:内容列父容器也停440,旧父宽门槛
+            // mac118 中间440黑边根:内容列父容器也停440,旧父宽门槛
             // (parentW>=new-4)把整列挡在门外没撑。改按窗口坐标判:
             // 宽在[0.55*目标,目标-4]、窗口内左对齐或居中、高>=44
             // 的列撑到目标宽,父宽不再当门槛。
             CGFloat targetW88 = newSize.width;
             if (v.frame.size.width > targetW88 - 4) continue;
             if (v.frame.size.width < targetW88 * 0.55) continue;
-            if (v.frame.size.height < 36) continue; // mac117 顶栏层高36也撑,弹回层不再漏
+            if (v.frame.size.height < 36) continue; // mac118 顶栏层高36也撑,弹回层不再漏
             CGRect winRect88 = [v convertRect:v.bounds toView:nil];
             CGFloat centeredX88 = (targetW88 - v.frame.size.width) / 2;
             BOOL wide89 = v.frame.size.width >= targetW88 * 0.70;
             if (!wide89 && fabs(winRect88.origin.x) > 4 &&
-                fabs(winRect88.origin.x - centeredX88) > 6) continue; // mac117 590宽顶层x不对齐也撑
+                fabs(winRect88.origin.x - centeredX88) > 6) continue; // mac118 590宽顶层x不对齐也撑
             if (wide89 && (winRect88.origin.x < -8 ||
                 winRect88.origin.x > targetW88 - v.frame.size.width + 8)) continue;
             [fw addObject:@[v, @(depth)]];
@@ -1602,7 +1750,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         for (NSArray *e in fw) {
             if (fwFixed >= 200) break;
             UIView *v = e[0];
-            // mac117 撑到目标宽:frame.x按父窗口偏移反算,窗口内落0
+            // mac118 撑到目标宽:frame.x按父窗口偏移反算,窗口内落0
             CGFloat targetW87 = newSize.width;
             if (v.frame.size.width > targetW87 - 4) continue;
             CGRect parentWin88 = [v.superview convertRect:v.superview.bounds toView:nil];
@@ -1620,7 +1768,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             fwFixed++;
         }
         NSString *fwLine = [NSString stringWithFormat:
-            @"mac117 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
+            @"mac118 probe fullwidth app=%@ %.0f->%.0f candidates=%lu fixed=%ld %@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             oldSize.width, newSize.width,
             (unsigned long)fw.count, (long)fwFixed, fwDump];
@@ -1648,11 +1796,11 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             }
         }
         NSString *rLine = [NSString stringWithFormat:
-            @"mac117 probe render app=%@ screenScale=%.1f %@",
+            @"mac118 probe render app=%@ screenScale=%.1f %@",
             NSUserDefaults.lcGuestAppId ?: @"-", scrScale, winDump];
         LCGuestLogWrite(rLine, rLine);
     }
-    // mac117 真填满靠客体重排不靠拉帧:集合视图失效布局,cell按新宽
+    // mac118 真填满靠客体重排不靠拉帧:集合视图失效布局,cell按新宽
     // 重算(player真变宽),不是把440内容裁切重复填边。
     {
         NSMutableArray<UIView *> *cstack91 = [NSMutableArray array];
@@ -1672,7 +1820,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         }
         if (coll91) {
             NSString *cline91 = [NSString stringWithFormat:
-                @"mac117 probe collection-invalidate app=%@ count=%ld target=%.0f",
+                @"mac118 probe collection-invalidate app=%@ count=%ld target=%.0f",
                 NSUserDefaults.lcGuestAppId ?: @"-", (long)coll91, newSize.width];
             LCGuestLogWrite(cline91, cline91);
         }
@@ -1697,12 +1845,12 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
              fabs(v76.frame.size.width - [e[1] doubleValue]) <= 2 ? 1 : 0];
         }
         NSString *svLine = [NSString stringWithFormat:
-            @"mac117 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
+            @"mac118 probe paging-survive app=%@ constraintsAdjusted=%ld %@",
             NSUserDefaults.lcGuestAppId ?: @"-",
             (long)constraintsAdjusted, sv76];
         LCGuestLogWrite(svLine, svLine);
     }
-    // mac117 顶部9层撑后弹回实锤:layout后二遍重撑弹回层+改约束再布局
+    // mac118 顶部9层撑后弹回实锤:layout后二遍重撑弹回层+改约束再布局
     {
         NSInteger bounced89 = 0;
         for (NSArray *e in survive76) {
@@ -1723,12 +1871,12 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
                 for (UIWindow *win in ((UIWindowScene *)scene).windows) [win layoutIfNeeded];
             }
             NSString *b89 = [NSString stringWithFormat:
-                @"mac117 probe fullwidth-bounce-retry app=%@ bounced=%ld target=%.0f",
+                @"mac118 probe fullwidth-bounce-retry app=%@ bounced=%ld target=%.0f",
                 NSUserDefaults.lcGuestAppId ?: @"-", (long)bounced89, newSize.width];
             LCGuestLogWrite(b89, b89);
         }
     }
-    // mac117 专项探针:画中画客体侧二遍存活定层。二遍重撑+布局后
+    // mac118 专项探针:画中画客体侧二遍存活定层。二遍重撑+布局后
     // 逐层还活没活、顶栏层(h<120)弹回几层、collection可见cell
     // 最大宽多少——分清顶栏弹回、cell没真变宽、内容列没撑住。
     if (survive76.count) {
@@ -1764,7 +1912,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
             }
         }
         NSString *pline92 = [NSString stringWithFormat:
-            @"mac117 probe pip-survive2 app=%@ target=%.0f alive=%ld/%lu topAlive=%ld/%ld cellMax=%.0f cells=%ld dead=%@",
+            @"mac118 probe pip-survive2 app=%@ target=%.0f alive=%ld/%lu topAlive=%ld/%ld cellMax=%.0f cells=%ld dead=%@",
             NSUserDefaults.lcGuestAppId ?: @"-", newSize.width,
             (long)alive92, (unsigned long)survive76.count,
             (long)topAlive92, (long)topTotal92, cellMax92, (long)cellCount92,
@@ -1773,7 +1921,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         LCRecognizeEvidence(@"pip-survive2", pline92);
     }
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
+        @"mac118 probe paging-fix app=%@ %.0fx%.0f->%.0fx%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
         NSUserDefaults.lcGuestAppId ?: @"-",
         oldSize.width, oldSize.height, newSize.width, newSize.height,
         (long)fixed, (long)pagesMoved, (long)candidates];
@@ -1782,7 +1930,7 @@ static NSInteger LCPagingRelayout72(CGSize oldSize, CGSize newSize) {
         LCRecognizeEvidence(newSize.width > oldSize.width ? @"container-not-follow-widen" : @"widen-residue-restore",
             [NSString stringWithFormat:@"%.0f->%.0f fixed=%ld pagesMoved=%ld candidates=%ld",
              oldSize.width, newSize.width, (long)fixed, (long)pagesMoved, (long)candidates]);
-    // mac117 candidates=0且fixed=0记noop账并锁同宽对30秒彻底停手
+    // mac118 candidates=0且fixed=0记noop账并锁同宽对30秒彻底停手
     if (fixed == 0 && pagesMoved == 0) {
         LCNoopOldW83 = oldSize.width; LCNoopNewW83 = newSize.width;
         LCNoopAt83 = CACurrentMediaTime();
@@ -1826,7 +1974,7 @@ static void LCVirtualScreenPoll72(void) {
                     [stk80 addObjectsFromArray:win.subviews];
             }
             NSInteger guard80 = 0;
-            while (stk80.count && guard80++ < 1200) { // mac117 残留扫描上限4000->1200别堵客体主线程
+            while (stk80.count && guard80++ < 1200) { // mac118 残留扫描上限4000->1200别堵客体主线程
                 UIView *v80 = stk80.lastObject; [stk80 removeLastObject];
                 [stk80 addObjectsFromArray:v80.subviews];
                 if (!LCIsRenderLayerView(v80) &&
@@ -1837,10 +1985,10 @@ static void LCVirtualScreenPoll72(void) {
             }
         }
         lastRestore80 = CACurrentMediaTime();
-        // mac117 干净(无残留)长退避20秒再扫:旧版2秒一轮全树扫描+
+        // mac118 干净(无残留)长退避20秒再扫:旧版2秒一轮全树扫描+
         // 抑制账反复写文件,抖音前台搜索点按被主线程churn吞/暂停嫌疑。
         if (residue80 <= LCRealScreenSize72.width + 2)
-            lastRestore80 = CACurrentMediaTime() + 58.0; // mac117 干净退避60s,别搅抖音搜索/播放
+            lastRestore80 = CACurrentMediaTime() + 58.0; // mac118 干净退避60s,别搅抖音搜索/播放
         // mac81 看门狗一次性:同残留宽30秒内只还原一次,不反复搅视频层
         static CGFloat restoredResidue81 = 0;
         static CFTimeInterval restoredAt81 = 0;
@@ -1848,10 +1996,10 @@ static void LCVirtualScreenPoll72(void) {
         if (residue80 > LCRealScreenSize72.width + 2 &&
             fabs(residue80 - restoredResidue81) <= 2 &&
             CACurrentMediaTime() - restoredAt81 < 30.0) {
-            // mac117 抑制期只记账不重排,但有效宽钉死原生,轮询不许
+            // mac118 抑制期只记账不重排,但有效宽钉死原生,轮询不许
             // 再把489当目标宽推回去(440->489反复横跳源头之一)。
             LCEffectiveScreenSize72 = LCRealScreenSize72;
-            static CGFloat suppressedLogged84 = 0; // mac117 同残留只记一次账不反复写文件
+            static CGFloat suppressedLogged84 = 0; // mac118 同残留只记一次账不反复写文件
             if (fabs(residue80 - suppressedLogged84) > 2) {
                 suppressedLogged84 = residue80;
                 LCRecognizeEvidence(@"restore-watchdog-suppressed",
@@ -1861,21 +2009,21 @@ static void LCVirtualScreenPoll72(void) {
             restoredResidue81 = residue80;
             restoredAt81 = CACurrentMediaTime();
             NSString *r80 = [NSString stringWithFormat:
-                @"mac117 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
+                @"mac118 probe restore-native app=%@ residue=%.0f native=%.0f win=%.0f",
                 NSUserDefaults.lcGuestAppId ?: @"-", residue80,
                 LCRealScreenSize72.width, winW80];
             LCGuestLogWrite(r80, r80);
-            // mac117 还原绕过 noop 锁:489->440 是真还原不是空转,
+            // mac118 还原绕过 noop 锁:489->440 是真还原不是空转,
             // 清锁确保这轮真走;走完有效宽钉原生,残留未清30秒后
             // 看门狗可再试一轮(旧一次性永久放弃,489残留回不去)。
             LCNoopOldW83 = 0; LCNoopNewW83 = 0; LCNoopAt83 = 0;
             LCPagingRelayout72(CGSizeMake(residue80, LCRealScreenSize72.height),
                                LCRealScreenSize72);
             LCEffectiveScreenSize72 = LCRealScreenSize72;
-            LCRestoreArmed81 = YES; // mac117 保持武装,30秒节流防循环搅
+            LCRestoreArmed81 = YES; // mac118 保持武装,30秒节流防循环搅
         }
     }
-    // mac117 宽已到634但内容列停440居中黑边:eff没变化旧轮询永不
+    // mac118 宽已到634但内容列停440居中黑边:eff没变化旧轮询永不
     // 触发重排。eff>原生且不变时6秒节流扫窄列,发现清noop锁补一轮。
     static CFTimeInterval lastNarrow88 = 0;
     if (hasVS && eff.width > LCRealScreenSize72.width + 2 &&
@@ -1894,7 +2042,7 @@ static void LCVirtualScreenPoll72(void) {
             UIView *v88 = stk88.lastObject; [stk88 removeLastObject];
             [stk88 addObjectsFromArray:v88.subviews];
             if (LCIsRenderLayerView(v88) || v88.hidden) continue;
-            if (v88.frame.size.height < 200) continue; // mac117 窄列扫描放宽
+            if (v88.frame.size.height < 200) continue; // mac118 窄列扫描放宽
             if (v88.frame.size.width < eff.width * 0.55) continue;
             if (v88.frame.size.width > eff.width - 4) continue;
             CGRect wr88 = [v88 convertRect:v88.bounds toView:nil];
@@ -1903,7 +2051,7 @@ static void LCVirtualScreenPoll72(void) {
         }
         if (narrow88) {
             NSString *n88 = [NSString stringWithFormat:
-                @"mac117 probe narrow-column-retry app=%@ eff=%.0f native=%.0f",
+                @"mac118 probe narrow-column-retry app=%@ eff=%.0f native=%.0f",
                 NSUserDefaults.lcGuestAppId ?: @"-", eff.width,
                 LCRealScreenSize72.width];
             LCGuestLogWrite(n88, n88);
@@ -1918,7 +2066,7 @@ static void LCVirtualScreenPoll72(void) {
         CGSize old = LCEffectiveScreenSize72;
         LCEffectiveScreenSize72 = eff;
         NSInteger fixed82 = LCPagingRelayout72(old, eff);
-        // mac117 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
+        // mac118 空转停手:candidates/fixed全0(抖音实锤8轮空转)不再
         // 延迟补轮搅播放;真修过(fixed>0,GO类)才补轮等客体重建。
         if (fixed82 == 0) { LCMac59GeomSnapshot(@"vs-poll-noop"); return; }
         NSUInteger gen81 = ++LCWidthGen81;
@@ -1956,7 +2104,7 @@ static void LCInstallVirtualScreenHook(void) {
         // mac72 客体不一定再查UIScreen,0.5s轮询vs尺寸变化触发分页重排。
         dispatch_async(dispatch_get_main_queue(), ^{
             LCVirtualScreenPoll72();
-            // mac117 轮询1->2s降churn
+            // mac118 轮询1->2s降churn
             [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
                 LCVirtualScreenPoll72();
             }];
@@ -1986,36 +2134,36 @@ static void UIKitGuestHooksInit() {
     }
     // mac55 Dokkan 点击探针:只 Dokkan 装 sendEvent 探针,记落点/窗口/
     // 虚拟屏三组数定层坐标乱在哪,只记不改事件。
-    // mac117 触摸探针扩全客体:抖音搜索点没跳转,落点/命中类/窗宽
+    // mac118 触摸探针扩全客体:抖音搜索点没跳转,落点/命中类/窗宽
     // 记账定层(坐标错位还是handler没走),只记不改事件,0.3s节流。
     swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEventDokkanProbe:));
-    LCInstallSearchChainHook101(); // mac117 真名钩入口,类晚注册则搜索触摸时重试
-    swizzle(UIViewController.class, @selector(presentViewController:animated:completion:), @selector(hook_presentViewController94:animated:completion:)); // mac117 客体选择器present探针
-    // mac117 window/key/QuickPanel+导航提交探针安装
+    LCInstallSearchChainHook101(); // mac118 真名钩入口,类晚注册则搜索触摸时重试
+    swizzle(UIViewController.class, @selector(presentViewController:animated:completion:), @selector(hook_presentViewController94:animated:completion:)); // mac118 客体选择器present探针
+    // mac118 window/key/QuickPanel+导航提交探针安装
     swizzle(UIViewController.class, @selector(dismissViewControllerAnimated:completion:), @selector(hook_dismiss99:completion:));
     swizzle(UIViewController.class, @selector(viewDidAppear:), @selector(hook_viewDidAppear99:));
     swizzle(UINavigationController.class, @selector(pushViewController:animated:), @selector(hook_push99:animated:));
     swizzle(UINavigationController.class, @selector(setViewControllers:animated:), @selector(hook_setVCs99:animated:));
     [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
-        NSString *line = [NSString stringWithFormat:@"mac117 probe window-key become win=%@ top=%@",
+        NSString *line = [NSString stringWithFormat:@"mac118 probe window-key become win=%@ top=%@",
             NSStringFromClass([n.object class]), [n.object isKindOfClass:UIWindow.class] ? LCTopSignature90(n.object) : @"-"];
         LCGuestLogWrite(line, line); LCRecognizeEvidence(@"window-key", line);
         LCWindowSnapshot99(@"become-key");
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidResignKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
-        NSString *line = [NSString stringWithFormat:@"mac117 probe window-key resign win=%@ top=%@",
+        NSString *line = [NSString stringWithFormat:@"mac118 probe window-key resign win=%@ top=%@",
             NSStringFromClass([n.object class]), [n.object isKindOfClass:UIWindow.class] ? LCTopSignature90(n.object) : @"-"];
         LCGuestLogWrite(line, line); LCRecognizeEvidence(@"window-key", line);
         LCWindowSnapshot99(@"resign-key");
     }];
     swizzle(UIScene.class, @selector(scene:didReceiveActions:fromTransitionContext:), @selector(hook_scene:didReceiveActions:fromTransitionContext:));
     swizzle(UIScene.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
-    // mac117 启动强制记:openURL双路钩子装没装/自家scheme认不认/
+    // mac118 启动强制记:openURL双路钩子装没装/自家scheme认不认/
     // 重定向开关,搜索派发零账先分清钩子没装还是没派发。
     {
         NSURL *probe105 = [NSURL URLWithString:@"aweme://search"];
         NSString *line105 = [NSString stringWithFormat:
-            @"mac117 probe hook105-startup appOpenIMP=%p sceneOpenIMP=%p canOpenIMP=%p lcScheme=%@ canSelfAweme=%d redirectAweme=%d schemes=%@ liveProcess=%d sidestore=%d",
+            @"mac118 probe hook105-startup appOpenIMP=%p sceneOpenIMP=%p canOpenIMP=%p lcScheme=%@ canSelfAweme=%d redirectAweme=%d schemes=%@ liveProcess=%d sidestore=%d",
             (void *)class_getMethodImplementation(UIApplication.class, @selector(openURL:options:completionHandler:)),
             (void *)class_getMethodImplementation(UIScene.class, @selector(openURL:options:completionHandler:)),
             (void *)class_getMethodImplementation(UIApplication.class, @selector(canOpenURL:)),
@@ -2370,7 +2518,7 @@ BOOL canAppOpenItself(NSURL* url) {
                 [LCSupportedUrlSchemes addObject:[scheme lowercaseString]];
             }
         }
-        // mac117 aweme补认领:抖音内部路由aweme://不在CFBundleURLSchemes
+        // mac118 aweme补认领:抖音内部路由aweme://不在CFBundleURLSchemes
         // 声明表(对外snssdk1128),原版认领天然漏认,自查canOpenURL=0
         // 后final早退不派发(GitHub官方Limitations明写scheme查询可能
         // 不工作)。客体是抖音(snssdk1128已声明或bundle含aweme)才补,
@@ -2385,7 +2533,7 @@ BOOL canAppOpenItself(NSURL* url) {
     return [LCSupportedUrlSchemes containsObject:[url.scheme lowercaseString]];
 }
 
-// mac117 改写账:记在原版hook_openURL内,不再叠swizzle。只记
+// mac118 改写账:记在原版hook_openURL内,不再叠swizzle。只记
 // search/aweme/snssdk或自家scheme,分清没派发/改写/被拒/解码回放。
 static BOOL LCIsRouteLog104(NSURL *url, BOOL openSelf) {
     NSString *u = url.absoluteString.lowercaseString ?: @"";
@@ -2393,11 +2541,11 @@ static BOOL LCIsRouteLog104(NSURL *url, BOOL openSelf) {
            [u hasPrefix:@"aweme:"] || [u hasPrefix:@"snssdk"];
 }
 static void LCRouteLog104(NSString *what, NSString *extra) {
-    // mac117 修计数口径:can-open 探测不算派发(mac108假阳性实锤),
+    // mac118 修计数口径:can-open 探测不算派发(mac108假阳性实锤),
     // 只真 open/改写/回放才涨,delta=0 才是真没派发。
     if (![what isEqualToString:@"can-open-url"]) LCRouteDispatchCount105++;
     NSString *line = [NSString stringWithFormat:
-        @"mac117 probe url-rewrite what=%@ lcScheme=%@ %@",
+        @"mac118 probe url-rewrite what=%@ lcScheme=%@ %@",
         what, NSUserDefaults.lcAppUrlScheme ?: @"-", extra ?: @""];
     LCGuestLogWrite(line, line);
     LCRecognizeEvidence(@"url-rewrite", line);
@@ -2573,9 +2721,9 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
     if (event.type == UIEventTypeTouches) {
         static NSTimeInterval lastLogAt = 0;
         for (UITouch *touch in event.allTouches) {
-            if (touch.phase == UITouchPhaseStationary) continue; // mac117 cancelled/moved也进探针:旧版只放began/ended,cancelled被吞账全程缺段
+            if (touch.phase == UITouchPhaseStationary) continue; // mac118 cancelled/moved也进探针:旧版只放began/ended,cancelled被吞账全程缺段
             UIWindow *win = touch.window;
-            // mac117 专项探针:搜索触摸全程定层(began/ended/cancelled)。
+            // mac118 专项探针:搜索触摸全程定层(began/ended/cancelled)。
             // 命中入口类才记:落点/命中链/识别器数与状态/key/appState/
             // 顶层签名,分清触摸没到、被取消、handler没跑、导航没跳。
             static NSTimeInterval lastMoved97 = 0;
@@ -2586,13 +2734,13 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                 CGPoint spt92 = [touch locationInView:win];
                 UIView *shit92 = [win hitTest:spt92 withEvent:event];
                 NSString *scls92 = shit92 ? NSStringFromClass(shit92.class) : @"-";
-                // mac117 顶部区域无条件记:类名不含判定词也记search-top-touch,
+                // mac118 顶部区域无条件记:类名不含判定词也记search-top-touch,
                 // hit/chain原样,分清落点不在入口还是类名漏判。
                 BOOL top98 = spt92.y < 140;
                 if ((top98 || [scls92 containsString:@"Entrance"] ||
                     [scls92 containsString:@"Search"] ||
                     [scls92 containsString:@"search"]) &&
-                    ![scls92 containsString:@"LeftSideBar"]) { // mac117 侧边栏入口误记搜索排除
+                    ![scls92 containsString:@"LeftSideBar"]) { // mac118 侧边栏入口误记搜索排除
                     NSMutableString *chain92 = [NSMutableString string];
                     NSInteger grCount92 = 0, grEnabled92 = 0;
                     UIView *cv92 = shit92;
@@ -2603,11 +2751,11 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                         for (UIGestureRecognizer *gr92 in cv92.gestureRecognizers) {
                             grCount92++;
                             if (gr92.enabled) grEnabled92++;
-                            [chain92 appendFormat:@"[%@ st%ld]", NSStringFromClass(gr92.class), (long)gr92.state]; // mac117 每phase记手势状态全程
+                            [chain92 appendFormat:@"[%@ st%ld]", NSStringFromClass(gr92.class), (long)gr92.state]; // mac118 每phase记手势状态全程
                         }
                     }
                     NSString *sline92 = [NSString stringWithFormat:
-                        @"mac117 probe search-touch phase=%ld pt=%.0f,%.0f hit=%@ chain=%@ gr=%ld/%ld key=%d appState=%ld top=%@ win=%.0fx%.0f",
+                        @"mac118 probe search-touch phase=%ld pt=%.0f,%.0f hit=%@ chain=%@ gr=%ld/%ld key=%d appState=%ld top=%@ win=%.0fx%.0f",
                         (long)touch.phase, spt92.x, spt92.y, scls92, chain92,
                         (long)grEnabled92, (long)grCount92,
                         win.isKeyWindow ? 1 : 0,
@@ -2618,7 +2766,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                     LCRecognizeEvidence(top98 && ![scls92 containsString:@"Entrance"] && ![scls92 containsString:@"Search"] && ![scls92 containsString:@"search"] ? @"search-top-touch" : @"search-touch", sline92);
                 }
             }
-            // mac117 客体私信文件选择器探针无条件记:旧版只认top签名含
+            // mac118 客体私信文件选择器探针无条件记:旧版只认top签名含
             // Picker/Document,选择器调出3次点滑0账——系统远程视图触摸
             // 可能不进客体sendEvent,或touch.window不是客体窗。改began/
             // ended全记win类/top/落点/hit,选择器在场另记evidence。
@@ -2633,7 +2781,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                     [NSStringFromClass(win.class) containsString:@"Picker"] ||
                     [NSStringFromClass(win.class) containsString:@"Document"];
                 NSString *pline94 = [NSString stringWithFormat:
-                    @"mac117 probe guest-touch-any phase=%ld pt=%.0f,%.0f hit=%@ winClass=%@ top=%@ pickerish=%d key=%d appState=%ld win=%.0fx%.0f",
+                    @"mac118 probe guest-touch-any phase=%ld pt=%.0f,%.0f hit=%@ winClass=%@ top=%@ pickerish=%d key=%d appState=%ld win=%.0fx%.0f",
                     (long)touch.phase, ppt94.x, ppt94.y,
                     phit94 ? NSStringFromClass(phit94.class) : @"-",
                     NSStringFromClass(win.class), top94, pickerish95 ? 1 : 0,
@@ -2642,10 +2790,10 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                     win.bounds.size.width, win.bounds.size.height];
                 LCGuestLogWrite(pline94, pline94);
                 LCRecognizeEvidence(@"guest-touch-any", pline94);
-                if (touch.phase == UITouchPhaseBegan) LCWindowSnapshot99(@"touch-began"); // mac117 面板常驻接管时触摸当刻窗层级
+                if (touch.phase == UITouchPhaseBegan) LCWindowSnapshot99(@"touch-began"); // mac118 面板常驻接管时触摸当刻窗层级
                 if (pickerish95) {
                     NSString *pk95 = [NSString stringWithFormat:
-                        @"mac117 probe guest-picker-touch phase=%ld pt=%.0f,%.0f hit=%@ winClass=%@ top=%@ key=%d appState=%ld win=%.0fx%.0f",
+                        @"mac118 probe guest-picker-touch phase=%ld pt=%.0f,%.0f hit=%@ winClass=%@ top=%@ key=%d appState=%ld win=%.0fx%.0f",
                         (long)touch.phase, ppt94.x, ppt94.y,
                         phit94 ? NSStringFromClass(phit94.class) : @"-",
                         NSStringFromClass(win.class), top94,
@@ -2657,26 +2805,26 @@ static BOOL LCVirtualScreenSize(CGSize *outSize);
                 }
             }
             if ((touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseBegan) && win) {
-                // mac117 began也排采样:全程状态从按下起记,不只松手后
+                // mac118 began也排采样:全程状态从按下起记,不只松手后
                 CGPoint pt90 = [touch locationInView:win];
                 LCScheduleSearchFallback90([win hitTest:pt90 withEvent:event], win, event, [event.allTouches copy]);
             }
             NSTimeInterval now = [NSDate date].timeIntervalSince1970;
             if (now - lastLogAt < 0.3) continue;
             lastLogAt = now;
-            // mac117 文件模态摘sendEvent私货:选择器在场时落指不再
+            // mac118 文件模态摘sendEvent私货:选择器在场时落指不再
             // makeKeyWindow抢key、不再伪造DidBecomeActive——原版触摸
             // 路径零拦截,key易主触发resign/become链与识别器重置,
             // 系统远程视图began可能被吞、moved全是空气(所有app文件
             // 管理器点滑卡死对上共用层)。模态外原样保留(搜索靠它
             // 设key),不影响已过功能;只摘这两样,探针记账不动。
-            // mac117收敛:sendEvent私货全摘——落指不再makeKeyWindow抢key、
+            // mac118收敛:sendEvent私货全摘——落指不再makeKeyWindow抢key、
             // 不再伪造DidBecomeActive,回原版触摸路径零拦截(全量对照:
             // 原版零拦截,我们began中途换key+伪造激活是搜索/文件共用
             // 嫌疑)。只记账:key/appState当刻值留证据,不改事件。
             if (touch.phase == UITouchPhaseBegan && win) {
                 NSString *yieldLine = [NSString stringWithFormat:
-                    @"mac117 probe modal-yield sendEvent-untouched key=%d appState=%ld modal=%d winClass=%@",
+                    @"mac118 probe modal-yield sendEvent-untouched key=%d appState=%ld modal=%d winClass=%@",
                     win.isKeyWindow ? 1 : 0,
                     (long)UIApplication.sharedApplication.applicationState,
                     LCModalPickerActive108 ? 1 : 0,
@@ -3045,12 +3193,12 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 
 @implementation UIViewController(LiveContainerHook)
 
-// mac117 客体文件选择器探针:present/完成全记(选择器类/presenter/key),
+// mac118 客体文件选择器探针:present/完成全记(选择器类/presenter/key),
 // 选中取消走选择器窗触摸账+top签名变化对账。只记不改呈现。
 - (void)hook_presentViewController94:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
     NSString *cls94 = NSStringFromClass(vc.class);
     BOOL isPicker94 = [cls94 containsString:@"Picker"] || [cls94 containsString:@"Document"] || [cls94 containsString:@"FileProvider"];
-    // mac117 A宿主代弹桥:系统远程视图不复合任何祖先变换(mac110宿主层/
+    // mac118 A宿主代弹桥:系统远程视图不复合任何祖先变换(mac110宿主层/
     // mac113客体内层双实锤),等比形态与可点滑在客体scene内互斥。
     // 文档选择器拦截不真弹,写共享请求给宿主在真实全屏scene代弹
     // (单任务等价,形态正可点滑、app窗不被顶),选中复制回客体
@@ -3066,22 +3214,22 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
         UIViewController *presenter114 = self;
         void (^origCompletion114)(void) = completion;
         NSUserDefaults *shared114 = NSUserDefaults.lcSharedDefaults;
-        [shared114 removeObjectForKey:@"LCPickerBridge117Result"];
-        [shared114 removeObjectForKey:@"LCPickerBridge117Ack"];
+        [shared114 removeObjectForKey:@"LCPickerBridge118Result"];
+        [shared114 removeObjectForKey:@"LCPickerBridge118Ack"];
         [shared114 setObject:@{
             @"id": reqId114,
             @"bundle": [[NSBundle mainBundle] bundleIdentifier] ?: @"",
             @"at": @([NSDate date].timeIntervalSince1970),
             @"multiple": @(doc114.allowsMultipleSelection),
-        } forKey:@"LCPickerBridge117Request"];
+        } forKey:@"LCPickerBridge118Request"];
         [shared114 synchronize];
         NSString *line114 = [NSString stringWithFormat:
-            @"mac117 probe picker-bridge117 what=request id=%@ picker=%@ presenter=%@ delegate=%@ multiple=%d",
+            @"mac118 probe picker-bridge118 what=request id=%@ picker=%@ presenter=%@ delegate=%@ multiple=%d",
             reqId114, cls94, NSStringFromClass(self.class),
             delegate114 ? NSStringFromClass([delegate114 class]) : @"nil",
             doc114.allowsMultipleSelection ? 1 : 0];
         LCGuestLogWrite(line114, line114);
-        LCRecognizeEvidence(@"picker-bridge117", line114);
+        LCRecognizeEvidence(@"picker-bridge118", line114);
         __block BOOL acked114 = NO;
         __block BOOL done114 = NO;
         __block NSInteger ticks114 = 0;
@@ -3091,22 +3239,22 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
             ticks114++;
             NSUserDefaults *d114 = NSUserDefaults.lcSharedDefaults;
             if (!acked114 &&
-                [[d114 stringForKey:@"LCPickerBridge117Ack"] isEqualToString:reqId114]) {
+                [[d114 stringForKey:@"LCPickerBridge118Ack"] isEqualToString:reqId114]) {
                 acked114 = YES;
                 NSString *al114 = [NSString stringWithFormat:
-                    @"mac117 probe picker-bridge117 what=ack id=%@ ticks=%ld",
+                    @"mac118 probe picker-bridge118 what=ack id=%@ ticks=%ld",
                     reqId114, (long)ticks114];
                 LCGuestLogWrite(al114, al114);
-                LCRecognizeEvidence(@"picker-bridge117", al114);
+                LCRecognizeEvidence(@"picker-bridge118", al114);
                 if (origCompletion114) origCompletion114();
             }
-            NSDictionary *res114 = [d114 dictionaryForKey:@"LCPickerBridge117Result"];
+            NSDictionary *res114 = [d114 dictionaryForKey:@"LCPickerBridge118Result"];
             if (res114 && [res114[@"id"] isEqualToString:reqId114]) {
                 done114 = YES;
                 LCPickerBridgeActive114 = NO;
-                [d114 removeObjectForKey:@"LCPickerBridge117Request"];
-                [d114 removeObjectForKey:@"LCPickerBridge117Result"];
-                [d114 removeObjectForKey:@"LCPickerBridge117Ack"];
+                [d114 removeObjectForKey:@"LCPickerBridge118Request"];
+                [d114 removeObjectForKey:@"LCPickerBridge118Result"];
+                [d114 removeObjectForKey:@"LCPickerBridge118Ack"];
                 [d114 synchronize];
                 BOOL cancelled114 = [res114[@"cancelled"] boolValue];
                 NSArray<NSString *> *paths114 = res114[@"paths"] ?: @[];
@@ -3135,12 +3283,12 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
                         [urls114 addObject:[NSURL fileURLWithPath:src114]];
                 }
                 NSString *rl114 = [NSString stringWithFormat:
-                    @"mac117 probe picker-bridge117 what=result id=%@ cancelled=%d paths=%lu urls=%lu delegate=%@",
+                    @"mac118 probe picker-bridge118 what=result id=%@ cancelled=%d paths=%lu urls=%lu delegate=%@",
                     reqId114, cancelled114 ? 1 : 0,
                     (unsigned long)paths114.count, (unsigned long)urls114.count,
                     delegate114 ? NSStringFromClass([delegate114 class]) : @"nil"];
                 LCGuestLogWrite(rl114, rl114);
-                LCRecognizeEvidence(@"picker-bridge117", rl114);
+                LCRecognizeEvidence(@"picker-bridge118", rl114);
                 if (cancelled114) {
                     if ([delegate114 respondsToSelector:@selector(documentPickerWasCancelled:)])
                         [delegate114 documentPickerWasCancelled:doc114];
@@ -3155,12 +3303,12 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
                 // 2.5s无宿主应答:回退原present(随窗挤压保可用)
                 done114 = YES;
                 LCPickerBridgeActive114 = NO;
-                [d114 removeObjectForKey:@"LCPickerBridge117Request"];
+                [d114 removeObjectForKey:@"LCPickerBridge118Request"];
                 [d114 synchronize];
                 NSString *fl114 = [NSString stringWithFormat:
-                    @"mac117 probe picker-bridge117 what=fallback-no-ack id=%@", reqId114];
+                    @"mac118 probe picker-bridge118 what=fallback-no-ack id=%@", reqId114];
                 LCGuestLogWrite(fl114, fl114);
-                LCRecognizeEvidence(@"picker-bridge117", fl114);
+                LCRecognizeEvidence(@"picker-bridge118", fl114);
                 LCModalPickerFlag108(YES, cls94);
                 LCModalPickerArm108(doc114);
                 [presenter114 hook_presentViewController94:doc114
@@ -3172,9 +3320,9 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
                 done114 = YES;
                 LCPickerBridgeActive114 = NO;
                 NSString *tl114 = [NSString stringWithFormat:
-                    @"mac117 probe picker-bridge117 what=timeout-cancel id=%@", reqId114];
+                    @"mac118 probe picker-bridge118 what=timeout-cancel id=%@", reqId114];
                 LCGuestLogWrite(tl114, tl114);
-                LCRecognizeEvidence(@"picker-bridge117", tl114);
+                LCRecognizeEvidence(@"picker-bridge118", tl114);
                 if ([delegate114 respondsToSelector:@selector(documentPickerWasCancelled:)])
                     [delegate114 documentPickerWasCancelled:doc114];
                 poll114 = nil;
@@ -3192,13 +3340,13 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     }
     if (isPicker94) {
         NSString *line94 = [NSString stringWithFormat:
-            @"mac117 probe guest-picker-present picker=%@ presenter=%@ key=%d appState=%ld",
+            @"mac118 probe guest-picker-present picker=%@ presenter=%@ key=%d appState=%ld",
             cls94, NSStringFromClass(self.class),
             self.view.window.isKeyWindow ? 1 : 0,
             (long)UIApplication.sharedApplication.applicationState];
         LCGuestLogWrite(line94, line94);
         LCRecognizeEvidence(@"guest-picker-present", line94);
-        LCModalPickerFlag108(YES, cls94); // mac117 举旗让宿主全窗手势让行
+        LCModalPickerFlag108(YES, cls94); // mac118 举旗让宿主全窗手势让行
         LCModalPickerArm108(vc);
     }
     void (^wrapped94)(void) = completion;
@@ -3206,7 +3354,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
         void (^orig94)(void) = completion;
         wrapped94 = ^{
             NSString *line94 = [NSString stringWithFormat:
-                @"mac117 probe guest-picker-presented picker=%@ top=%@",
+                @"mac118 probe guest-picker-presented picker=%@ top=%@",
                 cls94, vc.view.window ? LCTopSignature90(vc.view.window) : @"-"];
             LCGuestLogWrite(line94, line94);
             LCRecognizeEvidence(@"guest-picker-presented", line94);
@@ -3219,7 +3367,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
 }
 
 - (void)hook_dismiss99:(BOOL)animated completion:(void (^)(void))completion {
-    // mac117 降旗认实例+代次:只降自己举的旗。迟到dismiss打在
+    // mac118 降旗认实例+代次:只降自己举的旗。迟到dismiss打在
     // 新picker上不降旗(扩窗跳回卡死根因);真关后延迟复查,
     // 期间有新picker接管(gen变)则不降。
     NSString *selfCls108 = NSStringFromClass(self.class);
@@ -3234,7 +3382,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
     if (target110) {
         if (LCModalPickerCurrent110 && target110 != LCModalPickerCurrent110) {
             NSString *line110 = [NSString stringWithFormat:
-                @"mac117 probe modal-yield dismiss-ignored target=%@ current=%@",
+                @"mac118 probe modal-yield dismiss-ignored target=%@ current=%@",
                 NSStringFromClass(target110.class),
                 NSStringFromClass(LCModalPickerCurrent110.class)];
             LCGuestLogWrite(line110, line110);
@@ -3242,7 +3390,7 @@ static BOOL LCVirtualScreenSize(CGSize *outSize) {
         } else {
             NSInteger gen110 = LCModalPickerGen110;
             __weak UIViewController *weakTarget110 = target110;
-            // mac117 返回不挤:旧0.6s单查+续旗节拍让exit滞后
+            // mac118 返回不挤:旧0.6s单查+续旗节拍让exit滞后
             // 5.8s挤压实锤。改0.08s重试环(上限约2.4s):picker
             // 一离场立刻降旗,宿主0.15s巡查即恢复;代次变(新
             // picker接管)立刻停,护栏防误降不拖慢真关。
@@ -3445,7 +3593,7 @@ static BOOL LCGuestLogIsKey(NSString *line) {
            [line containsString:@"vcam preview overlay"] ||
            [line hasPrefix:@"dokkan tap"] || [line hasPrefix:@"mac61 probe"] ||
            [line hasPrefix:@"mac57 probe"] || [line hasPrefix:@"mac72 probe"] ||
-           [line hasPrefix:@"mac117 probe"] || [line hasPrefix:@"mac65 probe"] ||
+           [line hasPrefix:@"mac118 probe"] || [line hasPrefix:@"mac65 probe"] ||
            [line containsString:@"mic demand stop"];
 }
 // 原始落盘（无门控）：文件单通道，成功返回 YES；失败由调用方 defaults 兜底。
@@ -6182,6 +6330,6 @@ static void LCBeautyInit(void) {
     LCBeautyBallStart();
 }
 
-// mac117 retrigger build
-// mac117 retrigger build 3
-// mac117 retrigger build 4
+// mac118 retrigger build
+// mac118 retrigger build 3
+// mac118 retrigger build 4
