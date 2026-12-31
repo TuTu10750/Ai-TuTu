@@ -761,7 +761,7 @@ static void LCSearchNavDeep124(id ctrl, id ges, UIView *gesView,
                     }
                 }
             }
-            UIWindowSceneSizeRestrictions *sr124 = ws124.sizeRestrictions;
+            UISceneSizeRestrictions *sr124 = ws124.sizeRestrictions;
             NSString *scene124 = [NSString stringWithFormat:
                 @"mac124 probe search-nav124 part=scene124 sceneCls=%@ actState=%ld ori=%ld coordBounds=%@ effGeo=%@ traitH=%ld traitV=%ld traitScale=%.1f idiom=%ld uiStyle=%ld layoutDir=%ld screen=%@ scrScale=%.1f scrNative=%@ sizeMin=%.0fx%.0f sizeMax=%.0fx%.0f fullScreen=%d winCount=%lu keyWin=%@ delegate=%@ sessionRole=%@ configName=%@ sbFrame=%@ sbHidden=%d",
                 ws124 ? NSStringFromClass(ws124.class) : @"nil",
