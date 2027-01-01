@@ -101,19 +101,19 @@ public struct DocModifier: ViewModifier {
                 let controller = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
                 controller.allowsMultipleSelection = multiple
                 controller.delegate = delegate
-                // mac126 导入整页点滑全死:全屏呈现避开 pageSheet 手势层,
+                // mac127 导入整页点滑全死:全屏呈现避开 pageSheet 手势层,
                 // 宿主层模态让触摸在 VirtualWindowsHostView 同步生效。
                 controller.modalPresentationStyle = .fullScreen
                 self.docController = controller
-                // mac126 导入没反应:rootVC已被客窗/弹窗占时present静默
+                // mac127 导入没反应:rootVC已被客窗/弹窗占时present静默
                 // 失败,改从最顶层VC弹出并记日志定层。
                 var top = sceneDelegate.window?.rootViewController
                 while let presented = top?.presentedViewController { top = presented }
-                // mac126 专项探针:导入全链定层。NSLog进不了LC-AutoPiP账
+                // mac127 专项探针:导入全链定层。NSLog进不了LC-AutoPiP账
                 // (mac90/91 import全段0条),改走evidence双写通道:
                 // present尝试/顶层VC/key窗/scene态/完成回调全记。
                 let win92 = sceneDelegate.window
-                NSLog("[LCImport] mac126 probe import-present top=%@", top.map { String(describing: type(of: $0)) } ?? "nil")
+                NSLog("[LCImport] mac127 probe import-present top=%@", top.map { String(describing: type(of: $0)) } ?? "nil")
                 LCFerrisEvidence("import-probe",
                     "present top=\(top.map { String(describing: type(of: $0)) } ?? "nil") key=\(win92?.isKeyWindow == true ? 1 : 0) sceneState=\(win92?.windowScene?.activationState.rawValue ?? -1) types=\(types.count) multiple=\(multiple ? 1 : 0)")
                 top?.present(controller, animated: true) {
@@ -142,7 +142,7 @@ public struct DocModifier: ViewModifier {
         }
         
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            NSLog("[LCImport] mac126 probe import-didpick count=%d", urls.count)
+            NSLog("[LCImport] mac127 probe import-didpick count=%d", urls.count)
             LCFerrisEvidence("import-probe", "didpick count=\(urls.count)")
             let cb = callback
             let dismiss = onDismiss
