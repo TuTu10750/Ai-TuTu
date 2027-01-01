@@ -1689,7 +1689,7 @@ static void LCScheduleSearchFallback90(UIView *hit, UIWindow *win, UIEvent *evt9
     NSString *before = LCTopSignature90(win);
     __weak UIView *weakHit = hit;
     __weak UIWindow *weakWin = win;
-    for (NSNumber *delay in @[@0.45]) // mac129 五点采样砍到一点 { // mac129 全程采样:ended当刻起0/0.05/0.2/0.45/1.2,旧版只0.45/1.2看不到识别瞬间
+    for (NSNumber *delay in @[@0.45]) { // mac129 五点采样砍到一点
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
             (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
             dispatch_get_main_queue(), ^{
