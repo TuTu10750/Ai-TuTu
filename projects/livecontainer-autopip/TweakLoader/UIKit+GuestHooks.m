@@ -979,11 +979,12 @@ static NSString *LCSelfPush125Methods(Class cls125, BOOL meta125) {
                 [low125 hasPrefix:@"seturl"] || [low125 hasPrefix:@"setkeyword"] ||
                 [low125 hasPrefix:@"setword"] || [low125 hasPrefix:@"setonly"] ||
                 [low125 hasPrefix:@"setsug"] || [low125 hasPrefix:@"setcontext"] ||
-                [low125 hasPrefix:@"setparam"] || [low125 hasPrefix:@"settrack"])
+                [low125 hasPrefix:@"setparam"] || [low125 hasPrefix:@"settrack"]) {
                 const char *enc125 =
                     method_getTypeEncoding(ml125[i125]);
                 [out125 appendFormat:@"%@:%s,", nm125,
                  enc125 ? enc125 : "-"];
+            }
         }
         if (ml125) free(ml125);
         if (out125.length >= 900) break;
