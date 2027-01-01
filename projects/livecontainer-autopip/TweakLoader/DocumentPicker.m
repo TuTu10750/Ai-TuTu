@@ -6,11 +6,11 @@
 
 
 BOOL fixFilePicker;
-// mac128 强制证据双写:mac104状态账只走NSLog,evidence四份全0,
+// mac129 强制证据双写:mac104状态账只走NSLog,evidence四份全0,
 // 开关生没生效证明不了。同步写共享区+客体Documents,不节流。
 static void LCPickerEvidence105(NSString *detail) {
     NSString *line = [NSString stringWithFormat:
-        @"mac128 evidence t=%.3f app=%@ kind=fix-file-picker %@\n",
+        @"mac129 evidence t=%.3f app=%@ kind=fix-file-picker %@\n",
         [NSDate date].timeIntervalSince1970,
         NSUserDefaults.lcGuestAppId ?: @"-", detail ?: @""];
     NSLog(@"[LC] %@", line);
@@ -37,7 +37,7 @@ static void LCPickerEvidence105(NSString *detail) {
 __attribute__((constructor))
 static void NSFMGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
-    // mac128收敛:选择器单开新版FixFilePicker,legacy强拷贝回原版
+    // mac129收敛:选择器单开新版FixFilePicker,legacy强拷贝回原版
     // 默认关(双开对照基线消失无法二分),显式开才开。
     id legacy106 = NSUserDefaults.guestAppInfo[@"doSymlinkInbox"];
     fixFilePicker = legacy106 && [legacy106 boolValue];
@@ -51,14 +51,14 @@ static void NSFMGuestHooksInit() {
         swizzle(UIDocumentPickerViewController.class, @selector(setAllowsMultipleSelection:), @selector(hook_setAllowsMultipleSelection:));
     }
     id fixNew104 = NSUserDefaults.guestAppInfo[@"fixFilePickerNew"];
-    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac128 未设默认开
+    BOOL fixNewOn104 = !fixNew104 || [fixNew104 boolValue]; // mac129 未设默认开
     BOOL hook105 = NO;
     if (fixNewOn104 || NSUserDefaults.isSideStore) {
         hook105 = DOCConfiguration.class != nil;
         if (hook105)
             swizzle(DOCConfiguration.class, @selector(setHostIdentifier:), @selector(hook_setHostIdentifier:));
     }
-    // mac128 启动强制记:开关显式值/默认/legacy/钩子装没装/DOC类在不在
+    // mac129 启动强制记:开关显式值/默认/legacy/钩子装没装/DOC类在不在
     LCPickerEvidence105([NSString stringWithFormat:
         @"what=startup new=%d explicit=%d explicitVal=%d legacy=%d sidestore=%d hookInstalled=%d docClass=%@ guestInfoKeys=%lu",
         fixNewOn104 ? 1 : 0, fixNew104 ? 1 : 0,
@@ -182,14 +182,14 @@ static void NSFMGuestHooksInit() {
 
 @end
 
-// mac128 retrigger queue
-// mac128 retrigger queue
+// mac129 retrigger queue
+// mac129 retrigger queue
 
-// mac128 retrigger queue
-// mac128 retrigger 2
-// mac128 retrigger 3
-// mac128 retrigger 4
-// mac128 retrigger queue
-// mac128 retrigger 2 queue
+// mac129 retrigger queue
+// mac129 retrigger 2
+// mac129 retrigger 3
+// mac129 retrigger 4
+// mac129 retrigger queue
+// mac129 retrigger 2 queue
 
-// mac128 retrigger queue
+// mac129 retrigger queue
