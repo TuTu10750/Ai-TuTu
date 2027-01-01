@@ -202,6 +202,10 @@ static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
 @end
 @implementation UIApplication (LCFgPinShield)
 - (NSInteger)lc_hook_applicationState {
+    // mac135 音频失焦期如实报 background:假生命周期已补发,客体
+    // handler/轮询查状态须与通知一致才会走原生暂停;回前台标志清
+    // 即恢复掩 active。PiP 开宿主不广播失焦,状态不受影响。
+    if ([LCSharedDefaultsCached() boolForKey:@"LCAudioDefocus133"]) return 2;
     NSInteger state = [self lc_hook_applicationState];
     if (state != 0 && LCKeepAliveEnabled()) return 0; // UIApplicationStateActive
     return state;
@@ -212,6 +216,7 @@ static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
 @end
 @implementation UIScene (LCFgPinShield)
 - (NSInteger)lc_hook_activationState {
+    if ([LCSharedDefaultsCached() boolForKey:@"LCAudioDefocus133"]) return 2; // Background
     NSInteger state = [self lc_hook_activationState];
     if (state != 0 && LCKeepAliveEnabled()) return 0; // UISceneActivationStateForegroundActive
     return state;
