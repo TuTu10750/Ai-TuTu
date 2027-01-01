@@ -148,7 +148,7 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
                                            action: #selector(Coordinator.fired(_:)))
             g.name = "LCThreeFingerDown"
             g.minimumNumberOfTouches = 3; g.maximumNumberOfTouches = 3
-            g.cancelsTouchesInView = false // mac127 三指不取消单指,导入/搜索触摸被吞嫌疑
+            g.cancelsTouchesInView = false // mac128 三指不取消单指,导入/搜索触摸被吞嫌疑
             g.delegate = context.coordinator
             host.addGestureRecognizer(g)
             context.coordinator.gesture = g
@@ -536,8 +536,8 @@ final class LCPhysicsIconView: UIView {
             target: self, action: #selector(handleTap)))
         let longPress = UILongPressGestureRecognizer(
             target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.35 // mac127 // mac127 长按菜单别等太久被分页滑动抢
-        longPress.allowableMovement = 30 // mac127
+        longPress.minimumPressDuration = 0.35 // mac128 // mac128 长按菜单别等太久被分页滑动抢
+        longPress.allowableMovement = 30 // mac128
         longPress.cancelsTouchesInView = false
         addGestureRecognizer(longPress)
     }
@@ -568,7 +568,7 @@ final class LCPhysicsIconView: UIView {
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         longPressFiredAt = Date()
-        NSLog("[LCDesktop] mac127 probe desktop-longpress-menu app=%@", app.displayName)
+        NSLog("[LCDesktop] mac128 probe desktop-longpress-menu app=%@", app.displayName)
         onLongPress?(app)
     }
 }
@@ -608,7 +608,7 @@ final class LCPhysicsDesktopView: UIView {
         // mac36 长按桌面空白进编辑(落在图标上不触发,图标长按走快捷菜单)
         let emptyLong = UILongPressGestureRecognizer(
             target: self, action: #selector(handleBackgroundLongPress(_:)))
-        emptyLong.minimumPressDuration = 0.35 // mac127 长按别被分页滑动抢
+        emptyLong.minimumPressDuration = 0.35 // mac128 长按别被分页滑动抢
         emptyLong.allowableMovement = 30
         emptyLong.cancelsTouchesInView = false
         addGestureRecognizer(emptyLong)
@@ -807,12 +807,12 @@ final class LCPhysicsDesktopView: UIView {
     @objc private func handleBackgroundLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         let point = gesture.location(in: self)
-        // mac127 长按菜单改道:图标自身长按被分页滑动抢/物理层吞,
+        // mac128 长按菜单改道:图标自身长按被分页滑动抢/物理层吞,
         // 证据0条。桌面层长按能触发,落图标上直接派菜单不返回。
         if let icon86 = iconViews.values.first(where: {
-            abs($0.center.x - point.x) <= 48 && abs($0.center.y - point.y) <= 48 // mac127 长按判定半径放大
+            abs($0.center.x - point.x) <= 48 && abs($0.center.y - point.y) <= 48 // mac128 长按判定半径放大
         }) {
-            NSLog("[LCDesktop] mac127 probe desktop-longpress-menu via=desktop app=%@", icon86.app.displayName)
+            NSLog("[LCDesktop] mac128 probe desktop-longpress-menu via=desktop app=%@", icon86.app.displayName)
             LCFerrisEvidence("desktop-longpress-menu", "via=desktop app=\(icon86.app.displayName)")
             onLongPress?(icon86.app)
             return
@@ -1227,10 +1227,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             Text(errorInfo)
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa, .item], multiple: false, callback: { fileUrls in
-            // mac127 应用导入选文件没反应:类型过滤把文件灰掉/回调空
+            // mac128 应用导入选文件没反应:类型过滤把文件灰掉/回调空
             // 都静默。放宽到任意文件可选,回调校验扩展名并报错,
             // 不再点了没反应。
-            NSLog("[LCImport] mac127 probe import-picked count=%d first=%@", fileUrls.count, fileUrls.first?.lastPathComponent ?? "-")
+            NSLog("[LCImport] mac128 probe import-picked count=%d first=%@", fileUrls.count, fileUrls.first?.lastPathComponent ?? "-")
             guard let url = fileUrls.first else {
                 errorInfo = "lc.appList.urlFileIsNotIpaError".loc
                 errorShow = true
