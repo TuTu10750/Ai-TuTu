@@ -562,7 +562,7 @@
     if(_info[@"doSymlinkInbox"] != nil) {
         return [_info[@"doSymlinkInbox"] boolValue];
     } else {
-        return NO; // mac125收敛:选择器单开新版,legacy回原版默认关,显式开才开
+        return NO; // mac126收敛:选择器单开新版,legacy回原版默认关,显式开才开
     }
 }
 - (void)setDoSymlinkInbox:(bool)doSymlinkInbox {
@@ -638,7 +638,7 @@
     if(_info[@"fixFilePickerNew"] != nil) {
         return [_info[@"fixFilePickerNew"] boolValue];
     } else {
-        return YES; // mac125 Fix File Picker官方通病开关默认开,显式关才关
+        return YES; // mac126 Fix File Picker官方通病开关默认开,显式关才关
     }
 }
 
