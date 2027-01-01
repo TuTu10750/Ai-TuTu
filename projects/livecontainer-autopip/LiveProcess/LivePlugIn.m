@@ -169,6 +169,28 @@ static void LCMicProbeLog(NSString *format, ...) {
 // 宿主合并进 LC-AutoPiP.log 定层：fg-pin rewrite 出现=盾在拦，
 // guest lifecycle background 出现=盾没拦住（diff 旁路），下轮对症。
 static NSUInteger LCFgPinRewriteCount = 0;
+// mac136 真绑定:宿主失焦(进后台无PiP)时停前台钉改写,让真 scene
+// 参数(foreground=NO/deact原值)进客体,通知/状态/可见性一致,
+// 客体走原生后台暂停。mac135 只补发假生命周期、钉还在改写,
+// 两套信号打架抖音不理。真录音/通话(demand心跳新鲜)豁免照钉,
+// 不打断通话;PiP开宿主不广播失焦,钉不受影响。回前台标志清,
+// 宿主 assert 重钉恢复。
+static BOOL LCAudioDefocused136(void) {
+    return [LCSharedDefaultsCached() boolForKey:@"LCAudioDefocus133"];
+}
+static BOOL LCMicDemandFresh136(void) {
+    NSString *gp = [NSUserDefaults lcAppGroupPath];
+    if (!gp.length) return NO;
+    NSString *path = [gp stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"mic-demand-%d.txt", getpid()]];
+    NSString *txt = [NSString stringWithContentsOfFile:path
+        encoding:NSUTF8StringEncoding error:nil];
+    double at = txt.doubleValue;
+    return at > 0 && [[NSDate date] timeIntervalSince1970] - at < 3.0;
+}
+static BOOL LCFgPinSuspended136(void) {
+    return LCAudioDefocused136() && !LCMicDemandFresh136();
+}
 static CFTimeInterval LCFgPinLastLogAt = 0;
 // FBSSceneParameters 是私有类，category 会产生 _OBJC_CLASS_$_FBSSceneParameters
 // 链接符号（LiveProcess 无 dynamic_lookup，mac12 首编实锤）。改运行时
@@ -176,6 +198,21 @@ static CFTimeInterval LCFgPinLastLogAt = 0;
 static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
     id ans = ((id (*)(id, SEL, NSDictionary *))objc_msgSend)(self, @selector(lc_hook_initWithXPCDictionary:), dict);
     if (!ans || !LCKeepAliveEnabled()) return ans;
+    if (LCFgPinSuspended136()) {
+        // 失焦期真参数直通,只记账定层(节流同 rewrite)。
+        @try {
+            id st136 = [ans valueForKey:@"settings"];
+            BOOL fg136 = [[st136 valueForKey:@"foreground"] boolValue];
+            NSUInteger deact136 = [[st136 valueForKey:@"deactivationReasons"] unsignedIntegerValue];
+            CFTimeInterval now136 = CACurrentMediaTime();
+            if (now136 - LCFgPinLastLogAt > 10.0) {
+                LCFgPinLastLogAt = now136;
+                LCMicProbeLog(@"mac136 audio fg-pin pass defocus was fg=%d deact=%lu",
+                              fg136, (unsigned long)deact136);
+            }
+        } @catch (__unused NSException *e) {}
+        return ans;
+    }
     @try {
         id settings = [ans valueForKey:@"settings"];
         if (!settings) return ans;
@@ -202,10 +239,10 @@ static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
 @end
 @implementation UIApplication (LCFgPinShield)
 - (NSInteger)lc_hook_applicationState {
-    // mac135 音频失焦期如实报 background:假生命周期已补发,客体
+    // mac136 音频失焦期如实报 background:假生命周期已补发,客体
     // handler/轮询查状态须与通知一致才会走原生暂停;回前台标志清
     // 即恢复掩 active。PiP 开宿主不广播失焦,状态不受影响。
-    if ([LCSharedDefaultsCached() boolForKey:@"LCAudioDefocus133"]) return 2;
+    if (LCFgPinSuspended136()) return 2;
     NSInteger state = [self lc_hook_applicationState];
     if (state != 0 && LCKeepAliveEnabled()) return 0; // UIApplicationStateActive
     return state;
@@ -216,7 +253,7 @@ static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
 @end
 @implementation UIScene (LCFgPinShield)
 - (NSInteger)lc_hook_activationState {
-    if ([LCSharedDefaultsCached() boolForKey:@"LCAudioDefocus133"]) return 2; // Background
+    if (LCFgPinSuspended136()) return 2; // Background
     NSInteger state = [self lc_hook_activationState];
     if (state != 0 && LCKeepAliveEnabled()) return 0; // UISceneActivationStateForegroundActive
     return state;
