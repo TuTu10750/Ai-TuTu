@@ -30,10 +30,10 @@ API_AVAILABLE(ios(16.0))
 // REV3: 回前台对账：取消半截动画、按终值复位、回收扇形键/工具栏。
 - (void)reconcileAfterBecomeActive;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
-// mac138 宿主覆盖层三键:宿主 hitTest 预检已呼出三键(被别的客体
+// mac139 宿主覆盖层三键:宿主 hitTest 预检已呼出三键(被别的客体
 // 内容盖住也点得到)+宿主边角仲裁呼出入口。实现见 .m。
-- (BOOL)lcFanIsOpen138;
-- (UIView *)lcFanHit138:(CGPoint)pointInHost;
-- (void)lcSummonFan138FromRight:(BOOL)fromRight bottom:(BOOL)bottom;
+- (BOOL)lcFanIsOpen139;
+- (UIView *)lcFanHit139:(CGPoint)pointInHost;
+- (void)lcSummonFan139FromRight:(BOOL)fromRight bottom:(BOOL)bottom;
 @end
 
