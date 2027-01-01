@@ -169,7 +169,7 @@ static void LCMicProbeLog(NSString *format, ...) {
 // 宿主合并进 LC-AutoPiP.log 定层：fg-pin rewrite 出现=盾在拦，
 // guest lifecycle background 出现=盾没拦住（diff 旁路），下轮对症。
 static NSUInteger LCFgPinRewriteCount = 0;
-// mac136 真绑定:宿主失焦(进后台无PiP)时停前台钉改写,让真 scene
+// mac137 真绑定:宿主失焦(进后台无PiP)时停前台钉改写,让真 scene
 // 参数(foreground=NO/deact原值)进客体,通知/状态/可见性一致,
 // 客体走原生后台暂停。mac135 只补发假生命周期、钉还在改写,
 // 两套信号打架抖音不理。真录音/通话(demand心跳新鲜)豁免照钉,
@@ -207,7 +207,7 @@ static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
             CFTimeInterval now136 = CACurrentMediaTime();
             if (now136 - LCFgPinLastLogAt > 10.0) {
                 LCFgPinLastLogAt = now136;
-                LCMicProbeLog(@"mac136 audio fg-pin pass defocus was fg=%d deact=%lu",
+                LCMicProbeLog(@"mac137 audio fg-pin pass defocus was fg=%d deact=%lu",
                               fg136, (unsigned long)deact136);
             }
         } @catch (__unused NSException *e) {}
@@ -239,7 +239,7 @@ static id LCFgPinInitWithXPC(id self, SEL _cmd, NSDictionary *dict) {
 @end
 @implementation UIApplication (LCFgPinShield)
 - (NSInteger)lc_hook_applicationState {
-    // mac136 音频失焦期如实报 background:假生命周期已补发,客体
+    // mac137 音频失焦期如实报 background:假生命周期已补发,客体
     // handler/轮询查状态须与通知一致才会走原生暂停;回前台标志清
     // 即恢复掩 active。PiP 开宿主不广播失焦,状态不受影响。
     if (LCFgPinSuspended136()) return 2;
