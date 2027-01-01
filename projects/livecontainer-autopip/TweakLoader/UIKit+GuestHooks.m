@@ -6201,6 +6201,7 @@ static OSStatus LCMicAQNewInput(const AudioStreamBasicDescription *fmt, AudioQue
                            (unsigned)fmt->mChannelsPerFrame, (unsigned)fmt->mBitsPerChannel, (int)st);
     return st;
 }
+static NSMutableDictionary *LCOutQueueEntry134(AudioQueueRef q, BOOL create);
 static OSStatus LCMicAQStart(AudioQueueRef q, const AudioTimeStamp *ts) {
     if (LCMicIsFakeQueue(q)) {
         LCMicFakeQueue *fq = (LCMicFakeQueue *)q;
