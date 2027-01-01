@@ -315,13 +315,13 @@ static BOOL LCKeepAliveEnabledScene(void) {
     BOOL fg = settings && [settings respondsToSelector:@selector(isForeground)] ? [settings isForeground] : NO;
     NSUInteger deact = settings ? [[settings valueForKey:@"deactivationReasons"] unsignedIntegerValue] : 0;
     if (fg && deact == 0) return;
-    // mac133 fg-pin别反复失活钉回搅客体(抖音搜索停住声音还在嫌疑):
+    // mac134 fg-pin别反复失活钉回搅客体(抖音搜索停住声音还在嫌疑):
     // 同客体5秒内只钉一次(旧2秒仍 churn),宿主前后台关键reason不节流。
     static NSMutableDictionary<NSNumber *, NSNumber *> *pinLast82 = nil;
     if (!pinLast82) pinLast82 = [NSMutableDictionary dictionary];
-    BOOL critical82 = [reason hasPrefix:@"host-"] || [reason isEqualToString:@"scene-setup"] || [reason isEqualToString:@"scene-diff"]; // mac133 系统覆写失活立即钉回,5秒节流窗内抖音暂停吞搜索
+    BOOL critical82 = [reason hasPrefix:@"host-"] || [reason isEqualToString:@"scene-setup"] || [reason isEqualToString:@"scene-diff"]; // mac134 系统覆写失活立即钉回,5秒节流窗内抖音暂停吞搜索
     CFTimeInterval now82 = CACurrentMediaTime();
-    if (!critical82 && now82 - [pinLast82[@(self.pid)] doubleValue] < 5.0) return; // mac133
+    if (!critical82 && now82 - [pinLast82[@(self.pid)] doubleValue] < 5.0) return; // mac134
     pinLast82[@(self.pid)] = @(now82);
     [scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *s) {
         s.foreground = YES;
@@ -341,7 +341,7 @@ static BOOL LCKeepAliveEnabledScene(void) {
     if (size.width < 50 || size.height < 50) return;
     FBScene *scene = self.presenter.scene;
     if (!scene) return;
-    // mac133 scene帧同尺寸不重推,宽度推拉停手
+    // mac134 scene帧同尺寸不重推,宽度推拉停手
     id curSettings82 = scene.settings;
     CGRect curFrame82 = [curSettings82 respondsToSelector:@selector(frame)]
         ? [curSettings82 frame] : CGRectZero;
@@ -364,7 +364,7 @@ static BOOL LCKeepAliveEnabledScene(void) {
         s.safeAreaInsetsPortrait = UIEdgeInsetsZero;
         if (self.lcPinForeground) { s.foreground = YES; s.deactivationReasons = 0; }
     }];
-    LCPiPLog(@"mac133 probe scene-push pid=%d frame=%.0fx%.0f", self.pid, size.width, size.height);
+    LCPiPLog(@"mac134 probe scene-push pid=%d frame=%.0fx%.0f", self.pid, size.width, size.height);
 }
 
 - (void)terminate {

@@ -95,17 +95,17 @@
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    // mac133 模态在场(导入文件管理器/弹窗):宿主层整层让触摸,
+    // mac134 模态在场(导入文件管理器/弹窗):宿主层整层让触摸,
     // 客窗在模态底下不许截命中——选择器整页点不动滑不动实锤嫌疑。
     if (self.window.rootViewController.presentedViewController) {
-        // mac133 专项探针:导入模态触摸定层。落点分桶记账——有账=触摸
+        // mac134 专项探针:导入模态触摸定层。落点分桶记账——有账=触摸
         // 到了宿主层被让行;整页操作无账=触摸根本没到宿主(选择器层)。
         NSString *modalSig92 = [NSString stringWithFormat:@"modal92-%@-%ld-%ld",
             NSStringFromClass(self.window.rootViewController.presentedViewController.class),
             (long)(point.x / 60), (long)(point.y / 60)];
         if (![self.lcLastHitClassName isEqualToString:modalSig92]) {
             self.lcLastHitClassName = modalSig92;
-            LCPiPLog(@"mac133 probe import-modal host-hit presented=%@ point=%.0f,%.0f key=%d",
+            LCPiPLog(@"mac134 probe import-modal host-hit presented=%@ point=%.0f,%.0f key=%d",
                      NSStringFromClass(self.window.rootViewController.presentedViewController.class),
                      point.x, point.y, self.window.isKeyWindow ? 1 : 0);
             LCFerrisEvidence(@"import-modal",
@@ -118,7 +118,7 @@
     UIView *hitView = nil;
     UIView *hitWindow = nil;
     if (!self.hidden && self.alpha > 0.01 && self.userInteractionEnabled) {
-        // mac133 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
+        // mac134 两遍判定:第一遍只认窗身(bounds内)命中,盖住的app
         // 顶部把手/扇形键溢出区不许抢被盖app露出部分的点击(点Altare
         // 不上层根之一);第二遍才查溢出子视图。宿主层永不作命中结果。
         for (NSInteger pass = 0; pass < 2 && !hitView; pass++) {
@@ -132,12 +132,12 @@
                 if (subHit) { hitView = subHit; hitWindow = subview; break; }
             }
         }
-        // mac133 点击置顶:真实触摸落窗身即上层。旧门控拿 subviews.lastObject
+        // mac134 点击置顶:真实触摸落窗身即上层。旧门控拿 subviews.lastObject
         // 比,末位是隐藏窗/扇形层时判错且无证据账;改比最上可见窗。
         // 窗身主路在 Decorated 根视图零时长长按旁听(客体远程视图触摸
         // 不走 touchesBegan),这里 hitTest 命中时同步兜底。异步提层
         // 不搅本次 hitTest,客体触摸照常送达不取消。
-        // mac133 专项探针:点击置顶窗口内定层。分清落点在窗身内/顶横条
+        // mac134 专项探针:点击置顶窗口内定层。分清落点在窗身内/顶横条
         // 溢出区/其他溢出、命中窗是否已最上、本次会不会提层。用户口径:
         // 点app窗口内任意位置该app置顶,不是点窗外顶横条才置顶。
         if (hitWindow && event && event.type == UIEventTypeTouches) {
@@ -157,7 +157,7 @@
                 topChk92 == hitWindow ? 1 : 0];
             if (![self.lcLastHitClassName isEqualToString:cfSig92]) {
                 // 不覆盖hitClass去重键语义:只借道比对,写回由下方hitClass段完成
-                LCPiPLog(@"mac133 probe click-front host zone=%@ app=%@ uuid=%@ point=%.0f,%.0f sub=%.0f,%.0f winFrame=%.0f,%.0f,%.0fx%.0f hit=%@ alreadyTop=%d willRaise=%d",
+                LCPiPLog(@"mac134 probe click-front host zone=%@ app=%@ uuid=%@ point=%.0f,%.0f sub=%.0f,%.0f winFrame=%.0f,%.0f,%.0fx%.0f hit=%@ alreadyTop=%d willRaise=%d",
                          zone92, isDec92 ? dec92.title : @"-",
                          isDec92 ? dec92.dataUUID : @"-", point.x, point.y,
                          subPt92.x, subPt92.y,
@@ -183,7 +183,7 @@
             BOOL isDec83 = [dec83 isKindOfClass:DecoratedAppSceneViewController.class];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self bringSubviewToFront:win83];
-                LCPiPLog(@"mac133 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
+                LCPiPLog(@"mac134 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
                          isDec83 ? dec83.dataUUID : @"-",
                          isDec83 ? dec83.title : @"-", point.x, point.y);
                 LCFerrisEvidence(@"bring-to-front",
