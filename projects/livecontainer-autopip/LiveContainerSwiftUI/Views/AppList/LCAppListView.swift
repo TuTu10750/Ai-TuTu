@@ -148,7 +148,7 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
                                            action: #selector(Coordinator.fired(_:)))
             g.name = "LCThreeFingerDown"
             g.minimumNumberOfTouches = 3; g.maximumNumberOfTouches = 3
-            g.cancelsTouchesInView = false // mac149 三指不取消单指,导入/搜索触摸被吞嫌疑
+            g.cancelsTouchesInView = false // mac150 三指不取消单指,导入/搜索触摸被吞嫌疑
             g.delegate = context.coordinator
             host.addGestureRecognizer(g)
             context.coordinator.gesture = g
@@ -403,7 +403,7 @@ final class LCWaterUIView: UIView {
     }
     @objc private func step() {
         guard gw > 2, gh > 2 else { return }
-        // mac149 掉帧优化:水网格约220x442=9.7万格,步进+着色每帧
+        // mac150 掉帧优化:水网格约220x442=9.7万格,步进+着色每帧
         // 主线程两遍全扫,Swift 数组下标边界检查是单帧爆点之一。
         // 改裸指针循环,公式/参数/效果一字不动。
         var maxAbs: Float = 0
@@ -553,8 +553,8 @@ final class LCPhysicsIconView: UIView {
             target: self, action: #selector(handleTap)))
         let longPress = UILongPressGestureRecognizer(
             target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.35 // mac149 // mac149 长按菜单别等太久被分页滑动抢
-        longPress.allowableMovement = 30 // mac149
+        longPress.minimumPressDuration = 0.35 // mac150 // mac150 长按菜单别等太久被分页滑动抢
+        longPress.allowableMovement = 30 // mac150
         longPress.cancelsTouchesInView = false
         addGestureRecognizer(longPress)
     }
@@ -585,7 +585,7 @@ final class LCPhysicsIconView: UIView {
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         longPressFiredAt = Date()
-        NSLog("[LCDesktop] mac149 probe desktop-longpress-menu app=%@", app.displayName)
+        NSLog("[LCDesktop] mac150 probe desktop-longpress-menu app=%@", app.displayName)
         onLongPress?(app)
     }
 }
@@ -609,15 +609,15 @@ final class LCPhysicsDesktopView: UIView {
     private var isActivePage = false
     private var isPausedForEditing = false
     private let motionManager = CMMotionManager()
-    private var pendingDirty149 = true
-    private var lastLayoutBounds149 = CGRect.zero
-    private var lastSafeBottom149: CGFloat = -1
-    private var frameLink149: CADisplayLink?
-    private var frameLastTs149: CFTimeInterval = 0
-    private var frameCount149 = 0
-    private var frameWorstMs149: Double = 0
-    private var frameDropCount149 = 0
-    private var frameWindowStart149: CFTimeInterval = 0
+    private var pendingDirty150 = true
+    private var lastLayoutBounds150 = CGRect.zero
+    private var lastSafeBottom150: CGFloat = -1
+    private var frameLink150: CADisplayLink?
+    private var frameLastTs150: CFTimeInterval = 0
+    private var frameCount150 = 0
+    private var frameWorstMs150: Double = 0
+    private var frameDropCount150 = 0
+    private var frameWindowStart150: CFTimeInterval = 0
     private var filteredDirection = CGVector(dx: 0, dy: 1)
     private var appliedDirection = CGVector(dx: 0, dy: 1)
     private var observers: [NSObjectProtocol] = []
@@ -634,7 +634,7 @@ final class LCPhysicsDesktopView: UIView {
         // mac36 长按桌面空白进编辑(落在图标上不触发,图标长按走快捷菜单)
         let emptyLong = UILongPressGestureRecognizer(
             target: self, action: #selector(handleBackgroundLongPress(_:)))
-        emptyLong.minimumPressDuration = 0.35 // mac149 长按别被分页滑动抢
+        emptyLong.minimumPressDuration = 0.35 // mac150 长按别被分页滑动抢
         emptyLong.allowableMovement = 30
         emptyLong.cancelsTouchesInView = false
         addGestureRecognizer(emptyLong)
@@ -663,25 +663,25 @@ final class LCPhysicsDesktopView: UIView {
         super.layoutSubviews()
         guard bounds.width > 80, bounds.height > 80 else { return }
         if !memoryReleased { ensureAnimator() } // mac33 警告后 layout 不立刻重建物理
-        // mac149 掉帧优化:layout 每帧被 SwiftUI/物理触发布局时,
+        // mac150 掉帧优化:layout 每帧被 SwiftUI/物理触发布局时,
         // 旧版每遍重设碰撞边界+全量 sync 图标,间歇抢主线程。
         // 边界只在尺寸/安全区真变时重设,sync 只在数据真变时跑。
-        if bounds != lastLayoutBounds149 || safeAreaInsets.bottom != lastSafeBottom149 {
-            lastLayoutBounds149 = bounds
-            lastSafeBottom149 = safeAreaInsets.bottom
+        if bounds != lastLayoutBounds150 || safeAreaInsets.bottom != lastSafeBottom150 {
+            lastLayoutBounds150 = bounds
+            lastSafeBottom150 = safeAreaInsets.bottom
             applyFloorBoundary()
         }
-        if pendingDirty149 { syncPendingItems() }
+        if pendingDirty150 { syncPendingItems() }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { stopMotion(); stopFrameProbe149() }
-        else { startMotionIfNeeded(); if isActivePage { startFrameProbe149() } }
+        if window == nil { stopMotion(); stopFrameProbe150() }
+        else { startMotionIfNeeded(); if isActivePage { startFrameProbe150() } }
     }
 
     func teardown() {
-        stopFrameProbe149()
+        stopFrameProbe150()
         stopMotion()
         teardownBehaviors()
         animator = nil
@@ -692,11 +692,11 @@ final class LCPhysicsDesktopView: UIView {
             memoryReleased = false
             if !editing { ensureAnimator(); setupBehaviors() }
         }
-        // mac149 SwiftUI updateUIView 高频调用:图标集合没变就不
+        // mac150 SwiftUI updateUIView 高频调用:图标集合没变就不
         // 全量 sync(旧版每遍遍历更新每个图标+闭包重绑)。
-        let newKeys149 = items.map { $0.key }
-        let oldKeys149 = pendingItems.map { $0.key }
-        if newKeys149 != oldKeys149 { pendingDirty149 = true }
+        let newKeys150 = items.map { $0.key }
+        let oldKeys150 = pendingItems.map { $0.key }
+        if newKeys150 != oldKeys150 { pendingDirty150 = true }
         pendingItems = items
         if editing != isPausedForEditing {
             isPausedForEditing = editing
@@ -719,12 +719,12 @@ final class LCPhysicsDesktopView: UIView {
         }
         if active != isActivePage {
             isActivePage = active
-            if active { startMotionIfNeeded(); startFrameProbe149() }
-            else { stopMotion(); stopFrameProbe149() }
+            if active { startMotionIfNeeded(); startFrameProbe150() }
+            else { stopMotion(); stopFrameProbe150() }
         }
         if bounds.width > 80, bounds.height > 80 {
             ensureAnimator()
-            if pendingDirty149 { syncPendingItems() }
+            if pendingDirty150 { syncPendingItems() }
         }
     }
 
@@ -775,7 +775,7 @@ final class LCPhysicsDesktopView: UIView {
 
     private func syncPendingItems() {
         guard bounds.width > 80, bounds.height > 80 else { return }
-        pendingDirty149 = false
+        pendingDirty150 = false
         let wanted = Dictionary(uniqueKeysWithValues: pendingItems.map { ($0.key, $0) })
         for key in Array(iconViews.keys) where wanted[key] == nil {
             guard let icon = iconViews[key] else { continue }
@@ -821,7 +821,7 @@ final class LCPhysicsDesktopView: UIView {
         guard isActivePage, !isPausedForEditing, window != nil,
               motionManager.isDeviceMotionAvailable,
               !motionManager.isDeviceMotionActive else { return }
-            // mac149 体感 60->30Hz:回调在主队列,60Hz 持续唤醒
+            // mac150 体感 60->30Hz:回调在主队列,60Hz 持续唤醒
             // animator 是间歇掉帧嫌疑之一;低通后 30Hz 手感不变。
         motionManager.deviceMotionUpdateInterval = 1.0 / 30.0
         motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
@@ -842,37 +842,37 @@ final class LCPhysicsDesktopView: UIView {
         }
     }
 
-    // mac149 帧率探针:只在活动页挂 displayLink 记帧间隔,5 秒
+    // mac150 帧率探针:只在活动页挂 displayLink 记帧间隔,5 秒
     // 一行汇总(平均fps/最差帧ms/掉帧数>34ms),证明修没修,不刷屏。
-    private func startFrameProbe149() {
-        guard frameLink149 == nil, window != nil else { return }
-        frameLastTs149 = 0; frameCount149 = 0
-        frameWorstMs149 = 0; frameDropCount149 = 0
-        frameWindowStart149 = CACurrentMediaTime()
-        let link = CADisplayLink(target: self, selector: #selector(frameTick149(_:)))
+    private func startFrameProbe150() {
+        guard frameLink150 == nil, window != nil else { return }
+        frameLastTs150 = 0; frameCount150 = 0
+        frameWorstMs150 = 0; frameDropCount150 = 0
+        frameWindowStart150 = CACurrentMediaTime()
+        let link = CADisplayLink(target: self, selector: #selector(frameTick150(_:)))
         link.add(to: .main, forMode: .common)
-        frameLink149 = link
+        frameLink150 = link
     }
-    private func stopFrameProbe149() {
-        frameLink149?.invalidate(); frameLink149 = nil
+    private func stopFrameProbe150() {
+        frameLink150?.invalidate(); frameLink150 = nil
     }
-    @objc private func frameTick149(_ link: CADisplayLink) {
+    @objc private func frameTick150(_ link: CADisplayLink) {
         let ts = link.timestamp
-        if frameLastTs149 > 0 {
-            let ms = (ts - frameLastTs149) * 1000
-            frameCount149 += 1
-            if ms > frameWorstMs149 { frameWorstMs149 = ms }
-            if ms > 34 { frameDropCount149 += 1 }
+        if frameLastTs150 > 0 {
+            let ms = (ts - frameLastTs150) * 1000
+            frameCount150 += 1
+            if ms > frameWorstMs150 { frameWorstMs150 = ms }
+            if ms > 34 { frameDropCount150 += 1 }
         }
-        frameLastTs149 = ts
-        if ts - frameWindowStart149 >= 5 {
-            let fps = Double(frameCount149) / max(0.1, ts - frameWindowStart149)
-            // mac149 改道 LCPiPLogString 进 LC-AutoPiP.log:此前只
+        frameLastTs150 = ts
+        if ts - frameWindowStart150 >= 5 {
+            let fps = Double(frameCount150) / max(0.1, ts - frameWindowStart150)
+            // mac150 改道 LCPiPLogString 进 LC-AutoPiP.log:此前只
             // NSLog,日志文件零行,掉帧修没修无账可查。过滤层已豁免。
-            LCPiPLogString(String(format: "mac149 probe desktop-fps fps=%.1f worstMs=%.1f drops=%d frames=%d icons=%d",
-                                  fps, frameWorstMs149, frameDropCount149, frameCount149, iconViews.count))
-            frameCount149 = 0; frameWorstMs149 = 0; frameDropCount149 = 0
-            frameWindowStart149 = ts
+            LCPiPLogString(String(format: "mac150 probe desktop-fps fps=%.1f worstMs=%.1f drops=%d frames=%d icons=%d",
+                                  fps, frameWorstMs150, frameDropCount150, frameCount150, iconViews.count))
+            frameCount150 = 0; frameWorstMs150 = 0; frameDropCount150 = 0
+            frameWindowStart150 = ts
         }
     }
 
@@ -885,12 +885,12 @@ final class LCPhysicsDesktopView: UIView {
     @objc private func handleBackgroundLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         let point = gesture.location(in: self)
-        // mac149 长按菜单改道:图标自身长按被分页滑动抢/物理层吞,
+        // mac150 长按菜单改道:图标自身长按被分页滑动抢/物理层吞,
         // 证据0条。桌面层长按能触发,落图标上直接派菜单不返回。
         if let icon86 = iconViews.values.first(where: {
-            abs($0.center.x - point.x) <= 48 && abs($0.center.y - point.y) <= 48 // mac149 长按判定半径放大
+            abs($0.center.x - point.x) <= 48 && abs($0.center.y - point.y) <= 48 // mac150 长按判定半径放大
         }) {
-            NSLog("[LCDesktop] mac149 probe desktop-longpress-menu via=desktop app=%@", icon86.app.displayName)
+            NSLog("[LCDesktop] mac150 probe desktop-longpress-menu via=desktop app=%@", icon86.app.displayName)
             LCFerrisEvidence("desktop-longpress-menu", "via=desktop app=\(icon86.app.displayName)")
             onLongPress?(icon86.app)
             return
@@ -1305,10 +1305,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             Text(errorInfo)
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa, .item], multiple: false, callback: { fileUrls in
-            // mac149 应用导入选文件没反应:类型过滤把文件灰掉/回调空
+            // mac150 应用导入选文件没反应:类型过滤把文件灰掉/回调空
             // 都静默。放宽到任意文件可选,回调校验扩展名并报错,
             // 不再点了没反应。
-            NSLog("[LCImport] mac149 probe import-picked count=%d first=%@", fileUrls.count, fileUrls.first?.lastPathComponent ?? "-")
+            NSLog("[LCImport] mac150 probe import-picked count=%d first=%@", fileUrls.count, fileUrls.first?.lastPathComponent ?? "-")
             guard let url = fileUrls.first else {
                 errorInfo = "lc.appList.urlFileIsNotIpaError".loc
                 errorShow = true

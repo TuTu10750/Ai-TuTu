@@ -230,13 +230,14 @@ struct LCPiPSettingsView: View {
                             .foregroundColor(.gray)
                     }
                     Picker(selection: $pipSlotRatioPreset) {
+                        Text("自适应（按客体数）").tag(10)
                         Text("1:1:1（三等分）").tag(0)
                         Text("1:2:1（中间吃条宽）").tag(8)
                         Text("单屏（竖屏画中画，长按哪个上哪个）").tag(9)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画窗口比例")
-                            Text("默认 1:1:1 三等分；1:2:1 把侧面黑白条的宽加到中间槽；单屏走竖屏画中画现成路，长按哪个 App 哪个上单屏。总宽不变，改完下次开画中画生效。")
+                            Text("自适应按上滑那刻客体数定版式：1 个单屏竖屏、2 个左右双槽、3 个以上三槽（子比例沿用上次手动选的）。手动档保留兜底，改完下次开画中画生效。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
