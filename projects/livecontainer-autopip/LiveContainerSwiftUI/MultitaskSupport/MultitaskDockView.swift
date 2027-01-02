@@ -263,7 +263,12 @@ class AppInfoProvider {
     func assertLayerOrder150(reason: String, forceChrome: Bool) {
         guard let kw = keyWindow else { return }
         let modal = kw.rootViewController?.presentedViewController != nil
-        let hiddenPanel = DataManager.shared.model.isHiddenAppUnlocked
+        // mac151 解锁会话!=面板在场:隐藏应用解锁后整段会话
+        // isHiddenAppUnlocked恒true,客体前台时面板不在画面上,
+        // 窗控却全程yield切谁都不出(Blued/一刻真机实锤)。
+        // 只在无客体前台(面板真在场)时让行。
+        let hiddenPanel = DataManager.shared.model.isHiddenAppUnlocked && !hasForegroundGuest
+        windowHostingView.lcSetHiddenPanelUnlocked150(hiddenPanel)
         if modal {
             windowHostingView.lcSyncChrome150Force(false, reason: reason)
             return
@@ -379,10 +384,12 @@ class AppInfoProvider {
         // LCAppListView 会在解锁变化时覆写 overlayOpen，这里订阅后重新断言。
         DataManager.shared.model.$isHiddenAppUnlocked
             .sink { [weak self] unlocked in
-                // mac151 隐藏面板让行认本体状态:即时发布给 overlay claim,
-                // 不再拿 root z 序当代理(144 守卫疑似永久关死 claim)。
-                self?.windowHostingView.lcSetHiddenPanelUnlocked150(unlocked)
-                DispatchQueue.main.async { self?.syncBottomDock() }
+                // mac151 解锁变化只触发层序重断言,让行口径在
+                // assertLayerOrder150 内按面板真在场算,不直写解锁态。
+                DispatchQueue.main.async {
+                    self?.syncBottomDock()
+                    self?.assertLayerOrder150(reason: "hidden-unlock-change", forceChrome: false)
+                }
             }
             .store(in: &cancellables)
     }
@@ -429,8 +436,9 @@ class AppInfoProvider {
     // mac22 隐藏面板置顶：解锁时宿主根视图提到客窗层之上（面板不被
     // App 窗口挡），锁定后客窗恢复置顶。轮盘始终最上。
     @objc public func setHiddenPanelFront(_ front: Bool) {
-        // mac151 本体状态先发布,overlay claim 让行认它不认 root z 序。
-        windowHostingView.lcSetHiddenPanelUnlocked150(front)
+        // mac151 让行口径由 assertLayerOrder150 按面板真在场算,
+        // 这里不直写解锁态(客体前台时面板不在场不让行)。
+        windowHostingView.lcSetHiddenPanelUnlocked150(front && !hasForegroundGuest)
         DispatchQueue.main.async {
             guard let kw = self.keyWindow else { return }
             if front {
