@@ -30,17 +30,17 @@ API_AVAILABLE(ios(16.0))
 // REV3: 回前台对账：取消半截动画、按终值复位、回收扇形键/工具栏。
 - (void)reconcileAfterBecomeActive;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
-// mac140 宿主覆盖层三键:宿主 hitTest 预检已呼出三键(被别的客体
+// mac141 宿主覆盖层三键:宿主 hitTest 预检已呼出三键(被别的客体
 // 内容盖住也点得到)+宿主边角仲裁呼出入口。实现见 .m。
-- (BOOL)lcFanIsOpen140;
-- (UIView *)lcFanHit140:(CGPoint)pointInHost;
-- (void)lcSummonFan140FromRight:(BOOL)fromRight bottom:(BOOL)bottom;
-// mac140 副层开扇抑制:宿主边角仲裁候选成立的触摸,武装抑制令牌
-// (候选客体+触摸时间戳)。非候选客体自家 corner-pan 本次触摸不
-// 开扇(只压开扇,不取消触摸、不延误滚动);候选客体自家 pan 不受
-// 抑制。令牌靠触摸时间戳对账+4秒过期,下一次触摸自动失效,不靠
-// 宿主 reject 时机清(清早了副层会在同一次滑动后半程迟开错扇)。
-+ (void)lcArmFanSuppression140Candidate:(DecoratedAppSceneViewController *)candidate
+- (BOOL)lcFanIsOpen141;
+- (UIView *)lcFanHit141:(CGPoint)pointInHost;
+- (void)lcSummonFan141FromRight:(BOOL)fromRight bottom:(BOOL)bottom;
+// mac141 副层抑制:宿主边角仲裁候选成立的触摸,武装抑制令牌
+// (候选客体+触摸时间戳)。宿主 claim 扣触摸压副层滚动,令牌压
+// 非候选客体本次触摸开扇+提层(hitTest/bodyFront/touchesBegan
+// 三路);候选客体不受抑制。令牌靠触摸时间戳对账+4秒过期,下
+// 一次触摸自动失效,不靠宿主 reject 时机清。
++ (void)lcArmFanSuppression141Candidate:(DecoratedAppSceneViewController *)candidate
                        touchTimestamp:(NSTimeInterval)touchTimestamp;
 @end
 
