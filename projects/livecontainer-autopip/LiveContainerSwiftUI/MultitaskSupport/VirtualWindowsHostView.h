@@ -10,11 +10,13 @@ API_AVAILABLE(ios(16.0))
 @interface VirtualWindowsHostView: UIView
 @property(nonatomic) BOOL shouldForwardTapAction;
 - (BOOL)handleStatusBarTapAction:(UIAction *)action;
-// mac146:角扇区 overlay 装独立 UIWindow(windowLevel 高于主 window),
-// Swift 提层路径后调用本方法确保 overlay window 场景/尺寸/可见状态
-// 就位;层级不靠同 window 内抢 z 序(145 实锤 hosting view 提层压死)。
-- (void)lcEnsureCornerOverlayWindow146;
-// mac146:隐藏面板让行认本体状态(isHiddenAppUnlocked),Swift 侧
-// 状态变化即时发布,不再拿 root z 序当代理(144 守卫疑似永久关死 claim)。
-- (void)lcSetHiddenPanelUnlocked146:(BOOL)unlocked;
+// mac147 切层自动出窗控:层序收口在 Swift MultitaskDockManager
+// assertLayerOrder147(Dock rail 最高>窗控组>客体窗>桌面),本方法
+// 只管客体层内部:最上可见客体独占窗控(三键+缩放角+把手球),
+// 其余客体窗控收掉。force=YES 时最上客体已是主人也重新展开
+// (点 Dock 已在最上也出窗控);force=NO 只在主人变化时展开,
+// 点窗身/点别处自动收回口径不变。模态/隐藏面板在场全收让行。
+- (void)lcSyncChrome147Force:(BOOL)force reason:(NSString *)reason;
+- (void)lcSetHiddenPanelUnlocked147:(BOOL)unlocked;
+@property(nonatomic, readonly, copy) NSString *lcChromeOwnerUUID147;
 @end
