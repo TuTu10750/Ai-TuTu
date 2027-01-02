@@ -135,7 +135,7 @@ class AppInfoProvider {
 @available(iOS 16.0, *)
 @objc public class MultitaskDockManager: NSObject, ObservableObject {
     @objc public static let shared = MultitaskDockManager()
-    static var lastModalYieldLog108: TimeInterval = 0 // mac145 让行账节流
+    static var lastModalYieldLog108: TimeInterval = 0 // mac146 让行账节流
 
     @Published var apps: [DockAppModel] = [] { didSet { publishFerrisState() } }
     @Published var isVisible: Bool = false
@@ -160,7 +160,7 @@ class AppInfoProvider {
         let idx = min(max(Int(wheelPos.rounded()), 0), max(apps.count - 1, 0))
         let fg = lastBroughtUUID ?? (apps.indices.contains(idx) ? apps[idx].appUUID : nil)
         if let fg { LCUtils.appGroupUserDefault.set(fg, forKey: "LCFerrisForegroundUUID") }
-        NSLog("[LCDock] mac145 probe ferris-order fg=%@ order=%@", fg ?? "-", order.joined(separator: ","))
+        NSLog("[LCDock] mac146 probe ferris-order fg=%@ order=%@", fg ?? "-", order.joined(separator: ","))
     }
     func togglePiPLockMiddle(uuid: String) {
         if pipLockedMiddleUUID == uuid {
@@ -171,7 +171,7 @@ class AppInfoProvider {
             LCUtils.appGroupUserDefault.set(uuid, forKey: "LCPiPLockedMiddleUUID")
         }
         LCUtils.appGroupUserDefault.synchronize()
-        NSLog("[LCDock] mac145 probe lock-middle uuid=%@ locked=%d",
+        NSLog("[LCDock] mac146 probe lock-middle uuid=%@ locked=%d",
               uuid, pipLockedMiddleUUID != nil ? 1 : 0)
     }
     @Published var fanLocked: Bool = false
@@ -190,7 +190,7 @@ class AppInfoProvider {
 
     public struct Constants {
         static let railWidth: CGFloat = 108
-        static let railHeight: CGFloat = 468 // mac145 下组三键贴边隐藏占位,栏高跟涨不挤轮盘
+        static let railHeight: CGFloat = 468 // mac146 下组三键贴边隐藏占位,栏高跟涨不挤轮盘
         static let wheelHeight: CGFloat = 212
         static let wheelRadius: CGFloat = 90 // mac31 摩天轮图标挂轮缘
         static let wheelStepDegrees: Double = 48
@@ -214,7 +214,7 @@ class AppInfoProvider {
         return min(1.5, max(0.4, CGFloat(base / 80))) // mac81 最小尺寸再加小
     }
     public var railWidth: CGFloat { Constants.railWidth * wheelScale }
-    // mac145 栏高与内容同口径:上下组固定高88/122不随轮盘缩放,旧468*scale
+    // mac146 栏高与内容同口径:上下组固定高88/122不随轮盘缩放,旧468*scale
     // 与内容和对不上,整栏溢出居中移位,把手标志与实际落点不符。
     public var railHeight: CGFloat { wheelHeight + 248 }
     public var wheelHeight: CGFloat { Constants.wheelHeight * wheelScale }
@@ -255,8 +255,8 @@ class AppInfoProvider {
             kw.addSubview(windowHostingView)
         }
         kw.bringSubviewToFront(windowHostingView)
-        windowHostingView.lcBringCornerOverlay145()
-        // mac145 轮盘恒在客窗层之上:旧版只 railVisible 时提,客窗前台
+        windowHostingView.lcEnsureCornerOverlayWindow146()
+        // mac146 轮盘恒在客窗层之上:旧版只 railVisible 时提,客窗前台
         // 对账把宿主层盖到轮盘上,把手看得见点不中、落点偏到别处。
         if let rail = hostingController?.view, rail.superview === kw {
             kw.bringSubviewToFront(rail)
@@ -328,9 +328,9 @@ class AppInfoProvider {
         // LCAppListView 会在解锁变化时覆写 overlayOpen，这里订阅后重新断言。
         DataManager.shared.model.$isHiddenAppUnlocked
             .sink { [weak self] unlocked in
-                // mac145 隐藏面板让行认本体状态:即时发布给 overlay claim,
+                // mac146 隐藏面板让行认本体状态:即时发布给 overlay claim,
                 // 不再拿 root z 序当代理(144 守卫疑似永久关死 claim)。
-                self?.windowHostingView.lcSetHiddenPanelUnlocked145(unlocked)
+                self?.windowHostingView.lcSetHiddenPanelUnlocked146(unlocked)
                 DispatchQueue.main.async { self?.syncBottomDock() }
             }
             .store(in: &cancellables)
@@ -395,17 +395,17 @@ class AppInfoProvider {
     // mac22 隐藏面板置顶：解锁时宿主根视图提到客窗层之上（面板不被
     // App 窗口挡），锁定后客窗恢复置顶。轮盘始终最上。
     @objc public func setHiddenPanelFront(_ front: Bool) {
-        // mac145 本体状态先发布,overlay claim 让行认它不认 root z 序。
-        windowHostingView.lcSetHiddenPanelUnlocked145(front)
+        // mac146 本体状态先发布,overlay claim 让行认它不认 root z 序。
+        windowHostingView.lcSetHiddenPanelUnlocked146(front)
         DispatchQueue.main.async {
             guard let kw = self.keyWindow else { return }
             if front {
                 if let root = kw.rootViewController?.view, root.superview === kw {
                     kw.bringSubviewToFront(root)
                 }
-                // mac145 overlay 复位到 root 之上(面板开着靠本体状态让行,
+                // mac146 overlay 复位到 root 之上(面板开着靠本体状态让行,
                 // 不靠被压层级),轮盘再提其上。
-                self.windowHostingView.lcBringCornerOverlay145()
+                self.windowHostingView.lcEnsureCornerOverlayWindow146()
                 if let rail = self.hostingController?.view, rail.superview === kw {
                     kw.bringSubviewToFront(rail)
                 }
@@ -493,12 +493,12 @@ class AppInfoProvider {
             hostingController.view.alpha = railVisible ? 1 : 0
         }
         hostingController.view.isUserInteractionEnabled = railVisible
-        // mac145 专项探针:dock栏几何定层。栏frame/可见/侧别/交互开关
+        // mac146 专项探针:dock栏几何定层。栏frame/可见/侧别/交互开关
         // 变化才记,对照真手指落点看标志与实际命中区偏多少。
         let sig92 = "\(Int(frame.origin.x)),\(Int(frame.origin.y)),\(Int(frame.width))x\(Int(frame.height)) vis=\(railVisible ? 1 : 0) right=\(railSideRight ? 1 : 0)"
         if sig92 != lastRailSig92 {
             lastRailSig92 = sig92
-            NSLog("[LCDock] mac145 probe dock-rail frame=%@ alpha=%.2f interact=%d",
+            NSLog("[LCDock] mac146 probe dock-rail frame=%@ alpha=%.2f interact=%d",
                   NSCoder.string(for: frame), hostingController.view.alpha,
                   hostingController.view.isUserInteractionEnabled ? 1 : 0)
             LCFerrisEvidence("dock-probe", "rail \(sig92)")
@@ -530,7 +530,7 @@ class AppInfoProvider {
     func showRail(fromRight: Bool, anchorY: CGFloat = 0, force87: Bool = false) {
         // 设置/源页侧滑是返回，不呼出轮盘侧栏；三图标只跟轮盘一起出。
         let tab = DataManager.shared.model.selectedTab
-        // mac145 贴边点按是用户明示呼出,不许fanLocked/页签门控吞掉
+        // mac146 贴边点按是用户明示呼出,不许fanLocked/页签门控吞掉
         // (真手指41,263 hitTest nil点不开实锤);滑动呼出仍走门控。
         guard force87 || (!fanLocked && tab != .settings && tab != .sources
               && LCDockState.shared.subpageDepth == 0) else {
@@ -685,9 +685,9 @@ class AppInfoProvider {
     @objc private func handleWindowTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended, let view = gesture.view else { return }
         let point = gesture.location(in: view)
-        // mac145 专项探针:dock/置顶落点定层。每tap记落点/栏可见/栏框/
+        // mac146 专项探针:dock/置顶落点定层。每tap记落点/栏可见/栏框/
         // 是否落栏内/贴边距,对照图标位置看点击与图标对不对得上。
-        NSLog("[LCDock] mac145 probe dock-tap point=%.0f,%.0f railVisible=%d railFrame=%@ inRail=%d edgeDist=%.0f apps=%d",
+        NSLog("[LCDock] mac146 probe dock-tap point=%.0f,%.0f railVisible=%d railFrame=%@ inRail=%d edgeDist=%.0f apps=%d",
               point.x, point.y, railVisible ? 1 : 0,
               hostingController.map { NSCoder.string(for: $0.view.frame) } ?? "-",
               (hostingController?.view.frame.contains(point) ?? false) ? 1 : 0,
@@ -698,7 +698,7 @@ class AppInfoProvider {
             object: nil,
             userInfo: ["point": NSValue(cgPoint: point)]
         )
-        // mac145 点击置顶:点哪个app哪个上层。mac81 用 sup.convert(v.frame)
+        // mac146 点击置顶:点哪个app哪个上层。mac81 用 sup.convert(v.frame)
         // 在 transform 下算错框、z 跨父层乱比,点 Altare 露出部分判不中/
         // 判中盖住的那个。改用 bounds 换算真实视觉框,只比同宿主层 z;
         // 宿主层 hitTest 触摸落点同步置顶是主路,这里旁听兜底。
@@ -711,7 +711,7 @@ class AppInfoProvider {
             let frameInWindow = v.convert(v.bounds, to: view)
             if frameInWindow.contains(point) {
                 candidates += 1
-                // mac145 z序修:app.view未必是宿主层直子,firstIndex恒nil->0
+                // mac146 z序修:app.view未必是宿主层直子,firstIndex恒nil->0
                 // 全员同z点谁都判最后迭代那个。沿父链找到宿主层直子比z。
                 var top85: UIView = v
                 while let sup85 = top85.superview, sup85 !== windowHostingView { top85 = sup85 }
@@ -721,7 +721,7 @@ class AppInfoProvider {
         }
         if let hitApp, let v = hitApp.view {
             bringHostingToFrontIfGuestForeground()
-            // mac145 置顶提整窗:旧只提v一层,父链上层仍被别的窗盖住
+            // mac146 置顶提整窗:旧只提v一层,父链上层仍被别的窗盖住
             // 点了不置顶。沿父链逐层bringSubviewToFront到宿主层。
             var node86: UIView? = v
             while let cur86 = node86, let sup86 = cur86.superview {
@@ -734,29 +734,29 @@ class AppInfoProvider {
                 wheelPos = Double(idx)
             }
             publishFerrisState()
-            NSLog("[LCDock] mac145 probe bring-to-front dock-tap uuid=%@ candidates=%d z=%d point=%.0f,%.0f",
+            NSLog("[LCDock] mac146 probe bring-to-front dock-tap uuid=%@ candidates=%d z=%d point=%.0f,%.0f",
                   hitApp.appUUID, candidates, hitZ, point.x, point.y)
             LCFerrisEvidence("bring-to-front",
                              "via=dock-tap uuid=\(hitApp.appUUID) candidates=\(candidates)")
         } else {
-            NSLog("[LCDock] mac145 probe click-front miss point=%.0f,%.0f apps=%d",
+            NSLog("[LCDock] mac146 probe click-front miss point=%.0f,%.0f apps=%d",
                   point.x, point.y, apps.count)
         }
         if railVisible, let hostingController,
            !hostingController.view.frame.contains(point) {
             hideRail()
         }
-        // mac145 上方dock点不开修:栏收起时贴边中段点按也呼出(旧只有
+        // mac146 上方dock点不开修:栏收起时贴边中段点按也呼出(旧只有
         // 边缘内滑,点半截摩天轮hitTest nil没反应)。只认贴边18pt+
         // 纵向中段,客体触摸不取消照常送达。
-        if !railVisible { // mac145 fanLocked不挡贴边点按呼出
+        if !railVisible { // mac146 fanLocked不挡贴边点按呼出
             let w85 = view.bounds.width, h85 = view.bounds.height
-            // mac145 贴边区18->48pt/纵向0.18-0.85:摩天轮半截露在
+            // mac146 贴边区18->48pt/纵向0.18-0.85:摩天轮半截露在
             // 屏外约40pt宽,真手指点356,705不在旧18pt中段里,
             // hitTest nil点不开实锤。放宽认半截轮盘本体。
-            let edge85 = point.x > w85 - 72 || point.x < 72 // mac145 死区太小72pt
+            let edge85 = point.x > w85 - 72 || point.x < 72 // mac146 死区太小72pt
             if edge85, point.y > h85 * 0.12, point.y < h85 * 0.90 {
-                NSLog("[LCDock] mac145 probe dock-edge-tap-reveal point=%.0f,%.0f", point.x, point.y)
+                NSLog("[LCDock] mac146 probe dock-edge-tap-reveal point=%.0f,%.0f", point.x, point.y)
                 LCFerrisEvidence("dock-edge-tap-reveal", "point=\(Int(point.x)),\(Int(point.y))")
                 showRail(fromRight: point.x > w85 / 2, anchorY: point.y, force87: true)
             }
@@ -879,12 +879,12 @@ class AppInfoProvider {
         hideRail()
     }
 
-    // mac145 全部最小化清屏:主页键上面一键清屏回桌面,不关app。
+    // mac146 全部最小化清屏:主页键上面一键清屏回桌面,不关app。
     func minimizeAllTapped() {
         guard !fanLocked else { return }
         minimizeAllWindows()
         DataManager.shared.model.selectedTab = .apps
-        NSLog("[LCDock] mac145 probe minimize-all apps=%d", apps.count)
+        NSLog("[LCDock] mac146 probe minimize-all apps=%d", apps.count)
         armRailAutoHide()
     }
 
@@ -983,7 +983,7 @@ class AppInfoProvider {
         if windowHostingView.superview === window,
            hasForegroundGuest || apps.contains(where: { $0.view === view }) {
             window.bringSubviewToFront(windowHostingView)
-            windowHostingView.lcBringCornerOverlay145()
+            windowHostingView.lcEnsureCornerOverlayWindow146()
             if railVisible, let rail = hostingController?.view,
                rail.superview === window {
                 window.bringSubviewToFront(rail)
@@ -1108,7 +1108,7 @@ extension MultitaskDockManager: UIGestureRecognizerDelegate {
             || gestureRecognizer.name == "LCRailEdgeRight"
     }
 
-    // mac145 文件模态让行:客体弹文件选择器时共享区举旗(时间戳,
+    // mac146 文件模态让行:客体弹文件选择器时共享区举旗(时间戳,
     // 客体15s续旗),旗新鲜(<45s)时宿主全窗手势(edgePan/windowTap/
     // 边缘pan)不识别,不跟系统远程视图抢触摸;旗过期自动恢复,
     // 已过功能(侧滑呼Dock/点别处收栏)平时原样不动。
@@ -1129,7 +1129,7 @@ extension MultitaskDockManager: UIGestureRecognizerDelegate {
             || gestureRecognizer.name == "LCRailEdgeLeft"
             || gestureRecognizer.name == "LCRailEdgeRight" {
             if guestModalPickerYield108() {
-                // mac145 让行账5秒节流防刷屏挤tail
+                // mac146 让行账5秒节流防刷屏挤tail
                 let now108 = Date().timeIntervalSince1970
                 if now108 - MultitaskDockManager.lastModalYieldLog108 > 5 {
                     MultitaskDockManager.lastModalYieldLog108 = now108
@@ -1164,8 +1164,8 @@ public struct MultitaskDockSwiftView: View {
     @ObservedObject private var sharedModel = DataManager.shared.model
     @State private var wheelDragStartPos: Double? = nil
     @State private var wheelDragMoved: CGFloat = 0
-    @State private var fixedRevealed = false // mac145 上面键贴边隐藏,点才出来
-    @State private var bottomRevealed83 = false // mac145 画中画/最小化/主页三键贴边隐藏,点才出来
+    @State private var fixedRevealed = false // mac146 上面键贴边隐藏,点才出来
+    @State private var bottomRevealed83 = false // mac146 画中画/最小化/主页三键贴边隐藏,点才出来
 
     private var right: Bool { dockManager.railSideRight }
     private var edgeAlignment: Alignment { right ? .trailing : .leading }
@@ -1180,7 +1180,7 @@ public struct MultitaskDockSwiftView: View {
                 .offset(x: dockManager.railVisible ? 0 : (right ? 140 : -140)) // mac39 顶dock整栏滑出贴边全隐藏
                 .animation(.spring(response: 0.42, dampingFraction: 0.82).delay(0.02),
                            value: dockManager.railVisible)
-            Color.clear.frame(height: 8) // mac145 摩天轮上下白线去掉,留间距不跳位
+            Color.clear.frame(height: 8) // mac146 摩天轮上下白线去掉,留间距不跳位
             wheel
                 .opacity(dockManager.railVisible ? 1 : 0)
                 .scaleEffect(dockManager.railVisible ? 1 : 0.72,
@@ -1188,8 +1188,8 @@ public struct MultitaskDockSwiftView: View {
                 .offset(x: dockManager.railVisible ? 0 : (right ? 140 : -140)) // mac39 摩天轮/主页键整栏滑出
                 .animation(.spring(response: 0.5, dampingFraction: 0.82).delay(0.09),
                            value: dockManager.railVisible)
-            Color.clear.frame(height: 8) // mac145 摩天轮上下白线去掉,留间距不跳位
-            // mac145 画中画键从顶部挪下,与全部最小化/主页成组贴边隐藏,
+            Color.clear.frame(height: 8) // mac146 摩天轮上下白线去掉,留间距不跳位
+            // mac146 画中画键从顶部挪下,与全部最小化/主页成组贴边隐藏,
             // 点把手三键才滑出来4秒收回;顶部只剩模块/设置不挤好点。
             bottomSection83
                 .padding(.top, 6)
@@ -1230,7 +1230,7 @@ public struct MultitaskDockSwiftView: View {
             .frame(maxWidth: .infinity, alignment: edgeAlignment)
     }
 
-    // mac145 上面三键贴边隐藏:只露贴边小把手,点把手三键才滑出来,
+    // mac146 上面三键贴边隐藏:只露贴边小把手,点把手三键才滑出来,
     // 4秒没操作自动收回贴边;栏收起时复位隐藏。
     private var fixedSection: some View {
         Group {
@@ -1243,7 +1243,7 @@ public struct MultitaskDockSwiftView: View {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
                         fixedRevealed = true
                     }
-                    NSLog("[LCDock] mac145 probe dock-top-reveal")
+                    NSLog("[LCDock] mac146 probe dock-top-reveal")
                     LCFerrisEvidence("dock-top-reveal", "module+settings")
                     dockManager.armRailAutoHide()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
@@ -1253,18 +1253,18 @@ public struct MultitaskDockSwiftView: View {
                     Image(systemName: right ? "chevron.left" : "chevron.right")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 16, height: 36) // mac145 指示块视觉缩小
+                        .frame(width: 16, height: 36) // mac146 指示块视觉缩小
                         .background(RoundedRectangle(cornerRadius: 5)
                             .fill(.ultraThinMaterial))
                         .overlay(RoundedRectangle(cornerRadius: 5)
                             .stroke(Color.white.opacity(0.5), lineWidth: 1))
-                        .frame(width: 48, height: 72) // mac145 命中区放大不涨视觉
+                        .frame(width: 48, height: 72) // mac146 命中区放大不涨视觉
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(right ? .trailing : .leading, 0)
                 .frame(maxWidth: .infinity, alignment: edgeAlignment)
-                .frame(height: 88, alignment: right ? .trailing : .leading) // mac145 把手中心y=44与展开两键组中心(22/66)同心,不靠端
+                .frame(height: 88, alignment: right ? .trailing : .leading) // mac146 把手中心y=44与展开两键组中心(22/66)同心,不靠端
             }
         }
         .onChange(of: dockManager.railVisible) { visible in
@@ -1272,7 +1272,7 @@ public struct MultitaskDockSwiftView: View {
         }
     }
 
-    // mac145 全部最小化清屏键:主页键正上方。
+    // mac146 全部最小化清屏键:主页键正上方。
     private var minimizeAllButton: some View {
         Button {
             dockManager.minimizeAllTapped()
@@ -1293,9 +1293,9 @@ public struct MultitaskDockSwiftView: View {
 
     // 固定图标：模块/设置竖排贴边，不跟轮盘转。
     private var fixedIcons: some View {
-        // mac145 画中画挪到下组,顶部两键间距拉开、命中框放大好点,
+        // mac146 画中画挪到下组,顶部两键间距拉开、命中框放大好点,
         // 图标本体仍小(17pt字形不变,只涨命中区)。
-        VStack(spacing: 0) { // mac145 两选项命中44x2=88与标志同心,不错位
+        VStack(spacing: 0) { // mac146 两选项命中44x2=88与标志同心,不错位
             if DataManager.shared.model.multiLCStatus != 2 {
                 fixedButton(.tweaks) {
                     Image(systemName: "hexagon")
@@ -1335,11 +1335,11 @@ public struct MultitaskDockSwiftView: View {
     private func fixedButton<Icon: View>(_ tab: LCTabIdentifier,
                                          @ViewBuilder icon: () -> Icon) -> some View {
         Button {
-            dockManager.fixedTabTapped(tab) // mac145 顶工具栏两选项不许fanLocked吞点
+            dockManager.fixedTabTapped(tab) // mac146 顶工具栏两选项不许fanLocked吞点
             dockManager.armRailAutoHide()
         } label: {
             icon()
-                .frame(width: 44, height: 44) // mac145 命中44与图标同心,图标不涨
+                .frame(width: 44, height: 44) // mac146 命中44与图标同心,图标不涨
                 .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(sharedModel.selectedTab == tab ? Color.white.opacity(0.32) : Color.clear)
@@ -1349,7 +1349,7 @@ public struct MultitaskDockSwiftView: View {
         .buttonStyle(.plain)
     }
 
-    // mac145 下组三键(画中画/全部最小化/主页)贴边隐藏:只露小把手,
+    // mac146 下组三键(画中画/全部最小化/主页)贴边隐藏:只露小把手,
     // 点把手滑出来,4秒没操作收回贴边;栏收起复位隐藏。
     private var bottomSection83: some View {
         Group {
@@ -1367,7 +1367,7 @@ public struct MultitaskDockSwiftView: View {
                         bottomRevealed83 = true
                     }
                     dockManager.armRailAutoHide()
-                    NSLog("[LCDock] mac145 probe dock-bottom-reveal")
+                    NSLog("[LCDock] mac146 probe dock-bottom-reveal")
                     LCFerrisEvidence("dock-bottom-reveal", "pip+minimizeAll+home")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                         withAnimation { bottomRevealed83 = false }
@@ -1376,18 +1376,18 @@ public struct MultitaskDockSwiftView: View {
                     Image(systemName: right ? "chevron.left" : "chevron.right")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 16, height: 36) // mac145 指示块视觉缩小
+                        .frame(width: 16, height: 36) // mac146 指示块视觉缩小
                         .background(RoundedRectangle(cornerRadius: 5)
                             .fill(.ultraThinMaterial))
                         .overlay(RoundedRectangle(cornerRadius: 5)
                             .stroke(Color.white.opacity(0.5), lineWidth: 1))
-                        .frame(width: 48, height: 72) // mac145 命中区放大不涨视觉
+                        .frame(width: 48, height: 72) // mac146 命中区放大不涨视觉
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(right ? .trailing : .leading, 0)
                 .frame(maxWidth: .infinity, alignment: edgeAlignment)
-                .frame(height: 122, alignment: right ? .trailing : .leading) // mac145 把手中心y=61与展开三键组中心(17/61/105)同心,不靠端
+                .frame(height: 122, alignment: right ? .trailing : .leading) // mac146 把手中心y=61与展开三键组中心(17/61/105)同心,不靠端
             }
         }
         .onChange(of: dockManager.railVisible) { visible in
@@ -1395,10 +1395,10 @@ public struct MultitaskDockSwiftView: View {
         }
     }
 
-    // mac145 画中画键(原顶部,现下组第一键):手势坏了也能开整容器画中画。
+    // mac146 画中画键(原顶部,现下组第一键):手势坏了也能开整容器画中画。
     private var pipButton83: some View {
         Button {
-            let manager = PiPManager.shared! // mac145 下组键不许fanLocked吞点
+            let manager = PiPManager.shared! // mac146 下组键不许fanLocked吞点
             if manager.isAutoPiPActive { manager.stopPiP() } else { manager.startAutoPiP() }
             dockManager.armRailAutoHide()
         } label: {
@@ -1570,7 +1570,7 @@ public struct MultitaskDockSwiftView: View {
         let angle = (right ? 180 - d * 48 : d * 48) * Double.pi / 180
         let x = cx + CGFloat(cos(angle)) * dockManager.wheelRadius
         let y = cy + CGFloat(sin(angle)) * dockManager.wheelRadius
-        let scale = max(0.72, 1.0 - ad * 0.16) // mac145 图标整体缩小
+        let scale = max(0.72, 1.0 - ad * 0.16) // mac146 图标整体缩小
         let opacity = ad <= 1.15 ? 1.0 : max(0, 1 - (ad - 1.15) * 2.2)
         let isCurrent = Int(dockManager.wheelPos.rounded()) == index
         let isMinimized = app.view?.isHidden ?? false
@@ -1586,7 +1586,7 @@ public struct MultitaskDockSwiftView: View {
                 }
                 .offset(y: -26)
                 WheelAppIconView(app: app)
-                .frame(width: 32, height: 32) // mac145 dock图标缩小
+                .frame(width: 32, height: 32) // mac146 dock图标缩小
                 .clipShape(Circle())
                 .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.5))
                 .overlay(
@@ -1600,7 +1600,7 @@ public struct MultitaskDockSwiftView: View {
                     Circle()
                         .stroke(dockManager.pipLockedMiddleUUID == app.appUUID
                                 ? Color(red: 0.55, green: 0.80, blue: 1.0) : Color.clear, lineWidth: 2.5)
-                        .padding(-0.75) // mac145 锁框无缝贴合图标边缘
+                        .padding(-0.75) // mac146 锁框无缝贴合图标边缘
                         .shadow(color: dockManager.pipLockedMiddleUUID == app.appUUID
                                 ? Color(red: 0.45, green: 0.75, blue: 1.0) : Color.clear,
                                 radius: 7)
@@ -1610,7 +1610,7 @@ public struct MultitaskDockSwiftView: View {
                 )
                 .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
                 .saturation(isMinimized ? 0.5 : 1)
-                .frame(width: 52, height: 52) // mac145 轮盘钮命中52图标仍32
+                .frame(width: 52, height: 52) // mac146 轮盘钮命中52图标仍32
                 .contentShape(Rectangle())
             }
         }
