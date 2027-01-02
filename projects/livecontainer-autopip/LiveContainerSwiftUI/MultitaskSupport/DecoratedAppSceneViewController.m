@@ -28,11 +28,11 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 @property(nonatomic) BOOL restoredWithFallbackBounds;
 @property(nonatomic) BOOL isRestartingForReflow;
 @property(nonatomic) CGFloat lastFitScale;
-// mac153 文件弹窗几何归一:弹窗在场临时把窗扩到接近原生
+// mac154 文件弹窗几何归一:弹窗在场临时把窗扩到接近原生
 // (fit~0.9,真机放大395x859 fit0.898能选/缩小243x529 fit0.553
 // 失效实锤),关窗恢复原帧。存档守卫防临时帧污染窗口记忆。
 @property(nonatomic) BOOL lcModalGeometryExpanded109;
-@property(nonatomic) BOOL lcModalFollowWindow111; // mac153 弹窗期随窗,平时自适应
+@property(nonatomic) BOOL lcModalFollowWindow111; // mac154 弹窗期随窗,平时自适应
 @property(nonatomic) CGRect lcModalGeometrySavedFrame109;
 @property(nonatomic, strong) NSTimer *lcModalGeometryTimer109;
 @property(nonatomic, strong) NSString *lcPickerBridgeId114;
@@ -41,12 +41,12 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 @property(nonatomic) NSInteger vsTransientGeneration;
 @property(nonatomic) CGRect resizeStartFrame;
 @property(nonatomic) CGFloat resizeStartScale;
-// mac153 原版工具栏整删:UINavigationBar/标题菜单/原版三键/moveGesture/
+// mac154 原版工具栏整删:UINavigationBar/标题菜单/原版三键/moveGesture/
 // 显隐状态机/KVO 全摘,启动不再闪现;窗口只留内容,逃生口走扇形键。
-// mac153 回前台闪白:进后台前 snapshot 盖窗+深色底保底,见 fg-cover。
-@property(nonatomic, strong) UIView *lcFgCover153;
-@property(nonatomic) NSTimeInterval lcFgCoverAt153;
-@property(nonatomic) NSInteger lcFgCoverGen153;
+// mac154 扇形三键锚 dock 头像(宿主坐标),点头像 force 时写入。
+@property(nonatomic) CGPoint lcFanAnchor154;
+@property(nonatomic) BOOL lcFanAnchorValid154;
+@property(nonatomic) BOOL lcFanSideRight154;
 // mac16 定版扇形键（lc-full-ui-preview.html）：窗口只剩 App 内容；四角斜向内滑呼出扇形三液态键（关闭/最大/最小，44pt 带图标，
 // 无画中画球——PiP 走三指上滑/菜单），3 秒无操作自收，点别处/反向斜滑
 // 回收；「」边角标志只随按键出现，长按拖动整页等比调大小（拖时按键
@@ -57,7 +57,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 @property(nonatomic, strong) UIButton *fanMaxButton;
 @property(nonatomic, strong) UIButton *fanMinButton;
 @property(nonatomic, strong) UIView *topDragStripView;
-@property(nonatomic, strong) UIView *lcHandleBall150; // mac153 窗底正中把手球,拖球移窗
+@property(nonatomic, strong) UIView *lcHandleBall150; // mac154 窗底正中把手球,拖球移窗
 @property(nonatomic) CGPoint lcBallDragStartTouch150;
 @property(nonatomic) CGRect lcBallDragStartFrame150;
 @property(nonatomic, strong) NSMutableArray<UIView *> *cornerZoneViews;
@@ -73,10 +73,10 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 // 顶部拖条免武装直接拖（2026-12-27：长按武装版真机拖不动，已废）；
 // pan 挂窗口根视图、shouldReceiveTouch 按落点过滤，点按透传客体。
 @property(nonatomic) BOOL cornerGestureFired;
-@property(nonatomic) NSTimeInterval lcCornerTouchTs150; // mac153 本窗角区 pan 当前触摸时间戳,抑制令牌对账用
+@property(nonatomic) NSTimeInterval lcCornerTouchTs150; // mac154 本窗角区 pan 当前触摸时间戳,抑制令牌对账用
 @property(nonatomic, strong) UIPanGestureRecognizer *topStripPanGesture;
 @property(nonatomic, strong) UILongPressGestureRecognizer *topHandleLongPress;
-@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac153 窗身触摸置顶旁听
+@property(nonatomic, strong) UILongPressGestureRecognizer *lcBodyFrontGesture83; // mac154 窗身触摸置顶旁听
 @property(nonatomic, strong) UIView *topHandleVisualView;
 @property(nonatomic) BOOL topDragArmed;
 @property(nonatomic) BOOL topHandleEverWorked;
@@ -175,7 +175,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     CGFloat bestDist = CGFLOAT_MAX;
     for (UIView *subview in self.subviews) {
         if (subview.hidden || !subview.userInteractionEnabled || subview.alpha < 0.01) continue;
-        if (CGRectContainsPoint(CGRectInset(subview.frame, -10, -10), point)) {
+        if (CGRectContainsPoint(CGRectInset(subview.frame, -8, -8), point)) {
             CGFloat d = hypot(point.x - CGRectGetMidX(subview.frame),
                               point.y - CGRectGetMidY(subview.frame));
             if (d < bestDist) { bestDist = d; best = subview; }
@@ -208,10 +208,18 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     // mac33 禁 flexible margins: 宿主层尺寸变化时旧 mask 会按边距比例
     // 拽走 restore 的位置; 调用方 LCUtils 也不再 center 覆盖(见该处)。
     self.view.autoresizingMask = UIViewAutoresizingNone;
+    // mac154 记忆帧上屏前先落位:setup+layout 完成前整窗隐藏,
+    // 首帧即存档帧,不先拉大黑屏再收回记忆尺寸。
+    self.view.hidden = YES;
     [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
     [rootVC addChildViewController:self];
     [self setupDecoratedView];
-    // mac153 几何归一巡查:0.5s看客体弹窗旗,举旗扩窗/降旗恢复。
+    [self.view layoutIfNeeded];
+    self.view.hidden = NO;
+    LCPiPLog(@"mac154 probe first-frame app=%@ frame=%@ saved=%d",
+             windowName, NSStringFromCGRect(self.view.frame),
+             self.savedFrameAppliedFirstFrame ? 1 : 0);
+    // mac154 几何归一巡查:0.5s看客体弹窗旗,举旗扩窗/降旗恢复。
     __weak typeof(self) weakSelf109 = self;
     _lcModalGeometryTimer109 = [NSTimer
         scheduledTimerWithTimeInterval:0.15 repeats:YES
@@ -223,9 +231,9 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 
 - (void)setupDecoratedView {
-    CGFloat navBarHeight = 0; // mac153 工具栏整删,nav 高写死 0
+    CGFloat navBarHeight = 0; // mac154 工具栏整删,nav 高写死 0
     BOOL isLandscape = UIInterfaceOrientationIsLandscape(UIApp.statusBarOrientation);
-    CGRect frame = CGRectMake(0, 0, isLandscape ? 480 : 320, (isLandscape ? 320 : 480) + 44 /* mac153 初始窗高不变(原+工具栏44) */);
+    CGRect frame = CGRectMake(0, 0, isLandscape ? 480 : 320, (isLandscape ? 320 : 480) + 44 /* mac154 初始窗高不变(原+工具栏44) */);
     // mac19 窗口摆正：按 keyWindow safeArea 居中（init 时 superview.center
     // 未布局不准，旧版窗口压桌面时钟/图标）。无 window 用屏幕 bounds。
     UIWindow *kw = self.view.window;
@@ -252,7 +260,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     }
     if (!useSavedFirstFrame) {
         if (siblingWindows >= 2 && !isLandscape) {
-            frame.size = CGSizeMake(260, 390 + 44); // mac153 初始窗高不变
+            frame.size = CGSizeMake(260, 390 + 44); // mac154 初始窗高不变
         }
         frame.size.width = MIN(frame.size.width, safe.size.width);
         frame.size.height = MIN(frame.size.height, safe.size.height);
@@ -274,7 +282,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     }
     
     self.view.axis = UILayoutConstraintAxisVertical;
-    self.view.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1.0]; // mac153 深色保底,回前台重绘空窗不露白
+    self.view.backgroundColor = [UIColor colorWithRed:0.84 green:0.88 blue:0.95 alpha:1.0]; // mac154 桌面液态水同色调浅底,不跳黑块
     self.view.layer.cornerRadius = 10;
     // mac16：不裁剪根视图，「」标志半露窗外、扇形键溢出都要能显示能点；
     // 客体圆角裁剪改到 appSceneVC.view 自身（下方设置）。
@@ -283,7 +291,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     CGRect contentFrame = CGRectMake(0, 0, self.view.frame.size.width, self.view.frame.size.height - navBarHeight);
     UIView *fixedPositionContentView = [[UIView alloc] initWithFrame:contentFrame];
     self.contentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addArrangedSubview:fixedPositionContentView]; // mac153 无工具栏,内容恒唯一 arranged
+    [self.view addArrangedSubview:fixedPositionContentView]; // mac154 无工具栏,内容恒唯一 arranged
     [self.view sendSubviewToBack:fixedPositionContentView];
     
     self.contentView = [[UIView alloc] initWithFrame:contentFrame];
@@ -312,7 +320,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     [self.view addSubview:self.resizeHandle];
 
     [self setupFanChrome];
-    // mac153 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
+    // mac154 窗身点击置顶主路:客体内容是远程 scene 视图,点窗身触摸
     // 不进本 VC touchesBegan(旧 FIXME),只滑边角/把手才置顶实锤。
     // 根视图挂零时长长按旁听:祖先识别器收得到后代(客体视图)落点,
     // cancels/delays 全关+同时识别,客体点按/滚动/拖窗/缩放一概不拦,
@@ -340,7 +348,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     // 圆角裁剪落在客体视图自身，根视图不裁剪（「」/扇形键溢出）。
     _appSceneVC.view.layer.cornerRadius = _isMaximized ? 0 : 10;
     _appSceneVC.view.layer.masksToBounds = YES;
-    _appSceneVC.view.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1.0]; // mac153 客体窗深色保底
+    _appSceneVC.view.backgroundColor = [UIColor colorWithRed:0.84 green:0.88 blue:0.95 alpha:1.0]; // mac154 客体窗浅底同上
 
     // 扇形键互斥与点别处回收：别的窗口呼出扇形键时本窗回收；
     // 侧栏管理器在 keyWindow 上装了全局点按，点到扇形键/标志/角区之外发回收通知。
@@ -349,8 +357,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reconcileAfterBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     // 进后台先收扇形键/复位手势并关隐藏面板，返回时不留半截状态压屏。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(lcDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
-    // mac153 进后台前抓 snapshot 盖窗(resign 时客体像素还在),回前台撤盖。
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(lcWillResignActive153) name:UIApplicationWillResignActiveNotification object:nil];
+    // mac154 黑快照盖窗整撤:回前台闪白一帧不拿黑盖换。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fanDismissRequested:) name:@"LCFanDismissRequested" object:nil];
     
     [self updateVerticalConstraints];
@@ -367,7 +374,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             DecoratedAppSceneViewController *s = weakSelf2;
             if (!s || s.view.hidden) return;
-            [s lcPushSceneFrame153];
+            [s lcPushSceneFrame154];
             [s.appSceneVC.view setNeedsLayout];
             [s.appSceneVC.contentView setNeedsLayout];
             [s.view setNeedsLayout];
@@ -493,12 +500,12 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         flagBundle111.length && [flagBundle111 isEqualToString:myBundle111];
 }
 - (void)lcPickerBridgeCheck114 {
-    // mac153 A宿主代弹桥:客体文档选择器拦截后写共享请求,宿主在
+    // mac154 A宿主代弹桥:客体文档选择器拦截后写共享请求,宿主在
     // 真实全屏scene代弹系统选择器(形态正可点滑、app窗不被顶),
     // 选中复制进app group写结果,客体合成delegate回调。只认本窗
     // bundle的请求,静态守卫防多窗重复代弹。
     NSUserDefaults *d114 = NSUserDefaults.lcSharedDefaults;
-    NSDictionary *req114 = [d114 dictionaryForKey:@"LCPickerBridge153Request"];
+    NSDictionary *req114 = [d114 dictionaryForKey:@"LCPickerBridge154Request"];
     if (!req114) return;
     NSString *reqId114 = req114[@"id"];
     NSString *reqBundle114 = req114[@"bundle"] ?: @"";
@@ -509,7 +516,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     if (!reqId114.length || age114 < 0 || age114 > 30 ||
         ![reqBundle114 isEqualToString:myBundle114]) return;
     if (LCPickerBridgePresentingId114) return;
-    if ([[d114 stringForKey:@"LCPickerBridge153Ack"] isEqualToString:reqId114]) return;
+    if ([[d114 stringForKey:@"LCPickerBridge154Ack"] isEqualToString:reqId114]) return;
     UIWindow *win114 = self.view.window;
     if (!win114) return;
     UIViewController *top114 = win114.rootViewController;
@@ -518,7 +525,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     if (!top114) return;
     LCPickerBridgePresentingId114 = reqId114;
     self.lcPickerBridgeId114 = reqId114;
-    [d114 setObject:reqId114 forKey:@"LCPickerBridge153Ack"];
+    [d114 setObject:reqId114 forKey:@"LCPickerBridge154Ack"];
     [d114 synchronize];
     UIDocumentPickerViewController *picker114 =
         [[UIDocumentPickerViewController alloc]
@@ -560,7 +567,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     NSUserDefaults *d114 = NSUserDefaults.lcSharedDefaults;
     [d114 setObject:@{@"id": reqId114, @"cancelled": @(cancelled),
                       @"paths": paths114}
-             forKey:@"LCPickerBridge153Result"];
+             forKey:@"LCPickerBridge154Result"];
     [d114 synchronize];
     LCFerrisEvidence(@"picker-bridge130",
         [NSString stringWithFormat:@"host-result app=%@ id=%@ cancelled=%d paths=%lu",
@@ -577,7 +584,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 - (void)lcModalGeometryCheck109 {
     [self lcPickerBridgeCheck114];
-    // mac153 选择器跟窗自适应不挤:平时原生逻辑整页fit跟窗;
+    // mac154 选择器跟窗自适应不挤:平时原生逻辑整页fit跟窗;
     // mac111随窗小逻辑(265)让系统选择器按小尺寸重排挤压拥挤
     // 真机实锤。弹窗期临时扩窗到近原生(fit~0.9,mac109扩窗
     // 选择器比例正常实锤)+scene帧=扩后窗口+变换恒等(mac111
@@ -589,7 +596,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     BOOL fresh111 = [self lcModalFlagFreshForMe111] &&
         !self.view.hidden && self.view.alpha >= 0.01;
     if (fresh111 && !self.lcModalFollowWindow111) {
-        // mac153 删扩窗:原窗随窗(scene=当前窗口恒等),不顶大窗。
+        // mac154 删扩窗:原窗随窗(scene=当前窗口恒等),不顶大窗。
         CGSize win111 = self.view.bounds.size;
         if (win111.width < 50 || win111.height < 50) return;
         self.lcModalFollowWindow111 = YES;
@@ -624,7 +631,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 - (void)applyContentScale {
     UIView *content = self.appSceneVC.contentView;
     if (!content) return;
-    // mac153 单屏PiP内容已被搬进PiP窗(wrapper内,lcPiPViewportSize空),
+    // mac154 单屏PiP内容已被搬进PiP窗(wrapper内,lcPiPViewportSize空),
     // 缩放归PiPManager KVO fit管。窗内fit(小窗354/440=0.804)再写进来
     // 就把内容缩到左上80%、右下黑边(真机截图实锤)。自适应槽内
     // (viewport在场)保留旧路,attach布局同代管transform。
@@ -652,7 +659,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             content.bounds = CGRectMake(0, 0, logical62.width, logical62.height);
         }
     }
-    // mac153 变换恒等:非PiP加宽期content bounds=窗口,scale=1,
+    // mac154 变换恒等:非PiP加宽期content bounds=窗口,scale=1,
     // 祖先链无缩放,远程选择器触摸不用复合变换。PiP槽内
     // (lcPiPViewportSize在场或content不在本窗)保留fit。
     if (self.lcModalFollowWindow111 && self.lcPiPViewportSize.width <= 50 &&
@@ -756,101 +763,6 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     }];
 }
 
-#pragma mark - mac153 回前台闪白盖窗 (fg-cover)
-// 根因:客体真后台后回前台要重绘,remote scene 像素没回来前露窗底。
-// 深色底保底(setup)+ 进后台前 snapshotView 盖窗,回前台延迟撤盖。
-// snapshot 能否带出客体像素靠探针采样验(不走 drawViewHierarchy 抓
-// 客体本体,PiPManager 有异常史;只对 snapshot 副本采样且 @try 兜底)。
-- (void)lcWillResignActive153 {
-    [self lcCaptureFgCover153:@"resignActive"];
-}
-
-- (void)lcCaptureFgCover153:(NSString *)when {
-    if (self.view.hidden || self.view.alpha < 0.01 ||
-        self.view.bounds.size.width < 50 || self.view.bounds.size.height < 50 ||
-        !self.appSceneVC.isAppRunning) {
-        LCPiPLog(@"mac153 probe fg-cover skip app=%@ when=%@ hidden=%d running=%d bounds=%.0fx%.0f",
-                 self.title, when, self.view.hidden,
-                 self.appSceneVC.isAppRunning,
-                 self.view.bounds.size.width, self.view.bounds.size.height);
-        return;
-    }
-    UIView *snap = nil;
-    NSString *snapErr = @"-";
-    @try {
-        snap = [self.appSceneVC.view snapshotViewAfterScreenUpdates:NO];
-    } @catch (NSException *e) {
-        snapErr = e.name ?: @"exception";
-        snap = nil;
-    }
-    if (!snap) {
-        LCPiPLog(@"mac153 probe fg-cover capture-fail app=%@ when=%@ err=%@ darkbg=1",
-                 self.title, when, snapErr);
-        return;
-    }
-    // 采样 snapshot 副本判是否带客体像素:16x16 缩渲算亮度均值/极差。
-    // 白板 mean~255 极差~0;真内容极差大;渲不出 mean=0。
-    double mean153 = -1, range153 = -1;
-    @try {
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(16, 16), YES, 1.0);
-        CGContextRef ctx153 = UIGraphicsGetCurrentContext();
-        CGContextScaleCTM(ctx153, 16.0 / MAX(1.0, snap.bounds.size.width),
-                          16.0 / MAX(1.0, snap.bounds.size.height));
-        [snap.layer renderInContext:ctx153];
-        UIImage *thumb153 = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-        CGImageRef cg153 = thumb153.CGImage;
-        CFDataRef data153 = cg153 ? CGDataProviderCopyData(CGImageGetDataProvider(cg153)) : NULL;
-        if (data153) {
-            const UInt8 *px153 = CFDataGetBytePtr(data153);
-            NSUInteger len153 = CFDataGetLength(data153);
-            NSUInteger bpp153 = MAX(1, (NSUInteger)(CGImageGetBitsPerPixel(cg153) / 8));
-            double sum153 = 0; int mn153 = 255, mx153 = 0; NSUInteger n153 = 0;
-            for (NSUInteger k153 = 0; k153 + 2 < len153; k153 += bpp153) {
-                int lum153 = (px153[k153] + px153[k153 + 1] + px153[k153 + 2]) / 3;
-                sum153 += lum153; n153++;
-                if (lum153 < mn153) mn153 = lum153;
-                if (lum153 > mx153) mx153 = lum153;
-            }
-            if (n153) { mean153 = sum153 / n153; range153 = mx153 - mn153; }
-            CFRelease(data153);
-        }
-    } @catch (__unused NSException *e) {
-        mean153 = -2; range153 = -2;
-    }
-    [self.lcFgCover153 removeFromSuperview];
-    snap.frame = self.view.bounds;
-    snap.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    snap.userInteractionEnabled = NO; // 盖窗不吞触摸,撤盖迟到也不挡客体
-    snap.layer.cornerRadius = self.isMaximized ? 0 : 10;
-    snap.clipsToBounds = YES;
-    [self.view addSubview:snap];
-    [self.view bringSubviewToFront:snap];
-    self.lcFgCover153 = snap;
-    self.lcFgCoverAt153 = [NSDate date].timeIntervalSince1970;
-    self.lcFgCoverGen153++;
-    LCPiPLog(@"mac153 probe fg-cover captured app=%@ when=%@ snapClass=%@ bounds=%.0fx%.0f sampleMean=%.0f sampleRange=%.0f gen=%ld",
-             self.title, when, NSStringFromClass(snap.class),
-             snap.bounds.size.width, snap.bounds.size.height,
-             mean153, range153, (long)self.lcFgCoverGen153);
-}
-
-- (void)lcRemoveFgCover153:(NSString *)why animated:(BOOL)animated {
-    UIView *cover153 = self.lcFgCover153;
-    if (!cover153) return;
-    self.lcFgCover153 = nil;
-    self.lcFgCoverGen153++;
-    NSTimeInterval age153 = [NSDate date].timeIntervalSince1970 - self.lcFgCoverAt153;
-    LCPiPLog(@"mac153 probe fg-cover removed app=%@ why=%@ age=%.2fs animated=%d",
-             self.title, why, age153, animated);
-    if (animated) {
-        [UIView animateWithDuration:0.15 animations:^{ cover153.alpha = 0; }
-                         completion:^(__unused BOOL f) { [cover153 removeFromSuperview]; }];
-    } else {
-        [cover153 removeFromSuperview];
-    }
-}
-
 #pragma mark - 扇形键定版 (mac16)
 // 窗口只剩 App 内容：四角斜向内滑呼出扇形三液态键（关闭/最大/最小，44pt
 // 带图标，无画中画球），3 秒无操作自收，点别处/反向斜滑回收；「」标志
@@ -891,9 +803,8 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 
 // mac23 三按键随窗口大小等比缩小：窗宽 360+ 用 44，窗越小球越小（下限 28 保点按）。
 - (CGFloat)fanButtonSize {
-    // mac33 最新款 MacBook 液态三键: 小圆点恒 15pt, 不随窗宽放大;
-    // 点按判定靠容器外扩命中框(见 LCFanContainerView hitTest)。
-    return 15;
+    // mac154 扇形花瓣 28pt(标注图收一收),命中外扩到 44。
+    return 28;
 }
 - (void)resetFanButtonsHidden {
     CGFloat bs = [self fanButtonSize];
@@ -908,37 +819,41 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 
 - (UIButton *)makeFanButtonWithSymbol:(NSString *)symbol tint:(UIColor *)tint action:(SEL)action {
-    // mac33 液态玻璃三键: 半透明红黄绿底 + 白边 + 顶部高光渐变层 +
-    // 底部内阴影渐变, 照最新款 MacBook 液态玻璃圆点质感。
+    // mac154 液态反射玻璃(桌布水质感):无色透明底+折射高光
+    // 渐变+白亮边+镜面亮斑,符号白色线条,不再红黄绿染色。
+    (void)tint;
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     CGFloat dot = [self fanButtonSize];
     button.frame = CGRectMake(0, 0, dot, dot);
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    [tint getRed:&r green:&g blue:&b alpha:&a];
-    button.backgroundColor = [UIColor colorWithRed:r green:g blue:b alpha:0.58];
+    button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
     button.layer.cornerRadius = dot / 2;
-    button.layer.borderWidth = 0.8;
-    button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
-    button.layer.shadowColor = [UIColor colorWithRed:r green:g blue:b alpha:1].CGColor;
-    button.layer.shadowOpacity = 0.45;
-    button.layer.shadowRadius = 3;
-    button.layer.shadowOffset = CGSizeMake(0, 1);
-    // 高光层: 上白下透再压一点暗, 随 layoutFanChrome 对齐 bounds。
+    button.layer.borderWidth = 1.0;
+    button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.80].CGColor;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.28;
+    button.layer.shadowRadius = 5;
+    button.layer.shadowOffset = CGSizeMake(0, 2);
     CAGradientLayer *glass = [CAGradientLayer layer];
     glass.name = @"lcLiquidGlass";
-    glass.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.55].CGColor,
-                     (id)[UIColor colorWithWhite:1 alpha:0.08].CGColor,
-                     (id)[UIColor colorWithWhite:0 alpha:0.14].CGColor];
-    glass.locations = @[@0, @0.45, @1];
-    glass.startPoint = CGPointMake(0.5, 0);
-    glass.endPoint = CGPointMake(0.5, 1);
+    glass.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.70].CGColor,
+                     (id)[UIColor colorWithWhite:1 alpha:0.10].CGColor,
+                     (id)[UIColor colorWithRed:0.75 green:0.88 blue:1.0 alpha:0.30].CGColor,
+                     (id)[UIColor colorWithWhite:1 alpha:0.45].CGColor];
+    glass.locations = @[@0, @0.42, @0.78, @1];
+    glass.startPoint = CGPointMake(0.15, 0);
+    glass.endPoint = CGPointMake(0.85, 1);
     glass.cornerRadius = dot / 2;
     glass.masksToBounds = YES;
     [button.layer insertSublayer:glass atIndex:0];
+    // 镜面亮斑:左上小椭圆高光,水面反光感。
+    CAShapeLayer *spec = [CAShapeLayer layer];
+    spec.name = @"lcLiquidSpec";
+    spec.fillColor = [UIColor colorWithWhite:1 alpha:0.85].CGColor;
+    [button.layer addSublayer:spec];
     UIImage *image = [UIImage systemImageNamed:symbol];
-    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:7 weight:UIImageSymbolWeightBold];
+    UIImageConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightSemibold];
     [button setImage:[image imageWithConfiguration:config] forState:UIControlStateNormal];
-    button.tintColor = [UIColor colorWithWhite:0 alpha:0.45];
+    button.tintColor = UIColor.whiteColor;
     button.imageView.contentMode = UIViewContentModeCenter;
     button.imageView.clipsToBounds = NO;
     button.contentEdgeInsets = UIEdgeInsetsZero;
@@ -946,7 +861,6 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     button.alpha = 0;
     button.hidden = YES;
     button.userInteractionEnabled = NO;
-    // mac28 按下即触发：TouchUpInside 在扇面大判定区+全局回收 tap 下易丢。
     [button addTarget:self action:action forControlEvents:UIControlEventTouchDown];
     return button;
 }
@@ -965,7 +879,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         UIView *zone = [[UIView alloc] initWithFrame:CGRectZero];
         zone.backgroundColor = UIColor.clearColor;
         zone.tag = i; // 0=tl 1=tr 2=bl 3=br
-        // mac153 边角滑动下线:角区只留占位兼容旧引用,不挂手势、
+        // mac154 边角滑动下线:角区只留占位兼容旧引用,不挂手势、
         // 不截命中、不显示。窗控改切层自动出,不再靠角区斜滑呼出。
         zone.hidden = YES;
         zone.userInteractionEnabled = NO;
@@ -987,13 +901,13 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     strip.backgroundColor = UIColor.clearColor;
     // mac28 把手本体吃触摸：根视图长按坐标系对不上（9条全hit=0），
     // 长按直接挂把手区，落点天然在区内；区宽120-180高48死区别太小。
-    strip.hidden = YES; // mac153 顶部横杆撤掉,拖窗改窗底把手球
+    strip.hidden = YES; // mac154 顶部横杆撤掉,拖窗改窗底把手球
     strip.userInteractionEnabled = NO;
     UIView *visual = [[UIView alloc] initWithFrame:CGRectMake(52, 24, 56, 3)];
     // mac30 把手贴窗口上边外侧、左右居中、明显度再降(0.04)，长按拖时
     // 稍明显(0.18)。判定区在 layoutFanChrome 里放大到窗外。
     visual.backgroundColor = [UIColor colorWithWhite:0.35 alpha:0.04];
-    visual.hidden = YES; // mac153 横杆视觉一并撤
+    visual.hidden = YES; // mac154 横杆视觉一并撤
     visual.layer.cornerRadius = 2;
     visual.userInteractionEnabled = NO;
     [strip addSubview:visual];
@@ -1034,7 +948,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     [fan addSubview:self.fanMinButton];
     self.fanContainerView = fan;
     [self.view addSubview:fan];
-    // mac153 把手球:窗底正中半压底边半露窗外,直径30液态小球,
+    // mac154 把手球:窗底正中半压底边半露窗外,直径30液态小球,
     // 随三键同时展开同时收回;拖球移窗(起手在球上归宿主,球外
     // 归客体,不竞速)。最大化收球只留三键。
     UIView *ball150 = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 30, 30)];
@@ -1086,9 +1000,9 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         // 外延 20pt（最大化安全区内缩时角区落在 bounds 外也摸得到；
         // LCDecoratedWindowView.hitTest 已补查溢出子视图）。
         // mac19 角区扩大到 64（窗内 44+外延 20），斜滑更容易摸到。
-        zone.hidden = YES; // mac153 角区下线,layout 不许复活
+        zone.hidden = YES; // mac154 角区下线,layout 不许复活
         zone.userInteractionEnabled = NO;
-        // mac153 左下时灵时不灵实锤:进区29/29必出,滑不出是起滑擦到
+        // mac154 左下时灵时不灵实锤:进区29/29必出,滑不出是起滑擦到
         // 区外(差2-8pt)。下两角只往窗外延20->36,窗内足迹仍28不吃
         // 客体底栏;防误呼靠斜滑阈值ix>2/iy>2/sum>6不变,点按不触发。
         zone.frame = CGRectMake(right ? size.width - 28 : (bottom ? -36 : -20),
@@ -1104,57 +1018,103 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     // 逐窗 hitTest，窗外那截摸得到；长按拖常驻（lp 挂 strip 本体）。
     // mac33 顶部横条延伸窗口顶部一整条: 判定区与视觉条都随窗口
     // 宽度整条伸缩; 视觉位置/明显度不变(窗上边 -1..2, alpha 0.04)。
-    // mac153 顶部横杆整根撤掉:不显示、不截命中,layout 不许复活。
+    // mac154 顶部横杆整根撤掉:不显示、不截命中,layout 不许复活。
     // 拖窗只走窗底把手球,顶部全归客体。
     self.topDragStripView.frame = CGRectZero;
     self.topHandleVisualView.hidden = YES;
     self.topDragStripView.hidden = YES;
     self.topDragStripView.userInteractionEnabled = NO;
 
-    // mac33 三键竖排在窗口外右上角: 红(关)/黄(最小)/绿(最大)自上
-    // 而下, 贴窗口右外侧上部; 窗口贴右屏边/最大化放不下时退回窗内
-    // 右上角, 不许三键跑出屏幕点不到。呼出逻辑不变(下两角斜滑
-    // 依次渐变, 上两角不出)。
-    CGFloat dot = [self fanButtonSize], gap = 7;
-    CGFloat fanW = dot + 8, fanH = dot * 3 + gap * 2 + 8;
-    CGFloat fanX = size.width + 4;
-    CGFloat hostW = self.view.superview ? self.view.superview.bounds.size.width : 0;
-    if (hostW > 0 && self.view.frame.origin.x + fanX + fanW > hostW - 2) {
-        fanX = size.width - fanW - 4;
-    }
-    CGRect fanFrame = CGRectMake(fanX, 8, fanW, fanH);
-    self.fanContainerView.frame = fanFrame;
+    // mac154 扇形三键从 dock 当前头像分出(Arue 标注图):半径
+    // 收一收 56(原预演70),张角加大 ±40° 间距拉开,朝屏幕
+    // 中心一侧展开,左右镜像。锚点宿主坐标换算到窗内坐标,
+    // 容器可溢出窗外(宿主预检+溢出补查认本体)。无锚点
+    // (非 dock 触发)回退旧竖排右上,不悬空。
+    CGFloat dot = [self fanButtonSize];
     NSArray<UIButton *> *buttons = [self fanButtons];
-    for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
-        UIButton *button = buttons[i];
-        button.frame = CGRectMake(4, 4 + i * (dot + gap), dot, dot);
-        button.layer.cornerRadius = dot / 2;
-        button.imageEdgeInsets = UIEdgeInsetsZero;
-        for (CALayer *sub in button.layer.sublayers) {
-            if ([sub.name isEqualToString:@"lcLiquidGlass"]) {
-                sub.frame = button.bounds;
-                sub.cornerRadius = dot / 2;
+    if (self.lcFanAnchorValid154 && self.view.superview) {
+        CGPoint anchorLocal = CGPointMake(
+            self.lcFanAnchor154.x - self.view.frame.origin.x,
+            self.lcFanAnchor154.y - self.view.frame.origin.y);
+        CGFloat dir = self.lcFanSideRight154 ? -1 : 1; // 朝屏幕中心
+        CGFloat radius = 56;
+        CGFloat angles[3] = {-40, 0, 40}; // 关/最小/最大自上而下
+        CGPoint centers[3];
+        CGFloat minX = CGFLOAT_MAX, minY = CGFLOAT_MAX;
+        CGFloat maxX = -CGFLOAT_MAX, maxY = -CGFLOAT_MAX;
+        for (NSInteger i = 0; i < 3; i++) {
+            CGFloat rad = angles[i] * M_PI / 180.0;
+            centers[i] = CGPointMake(anchorLocal.x + dir * radius * cos(rad),
+                                     anchorLocal.y + radius * sin(rad));
+            minX = MIN(minX, centers[i].x); maxX = MAX(maxX, centers[i].x);
+            minY = MIN(minY, centers[i].y); maxY = MAX(maxY, centers[i].y);
+        }
+        CGFloat pad = dot / 2 + 10;
+        CGRect fanFrame = CGRectMake(minX - pad, minY - pad,
+                                     (maxX - minX) + pad * 2,
+                                     (maxY - minY) + pad * 2);
+        self.fanContainerView.frame = fanFrame;
+        for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
+            UIButton *button = buttons[i];
+            button.center = CGPointMake(centers[i].x - fanFrame.origin.x,
+                                        centers[i].y - fanFrame.origin.y);
+            button.bounds = CGRectMake(0, 0, dot, dot);
+            button.layer.cornerRadius = dot / 2;
+            button.imageEdgeInsets = UIEdgeInsetsZero;
+            for (CALayer *sub in button.layer.sublayers) {
+                if ([sub.name isEqualToString:@"lcLiquidGlass"]) {
+                    sub.frame = button.bounds;
+                    sub.cornerRadius = dot / 2;
+                } else if ([sub.name isEqualToString:@"lcLiquidSpec"]) {
+                    sub.frame = button.bounds;
+                    sub.path = [UIBezierPath bezierPathWithOvalInRect:
+                        CGRectMake(dot * 0.18, dot * 0.10, dot * 0.34, dot * 0.18)].CGPath;
+                }
             }
         }
-    }
-    CGPoint localAnchor = CGPointMake(fanW, 0);
-    CGFloat fx = -1, fy = 1;
-    CGFloat fanExtent = fanW;
-    // mac27 扇形分区参数同步给容器 hitTest
-    if ([self.fanContainerView isKindOfClass:LCFanContainerView.class]) {
-        LCFanContainerView *fc = (LCFanContainerView *)self.fanContainerView;
-        fc.sectorAnchor = localAnchor; fc.sectorFX = fx; fc.sectorFY = fy;
-        fc.sectorRadius = fanExtent; fc.sectorOpen = NO; // mac31 红黄绿圆点普通命中, 不扇区
-        [fc setNeedsDisplay]; // mac30 细线扇面随开合/尺寸重描
+        if ([self.fanContainerView isKindOfClass:LCFanContainerView.class]) {
+            LCFanContainerView *fc = (LCFanContainerView *)self.fanContainerView;
+            fc.sectorOpen = NO; // 普通命中+最近圆心,不扇区分区
+            [fc setNeedsDisplay];
+        }
+    } else {
+        CGFloat gap = 7;
+        CGFloat fanW = dot + 8, fanH = dot * 3 + gap * 2 + 8;
+        CGFloat fanX = size.width + 4;
+        CGFloat hostW = self.view.superview ? self.view.superview.bounds.size.width : 0;
+        if (hostW > 0 && self.view.frame.origin.x + fanX + fanW > hostW - 2) {
+            fanX = size.width - fanW - 4;
+        }
+        self.fanContainerView.frame = CGRectMake(fanX, 8, fanW, fanH);
+        for (NSInteger i = 0; i < (NSInteger)buttons.count && i < 3; i++) {
+            UIButton *button = buttons[i];
+            button.frame = CGRectMake(4, 4 + i * (dot + gap), dot, dot);
+            button.layer.cornerRadius = dot / 2;
+            for (CALayer *sub in button.layer.sublayers) {
+                if ([sub.name isEqualToString:@"lcLiquidGlass"]) {
+                    sub.frame = button.bounds;
+                    sub.cornerRadius = dot / 2;
+                } else if ([sub.name isEqualToString:@"lcLiquidSpec"]) {
+                    sub.frame = button.bounds;
+                    sub.path = [UIBezierPath bezierPathWithOvalInRect:
+                        CGRectMake(dot * 0.18, dot * 0.10, dot * 0.34, dot * 0.18)].CGPath;
+                }
+            }
+        }
+        if ([self.fanContainerView isKindOfClass:LCFanContainerView.class]) {
+            LCFanContainerView *fc = (LCFanContainerView *)self.fanContainerView;
+            fc.sectorOpen = NO;
+            [fc setNeedsDisplay];
+        }
     }
     // 「」标志：只随按键出现，全屏无标志。
-    // mac153 缩放角固定右下窗外角点,随三键同时展开;最大化收角
+    // mac154 缩放角固定右下窗外角点,随三键同时展开;最大化收角
     // 只留三键(容错底线)。把手球窗底正中半压底边,同开同收。
     BOOL markVisible = self.fanOpen && !self.isMaximized;
     self.resizeHandle.hidden = !markVisible;
     self.resizeHandle.userInteractionEnabled = markVisible;
     if (self.lcHandleBall150) {
-        // mac153 球心下移9:视觉只剩约6pt压窗内,不再压客体底栏;
+        // mac154 球心下移9:视觉只剩约6pt压窗内,不再压客体底栏;
         // 窗贴屏底时球心不低于屏底-18,保抓得到。
         CGFloat ballY152 = size.height + 9;
         if (self.view.superview) {
@@ -1239,7 +1199,20 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         NSArray<UIButton *> *btns = [self fanButtons];
         for (NSInteger i = 0; i < (NSInteger)btns.count; i++) {
             UIButton *b = btns[i];
-            b.alpha = 0; b.transform = CGAffineTransformMakeScale(0.3, 0.3);
+            // mac154 从头像中心分出:初态平移到头像+缩小,弹簧展开。
+            if (self.lcFanAnchorValid154 && self.view.superview) {
+                CGPoint anchorInFan = CGPointMake(
+                    self.lcFanAnchor154.x - self.view.frame.origin.x - self.fanContainerView.frame.origin.x,
+                    self.lcFanAnchor154.y - self.view.frame.origin.y - self.fanContainerView.frame.origin.y);
+                CGFloat dx = anchorInFan.x - b.center.x;
+                CGFloat dy = anchorInFan.y - b.center.y;
+                b.transform = CGAffineTransformConcat(
+                    CGAffineTransformMakeScale(0.4, 0.4),
+                    CGAffineTransformMakeTranslation(dx, dy));
+            } else {
+                b.transform = CGAffineTransformMakeScale(0.3, 0.3);
+            }
+            b.alpha = 0;
             b.userInteractionEnabled = !self.fanResizing;
             [UIView animateWithDuration:0.32 delay:i * 0.09 usingSpringWithDamping:0.65 initialSpringVelocity:0.5
                                 options:UIViewAnimationOptionCurveEaseOut
@@ -1261,7 +1234,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 
 - (void)scheduleFanAutoHide {
     if (!self.fanOpen || self.fanResizing) return;
-    // mac153 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
+    // mac154 三键贴边隐藏点才出来:大窗/最大化也不常驻,3秒自动收,
     // 下两角斜滑再呼出。旧大窗常驻三键一直露着盖客体右上角。
     NSInteger generation = ++self.fanAutoHideGeneration;
     __weak typeof(self) weakSelf = self;
@@ -1273,25 +1246,37 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     });
 }
 
-// mac153 切层自动出窗控:展开入口只认宿主层主人同步/点 Dock
+// mac154 切层自动出窗控:展开入口只认宿主层主人同步/点 Dock
 // force,不再靠边角滑动呼出。三键右上、缩放角右下、把手球底中
 // 同时展开;自动收回口径不变(3 秒自收 scheduleFanAutoHide、
 // 点别处 fanDismissRequested)。
 - (void)lcExpandChrome150 {
+    [self lcExpandChrome154Anchor:self.lcFanAnchor154
+                        sideRight:self.lcFanSideRight154
+                            valid:self.lcFanAnchorValid154];
+}
+- (void)lcExpandChrome154Anchor:(CGPoint)anchor sideRight:(BOOL)sideRight valid:(BOOL)valid {
     if (self.view.hidden || self.view.alpha < 0.01) return;
-    self.fanSideIsRight = YES;
+    if (valid) {
+        self.lcFanAnchor154 = anchor;
+        self.lcFanSideRight154 = sideRight;
+        self.lcFanAnchorValid154 = YES;
+    }
+    self.fanSideIsRight = sideRight;
     self.fanVertIsBottom = YES;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LCFanSummoned" object:self];
+    [self layoutFanChrome];
     [self setFanOpen:YES animated:YES];
     [self layoutFanChrome];
-    LCPiPLog(@"mac153 probe chrome-expand app=%@ maximized=%d frame=%@",
+    LCPiPLog(@"mac154 probe chrome-expand app=%@ maximized=%d side=%@ anchor=%.0f,%.0f valid=%d frame=%@",
              self.title, self.isMaximized ? 1 : 0,
-             NSStringFromCGRect(self.view.frame));
+             sideRight ? @"right" : @"left", anchor.x, anchor.y,
+             valid ? 1 : 0, NSStringFromCGRect(self.view.frame));
 }
 - (void)lcCollapseChrome150 {
     if (self.fanOpen && !self.fanResizing) {
         [self setFanOpen:NO animated:YES];
-        LCPiPLog(@"mac153 probe chrome-collapse app=%@", self.title);
+        LCPiPLog(@"mac154 probe chrome-collapse app=%@", self.title);
     }
 }
 // 兼容旧呼出入口(调试/菜单):统一走展开,不再分左右角。
@@ -1299,7 +1284,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     [self lcExpandChrome150];
 }
 - (BOOL)lcFanIsOpen150 { return self.fanOpen && !self.fanResizing; }
-// mac153 窗控本体预检:三键/缩放角/把手球任一本体命中即归宿主,
+// mac154 窗控本体预检:三键/缩放角/把手球任一本体命中即归宿主,
 // 其余穿透。最大化只有三键(球/角已收,layout 保证 hidden)。
 - (UIView *)lcChromeHit150:(CGPoint)pointInHost {
     if (![self lcFanIsOpen150] || !self.view.superview) return nil;
@@ -1311,7 +1296,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     }
     if (!hit && !self.isMaximized) {
         if (self.lcHandleBall150 && !self.lcHandleBall150.hidden) {
-            // mac153 命中区随球下移并削顶:窗内命中≤6pt,不吃客体
+            // mac154 命中区随球下移并削顶:窗内命中≤6pt,不吃客体
             // 底栏点击;窗外保留约33pt高好抓。
             CGRect ballHit152 = CGRectInset(self.lcHandleBall150.frame, -9, -9);
             CGFloat clipTop152 = self.view.bounds.size.height - 6;
@@ -1322,7 +1307,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             if (CGRectContainsPoint(ballHit152, inSelf))
                 hit = self.lcHandleBall150;
         }
-        // mac153 角控整块区域命中:判定框外扩34(44+68=112x112,角点
+        // mac154 角控整块区域命中:判定框外扩34(44+68=112x112,角点
         // 各向56),缝隙/角外空白全算,视觉括号13不动。展开期生效,
         // 收回预检整段不跑区域消失,不长期吃副体。优先级与三键
         // 同在宿主预检(顺序三键→球→角),副体抢不走。
@@ -1330,12 +1315,12 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             CGRectContainsPoint(CGRectInset(self.resizeHandle.frame, -34, -34), inSelf))
             hit = self.resizeHandle;
     }
-    // mac153 命中窗控续命:三键/球/角任一命中重置3秒收回计时,
+    // mac154 命中窗控续命:三键/球/角任一命中重置3秒收回计时,
     // 不再出现命中后0.2秒窗控在手底下收掉(mac148日志实锤)。
     if (hit) [self scheduleFanAutoHide];
     return hit;
 }
-// mac153 把手球拖窗:起手在球上直接拖,免长按武装;钳制沿用旧
+// mac154 把手球拖窗:起手在球上直接拖,免长按武装;钳制沿用旧
 // 顶部拖留边口径(横向至少留 90 可抓回、纵向不钻状态栏不沉底
 // 抓不到球)。拖动期间暂停自动收回,放开重新计时并存位置。
 - (void)lcHandleBallPanned150:(UIPanGestureRecognizer *)sender {
@@ -1344,7 +1329,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         self.lcBallDragStartFrame150 = self.view.frame;
         self.lcBallDragStartTouch150 = [sender locationInView:self.view.superview];
         self.fanAutoHideGeneration++;
-        LCPiPLog(@"mac153 probe handle-ball drag began app=%@ frame=%@",
+        LCPiPLog(@"mac154 probe handle-ball drag began app=%@ frame=%@",
                  self.title, NSStringFromCGRect(self.view.frame));
         return;
     }
@@ -1370,7 +1355,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         [self updateOriginalFrame];
         [self saveWindowState];
         [self scheduleFanAutoHide];
-        LCPiPLog(@"mac153 probe handle-ball drag ended app=%@ state=%ld frame=%@",
+        LCPiPLog(@"mac154 probe handle-ball drag ended app=%@ state=%ld frame=%@",
                  self.title, (long)sender.state,
                  NSStringFromCGRect(self.view.frame));
     }
@@ -1431,7 +1416,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     if ([gestureRecognizer.name isEqualToString:@"LCHandleBall150"] ||
         [otherGestureRecognizer.name isEqualToString:@"LCHandleBall150"]) return YES;
     if (gestureRecognizer == self.lcBodyFrontGesture83 ||
-        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac153 窗身旁听与客体/拖窗同时识别
+        otherGestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac154 窗身旁听与客体/拖窗同时识别
     return NO;
 }
 // mac21 顶部拖真生效：顶部条内触摸让客体手势等顶部拖先判，
@@ -1454,7 +1439,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer == self.lcBodyFrontGesture83) {
-        // mac153 文件模态让行:客体选择器举旗新鲜(<45s)时窗身零时长
+        // mac154 文件模态让行:客体选择器举旗新鲜(<45s)时窗身零时长
         // 长按不收触摸,不跟系统远程视图抢;旗过期/降旗自动恢复
         // 点击置顶。只挡这一个全窗旁听,角区三键/顶条拖窗不动。
         NSTimeInterval modalAt108 = [NSUserDefaults.lcSharedDefaults
@@ -1465,7 +1450,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             static NSTimeInterval lastYieldLog108 = 0;
             if ([NSDate date].timeIntervalSince1970 - lastYieldLog108 > 5) {
                 lastYieldLog108 = [NSDate date].timeIntervalSince1970;
-                LCPiPLog(@"mac153 probe modal-yield bodyFront yielded app=%@",
+                LCPiPLog(@"mac154 probe modal-yield bodyFront yielded app=%@",
                          self.title);
                 LCFerrisEvidence(@"modal-yield",
                     [NSString stringWithFormat:
@@ -1483,14 +1468,14 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 // 缩放 pan 只在长按武装后。
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer == self.resizePanGesture) {
-        // mac153 缩放角直接拖:窗控展开着就能拖,不再等长按武装;
+        // mac154 缩放角直接拖:窗控展开着就能拖,不再等长按武装;
         // 长按武装路保留兼容,resizeWindow Began 补武装。
         return (self.markArmed || self.fanOpen) && !self.isMaximized;
     }
     if ([gestureRecognizer.name isEqualToString:@"LCHandleBall150"]) {
         return self.fanOpen && !self.isMaximized && !self.view.hidden;
     }
-    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac153 不设方向/时长门控
+    if (gestureRecognizer == self.lcBodyFrontGesture83) return YES; // mac154 不设方向/时长门控
     return YES;
 }
 
@@ -1592,9 +1577,9 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     }
 }
 
-// mac153 工具栏整删后此函数只剩本职:窗口尺寸变化时补推 scene frame
+// mac154 工具栏整删后此函数只剩本职:窗口尺寸变化时补推 scene frame
 // (setup 延迟/最大化还原完成/layout 尺寸变),nav 高恒 0,客体铺满窗。
-- (void)lcPushSceneFrame153 {
+- (void)lcPushSceneFrame154 {
     // mac29 最大化也推scene frame（旧版最大化早退，客体按小窗布局白板/卡住）
     if (!self.appSceneVC.isAppRunning) return;
     CGFloat navBarHeight = 0;
@@ -1677,7 +1662,6 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             content62.layer.anchorPoint = CGPointMake(0.5, 0.5);
         }
     }
-    [self lcRemoveFgCover153:@"pip-restore" animated:NO]; // mac153 PiP 回来不留盖窗
     [self updateVerticalConstraints];
     [self.view layoutIfNeeded];
     self.appSceneVC.shouldSkipDebounceOnce = YES;
@@ -1690,7 +1674,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
         }
         CGRect newFrame = CGRectMake(0, 0, weakSelf.view.bounds.size.width,
-            weakSelf.view.bounds.size.height); // mac153 nav 高恒 0
+            weakSelf.view.bounds.size.height); // mac154 nav 高恒 0
         if (UIInterfaceOrientationIsLandscape(settings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
         } else {
@@ -1716,7 +1700,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
              self.title, self.isMaximized, NSStringFromCGRect(self.view.frame));
     [[NSNotificationCenter defaultCenter]
         postNotificationName:@"LCLayerOrderAssert150" object:nil
-        userInfo:@{@"reason": @"pip-restore", @"force": @NO}]; // mac153 PiP回来不出窗控
+        userInfo:@{@"reason": @"pip-restore", @"force": @NO}]; // mac154 PiP回来不出窗控
 }
 
 - (void)unminimizeWindowPiP {
@@ -1754,7 +1738,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         } completion:^(BOOL finished) {
             self.view.frame = newFrame;
             [self.view layoutIfNeeded];
-            [self lcPushSceneFrame153];
+            [self lcPushSceneFrame154];
             [self layoutFanChrome];
             [self setFanOpen:YES animated:YES]; // 缩小后窗控保留
             [[NSNotificationCenter defaultCenter]
@@ -1786,7 +1770,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         } completion:^(BOOL finished) {
             self.view.frame = maxFrame; // 状态与frame一致兜底
             [self.view layoutIfNeeded];
-            [self lcPushSceneFrame153]; // 客体按新尺寸重排重绘不白板
+            [self lcPushSceneFrame154]; // 客体按新尺寸重排重绘不白板
             [self layoutFanChrome];
             [self setFanOpen:YES animated:YES]; // 最大化只留三键
             [[NSNotificationCenter defaultCenter]
@@ -1800,8 +1784,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
-    [self.lcModalGeometryTimer109 invalidate]; // mac153 关窗停巡查
-    [self lcRemoveFgCover153:@"guest-exit" animated:NO]; // mac153
+    [self.lcModalGeometryTimer109 invalidate]; // mac154 关窗停巡查
     self.lcModalGeometryTimer109 = nil;
     [self saveWindowState]; // mac29 关闭即存位置+大小，重开原样
     // mac16 定版：App 被终止（手动关闭/被系统杀/崩溃）一律自动关窗，
@@ -1872,14 +1855,14 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
         settings.deviceOrientation = baseSettings.deviceOrientation;
-        settings.foreground = ![NSUserDefaults.lcSharedDefaults boolForKey:@"LCAudioDefocus133"]; // mac153 失焦真后台,不强钉
+        settings.foreground = ![NSUserDefaults.lcSharedDefaults boolForKey:@"LCAudioDefocus133"]; // mac154 失焦真后台,不强钉
         
         if(self.isMaximized) {
             [self updateMaximizedFrameWithSettings:settings];
         } else {
             [self updateWindowedFrameWithSettings:settings];
         }
-        CGFloat navH = 0; // mac153 工具栏整删,nav 高写死 0
+        CGFloat navH = 0; // mac154 工具栏整删,nav 高写死 0
         CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - navH/MAX(0.1,self.scaleRatio));
         
         if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
@@ -1897,7 +1880,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     if (_isMaximized) return;
     if (!self.markArmed) {
         if (!self.fanOpen) return;
-        self.markArmed = YES; // mac153 直接拖缩放角补武装
+        self.markArmed = YES; // mac154 直接拖缩放角补武装
         [(ResizeHandleView *)self.resizeHandle setArmed:YES];
         self.resizeStartFrame = self.view.frame;
         self.resizeStartScale = self.scaleRatio > 0.1 ? self.scaleRatio : 1.0;
@@ -1906,10 +1889,10 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 
     if (sender.state == UIGestureRecognizerStateBegan) {
         self.fanResizing = YES;
-        self.fanAutoHideGeneration++; // mac153 拖中不收:作废待发收回计时
-        // mac153 缩放拖拽探针:记落点(宿主坐标)+起手尺寸,证明
+        self.fanAutoHideGeneration++; // mac154 拖中不收:作废待发收回计时
+        // mac154 缩放拖拽探针:记落点(宿主坐标)+起手尺寸,证明
         // 区域内任意点起手都进缩放、没误触副体。
-        LCPiPLog(@"mac153 probe resize-drag began app=%@ point=%@ frame=%@",
+        LCPiPLog(@"mac154 probe resize-drag began app=%@ point=%@ frame=%@",
                  self.title,
                  NSStringFromCGPoint([sender locationInView:self.view.superview]),
                  NSStringFromCGRect(self.view.frame));
@@ -1928,8 +1911,8 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         // 手指先动后长按武装：pan 的 Began 已错过，这里补进入拖尺寸状态，
         // 以当前帧为起点、位移清零，避免武装前的移动量窜进缩放。
         self.fanResizing = YES;
-        self.fanAutoHideGeneration++; // mac153 拖中不收:作废待发收回计时
-        LCPiPLog(@"mac153 probe resize-drag began-late app=%@ point=%@ frame=%@",
+        self.fanAutoHideGeneration++; // mac154 拖中不收:作废待发收回计时
+        LCPiPLog(@"mac154 probe resize-drag began-late app=%@ point=%@ frame=%@",
                  self.title,
                  NSStringFromCGPoint([sender locationInView:self.view.superview]),
                  NSStringFromCGRect(self.view.frame));
@@ -1949,7 +1932,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     CGRect start = self.resizeStartFrame;
     if (start.size.width < 2 || start.size.height < 2) return;
     CGPoint translation = [sender translationInView:self.view.superview];
-    CGFloat dirX = 1; // mac153 缩放角固定右下
+    CGFloat dirX = 1; // mac154 缩放角固定右下
     CGFloat dirY = 1;
     // 横纵拖动都换算成整页缩放因子取平均，窗口锁起始比例（预览同口径）。
     CGFloat factorX = (start.size.width + dirX * translation.x) / start.size.width;
@@ -2013,8 +1996,8 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             [self scheduleFanAutoHide];
         }
         // mac63 Restart 恢复读键:默认关(mac28 定),明确开才松手重启重排。
-        // mac153 缩放拖拽探针:记放开尺寸,与 began 对账拖成没。
-        LCPiPLog(@"mac153 probe resize-drag ended app=%@ state=%ld frame=%@",
+        // mac154 缩放拖拽探针:记放开尺寸,与 began 对账拖成没。
+        LCPiPLog(@"mac154 probe resize-drag ended app=%@ state=%ld frame=%@",
                  self.title, (long)sender.state,
                  NSStringFromCGRect(self.view.frame));
         BOOL relaunch = [self restartOnResizeEnabled];
@@ -2040,7 +2023,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     [self lcRaiseWindow83:@"touchesBegan" point:[touch150 locationInView:self.view.superview]];
 }
 
-// mac153 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
+// mac154 提层唯一口径:已是最上可见窗不重复提/不刷账,真提层才探针+证据。
 - (void)lcRaiseWindow83:(NSString *)via point:(CGPoint)point {
     UIView *host83 = self.view.superview;
     if (!host83 || self.view.hidden || self.view.alpha < 0.01) return;
@@ -2052,23 +2035,23 @@ static NSString *LCPickerBridgePresentingId114 = nil;
             top83 = cand83; break;
         }
     }
-    // mac153 专项探针:置顶提层/不提层都记账,分清窗内点没触发、
+    // mac154 专项探针:置顶提层/不提层都记账,分清窗内点没触发、
     // 触发了但已最上、触发了真提层。via分body-touch/touchesBegan。
     CGPoint local92 = [self.view convertPoint:point fromView:host83];
     BOOL inside92 = CGRectContainsPoint(self.view.bounds, local92);
-    LCPiPLog(@"mac153 probe click-front raise via=%@ app=%@ uuid=%@ point=%.0f,%.0f local=%.0f,%.0f zone=%@ alreadyTop=%d",
+    LCPiPLog(@"mac154 probe click-front raise via=%@ app=%@ uuid=%@ point=%.0f,%.0f local=%.0f,%.0f zone=%@ alreadyTop=%d",
              via, self.title, self.dataUUID, point.x, point.y,
              local92.x, local92.y,
              inside92 ? @"inside" : (local92.y < 0 ? @"top-strip" : @"overflow"),
              top83 == self.view ? 1 : 0);
     if (top83 == self.view) return;
     [host83 bringSubviewToFront:self.view];
-    LCPiPLog(@"mac153 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
+    LCPiPLog(@"mac154 probe bring-to-front body via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
              via, self.title, self.dataUUID, point.x, point.y);
     LCFerrisEvidence(@"bring-to-front",
         [NSString stringWithFormat:@"via=%@ app=%@ uuid=%@ point=%.0f,%.0f",
          via, self.title ?: @"-", self.dataUUID ?: @"-", point.x, point.y]);
-    // mac153 提层后层序断言:窗控转移新主人+Dock rail 复位最上。
+    // mac154 提层后层序断言:窗控转移新主人+Dock rail 复位最上。
     [[NSNotificationCenter defaultCenter]
         postNotificationName:@"LCLayerOrderAssert150" object:nil
         userInfo:@{@"reason": [NSString stringWithFormat:@"raise-%@", via],
@@ -2077,7 +2060,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 
 - (void)lcBodyTouchBringToFront83:(UILongPressGestureRecognizer *)sender {
     if (sender.state != UIGestureRecognizerStateBegan) return;
-    // mac153 抖音搜索点了没跳转:点窗身先把客体scene钉回前台
+    // mac154 抖音搜索点了没跳转:点窗身先把客体scene钉回前台
     // (失活态客体吞导航/暂停视频),再提层。pin内部查fg/deact,
     // 已前台零开销不搅触摸。
     [self.appSceneVC lcAssertForegroundPinned:@"host-touch"];
@@ -2086,7 +2069,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 
 - (void)updateVerticalConstraints {
-    // mac153 工具栏整删:客体 top/bottom 直接贴窗边(nav 高恒 0),
+    // mac154 工具栏整删:客体 top/bottom 直接贴窗边(nav 高恒 0),
     // 与旧隐藏态几何口径一致;最大化 safeArea 推送保留。
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
@@ -2109,7 +2092,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 
 - (UIEdgeInsets)updateMaximizedSafeAreaWithSettings:(UIMutableApplicationSceneSettings *)settings {
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
-    // mac153 工具栏整删:写死旧 hidden=YES 第一分支,行为不变。
+    // mac154 工具栏整删:写死旧 hidden=YES 第一分支,行为不变。
     settings.peripheryInsets = safeAreaInsets;
     safeAreaInsets = UIEdgeInsetsZero;
     
@@ -2215,7 +2198,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         (fabs(sz.width - self.lastPushedSceneSize.width) > 2 ||
          fabs(sz.height - self.lastPushedSceneSize.height) > 2)) {
         if (self.appSceneVC.isAppRunning) self.lastPushedSceneSize = sz; // mac32 未运行不记账
-        [self lcPushSceneFrame153];
+        [self lcPushSceneFrame154];
         [self.appSceneVC.view setNeedsLayout];
         [self.appSceneVC.contentView setNeedsLayout];
         [self.appSceneVC.contentView.layer displayIfNeeded];
@@ -2299,7 +2282,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 
 - (CGSize)lcGuestLogicalSizeForWindowSize:(CGSize)winSize scale:(CGFloat)scale {
-    // mac153 平时恢复自适应:客体逻辑恒真机原生(竖440x956口径),
+    // mac154 平时恢复自适应:客体逻辑恒真机原生(竖440x956口径),
     // 窗口只改宿主fit倍数,整页等比跟窗完整不裁。弹窗随窗期
     // (lcModalFollowWindow111)逻辑=窗口,scene帧=窗口变换恒等,
     // 系统远程选择器几何一致小窗可点滑。PiP加宽单独下发。
@@ -2404,7 +2387,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     CGFloat devH = MAX(dev.width, dev.height);
     if (devH < 50) devH = 956;
     CGSize vp = CGSizeMake(round(devH * ratio), devH);
-    // mac153 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
+    // mac154 宽度别推拉:槽比微抖489<->488不重下发,2pt内算同宽停手
     if (self.lcPiPViewportSize.width > 50 &&
         fabs(vp.width - self.lcPiPViewportSize.width) <= 2 &&
         fabs(vp.height - self.lcPiPViewportSize.height) <= 2) return;
@@ -2432,7 +2415,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         [self.appSceneVC lcPushSceneFrameSize:vp];
     }
     [self applyContentScale];
-    LCPiPLog(@"mac153 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
+    LCPiPLog(@"mac154 probe viewport %@ ratio=%.3f vp=%.0fx%.0f", self.title, ratio, vp.width, vp.height);
 }
 - (void)lcClearPiPViewport {
     // mac80 切回前台强制还原:不许早退。轮换出/重进路径可能已清
@@ -2440,7 +2423,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     // 无条件清VS键+直推原生帧+探针,幂等。
     BOOL hadVP80 = self.lcPiPViewportSize.width > 50;
     CGSize native = [self lcGuestLogicalSizeForWindowSize:self.view.bounds.size scale:self.scaleRatio];
-    // mac153 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
+    // mac154 残留判定补全:旧早退只看 lcPiPViewportSize/逻辑尺寸,
     // 两者已清但 content.bounds/VS键仍停489 时直接返回,单屏内容
     // 缩左上、抖音宽度回不到440 全是这笔。三处全原生才停手。
     CGSize content83 = self.appSceneVC.contentView.bounds.size;
@@ -2472,7 +2455,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     self.lastVirtualScreenSize = CGSizeZero;
     // mac72 退出同代直推原生帧,分页页宽跟回原生不残留宽页。
     if (self.appSceneVC.isAppRunning) [self.appSceneVC lcPushSceneFrameSize:native];
-    // mac153 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
+    // mac154 content.bounds 残留拉宽同代拉回原生再 fit:单屏开窗前
     // 内容就是440原生完整,不带着489进 PiP 缩一圈。PiP 槽内 content
     // 由 attach 布局管,这里只动窗内 content(superview 是本窗层级)。
     UIView *contentView83 = self.appSceneVC.contentView;
@@ -2482,7 +2465,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
         contentView83.bounds = CGRectMake(0, 0, native.width, native.height);
         [self applyContentScale];
     }
-    LCPiPLog(@"mac153 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
+    LCPiPLog(@"mac154 probe restore-native %@ native=%.0fx%.0f hadVP=%d contentWas=%.0fx%.0f vsKey=%.0f",
              self.title, native.width, native.height, hadVP80 ? 1 : 0,
              content83.width, content83.height, vsKey83);
     LCFerrisEvidence(@"restore-native-440",
@@ -2745,7 +2728,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 }
 
 - (void)saveWindowState {
-    // mac153 弹窗临时扩窗不落盘:存原帧,窗口记忆不被污染。
+    // mac154 弹窗临时扩窗不落盘:存原帧,窗口记忆不被污染。
     if (self.lcModalGeometryExpanded109) {
         [self saveWindowStateWithFrame:self.lcModalGeometrySavedFrame109
                              maximized:self.isMaximized];
@@ -2847,7 +2830,6 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     BOOL fanWasOpen = self.fanOpen;
     [self.view.layer removeAllAnimations];
     [self lcResetGestureAndChromeState];
-    if (!self.lcFgCover153) [self lcCaptureFgCover153:@"enterBackground"]; // mac153 resign 漏抓兜底
     self.fanAutoHideGeneration++;
     [self lcDismissHiddenAppsPanelWithReason:@"enterBackground"];
     LCPiPLog(@"window lifecycle enterBackground: %@ hidden=%d fanWasOpen=%d",
@@ -2870,19 +2852,6 @@ static NSString *LCPickerBridgePresentingId114 = nil;
     [self lcResetGestureAndChromeState];
     self.fanAutoHideGeneration++;
     [self updateVerticalConstraints];
-    // mac153 盖窗延迟撤:等客体首帧回来(白块约0.5s)再淡出,gen 防误撤新盖。
-    if (self.lcFgCover153) {
-        NSInteger gen153 = self.lcFgCoverGen153;
-        __weak typeof(self) weakSelf153 = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            DecoratedAppSceneViewController *s153 = weakSelf153;
-            if (s153 && s153.lcFgCover153 && s153.lcFgCoverGen153 == gen153)
-                [s153 lcRemoveFgCover153:@"becomeActive-delay" animated:YES];
-        });
-        LCPiPLog(@"mac153 probe fg-cover remove-scheduled app=%@ delay=0.60 gen=%ld",
-                 self.title, (long)gen153);
-    }
     // mac19 后台返回全量对账：非最大化窗口钳回 safeArea，不压时钟不沉底。
     if (!self.isMaximized && !self.view.hidden && self.view.window) {
         CGRect safe = UIEdgeInsetsInsetRect(self.view.window.bounds,
@@ -2907,7 +2876,6 @@ static NSString *LCPickerBridgePresentingId114 = nil;
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [self.lcFgCover153 removeFromSuperview]; // mac153
     if (self.fanOpen) {
         [[NSNotificationCenter defaultCenter] postNotificationName:@"LCFanLockChanged"
             object:self userInfo:@{@"open": @NO}];
