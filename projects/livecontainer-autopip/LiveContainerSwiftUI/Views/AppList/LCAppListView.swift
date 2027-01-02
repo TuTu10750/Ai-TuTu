@@ -148,7 +148,7 @@ struct LCThreeFingerSwipeDown: UIViewRepresentable {
                                            action: #selector(Coordinator.fired(_:)))
             g.name = "LCThreeFingerDown"
             g.minimumNumberOfTouches = 3; g.maximumNumberOfTouches = 3
-            g.cancelsTouchesInView = false // mac151 三指不取消单指,导入/搜索触摸被吞嫌疑
+            g.cancelsTouchesInView = false // mac152 三指不取消单指,导入/搜索触摸被吞嫌疑
             g.delegate = context.coordinator
             host.addGestureRecognizer(g)
             context.coordinator.gesture = g
@@ -403,7 +403,7 @@ final class LCWaterUIView: UIView {
     }
     @objc private func step() {
         guard gw > 2, gh > 2 else { return }
-        // mac151 掉帧优化:水网格约220x442=9.7万格,步进+着色每帧
+        // mac152 掉帧优化:水网格约220x442=9.7万格,步进+着色每帧
         // 主线程两遍全扫,Swift 数组下标边界检查是单帧爆点之一。
         // 改裸指针循环,公式/参数/效果一字不动。
         var maxAbs: Float = 0
@@ -553,8 +553,8 @@ final class LCPhysicsIconView: UIView {
             target: self, action: #selector(handleTap)))
         let longPress = UILongPressGestureRecognizer(
             target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.35 // mac151 // mac151 长按菜单别等太久被分页滑动抢
-        longPress.allowableMovement = 30 // mac151
+        longPress.minimumPressDuration = 0.35 // mac152 // mac152 长按菜单别等太久被分页滑动抢
+        longPress.allowableMovement = 30 // mac152
         longPress.cancelsTouchesInView = false
         addGestureRecognizer(longPress)
     }
@@ -585,7 +585,7 @@ final class LCPhysicsIconView: UIView {
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         longPressFiredAt = Date()
-        NSLog("[LCDesktop] mac151 probe desktop-longpress-menu app=%@", app.displayName)
+        NSLog("[LCDesktop] mac152 probe desktop-longpress-menu app=%@", app.displayName)
         onLongPress?(app)
     }
 }
@@ -634,7 +634,7 @@ final class LCPhysicsDesktopView: UIView {
         // mac36 长按桌面空白进编辑(落在图标上不触发,图标长按走快捷菜单)
         let emptyLong = UILongPressGestureRecognizer(
             target: self, action: #selector(handleBackgroundLongPress(_:)))
-        emptyLong.minimumPressDuration = 0.35 // mac151 长按别被分页滑动抢
+        emptyLong.minimumPressDuration = 0.35 // mac152 长按别被分页滑动抢
         emptyLong.allowableMovement = 30
         emptyLong.cancelsTouchesInView = false
         addGestureRecognizer(emptyLong)
@@ -663,7 +663,7 @@ final class LCPhysicsDesktopView: UIView {
         super.layoutSubviews()
         guard bounds.width > 80, bounds.height > 80 else { return }
         if !memoryReleased { ensureAnimator() } // mac33 警告后 layout 不立刻重建物理
-        // mac151 掉帧优化:layout 每帧被 SwiftUI/物理触发布局时,
+        // mac152 掉帧优化:layout 每帧被 SwiftUI/物理触发布局时,
         // 旧版每遍重设碰撞边界+全量 sync 图标,间歇抢主线程。
         // 边界只在尺寸/安全区真变时重设,sync 只在数据真变时跑。
         if bounds != lastLayoutBounds150 || safeAreaInsets.bottom != lastSafeBottom150 {
@@ -692,7 +692,7 @@ final class LCPhysicsDesktopView: UIView {
             memoryReleased = false
             if !editing { ensureAnimator(); setupBehaviors() }
         }
-        // mac151 SwiftUI updateUIView 高频调用:图标集合没变就不
+        // mac152 SwiftUI updateUIView 高频调用:图标集合没变就不
         // 全量 sync(旧版每遍遍历更新每个图标+闭包重绑)。
         let newKeys150 = items.map { $0.key }
         let oldKeys150 = pendingItems.map { $0.key }
@@ -821,7 +821,7 @@ final class LCPhysicsDesktopView: UIView {
         guard isActivePage, !isPausedForEditing, window != nil,
               motionManager.isDeviceMotionAvailable,
               !motionManager.isDeviceMotionActive else { return }
-            // mac151 体感 60->30Hz:回调在主队列,60Hz 持续唤醒
+            // mac152 体感 60->30Hz:回调在主队列,60Hz 持续唤醒
             // animator 是间歇掉帧嫌疑之一;低通后 30Hz 手感不变。
         motionManager.deviceMotionUpdateInterval = 1.0 / 30.0
         motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
@@ -842,7 +842,7 @@ final class LCPhysicsDesktopView: UIView {
         }
     }
 
-    // mac151 帧率探针:只在活动页挂 displayLink 记帧间隔,5 秒
+    // mac152 帧率探针:只在活动页挂 displayLink 记帧间隔,5 秒
     // 一行汇总(平均fps/最差帧ms/掉帧数>34ms),证明修没修,不刷屏。
     private func startFrameProbe150() {
         guard frameLink150 == nil, window != nil else { return }
@@ -867,9 +867,9 @@ final class LCPhysicsDesktopView: UIView {
         frameLastTs150 = ts
         if ts - frameWindowStart150 >= 5 {
             let fps = Double(frameCount150) / max(0.1, ts - frameWindowStart150)
-            // mac151 改道 LCPiPLogString 进 LC-AutoPiP.log:此前只
+            // mac152 改道 LCPiPLogString 进 LC-AutoPiP.log:此前只
             // NSLog,日志文件零行,掉帧修没修无账可查。过滤层已豁免。
-            LCPiPLogString(String(format: "mac151 probe desktop-fps fps=%.1f worstMs=%.1f drops=%d frames=%d icons=%d",
+            LCPiPLogString(String(format: "mac152 probe desktop-fps fps=%.1f worstMs=%.1f drops=%d frames=%d icons=%d",
                                   fps, frameWorstMs150, frameDropCount150, frameCount150, iconViews.count))
             frameCount150 = 0; frameWorstMs150 = 0; frameDropCount150 = 0
             frameWindowStart150 = ts
@@ -885,12 +885,12 @@ final class LCPhysicsDesktopView: UIView {
     @objc private func handleBackgroundLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         let point = gesture.location(in: self)
-        // mac151 长按菜单改道:图标自身长按被分页滑动抢/物理层吞,
+        // mac152 长按菜单改道:图标自身长按被分页滑动抢/物理层吞,
         // 证据0条。桌面层长按能触发,落图标上直接派菜单不返回。
         if let icon86 = iconViews.values.first(where: {
-            abs($0.center.x - point.x) <= 48 && abs($0.center.y - point.y) <= 48 // mac151 长按判定半径放大
+            abs($0.center.x - point.x) <= 48 && abs($0.center.y - point.y) <= 48 // mac152 长按判定半径放大
         }) {
-            NSLog("[LCDesktop] mac151 probe desktop-longpress-menu via=desktop app=%@", icon86.app.displayName)
+            NSLog("[LCDesktop] mac152 probe desktop-longpress-menu via=desktop app=%@", icon86.app.displayName)
             LCFerrisEvidence("desktop-longpress-menu", "via=desktop app=\(icon86.app.displayName)")
             onLongPress?(icon86.app)
             return
@@ -1305,10 +1305,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             Text(errorInfo)
         }
         .betterFileImporter(isPresented: $choosingIPA, types: [.ipa, .tipa, .item], multiple: false, callback: { fileUrls in
-            // mac151 应用导入选文件没反应:类型过滤把文件灰掉/回调空
+            // mac152 应用导入选文件没反应:类型过滤把文件灰掉/回调空
             // 都静默。放宽到任意文件可选,回调校验扩展名并报错,
             // 不再点了没反应。
-            NSLog("[LCImport] mac151 probe import-picked count=%d first=%@", fileUrls.count, fileUrls.first?.lastPathComponent ?? "-")
+            NSLog("[LCImport] mac152 probe import-picked count=%d first=%@", fileUrls.count, fileUrls.first?.lastPathComponent ?? "-")
             guard let url = fileUrls.first else {
                 errorInfo = "lc.appList.urlFileIsNotIpaError".loc
                 errorShow = true

@@ -242,7 +242,7 @@ struct LCPiPSettingsView: View {
                                 .font(.footnote).foregroundColor(.gray)
                         }
                     }
-                    // mac151 手动选0/8即记子比例,选自适应不冲掉
+                    // mac152 手动选0/8即记子比例,选自适应不冲掉
                     // (mac150先选自适应把1:2:1冲成三等分实锤)
                     .onChange(of: pipSlotRatioPreset) { newPreset151 in
                         if newPreset151 == 0 || newPreset151 == 8 {

@@ -8,7 +8,7 @@
 #import "VirtualWindowsHostView.h"
 #import "PiPManager.h"
 
-// mac151 换形态:叠层边角滑动整套下线。八轮实锤落点进客体窗身
+// mac152 换形态:叠层边角滑动整套下线。八轮实锤落点进客体窗身
 // 宿主拿不到触摸(父层 claim/同 window 兄弟层/独立 UIWindow 全被
 // 远程 scene deferring 绕过),隐藏滑出死透。改切层自动出窗控:
 // 最上客体独占三键(窗外右上竖排)+缩放角(右下)+把手球(窗底
@@ -57,9 +57,13 @@
 }
 
 - (void)lcSetHiddenPanelUnlocked150:(BOOL)unlocked {
+    // mac152:只在状态变化时同步。旧版每次层序收口都以
+    // hidden-panel-close force 展开,等于任何切层/回前台都冒窗控
+    // (Arue 实锤影响体验)。新形态:面板开全收让行,面板关不
+    // 自动展开,等点 Dock 当前客体头像再出。
+    if (self.lcHiddenPanelUnlocked150 == unlocked) return;
     self.lcHiddenPanelUnlocked150 = unlocked;
-    // 面板开:窗控全收让行;面板关:按当前最上客体恢复展开。
-    [self lcSyncChrome150Force:!unlocked
+    [self lcSyncChrome150Force:NO
                         reason:unlocked ? @"hidden-panel-open" : @"hidden-panel-close"];
 }
 
@@ -89,7 +93,7 @@
     return nil;
 }
 
-// mac151 窗控主人同步:永远只有一套窗控。主人变化自动转移展开,
+// mac152 窗控主人同步:永远只有一套窗控。主人变化自动转移展开,
 // 旧主人同时收;force 时主人没变也展开(点 Dock 已在最上/最大化
 // 最小化完成/PiP 回来/面板关闭)。模态 presented 或隐藏面板在场
 // 全收让行,主人记账保留,结束 force 恢复。探针记 from/to+reason,
@@ -113,7 +117,7 @@
             reason, modal ? 1 : 0, topUUID ?: @"-"];
         if (![sig isEqualToString:self.lcLayerProbeSig150]) {
             self.lcLayerProbeSig150 = sig;
-            LCPiPLog(@"mac151 probe chrome-sync yield reason=%@ modal=%d hiddenPanel=%d owner=%@",
+            LCPiPLog(@"mac152 probe chrome-sync yield reason=%@ modal=%d hiddenPanel=%d owner=%@",
                      reason, modal ? 1 : 0,
                      self.lcHiddenPanelUnlocked150 ? 1 : 0,
                      top ? top.title : @"-");
@@ -129,32 +133,14 @@
         self.lcChromeDebounceGen150++;
         [top lcExpandChrome150];
     } else if (top && ownerChanged) {
-        // mac151 快切防抖(Arue 定版):短时间内来回切层不出窗控,
-        // 停稳在某个客体上才展开。视频里约1.2秒一换,落定延迟取
-        // 1.35秒盖过快切间隔;连续切每次重置计时,旧主人窗控已
-        // 立刻收掉。点 Dock/新开/最大化/PiP 回来走 force 立刻出,
-        // 不受防抖影响。延迟真机嫌慢可调小。
-        NSUInteger gen150 = ++self.lcChromeDebounceGen150;
-        NSString *wantUUID150 = topUUID;
-        LCPiPLog(@"mac151 probe chrome-debounce schedule app=%@ delay=1.35 reason=%@",
-                 top.title, reason);
-        __weak typeof(self) weakSelf150 = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.35 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            VirtualWindowsHostView *strong150 = weakSelf150;
-            if (!strong150 || gen150 != strong150.lcChromeDebounceGen150) return;
-            if (strong150.window.rootViewController.presentedViewController ||
-                strong150.lcHiddenPanelUnlocked150) return;
-            DecoratedAppSceneViewController *nowTop150 = [strong150 lcTopGuest150];
-            if (!nowTop150 || ![nowTop150.dataUUID isEqualToString:wantUUID150]) {
-                LCPiPLog(@"mac151 probe chrome-debounce cancel want=%@ now=%@",
-                         wantUUID150 ?: @"-", nowTop150 ? nowTop150.title : @"-");
-                return;
-            }
-            LCPiPLog(@"mac151 probe chrome-debounce settled expand app=%@",
-                     nowTop150.title);
-            [nowTop150 lcExpandChrome150];
-        });
+        // mac152 窗控触发改形态(Arue 定):轮切/打开新客体/回前台/
+        // 点 Dock 非顶层切上来都不自动出窗控,只有点 Dock 已在
+        // 顶层客体头像(force)才出。主人变化只收旧主人+确保新
+        // 主人没残留窗控,快切防抖展开整段下线。
+        self.lcChromeDebounceGen150++;
+        [top lcCollapseChrome150];
+        LCPiPLog(@"mac152 probe chrome-noauto reason=%@ to=%@",
+                 reason, top.title);
     } else if (!top) {
         self.lcChromeDebounceGen150++;
     }
@@ -164,7 +150,7 @@
     if (ownerChanged || force ||
         ![sig isEqualToString:self.lcLayerProbeSig150]) {
         self.lcLayerProbeSig150 = sig;
-        LCPiPLog(@"mac151 probe chrome-sync reason=%@ from=%@ to=%@ ownerChanged=%d force=%d visible=%lu fanOpen=%d maximized=%d",
+        LCPiPLog(@"mac152 probe chrome-sync reason=%@ from=%@ to=%@ ownerChanged=%d force=%d visible=%lu fanOpen=%d maximized=%d",
                  reason, fromUUID ?: @"-", top ? top.title : @"-",
                  ownerChanged ? 1 : 0, force ? 1 : 0,
                  (unsigned long)[self lcVisibleWindowCount],
@@ -182,6 +168,13 @@
 }
 
 - (void)lcDidEnterBackground {
+    // mac152:进后台窗控全收,回前台不自动冒出来,等点 Dock 头像。
+    self.lcChromeDebounceGen150++;
+    for (UIView *sub in self.subviews) {
+        DecoratedAppSceneViewController *dec = (id)sub._viewDelegate;
+        if ([dec isKindOfClass:DecoratedAppSceneViewController.class])
+            [dec lcCollapseChrome150];
+    }
     self.shouldForwardTapAction = NO;
     self.lcLastHitClassName = nil;
     LCPiPLog(@"host lifecycle enterBackground: visibleWindows=%lu dismissHiddenPanel=0",
@@ -208,7 +201,7 @@
             (long)(point.x / 60), (long)(point.y / 60)];
         if (![self.lcLastHitClassName isEqualToString:modalSig92]) {
             self.lcLastHitClassName = modalSig92;
-            LCPiPLog(@"mac151 probe import-modal host-hit presented=%@ point=%.0f,%.0f key=%d",
+            LCPiPLog(@"mac152 probe import-modal host-hit presented=%@ point=%.0f,%.0f key=%d",
                      NSStringFromClass(self.window.rootViewController.presentedViewController.class),
                      point.x, point.y, self.window.isKeyWindow ? 1 : 0);
             LCFerrisEvidence(@"import-modal",
@@ -221,7 +214,7 @@
     UIView *hitView = nil;
     UIView *hitWindow = nil;
     if (!self.hidden && self.alpha > 0.01 && self.userInteractionEnabled) {
-        // mac151 窗控本体预检:三键/缩放角/把手球几何上可能落在
+        // mac152 窗控本体预检:三键/缩放角/把手球几何上可能落在
         // 别的客体内容里,窗身命中会先被盖住它的客体吃掉。窗控
         // 在宿主层先认(只认本体外扩命中框),其余照旧两遍判定。
         // 只有最上客体有窗控,预检天然只命中主人那套。
@@ -237,7 +230,7 @@
                     NSString *chromeSig = [NSString stringWithFormat:@"chrome150-%@", dec.dataUUID];
                     if (![self.lcLastHitClassName isEqualToString:chromeSig]) {
                         self.lcLastHitClassName = chromeSig;
-                        LCPiPLog(@"mac151 probe chrome-overlay hit app=%@ point=%.0f,%.0f hit=%@",
+                        LCPiPLog(@"mac152 probe chrome-overlay hit app=%@ point=%.0f,%.0f hit=%@",
                                  dec.title, point.x, point.y,
                                  NSStringFromClass(chromeHit.class));
                     }
@@ -275,7 +268,7 @@
                 (long)(point.x / 80), (long)(point.y / 80),
                 topChk92 == hitWindow ? 1 : 0];
             if (![self.lcLastHitClassName isEqualToString:cfSig92]) {
-                LCPiPLog(@"mac151 probe click-front host zone=%@ app=%@ uuid=%@ point=%.0f,%.0f sub=%.0f,%.0f winFrame=%.0f,%.0f,%.0fx%.0f hit=%@ alreadyTop=%d willRaise=%d",
+                LCPiPLog(@"mac152 probe click-front host zone=%@ app=%@ uuid=%@ point=%.0f,%.0f sub=%.0f,%.0f winFrame=%.0f,%.0f,%.0fx%.0f hit=%@ alreadyTop=%d willRaise=%d",
                          zone92, isDec92 ? dec92.title : @"-",
                          isDec92 ? dec92.dataUUID : @"-", point.x, point.y,
                          subPt92.x, subPt92.y,
@@ -304,7 +297,7 @@
             BOOL isDec83 = [dec83 isKindOfClass:DecoratedAppSceneViewController.class];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self bringSubviewToFront:win83];
-                LCPiPLog(@"mac151 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
+                LCPiPLog(@"mac152 probe bring-to-front host uuid=%@ title=%@ point=%.0f,%.0f",
                          isDec83 ? dec83.dataUUID : @"-",
                          isDec83 ? dec83.title : @"-", point.x, point.y);
                 LCFerrisEvidence(@"bring-to-front",
