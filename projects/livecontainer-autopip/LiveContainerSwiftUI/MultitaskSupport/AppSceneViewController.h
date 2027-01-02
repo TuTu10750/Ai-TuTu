@@ -34,7 +34,7 @@ API_AVAILABLE(ios(16.0))
 // 默认跟 LCKeepAlive（默认开）；关保活才恢复原版后台通知行为。
 @property(nonatomic) BOOL lcPinForeground;
 - (void)lcAssertForegroundPinned:(NSString *)reason;
-- (void)lcApplyDefocusBackground136; // mac150 失焦推真后台
+- (void)lcApplyDefocusBackground136; // mac151 失焦推真后台
 // mac72:直推scene帧给客体(hosting路径updateSettings只落contentView.bounds,
 // 帧没真到客体scene,分页页宽停原生)。同代尺寸,前台钉不变。
 - (void)lcPushSceneFrameSize:(CGSize)size;

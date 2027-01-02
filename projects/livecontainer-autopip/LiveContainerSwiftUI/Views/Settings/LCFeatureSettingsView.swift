@@ -230,15 +230,23 @@ struct LCPiPSettingsView: View {
                             .foregroundColor(.gray)
                     }
                     Picker(selection: $pipSlotRatioPreset) {
-                        Text("自适应（按客体数）").tag(10)
+                        Text("自适应 1:1:1（按客体数，三等分）").tag(10)
+                        Text("自适应 1:2:1（按客体数，中间宽）").tag(11)
                         Text("1:1:1（三等分）").tag(0)
                         Text("1:2:1（中间吃条宽）").tag(8)
                         Text("单屏（竖屏画中画，长按哪个上哪个）").tag(9)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("画中画窗口比例")
-                            Text("自适应按上滑那刻客体数定版式：1 个单屏竖屏、2 个左右双槽、3 个以上三槽（子比例沿用上次手动选的）。手动档保留兜底，改完下次开画中画生效。")
+                            Text("自适应按上滑那刻客体数定版式：1 个单屏竖屏、2 个左右双槽、3 个以上三槽（默认 1:1:1 三等分，1:2:1 中间宽可切换）。手动档保留兜底，改完下次开画中画生效。")
                                 .font(.footnote).foregroundColor(.gray)
+                        }
+                    }
+                    // mac151 手动选0/8即记子比例,选自适应不冲掉
+                    // (mac150先选自适应把1:2:1冲成三等分实锤)
+                    .onChange(of: pipSlotRatioPreset) { newPreset151 in
+                        if newPreset151 == 0 || newPreset151 == 8 {
+                            LCUtils.appGroupUserDefault.set(newPreset151, forKey: "LCPiPLastManualSlotPreset")
                         }
                     }
                     Toggle(isOn: $pipLargeWindow) {
