@@ -606,7 +606,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     remove(newTmpPath.UTF8String);
     symlink(getenv("TMPDIR"), newTmpPath.UTF8String);
     
-    if(guestAppInfo[@"doSymlinkInbox"] && [guestAppInfo[@"doSymlinkInbox"] boolValue]) { // mac152收敛:legacy默认关
+    if(guestAppInfo[@"doSymlinkInbox"] && [guestAppInfo[@"doSymlinkInbox"] boolValue]) { // mac153收敛:legacy默认关
         NSString* inboxSymlinkPath = [NSString stringWithFormat:@"%s/%@-Inbox", getenv("TMPDIR"), [appBundle bundleIdentifier]];
         NSString* inboxPath = [newHomePath stringByAppendingPathComponent:@"Inbox"];
         

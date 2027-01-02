@@ -5,8 +5,6 @@ API_AVAILABLE(ios(16.0))
 @interface DecoratedAppSceneViewController : UIViewController<AppSceneViewControllerDelegate>
 @property(nonatomic) AppSceneViewController* appSceneVC;
 @property(nonatomic) UIStackView *view;
-@property(nonatomic) UINavigationBar *navigationBar;
-@property(nonatomic) UINavigationItem *navigationItem;
 @property(nonatomic) UIView *resizeHandle;
 @property(nonatomic) UIView* contentView;
 
@@ -27,10 +25,10 @@ API_AVAILABLE(ios(16.0))
 - (void)restoreAfterPiP;
 // REV3: toggle 最大化/还原（/window 先读 isMaximized 再决定调不调）。
 - (void)maximizeWindow;
-// REV3: 回前台对账：取消半截动画、按终值复位、回收扇形键/工具栏。
+// REV3: 回前台对账：取消半截动画、按终值复位、回收扇形键。
 - (void)reconcileAfterBecomeActive;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
-// mac152 切层自动出窗控:最上客体独占三键+缩放角+把手球,宿主
+// mac153 切层自动出窗控:最上客体独占三键+缩放角+把手球,宿主
 // hitTest 预检窗控本体(被别的客体内容盖住也点得到)。展开/收起
 // 由宿主层 lcSyncChrome150Force 按最上客体转移,自动收回口径
 // 不变(3 秒自收/点别处回收)。边角滑动/副层抑制整套下线。
