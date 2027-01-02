@@ -1067,7 +1067,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
                     sub.cornerRadius = dot / 2;
                 } else if ([sub.name isEqualToString:@"lcLiquidSpec"]) {
                     sub.frame = button.bounds;
-                    sub.path = [UIBezierPath bezierPathWithOvalInRect:
+                    ((CAShapeLayer *)sub).path = [UIBezierPath bezierPathWithOvalInRect:
                         CGRectMake(dot * 0.18, dot * 0.10, dot * 0.34, dot * 0.18)].CGPath;
                 }
             }
@@ -1096,7 +1096,7 @@ static NSString *LCPickerBridgePresentingId114 = nil;
                     sub.cornerRadius = dot / 2;
                 } else if ([sub.name isEqualToString:@"lcLiquidSpec"]) {
                     sub.frame = button.bounds;
-                    sub.path = [UIBezierPath bezierPathWithOvalInRect:
+                    ((CAShapeLayer *)sub).path = [UIBezierPath bezierPathWithOvalInRect:
                         CGRectMake(dot * 0.18, dot * 0.10, dot * 0.34, dot * 0.18)].CGPath;
                 }
             }
